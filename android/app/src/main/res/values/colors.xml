@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="color_surface_base">#F6F8FB</color>
+    <color name="color_surface_container">#FFFFFF</color>
+    <color name="color_surface_elevated">#FFFFFF</color>
+    <color name="color_brand_navy">#102A43</color>
+    <color name="color_brand_navy_deep">#081B2F</color>
+    <color name="color_brand_teal">#0E8A8A</color>
+    <color name="color_brand_teal_dark">#086D70</color>
+    <color name="color_on_brand_teal">#FFFFFF</color>
+    <color name="color_brand_mint">#E3F5F1</color>
+    <color name="color_text_primary">#132238</color>
+    <color name="color_text_secondary">#66758A</color>
+    <color name="color_text_on_brand">#FFFFFF</color>
+    <color name="color_border">#DCE4ED</color>
+    <color name="color_success">#16805C</color>
+    <color name="color_danger">#BA3B42</color>
+    <color name="color_product_placeholder">#E7EEF4</color>
+    <color name="color_product_initial">#24445F</color>
+    <color name="color_cart_selected">#E8F5F3</color>
+    <color name="color_scrim">#66000000</color>
+</resources>
