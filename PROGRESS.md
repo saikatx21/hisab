@@ -12,8 +12,8 @@
 
 The frontend batch is paused at the owner's request. Resume from this section.
 
-- Branch: `feat/p2-client-foundation`; latest pushed commit: `ea2e08d` (`ci: remove obsolete Gradle cache input`).
-- Latest cloud run at pause: [GitHub Actions run 37384300111](https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37384300111), head `ea2e08d`, status **in progress** when this session was paused. It is a final rerun after removing GitHub's obsolete `cache-provider` warning. Check its final result before doing more Android work.
+- Branch: `feat/p2-client-foundation`; latest pushed commit: `fd8144a` (`docs: record frontend pause point`).
+- Latest cloud run: [GitHub Actions run 37384300111](https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37384300111), head `ea2e08d`, **passed** Android unit tests, debug APK assembly and lint after removing GitHub's obsolete `cache-provider` warning.
 - Previous complete cloud run: [37383624061](https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37383624061), **passed** Android unit tests, debug APK assembly and lint. Artifact `hisab-ui-debug-7` was downloaded to the owner's local `Downloads` folder at `C:\Users\swastika\Downloads\hisab-ui-debug-7` and is available from GitHub for 3 days.
 - Manual device acceptance is the next product action. Use `docs/frontend-manual-checks.md`; do not make a production sale during UI checks. Record device model, Android version, theme and any issue.
 - Cloud configuration fix: `codemagic.yaml` no longer references the unavailable `github` variable group. GitHub Release publishing is skipped safely if `GH_TOKEN` is not configured; APK artifacts remain available. The Codemagic manual workflow still uses the existing `posapi` group.
@@ -24,7 +24,7 @@ The frontend batch is paused at the owner's request. Resume from this section.
 
 Paste this in the next session:
 
-> Resume Hisab frontend work from the `Session paused — 2026-10-05` section at the top of `PROGRESS.md`. Read `AGENTS.md`, `PROGRESS.md`, `RESUME-HERE.md`, and `Indian-BookKeeping-Software-Functional-Spec.md`. Stay on `feat/p2-client-foundation`; do not use local Gradle/emulator, `git add .`, reset, stash, migration 0006, production sale, or push to main. First inspect GitHub Actions run 37384300111 and report its final status. Then guide me through installing the debug APK and performing `docs/frontend-manual-checks.md`. Only after my manual results, plan the next approved frontend slice. Preserve the Navi fonts, Hisab navy/teal light/dark theme, ledger-first boundaries, truthful secure-sign-in states, and update `PROGRESS.md` with actual evidence.
+> Resume Hisab frontend work from the `Session paused — 2026-10-05` section at the top of `PROGRESS.md`. Read `AGENTS.md`, `PROGRESS.md`, `RESUME-HERE.md`, and `Indian-BookKeeping-Software-Functional-Spec.md`. Stay on `feat/p2-client-foundation`; do not use local Gradle/emulator, `git add .`, reset, stash, migration 0006, production sale, or push to main. The latest cloud run 37384300111 already passed; guide me through installing the debug APK from the latest successful artifact and performing `docs/frontend-manual-checks.md`. Only after my manual results, plan the next approved frontend slice. Preserve the Navi fonts, Hisab navy/teal light/dark theme, ledger-first boundaries, truthful secure-sign-in states, and update `PROGRESS.md` with actual evidence.
 
 ## Combined frontend checkpoint — implementation ready for cloud verification
 
