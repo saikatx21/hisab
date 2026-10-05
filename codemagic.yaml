@@ -120,7 +120,6 @@ workflows:
       # Credentials come from this variable group, never from source.
       groups:
         - posapi      # API_BASE, API_TOKEN
-        - github      # GH_TOKEN, for publishing releases
 
     # Speeds up later builds; first run populates it.
     cache:
@@ -173,8 +172,8 @@ workflows:
             exit 0
           fi
           if [ -z "$GH_TOKEN" ]; then
-            echo "GH_TOKEN not set — add it to the 'github' variable group."
-            exit 1
+            echo "GH_TOKEN not configured — keeping the APK as a Codemagic artifact."
+            exit 0
           fi
 
           # gh may not be on the image; install it if missing rather than
