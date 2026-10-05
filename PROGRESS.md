@@ -1,14 +1,260 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-03
+**Last Updated:** 2026-10-04
 
-**Branch:** `fix/refund-reversal-foundation`
+**Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
 **Implementation checkpoint:** `5d5df2d` (`fix: contain admin catalog overflow on mobile`); use `git log` for the current docs tip.
 
-**Remote:** `origin/fix/refund-reversal-foundation`
+**Remote:** no upstream for the new branch; previous work remains on `origin/fix/refund-reversal-foundation`.
+
+## Frontend client plan — 2026-10-05 (awaiting owner approval)
+
+Owner reports the theme/till slice works on device (owner-reported; not independently verified here) and requests the full client app per the spec. Split into milestones per AGENTS.md §7. No code has changed in this pass.
+
+| Milestone | Scope | Status |
+|---|---|---|
+| Native design foundation + till redesign | Navi fonts, navy/teal light/dark, theme selector, till UI | **Done locally, uncommitted** |
+| M0 | Local commit of the slice above (no push) | Awaiting approval |
+| M1 | App shell: bottom nav (Home · Sell · Books · Stock · More), tablet rail, shared components | Not started |
+| M2 | Home dashboard using on-device data only | Not started |
+| M3 | Stock & Items read-only views from cached catalogue | Not started |
+| M4 | Client hardening: R8, network security config, inactivity lock, root warning | Not started |
+| M5 | Books/Reports/GSTR/Purchases/Credit-note UI shells ("secure sign-in required") | Not started |
+| M6 | Server sign-in + RBAC (Phase 5, separate approval) to connect M5 | Not started |
+
+Approximate client progress against this plan: **1 of 7 slices done (~15%)**, and nothing committed yet.
+
+**Baseline (2026-10-05):** `cd worker && npm run test:unit` → **245 passed, 0 failed**. Windows Gradle 8.9 `:app:testDebugUnitTest :app:assembleDebug -PbuildOut=C:/Users/swastika/tools/pos-build --console=plain --no-daemon` → **BUILD SUCCESSFUL** (4m 39s), run from a PowerShell session.
+
+**Decisions pending:** approve M0 commit; approve `androidx.biometric` dependency for app-lock; defer certificate pinning until a custom domain (workers.dev certificate rotation risk); confirm milestone order. Admin-only routes stay out of the APK; no admin token will be embedded.
+
+## Current implementation update — 2026-10-04
+
+The first bounded native Android client foundation is implemented locally, with no commit or push. The active Phase 2 scope is the till presentation only; later-phase reports, party workflows, AI, RBAC/MFA and tax-policy changes remain deferred.
+
+### Completed in this slice
+
+- Added the Hisab display foundation under `android/app/src/main/res/`: semantic navy/teal light and dark palettes, Material 3 theme resources, 48dp touch targets, rounded panels, responsive catalog/cart layout, and the uploaded Navi native font resources.
+- Added a persisted Light / Dark / Use device setting selector in `ui/ThemeManager.kt` and `ui/ThemeDialog.kt`. An Activity recreation preserves the cart's product snapshot, paise prices, GST metadata, pricing mode, registration mode and round-off setting; it does not silently reprice an active sale.
+- Redesigned the active till presentation without changing the existing API contract or ledger flow: search/scanner entry, catalog cache, product tiles, cart quantity controls, payment selection, charge, print and share remain available.
+- Separated connection state from the local sales queue. The UI now distinguishes unconfigured API, authentication/access rejection, unavailable server with cached catalog, refreshed catalog, pending queue and rejected sales.
+- Added client boundaries appropriate to this screen: `FLAG_SECURE` blocks OS screenshots/screen recording, app backup is disabled, no new credential storage or external font/CDN dependency was introduced, and no admin/report/refund route is exposed from the till.
+
+### Verification for this slice
+
+| Command | Result |
+|---|---|
+| `cd worker && npm run test:unit` | **245 passed, 0 failed** |
+| Windows Gradle 8.9: `:app:testDebugUnitTest :app:assembleDebug -PbuildOut=C:/Users/swastika/tools/pos-build --console=plain --no-daemon` | **BUILD SUCCESSFUL**; Android unit tests and debug APK assembly passed |
+| Debug artifact | `/mnt/c/Users/swastika/tools/pos-build/app/outputs/apk/debug/app-debug.apk` produced; device installation and authenticated API flow not run |
+| Resource XML parse and supplied native font signatures | **Passed** |
+
+The Android build is compile/test evidence only. No physical device or emulator is available in this shell, no production test sale was made, and no production API call was made from this session. Do not treat the banking-style presentation as banking-grade security certification; the inherited compiled till-token model remains a known limitation.
 
 ## Current Handoff — Read This First
+
+### Native Android Priority — Selected; first frontend foundation implemented
+
+The owner has selected **native Android first**, not web: Hisab, release package
+`com.hisab.pos`, supplied Navi fonts, professional banking-style presentation,
+light/dark themes, the deployed backend, and the existing Android/versioning
+structure. This supersedes the web-first recommendation and client-choice question
+below. No web preview should be built for this request. Keep the existing instruction
+to **ask before pushing**.
+
+**Discovery:** active scope remains spec Phase 2; relevant sections are §§3.1,
+3.3, 5, 6, 8, 9.3 (requested presentation only), 10.1–10.2 (security boundaries),
+and 13 in `Indian-BookKeeping-Software-Functional-Spec.md`. `docs/SPEC.md` is
+absent. Branch is `feat/p2-client-foundation`. Existing tracked differences other
+than this tracker are line-ending-only (`git diff --ignore-space-at-eol --stat`);
+preserve all inherited/untracked work.
+
+- Native stack is Kotlin, XML/Material 3, ViewBinding, Room, WorkManager and
+  OkHttp. Retain it; no Compose, WebView shell, or new application scaffold.
+- Release application ID is already `com.hisab.pos`; debug uses
+  `com.hisab.pos.debug`. Internal source/Room namespace remains `com.example.pos`;
+  do not rename it or disturb the old installed POS app/data for visual branding.
+- `android/version.json` already drives Gradle: `1.0.0`, code `1`. Keep it as the
+  only version source; do not make an arbitrary release bump during discovery.
+- Existing `PosApi` uses `/items`, `/shop`, `/sales`, and bill reprints with
+  build-injected `API_BASE`/`API_TOKEN`. Reuse the deployed URL
+  `https://pos-api.saikat212567.workers.dev` and secure Codemagic `posapi` group.
+  Never embed an admin token or grant the till access to admin reports/refunds.
+- The supplied Navi assets are now loaded as native Android TTF resources under
+  `android/app/src/main/res/font/`; their signatures were checked and no external
+  font dependency was added. Font embedding rights remain an owner-provided
+  assumption.
+- Connection state and sales-sync state are now separate UI fields. The API
+  contract, deployed endpoint and secure build injection remain unchanged.
+- Theme changes preserve the live cart's pricing snapshot during Activity
+  recreation. Existing sale queue/idempotency and server-side numbering remain
+  unchanged.
+
+**Next bounded implementation sequence:**
+
+1. **Native design foundation — complete:** theme fallback tests, native Navi
+   resources, semantic light/dark palettes, Material styles, persisted display
+   preference and lifecycle-safe application.
+2. **Till presentation — complete:** responsive catalog/cart cards, temporary Hisab
+   wordmark, navy/teal styling, accessible contrast, 48dp controls, truthful state
+   messaging and existing sales/print/share flow preservation.
+3. **API readiness and device verification — next:** install the debug APK on an
+   approved emulator/device, run an authenticated catalog refresh and offline/pending/
+   rejected sale flow, then use the existing Hisab signing workflow when credentials
+   and the owner-provided logo are ready. No production test sale without approval.
+
+**Acceptance:** native Hisab identity/versioning unchanged; Navi really loaded
+rather than silently substituted; light/dark/system survive relaunch without losing
+an in-progress cart when switched; readable, usable till at phone widths; real API
+catalogue/settings with explicit error and cached-data states; no invented financial
+or security claims. Device/authenticated checks must be reported separately from
+compilation. No production test sale without separate approval.
+
+**Out of scope:** web changes, posting/tax/numbering/schema changes, migration 0006,
+new refund/report permissions, RBAC/MFA/biometric hardening, deployment, signing-key
+creation/rotation, or dependency additions without approval. Banking-style UI does
+not certify banking-grade security: legacy APK till tokens remain extractable.
+Existing CA questions on GST-adjusted credit notes and damage/ITC stay open/disabled.
+
+**Baseline in this Android discovery pass:**
+
+| Command | Result |
+|---|---|
+| `cd worker && npm run test:unit` | **245 passed, 0 failed** |
+| `cd worker && POS_API=http://127.0.0.1:18801 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test` | **245 passed, 127 failed**; local HTTP tests report `fetch failed`, no production calls |
+| `cd android && gradle test assembleDebug --no-daemon` | Blocked: `gradle: command not found` in the Linux shell |
+
+**Latest request recheck:** native Android remains the selected client. On
+`feat/p2-client-foundation`, `npm run test:unit` again passed **245/245**; the
+localhost-only full command above again returned **245 passed, 127 failed**.
+A direct fetch probe of `http://127.0.0.1:18801` reported `fetch failed`,
+`ECONNREFUSED`. No production API calls were made. Font signatures and the absence
+of Linux `fontTools`, `brotli` and `woff2_decompress` were reconfirmed.
+
+Windows JDK 17, Gradle 8.9 and Android SDK exist under
+`C:\Users\swastika\tools`; the prior direct Windows `java.exe -version` passed.
+The PowerShell bridge now reaches Gradle but stops before compilation with:
+`Could not determine if Stdout is a console: could not get handle file information (errno 1)`.
+The same error occurred with `--console=plain`; stopped after those two attempts.
+This points to the Windows/WSL process-output bridge rather than an established
+Android source failure. A native Windows terminal run is the next toolchain check;
+old cloud results are not a current build pass.
+
+Exact Windows baseline invocation from this Linux shell (retried once with
+`--console=plain` appended before `; exit`):
+
+```bash
+powershell.exe -NoProfile -NonInteractive -Command '$env:JAVA_HOME = "C:\Users\swastika\tools\jdk-17.0.20.1+1"; $env:ANDROID_HOME = "C:\Users\swastika\tools\android-sdk"; Set-Location -LiteralPath "C:\Users\swastika\OneDrive\Desktop\pos-hybrid\android"; & "C:\Users\swastika\tools\gradle-8.9\bin\gradle.bat" test assembleDebug "-PbuildOut=C:/Users/swastika/tools/pos-build" --no-daemon; exit $LASTEXITCODE'
+```
+
+No dependency installation, credential access, deployment, migration or push has
+occurred in this pass. The local Android UI slice above is implemented and verified;
+inherited working-tree changes remain preserved and uncommitted. Device/authenticated
+API verification, owner logo placement and signing remain next. Do not push without
+asking the owner.
+
+### Previous Web Proposal — Superseded by Native Android Selection (2026-10-03)
+
+- Owner reports the existing app is working and requests a professional client UI,
+  light/dark themes, the uploaded fonts, later backend integration for complex
+  features, and progress tracking. Logo will follow. **Ask before pushing**;
+  no commit, push, deployment, credential change, or migration was performed.
+- Read `AGENTS.md`, this tracker, the current `RESUME-HERE.md` checkpoint, and the
+  relevant actual spec sections in `Indian-BookKeeping-Software-Functional-Spec.md`.
+  `docs/SPEC.md` does not exist. Active scope remains **spec Phase 2**; historical
+  roadmap percentages below are not new verification or permission to skip phases.
+- Existing clients are plain HTML/CSS/JavaScript in `web/` and native Android in
+  `android/`. Confirm **responsive web first or native Android first** before
+  implementation. Recommended first milestone is a separate web preview so the
+  working till/admin/report pages remain unchanged. No framework/dependency change
+  is proposed.
+- Found valid WOFF2 files in `web/assets/fonts/` and `android/assets/fonts/`:
+  `Navi_Headline_Regular (1).woff2`, `Navi_Body_Regular.woff2`, and
+  `Navi_Body_DemiBold.woff2`. The owner now explicitly requests using these fonts.
+  Web can self-host them; native Android needs suitable TTF/OTF assets rather than
+  assuming these WOFF2 files are usable native font resources. Font redistribution
+  rights are assumed to be held by the owner, not independently verified.
+- Proposed visual direction: deep navy, teal accents, off-white light surfaces,
+  slate dark surfaces, readable tabular amounts, keyboard focus and mobile layouts.
+  Use a temporary **Hisab** text wordmark; do not invent a permanent logo.
+
+**Proposed first milestone — not implemented or approved yet:**
+
+1. Add failing client tests for theme selection, storage-unavailable fallback,
+   accessible navigation, and truthful disconnected states.
+2. Add `web/client.html`, `web/client.css`, and `web/client.js`: responsive
+   application shell, overview/shortcuts to existing Phase 1/2 surfaces, locally
+   hosted Navi typography, and light/dark/system selection. No invented balances,
+   successful-posting messages, working-login claims, or new financial writes.
+3. Use `worker/test/web-client.test.js` with the existing Node test tools; include
+   it in the existing package test scripts when implementing. Verify desktop/mobile,
+   keyboard use and both colour themes; update this tracker with actual results.
+
+**Security and phase boundaries:**
+
+- New preview: no embedded credentials, external font/CDN dependency, financial
+  data persistence, or production API calls. Persist only the non-sensitive theme
+  preference; apply CSP and safe rendering appropriate to the preview.
+- UI controls are not authorization. Server login, MFA, session revocation,
+  tenant/RBAC enforcement, encryption, audit hardening and VAPT require separately
+  approved Phase 5/6 work. Current legacy tokens are not banking-standard security.
+  Do not activate draft migration `0006` or promise production security certification.
+- Backend integration and redesign of existing workflows follow as separately
+  reviewed milestones. No posting, numbering, tax, schema or public API changes
+  are included in the first milestone. Later-phase service/party/AI functionality
+  remains deferred, not simulated as completed features.
+- Existing CA questions on GST-adjusted credit notes and damage/ITC remain open;
+  those actions remain disabled. No new tax assumption was made.
+
+**Current-session baseline (re-run on 2026-10-03; before any UI changes):**
+
+| Command | Actual result |
+|---|---|
+| `cd worker && npm run test:unit` | **245 passed, 0 failed** |
+| `cd worker && npm exec --no -- wrangler --version` | Failed: installed `@cloudflare/workerd-windows-64`, but this Linux session needs `@cloudflare/workerd-linux-64` |
+| `cd worker && POS_API=http://127.0.0.1:18801 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test` | **245 passed, 127 failed**; HTTP baseline unavailable without the local Worker. A preceding TCP probe confirmed `ECONNREFUSED` on this port. No production calls. |
+| Lint / format / type-check scripts | Not configured in `worker/package.json` |
+
+No dependency reinstall was attempted; use the existing Windows toolchain or
+approve an isolated Linux test setup before the full integration verification.
+No test servers were started in this verification pass. Existing tracked differences
+were inspected with `git diff --ignore-space-at-eol --stat`: only the inherited
+`PROGRESS.md` update had substantive differences; other tracked differences were
+line-ending-only. Unrelated changes, untracked drafts and private/local artifacts
+were preserved.
+
+**Acceptance criteria for the proposed first milestone:**
+
+- The separate `web/client.html` preview works at desktop and mobile widths without
+  page-level horizontal overflow; the existing working client pages are unchanged.
+- Light, dark and system themes work, survive reload when storage is available,
+  and remain usable when storage is blocked. Only the theme preference is persisted.
+- The three uploaded Navi fonts load locally, with readable fallback fonts, visible
+  keyboard focus, labelled controls and accessible navigation. Use the temporary
+  Hisab text wordmark until the owner supplies the logo.
+- Overview and workflow shortcuts distinguish existing legacy pages from disconnected
+  new UI. No fabricated balances, posting confirmations, authentication or security badges.
+- The preview makes no production API calls, accepts no secrets and performs no
+  financial writes. No posting, tax, numbering, schema, dependency or API changes.
+- Client regression tests run through the existing Node test tooling. Browser checks
+  must be recorded separately; unit tests alone do not establish visual accessibility.
+
+**Plan scope:** spec Phase 2, referencing §§3.1–3.6, 5–8, 9.3 (requested presentation),
+10.1–10.2 (security boundaries), and 13. New UI files: `web/client.html`,
+`web/client.css`, `web/client.js`; tests: `worker/test/web-client.test.js`;
+test-script wiring: `worker/package.json`; evidence: this tracker. Start with failing
+client tests, implement the isolated shell/theme, then verify and record actual
+results. Existing uploaded fonts are reused, not converted or replaced. Font usage
+rights remain an owner-provided assumption. Full spec implementation is not one
+milestone; service/party/AI features and full security hardening remain deferred.
+
+**Progress for this frontend request:** discovery, plan and baseline recheck complete;
+**0 implementation milestones complete**. Only this tracker changed in this pass;
+no commit, push, deployment, migration or credential change. Next decision: approve
+the responsive web-first milestone above, or select native Android first (which
+needs suitable native font assets). `AGENTS.md` requires approval before this
+multi-file implementation. Do not push without asking the owner.
 
 ### API Connection — Verified; APK Rebuild Pending
 
@@ -175,9 +421,10 @@ These remain untracked locally and were not committed or pushed:
   draft with placeholder credentials and unresolved retention/auth policy.
 - `.claude/worktrees/*`: worktree gitlink/recovery metadata, not product code.
 - `__agent__/`: temporary agent patches and planning state.
-- `Navi_Body_DemiBold.woff2`, `android/assets/`, and `web/assets/` are also
-  untracked and were preserved without inspection/modification; do not stage
-  unless their owner explicitly includes them in a later task.
+- Font assets were previously excluded. The 2026-10-03 frontend request now
+  explicitly authorizes using the three uploaded Navi WOFF2 fonts identified above.
+  They were inspected but not modified or staged during discovery; do not
+  batch-stage `android/assets/`, `web/assets/`, or unrelated assets.
 
 Do not run `git add .`. Do not apply migration `0006` without a separately
 approved schema/auth/audit plan.
