@@ -1,0 +1,91 @@
+package com.example.pos.ui.shell
+
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.annotation.DrawableRes
+import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
+import com.example.pos.R
+import com.example.pos.databinding.ItemListRowBinding
+import com.example.pos.databinding.ViewEmptyStateBinding
+import com.google.android.material.card.MaterialCardView
+
+/**
+ * Small builders for the shared section / row / empty-state components, so
+ * every tab composes the same pieces instead of re-declaring them in XML.
+ */
+object Sections {
+
+    /** Adds an overline heading and an outlined card; returns the card's row container. */
+    fun section(parent: LinearLayout, heading: String): LinearLayout {
+        val ctx = parent.context
+        val inflater = LayoutInflater.from(ctx)
+        val res = ctx.resources
+
+        val label = TextView(ctx).apply {
+            text = heading
+            setTextAppearance(R.style.TextAppearance_Hisab_Overline)
+            setPadding(dp(res, 4), dp(res, 18), 0, dp(res, 8))
+        }
+        ViewCompat.setAccessibilityHeading(label, true)
+        parent.addView(label)
+
+        val card = inflater.inflate(R.layout.view_section_card, parent, false) as MaterialCardView
+        parent.addView(card)
+        return card.findViewById(R.id.section_rows)
+    }
+
+    fun row(
+        container: LinearLayout,
+        @DrawableRes icon: Int?,
+        title: String,
+        subtitle: String? = null,
+        trailing: String? = null,
+        initials: String? = null,
+        onClick: (() -> Unit)? = null,
+    ): ItemListRowBinding {
+        if (container.childCount > 0) container.addView(divider(container))
+        val row = ItemListRowBinding.inflate(LayoutInflater.from(container.context), container, false)
+        if (icon != null) row.rowIcon.setImageResource(icon)
+        row.rowIcon.isVisible = icon != null
+        row.rowInitials.isVisible = icon == null && initials != null
+        row.rowInitials.text = initials
+        row.rowIconBubble.isVisible = icon != null || initials != null
+        row.rowTitle.text = title
+        row.rowSubtitle.text = subtitle
+        row.rowSubtitle.isVisible = !subtitle.isNullOrBlank()
+        row.rowTrailing.text = trailing
+        row.rowTrailing.isVisible = !trailing.isNullOrBlank()
+        row.rowChevron.isVisible = onClick != null
+        if (onClick != null) {
+            row.root.setOnClickListener { onClick() }
+        } else {
+            row.root.isClickable = false
+            row.root.isFocusable = false
+            row.root.background = null
+        }
+        container.addView(row.root)
+        return row
+    }
+
+    fun empty(container: LinearLayout, @DrawableRes icon: Int, title: String, body: String) {
+        val state = ViewEmptyStateBinding.inflate(LayoutInflater.from(container.context), container, false)
+        state.emptyIcon.setImageResource(icon)
+        state.emptyTitle.text = title
+        state.emptyBody.text = body
+        container.addView(state.root)
+    }
+
+    private fun divider(container: LinearLayout): View = View(container.context).apply {
+        setBackgroundResource(R.color.color_border)
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(resources, 1),
+        ).apply { marginStart = dp(resources, 70) }
+    }
+
+    private fun dp(res: android.content.res.Resources, value: Int): Int =
+        (value * res.displayMetrics.density).toInt()
+}

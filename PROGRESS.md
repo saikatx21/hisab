@@ -1,35 +1,130 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-04
+**Last Updated:** 2026-10-05
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
-**Implementation checkpoint:** `5d5df2d` (`fix: contain admin catalog overflow on mobile`); use `git log` for the current docs tip.
+**Implementation checkpoint:** `96a5865` (`feat: add Hisab theme foundation and till redesign`); current docs tip at session start: `a5dfc6b`.
 
 **Remote:** no upstream for the new branch; previous work remains on `origin/fix/refund-reversal-foundation`.
 
-## Frontend client plan — 2026-10-05 (awaiting owner approval)
+## Combined frontend checkpoint — implementation ready for cloud verification
 
-Owner reports the theme/till slice works on device (owner-reported; not independently verified here) and requests the full client app per the spec. Split into milestones per AGENTS.md §7. No code has changed in this pass.
+The owner requested **everything in one update**, chose installing the APK and manually checking the UI, and approved the feature-branch commit/push in that context. No Robolectric or new application/test dependency is added. Heavy Android build/test/lint work now runs in the cloud. The owner requested `gh auth login -h github.com` and completed browser sign-in; Windows GitHub CLI authentication now passes, and the repository is confirmed public.
+
+### Implemented in the combined Phase 2 frontend batch
+
+- **M1 — workspace navigation:** `ShellActivity` is the launcher; Home / Sell / Stock / Books / More use phone bottom navigation and a tablet rail. Sell opens the existing full-screen till. Saved destination is authoritative across recreation; navigation view state is disabled to prevent a competing restoration, and fragment selection completes synchronously before Back/save observes it.
+- **M2 — device dashboard:** Home reads the existing Room cache/queue queries in one read transaction and shows cached-item, pending-sale and rejected-sale counts with loading/error states. It refreshes when returning to Home and explicitly distinguishes device information from company-wide ledger balances/collections.
+- **M3 — cached catalogue:** Stock uses a recyclable list, name/code/barcode/HSN-SAC search, All/Goods/Services/Out of stock filters, saved-price/quantity metadata dialogs and empty/error states. Services and unknown goods quantities are distinguished. Prices are displayed with fixed-scale `BigDecimal` conversion from stored integer paise. This screen never writes stock/prices or calls admin stock/report APIs.
+- **M5 — accounting UI preparation:** Books groups financial reports, invoice/document workspaces and GSTR entries; each explains the secure server sign-in boundary. Purchases, credit-note posting and report data are not connected. No admin credential or financial figure is fabricated.
+- Existing Navi native fonts, navy/teal Light / Dark / Device themes, cart-preserving till, application identity/version and screenshot/backup boundaries are retained. Shared Material surfaces/container text now resolve through the semantic palette, including correct dark-theme contrast for secondary content. The temporary Hisab wordmark remains until the owner supplies the logo.
+
+### Cloud build and manual verification
+
+- `.github/workflows/android-verify.yml` now targets this feature branch using the existing standard Ubuntu runner, runs `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon`, and retains an APK/test/lint artifact for **3 days**. GitHub build has no API credentials and makes no production API calls.
+- `codemagic.yaml` adds a **manual** `android-ui-verify` workflow using `mac_mini_m2`, existing Gradle cache and the existing secure `posapi` group, producing a debug APK plus reports. Use the individual plan's remaining free M2 allowance. Signed builds retain the existing `android-fast-verify` workflow/signing identity.
+- `docs/frontend-manual-checks.md` explains both APK paths and the owner acceptance checklist. Actual Activity lifecycle, visual accessibility, authenticated refresh and physical-device checks are owner-manual verification, not claimed from JVM compilation.
+
+**Checks run before cloud verification:** resource/string/manifest/CI validation passed for **43 XML files** and both YAML configurations. `npm run test:unit` from `worker/` passed **245/245** again. The inherited full Worker baseline remains **245 passed / 127 HTTP failures** without a local server. No further local Android build or emulator was started after the owner's cloud instruction.
+
+**Current progress:** foundation + M1 + M2 + M3 + M5 are implemented (**5 of 7 code slices**), but only the earlier foundation/M1a have existing build evidence; the combined batch's build/lint and manual device acceptance are pending. This is frontend milestone progress, not full-spec or security completion. M4 full client hardening and M6 server sign-in/RBAC remain separately scoped later-phase work. Existing CA questions on GST-adjusted credit notes and damage/ITC remain open. No backend, new query, posting, tax, numbering, schema, migration, credentials-in-source or deployment change is included.
+
+## Earlier execution checkpoint — M1a verified; remaining Android verification moves to cloud
+
+The owner approved **M1a/M1b** through the milestone approval prompt. M1a is implemented and verified. During the proposed lifecycle-test dependency discussion, the owner requested **free, fast cloud verification** because the PC cannot handle heavy Android builds. Do not start further local Gradle builds or emulators.
+
+### Completed in this session: M1a resource readiness
+
+- Added the missing navigation, quick-action, Stock, Books, connection-setup and About text to `android/app/src/main/res/values/strings.xml`, completing the inherited shell's resource references.
+- Books explicitly says server-side accountant sign-in is not connected. Stock says the catalogue browser is a later milestone. API setup text describes build configuration, not a verified live connection. No financial figures were invented.
+- Retained the uploaded Navi native fonts and the existing navy/teal light/dark styles and temporary Hisab wordmark. No logo asset was created.
+- Reproduced the missing-resource failure before the resource fix. A native `Start-Process` invocation with file-backed stdout/stderr resolved the Windows/WSL console-handle issue without changing Windows execution policy.
+- Android `:app:testDebugUnitTest :app:assembleDebug -PbuildOut=C:/Users/swastika/tools/pos-build --console=plain --no-daemon` then finished **BUILD SUCCESSFUL in 3m 33s**. Result XML reports **39 tests, 0 failures/errors**: 34 totals, 2 theme, 3 destination tests. This verifies resource linking, compilation, existing unit behavior and APK assembly; it does not verify live Activity navigation/recreation or device appearance.
+
+| Check | Actual result |
+|---|---|
+| Resource failure reproduction using the native file-backed Gradle process | `:app:processDebugResources` failed with missing `home_quick_actions` and `nav_*` strings, before the source fix |
+| Android unit tests and debug assembly after the M1a fix | **Passed**, 39 tests and debug APK assembly; logs `/tmp/omnirush/hisab-m1a.stdout.log` and `.stderr.log` |
+| Worker unit baseline | **245 passed, 0 failed** |
+| Full Worker baseline against localhost | **245 passed, 127 failed** because the local HTTP server is absent |
+| Activity lifecycle/device checks | Not run; no emulator is installed. An `adb devices -l` probe timed out. |
+| Lint and final Android verification | Pending cloud execution per owner instruction |
+
+### Cloud direction and remaining decisions
+
+- Existing `codemagic.yaml` already uses **`mac_mini_m2`** and caches Gradle. Official pricing checked this session: the individual plan includes **500 free M2 build minutes/month**; use remains free within that allowance. Do not switch to paid Linux X2, M4 or app-preview runners. Actual queue/build times have not been measured for this new shell.
+- Existing `.github/workflows/android-verify.yml` is another standard-runner option. GitHub documents standard public-repository runner usage as free; this workflow currently targets the older refund branch rather than `feat/p2-client-foundation`. No workflow change or cloud run has happened here.
+- Recommended next verification setup: a bounded debug-only Codemagic job using the existing M2 cache, running `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. Keep the signed-release workflow for owner device builds. A separate job avoids requiring signing/API secrets merely to validate shell presentation.
+- Robolectric was proposed as a **test-only** dependency for meaningful Activity recreation/navigation tests on a cloud JVM. **Dependency approval was not received**, so it has not been added. The owner answered with cloud/speed requirements, not dependency approval.
+- **Push approval was not received.** The owner answered the cloud/push prompt with a request for a free, fast service. Do not interpret this as permission to commit or push. `gh` is unavailable in this Linux shell; Codemagic UI/manual triggering remains an owner-side option.
+- Next: confirm cloud test setup and explicit push permission, run failing lifecycle tests in the cloud, complete M1b launcher/navigation restoration, rerun tests/build/lint there, and update this tracker with actual cloud evidence.
+
+**Progress:** the design/till foundation is complete; M1a is complete within the second frontend milestone; M1b is pending. **1 of 7 implementation milestones is fully complete (~15% by milestone count)**. No new commit, push, cloud execution, deployment, dependency or accounting/tax change occurred in this session.
+
+## Frontend client request recheck — 2026-10-05
+
+Read `AGENTS.md`, this tracker, `RESUME-HERE.md`, and the actual root specification, `Indian-BookKeeping-Software-Functional-Spec.md`. `docs/SPEC.md` is absent. Native Android remains the selected client; active specification scope remains **Phase 2**. The owner's request is professional UI/UX, uploaded fonts, light/dark themes, staged backend integration, security per the specification, and progress updates. **Ask before pushing** remains required.
+
+### Actual completion and inherited draft
+
+- The Navi typography, navy/teal palettes, Light / Dark / Use device setting selector, and till redesign are already **locally committed** in `96a5865`. This corrects the earlier uncommitted status below; the current feature branch has no upstream.
+- The working tree contains an inherited **untracked app-shell draft**: `ui/shell/`, phone/tablet shell layouts, navigation menu, shared cards/rows/empty states, styles, icons, and `ShellDestinationTest.kt`. It has not been completed or counted as a verified milestone.
+- The draft references missing resources in `res/values/strings.xml`, and `ShellActivity` is not declared in the manifest; `MainActivity` is still the launcher. Selection restoration across recreation also needs review. Preserve and continue this work only under the approved bounded plan.
+- Other tracked differences have no substantive changes in `git diff --ignore-space-at-eol --stat`. Preserve inherited line endings, assets, private/local artifacts, and the inactive migration `0006`; do not batch-stage.
+
+### Current-session baseline
+
+| Exact command | Actual result |
+|---|---|
+| `npm run test:unit` from `worker/` | **245 passed, 0 failed** |
+| `POS_API=http://127.0.0.1:18801 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test` from `worker/` | **245 passed, 127 failed**; HTTP tests cannot reach the local server. Key error: `No server at http://127.0.0.1:18801`. No production calls. |
+| Windows Gradle 8.9 via PowerShell: `:app:testDebugUnitTest :app:assembleDebug -PbuildOut=C:/Users/swastika/tools/pos-build --console=plain --no-daemon` from `android/` | **Blocked before compilation:** `Could not determine if Stdout is a console: could not get handle file information (errno 1)`. This is current toolchain evidence, not an Android source pass. |
+
+At the initial discovery checkpoint, only this tracker was updated. The subsequently approved M1a implementation and verification are recorded above. Historical Android build passes do not verify the inherited shell draft.
+
+### Bounded frontend plan — M1a/M1b approved; cloud/dependency/push decisions pending
+
+**Goal:** complete the inherited native app shell with Home / Sell / Stock / Books / More, phone bottom navigation, tablet rail, shared Navi-styled components, and working theme settings. Use the temporary Hisab text wordmark until the owner provides the logo.
+
+**Phase / specification:** Phase 2 presentation; §§3.1, 3.3, 5–8, 9.3, 10.1–10.2, 13. No journal entries are posted by the shell.
+
+Split implementation into independently verifiable slices:
+
+1. **M1a — shell resource readiness (complete):** complete `res/values/strings.xml`, review the inherited shared layouts/styles, resolve confirmed compilation/resource issues, and run Android unit tests/debug assembly. Verified above.
+2. **M1b — navigation activation:** register the shell in `AndroidManifest.xml`; complete `ui/shell/ShellActivity.kt` restoration/back navigation with targeted navigation tests. Verify Sell opens the existing till, theme changes retain the selected destination, and phone/tablet navigation remains consistent.
+3. **M2 — local dashboard:** add separately approved read-only device/queue information with explicit scope, loading/empty/error states, and pending/rejected distinctions. Device data must not be presented as company-wide ledger balances or confirmed payment collection.
+4. **M3 — items and stock:** separately approve a read-only cached-catalog browser with search, goods/service distinction and cache provenance. This is not ledger-valued stock reporting.
+5. **M4/M5 — security and accounting surfaces:** separately approve Phase 2 report/purchase/credit-note UI preparation and appropriate client hardening. Authentication, RBAC, MFA, encrypted financial storage, biometric dependency, pinning policy and full Phase 5/6 security require their own reviewed plans and phase approval.
+
+**Acceptance for M1:** resources compile; launcher registration is correct; navigation and theme restoration are tested; both responsive layouts use the supplied Navi fonts and semantic light/dark colours; books clearly indicate that secure server sign-in is not connected; no fabricated financial figures or security claims; progress evidence records actual commands and device checks separately.
+
+**Assumptions / risks:** native Android and the existing navy/teal direction remain selected; owner has font embedding rights; device/emulator verification is still needed. The Windows/WSL build bridge was resolved for M1a, but future heavy Android verification must use cloud runners per owner instruction. The inherited compiled till token and plaintext offline Room queue do not meet the full §10 security requirements. The existing GST credit-note and damage/ITC compliance questions remain open; this UI plan makes no new tax-policy decision.
+
+**Decision needed:** M1a/M1b are approved. Confirm the cloud test setup, any test-only dependency, and explicit commit/push permission. Later-phase functional features and full security implementation need separate phase approval.
+
+## Frontend client milestone tracker — 2026-10-05
+
+Owner reports the theme/till slice works on device (owner-reported; not independently verified here) and requests the full client app per the spec. Split into milestones per AGENTS.md §7. The execution checkpoint above records this session's M1a source change and supersedes earlier working-tree/commit assumptions.
 
 | Milestone | Scope | Status |
 |---|---|---|
-| Native design foundation + till redesign | Navi fonts, navy/teal light/dark, theme selector, till UI | **Done locally, uncommitted** |
-| M0 | Local commit of the slice above (no push) | Awaiting approval |
-| M1 | App shell: bottom nav (Home · Sell · Books · Stock · More), tablet rail, shared components | Not started |
+| Native design foundation + till redesign | Navi fonts, navy/teal light/dark, theme selector, till UI | **Locally committed in `96a5865`** |
+| M0 | Local commit of the slice above (no push) | Complete (`96a5865`); push permission pending |
+| M1 | App shell: bottom nav (Home · Sell · Stock · Books · More), tablet rail, shared components | M1a resources/build verified; M1b launcher/navigation pending cloud testing; inherited draft remains untracked |
 | M2 | Home dashboard using on-device data only | Not started |
 | M3 | Stock & Items read-only views from cached catalogue | Not started |
 | M4 | Client hardening: R8, network security config, inactivity lock, root warning | Not started |
 | M5 | Books/Reports/GSTR/Purchases/Credit-note UI shells ("secure sign-in required") | Not started |
 | M6 | Server sign-in + RBAC (Phase 5, separate approval) to connect M5 | Not started |
 
-Approximate client progress against this plan: **1 of 7 slices done (~15%)**, and nothing committed yet.
+Approximate client progress against this plan: **1 of 7 implementation slices complete (~15%)**; M0 is a commit checkpoint, not another feature slice. The foundation is locally committed; the shell draft is not counted as complete. This is milestone-count progress, not completion of the full specification or security certification.
 
-**Baseline (2026-10-05):** `cd worker && npm run test:unit` → **245 passed, 0 failed**. Windows Gradle 8.9 `:app:testDebugUnitTest :app:assembleDebug -PbuildOut=C:/Users/swastika/tools/pos-build --console=plain --no-daemon` → **BUILD SUCCESSFUL** (4m 39s), run from a PowerShell session.
+**Earlier foundation-only verification (recorded before this recheck):** `cd worker && npm run test:unit` → **245 passed, 0 failed**. Windows Gradle 8.9 `:app:testDebugUnitTest :app:assembleDebug -PbuildOut=C:/Users/swastika/tools/pos-build --console=plain --no-daemon` → **BUILD SUCCESSFUL** (4m 39s), run from a PowerShell session. The newer M1a verification is recorded in the current execution checkpoint above.
 
-**Decisions pending:** approve M0 commit; approve `androidx.biometric` dependency for app-lock; defer certificate pinning until a custom domain (workers.dev certificate rotation risk); confirm milestone order. Admin-only routes stay out of the APK; no admin token will be embedded.
+**Decisions pending:** confirm cloud testing and any test-only dependency; review later-phase/security scope and any `androidx.biometric` dependency before implementation; confirm a pinning/rotation policy for the deployed domain; approve any commit/push. M1a/M1b approval and the existing M0 commit are recorded above. Admin-only routes stay out of the APK; no admin token will be embedded.
 
-## Current implementation update — 2026-10-04
+## Historical foundation implementation — 2026-10-04 (subsequently committed in `96a5865`)
 
 The first bounded native Android client foundation is implemented locally, with no commit or push. The active Phase 2 scope is the till presentation only; later-phase reports, party workflows, AI, RBAC/MFA and tax-policy changes remain deferred.
 
