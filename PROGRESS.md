@@ -8,6 +8,24 @@
 
 **Remote:** no upstream for the new branch; previous work remains on `origin/fix/refund-reversal-foundation`.
 
+## Session paused — 2026-10-05
+
+The frontend batch is paused at the owner's request. Resume from this section.
+
+- Branch: `feat/p2-client-foundation`; latest pushed commit: `ea2e08d` (`ci: remove obsolete Gradle cache input`).
+- Latest cloud run at pause: [GitHub Actions run 37384300111](https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37384300111), head `ea2e08d`, status **in progress** when this session was paused. It is a final rerun after removing GitHub's obsolete `cache-provider` warning. Check its final result before doing more Android work.
+- Previous complete cloud run: [37383624061](https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37383624061), **passed** Android unit tests, debug APK assembly and lint. Artifact `hisab-ui-debug-7` was downloaded to the owner's local `Downloads` folder at `C:\Users\swastika\Downloads\hisab-ui-debug-7` and is available from GitHub for 3 days.
+- Manual device acceptance is the next product action. Use `docs/frontend-manual-checks.md`; do not make a production sale during UI checks. Record device model, Android version, theme and any issue.
+- Cloud configuration fix: `codemagic.yaml` no longer references the unavailable `github` variable group. GitHub Release publishing is skipped safely if `GH_TOKEN` is not configured; APK artifacts remain available. The Codemagic manual workflow still uses the existing `posapi` group.
+- No Robolectric dependency was added. No further local Gradle build or emulator should be started; use GitHub Actions/Codemagic for heavy Android verification.
+- The working tree still contains inherited unrelated tracked/untracked differences listed by `git status`; preserve them and do not use `git add .`, reset, stash, migration `0006`, or broad cleanup.
+
+### Resume prompt
+
+Paste this in the next session:
+
+> Resume Hisab frontend work from the `Session paused — 2026-10-05` section at the top of `PROGRESS.md`. Read `AGENTS.md`, `PROGRESS.md`, `RESUME-HERE.md`, and `Indian-BookKeeping-Software-Functional-Spec.md`. Stay on `feat/p2-client-foundation`; do not use local Gradle/emulator, `git add .`, reset, stash, migration 0006, production sale, or push to main. First inspect GitHub Actions run 37384300111 and report its final status. Then guide me through installing the debug APK and performing `docs/frontend-manual-checks.md`. Only after my manual results, plan the next approved frontend slice. Preserve the Navi fonts, Hisab navy/teal light/dark theme, ledger-first boundaries, truthful secure-sign-in states, and update `PROGRESS.md` with actual evidence.
+
 ## Combined frontend checkpoint — implementation ready for cloud verification
 
 The owner requested **everything in one update**, chose installing the APK and manually checking the UI, and approved the feature-branch commit/push in that context. No Robolectric or new application/test dependency is added. Heavy Android build/test/lint work now runs in the cloud. The owner requested `gh auth login -h github.com` and completed browser sign-in; Windows GitHub CLI authentication now passes, and the repository is confirmed public.
