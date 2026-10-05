@@ -26,6 +26,36 @@
 # Push a v* tag     -> the opt-in release workflow publishes to GitHub Releases.
 
 workflows:
+  android-ui-verify:
+    name: Hisab Frontend Debug APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+
+    environment:
+      java: 17
+      groups:
+        - posapi
+
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+
+    # Start manually on feat/p2-client-foundation. This debug job uses the
+    # existing till configuration and does not require the release signing key.
+    scripts:
+      - name: Verify frontend and create manual-test APK
+        working_directory: android
+        script: |
+          gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon \
+            -PapiBase="${API_BASE:-}" \
+            -PapiToken="${API_TOKEN:-}"
+
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+      - android/app/build/reports/tests/testDebugUnitTest/**
+      - android/app/build/reports/lint-results-debug.html
+
   android-fast-verify:
     name: Hisab Android Verification
     instance_type: mac_mini_m2

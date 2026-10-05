@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - fix/refund-reversal-foundation
+      - feat/p2-client-foundation
     paths:
       - "android/**"
       - ".github/workflows/android-verify.yml"
@@ -47,6 +48,18 @@ jobs:
       - name: Install required Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Run Android tests and assemble debug APK
+      - name: Run Android tests, assemble debug APK and lint
         working-directory: android
-        run: gradle test assembleDebug --no-daemon
+        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon
+
+      - name: Upload manual-test APK and verification reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hisab-ui-debug-${{ github.run_number }}
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/reports/lint-results-debug.html
