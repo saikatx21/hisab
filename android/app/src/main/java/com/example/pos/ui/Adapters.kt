@@ -2,8 +2,10 @@ package com.example.pos.ui
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
 import coil.load
+import com.example.pos.R
 import com.example.pos.data.ProductEntity
 import com.example.pos.databinding.ItemCartBinding
 import com.example.pos.databinding.ItemProductBinding
@@ -86,6 +88,7 @@ class ProductAdapter(
             b.image.setBackgroundColor(
                 android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.18f, 0.94f))
             )
+            b.initial.setTextColor(ContextCompat.getColor(b.root.context, R.color.color_product_initial))
             b.initial.text = p.name.trim().split(" ").take(2)
                 .mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
         }
@@ -120,8 +123,9 @@ class CartAdapter(
         b.name.text = l.product.name
         b.qty.text = l.qty.toString()
         b.amount.text = formatMoney(l.product.pricePaise * l.qty)
-        b.root.setBackgroundColor(
-            if (l.product.id == lastId) 0xFFEFF6FF.toInt() else 0x00000000
+        b.root.setBackgroundResource(
+            if (l.product.id == lastId) R.drawable.cart_line_selected
+            else R.drawable.cart_line_background
         )
 
         b.plus.setOnClickListener { onQtyChange(l, l.qty + 1) }

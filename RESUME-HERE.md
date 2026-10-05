@@ -1,13 +1,100 @@
 # Resume here
 
-Last session: 2026-09-23. Everything below is committed.
+Current checkpoint: **2026-10-03**, branch **`fix/refund-reversal-foundation`**. User selected a side-by-side app named Hisab; package/version/signing configuration is locally prepared, awaiting Hisab keystore creation/upload and cloud verification.
 
-**Read in this order:** this file, then [HANDOFF.md](HANDOFF.md) for detailed
-status, then [ROADMAP.md](ROADMAP.md) for the long arc.
+The user selected a side-by-side app called Hisab. New package is
+`com.hisab.pos` (debug package `.debug`), version is in `android/version.json`
+(1.0.0/code 1). Old `com.example.pos` remains installed and must not be removed.
+Codemagic requires new persistent identity ref `hisab-upload-key` to sign the
+release; no Hisab key/APK has been created yet. User must generate a new key,
+securely back it up, upload it to Codemagic with that reference, then manually
+run `android-fast-verify`. The key cannot match the old POS certificate and is
+only for future Hisab updates. `SankarTeaShop` key/package is unrelated; do not use.
+GitHub Android run `37124271350` passed tests and debug compilation for
+`com.hisab.pos.debug`; no release APK was signed or published. Create and upload
+the Hisab-only keystore before manually running Codemagic `android-fast-verify`.
+
+## Exact verified continuation point — read this before coding
+
+The admin-only commercial refund flow is implemented and verified in `af7390e`.
+The implementation and mobile layout fix are committed and pushed. A full admin
+refund browser flow passed against isolated local D1; details are recorded in
+the current handoff in `PROGRESS.md`.
+
+The atomic `POST /credit-notes` writer repair is present in committed `f9dff91` and
+the new admin-only client flow extends it without exposing refund data to till
+credentials. Do not redo the writer; review follow-up against the remaining
+GST/history/ITC policy limits before changing posting behavior.
+
+1. Confirm branch and Git status; do not reset, stash, overwrite, or batch-stage inherited work.
+2. Run the serverless baseline (`cd worker && npm run test:unit`, verified **244 passed**).
+    Then establish a disposable local D1 with migrations **0001–0005 only** for the full baseline (verified **371 passed**).
+3. Reuse tested `planReturn` in `worker/src/refunds.js` and `creditNoteVoucherLines` in `worker/src/ledger.js`.
+   Do not use the placeholder writer/voucher/tax helpers in `refunds.js`; do not redo the completed foundation.
+4. Preserve the current policy boundary: GST-adjusting notes and non-`original_lot` stock modes remain disabled pending reviewed
+    evidence and CA confirmation. Any change requires a new bounded plan and approval.
+5. Admin page browser verification is complete at desktop/mobile widths; do not
+   repeat it. The catalog table now scrolls within its container on narrow screens.
+6. **CA reminder:** resolve GST cutoff/annual-return rules, original-supply
+   registration/date evidence, commercial credit-note treatment, and damage ITC
+   reversal with a CA before enabling tax-adjusted notes or damage/write-off.
+7. User wants username/password admin login when the site is live. The current
+   admin page uses a `POS_ADMIN_TOKEN` gate, not username/password auth; leave
+   credentials/deployment untouched until a reviewed server-auth plan is approved.
+8. Android heavy builds should use standard GitHub-hosted Actions (repo is
+   public), which already passed run `37061589888`. Codemagic's
+   `android-fast-verify` now uses free `mac_mini_m2`; `linux_x2` requires billing
+   at $0.045/min. The Codemagic workflow runs tests and assembles a debug APK
+   without publishing a release. It requires secure variable group `posapi`
+   containing deployed Worker `API_BASE` and till `API_TOKEN`; otherwise the APK
+   intentionally fails instead of silently showing an empty catalog.
+9. Production has migrations `0002`–`0005` applied with user approval; `0006`
+   remains pending and must never be applied. R2 exists. Worker version
+   `ce03d335-655f-4e2f-bd11-4b6228efbe8a` is deployed; D1 contains 10 products
+   and 0 sales. No-token `/items` returns expected 401; the owner's newly
+   rotated POS token returns 200 with catalog JSON. Update Codemagic `API_TOKEN`
+   with that same value, rebuild, install the new APK, and verify catalog there.
+   Admin token rotation was requested but completion is not confirmed; never put
+   `POS_ADMIN_TOKEN` in Codemagic or Android.
+
+No test servers remain running. Temporary state/log paths in `PROGRESS.md` may expire; recreate test state rather than relying on them. Do not repeat credential, migration, bucket, or deploy setup unless verification fails.
+Never apply unreviewed migration `0006` or use `git add .`.
 
 ---
 
-## Where things stand
+**Read in this order:** [AGENTS.md](AGENTS.md), **Session parked** and the **Current checkpoint** in
+[PROGRESS.md](PROGRESS.md), this file, then the historical [HANDOFF.md](HANDOFF.md)
+and [ROADMAP.md](ROADMAP.md). The actual spec is
+[Indian-BookKeeping-Software-Functional-Spec.md](Indian-BookKeeping-Software-Functional-Spec.md).
+
+Legacy till/admin authentication and reports are repaired. The approved refund reversal foundation is now verified too:
+actual refund-account settlement, exact allocation remainders, safe-integer checks, and transaction-aborting stale-plan guards.
+**244 serverless/unit tests pass; the expanded full Worker suite passes 371/371.** A separate local D1.batch probe also
+verified stale/missing-allocation rollback of preceding vouchers/numbering and exact 333+334+333 cost conservation.
+The full run used Wrangler with unchanged migrations **0001–0005 only**, applied to a disposable local
+D1 outside the repo; default local and remote databases were not touched. See `PROGRESS.md` for exact commands.
+JWT/API-key/MFA routes and schema-dependent auditing remain inactive; migration 0006 was not applied.
+
+**Verified continuation:** the atomic `POST /credit-notes` writer now creates one-batch document, stock, allocation and
+ledger effects with idempotency, stable numbering, partial-return conservation and stale-plan rollback. GST-adjusting notes
+and non-`original_lot` modes remain intentionally disabled. Planner statements must run together with the caller's
+stock/document/journal writes in one D1 batch; planning alone restores no physical stock.
+The admin UI now loads numeric line IDs/counters from `/admin/sales/:ref`, freezes
+the exact request body and idempotency key across uncertain retries, and requires
+confirmation for commercial notes. The isolated browser flow proved this UI
+posts a balanced note and restores the requested stock; till credentials were
+denied. The catalog's mobile horizontal overflow was fixed. Retain the
+historical-registration snapshot/bill-reprint issue and unverified Android/device
+flows. Stay in spec
+Phase 2 stabilization, not expanded Phase 5/6 authentication.
+
+The local draft migration `0006`, worktree metadata, and `__agent__` artifacts
+remain excluded. Never use `git add .`; stage only reviewed product/test/docs
+paths and never apply migration `0006`.
+
+---
+
+## Historical snapshot — 2026-09-23 (not current verification)
 
 A working, correct double-entry POS for Indian retail and services. Phase 1 and
 phase 2 are built and verified; phase 3 is designed but not built.
@@ -22,18 +109,21 @@ phone.** That check is still outstanding.
 
 ---
 
-## Start the day with this
+## Safe checks for the current recovery
 
 ```bash
 cd worker
-npm install                 # first time only
-npm run migrate:local       # applies 0001, 0002, 0003
-npm run dev:test            # shell 1 — local Worker on :8801
-npm test                    # shell 2 — expect 202 passing
+node --check src/index.js
+node --check src/auth.js
+npm run test:unit
+node --test test/reports.test.js
 ```
 
-Two shells because killing wrangler's process tree from node on Windows hangs the
-test runner. `npm run test:unit` needs no server.
+These need no running server or persisted D1. `npm run test:unit` now includes report and auth tests;
+its separate report command above is optional for focused verification. Full API verification uses disposable local
+state with reviewed migrations 0001–0005; the default migration command also includes unreviewed 0006 and must not be used blindly.
+See `PROGRESS.md` for the passing full-suite command and isolated-port setup.
+On Windows, confirm owned Wrangler/workerd descendants actually stop after ending a dev command.
 
 Android (JDK, Gradle and SDK are installed under `C:\Users\swastika\tools\`):
 
@@ -51,7 +141,7 @@ outside the synced tree avoids it.
 
 ---
 
-## Next, in order
+## Historical next steps — superseded by the current checkpoint
 
 1. **Build phase 3 refunds and credit notes.** Fully designed in
    [docs/phase3-refund-design.md](docs/phase3-refund-design.md) — the
@@ -146,7 +236,7 @@ unaffected — this is test data only.
 
 ---
 
-## Before deploying
+## Historical deployment notes — do not deploy the current unfinished integration
 
 ```bash
 cd worker

@@ -1,0 +1,47 @@
+package com.example.pos.ui.shell
+
+import android.os.Bundle
+import android.view.View
+import com.example.pos.BuildConfig
+import com.example.pos.R
+import com.example.pos.databinding.FragmentPageBinding
+import com.example.pos.net.PosApi
+import com.example.pos.ui.ThemeDialog
+
+/** Settings and app information. Only the display preference is persisted here. */
+class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        b.header.headerTitle.setText(R.string.more_title)
+        b.header.headerSubtitle.setText(R.string.more_subtitle)
+
+        val themeManager = shell.themeManager
+        val display = Sections.section(b.pageBody, getString(R.string.more_section_display))
+        Sections.row(
+            display,
+            R.drawable.ic_palette,
+            getString(R.string.theme_dialog_title),
+            themeManager.getThemeDisplayName(themeManager.themeMode),
+        ) { ThemeDialog(requireContext(), themeManager).show() }
+
+        val connection = Sections.section(b.pageBody, getString(R.string.more_section_connection))
+        Sections.row(
+            connection,
+            R.drawable.ic_cloud,
+            getString(R.string.more_server),
+            getString(
+                if (PosApi.configured) R.string.more_server_configured
+                else R.string.more_server_not_configured
+            ),
+        )
+
+        val about = Sections.section(b.pageBody, getString(R.string.more_section_about))
+        Sections.row(
+            about,
+            R.drawable.ic_info,
+            getString(R.string.app_name),
+            getString(R.string.more_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
+        )
+    }
+}

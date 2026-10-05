@@ -4,16 +4,23 @@ plugins {
     id("com.google.devtools.ksp")          // Room annotation processing
 }
 
+val appVersion = groovy.json.JsonSlurper().parse(rootProject.file("version.json")) as Map<*, *>
+val appVersionCode = (appVersion["versionCode"] as? Number)?.toInt()
+    ?: error("android/version.json must contain an integer versionCode")
+val appVersionName = appVersion["versionName"] as? String
+    ?: error("android/version.json must contain a string versionName")
+
 android {
     namespace = "com.example.pos"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.example.pos"
+        applicationId = "com.hisab.pos"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        // New side-by-side Hisab package starts at version 1.
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         // Injected from gradle properties / CI secrets, never hardcoded in
         // source. Read at runtime as BuildConfig.API_BASE / API_TOKEN.
@@ -28,9 +35,25 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        create("hisab") {
+            val keystorePath = System.getenv("CM_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("CM_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CM_KEY_ALIAS")
+                keyPassword = System.getenv("CM_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
-            isMinifyEnabled = false        // unsigned debug-style release; sign when you ship
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("hisab")
         }
     }
 

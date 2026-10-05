@@ -1,11 +1,12 @@
-# Codemagic build config. Builds the APK in the cloud and emails it to you.
+# Codemagic build config for the side-by-side Hisab Android app.
 # Docs: https://docs.codemagic.io/yaml/yaml-getting-started/
 #
 # One-time setup in the Codemagic UI (I can't do this part for you):
 #   1. codemagic.io -> sign up with GitHub -> authorize access to pos-hybrid.
 #   2. Add application -> pick saikat212567-cell/pos-hybrid -> "Android app".
-#   3. It detects this file automatically. Pick the `android-debug` workflow.
-#   4. Environment variables -> create group `posapi` with:
+#   3. It detects this file automatically. Pick `android-fast-verify` to build
+#      the Hisab side-by-side app on the feature branch.
+#   4. Create group `posapi` with the deployed Worker URL and till token:
 #        API_BASE  = https://pos-api.your-subdomain.workers.dev
 #        API_TOKEN = the value you set with `wrangler secret put POS_TOKEN`
 #   5. Create group `github` with:
@@ -13,25 +14,110 @@
 #      (github.com/settings/tokens -> fine-grained -> Contents: read+write
 #       on saikat212567-cell/pos-hybrid)
 #      Tick "Secure" on all three so they're masked in build logs.
-#   6. Start your first build.
+#   6. Under Team settings > codemagic.yaml settings > Code signing identities
+#      > Android keystores, upload a new Hisab-only keystore with reference name
+#      `hisab-upload-key` and key alias `hisab-upload`. Keep a secure backup.
+#      Do not use the unrelated Sankar key.
+#   7. Start `android-fast-verify` only after the keystore has been uploaded.
 #
-# Push to main      -> builds, emails you the APK.
-# Push a v* tag     -> builds, and publishes the APK to GitHub Releases.
-#                      Release assets don't count against the Actions
-#                      artifact storage quota.
+# `android-fast-verify` is manually triggered after the keystore is configured
+# and uses free individual-plan `mac_mini_m2`.
+# Linux X2 is faster but requires a billing-enabled Codemagic plan.
+# Push a v* tag     -> the opt-in release workflow publishes to GitHub Releases.
 
 workflows:
-  android-debug:
-    name: POS Android Debug APK
-    # Free tier runs on Linux. Android needs no macOS machine.
-    instance_type: linux_x2
+  android-ui-verify:
+    name: Hisab Frontend Debug APK
+    instance_type: mac_mini_m2
     max_build_duration: 30
 
     environment:
       java: 17
+      groups:
+        - posapi
+
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+
+    # Start manually on feat/p2-client-foundation. This debug job uses the
+    # existing till configuration and does not require the release signing key.
+    scripts:
+      - name: Verify frontend and create manual-test APK
+        working_directory: android
+        script: |
+          gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon \
+            -PapiBase="${API_BASE:-}" \
+            -PapiToken="${API_TOKEN:-}"
+
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+      - android/app/build/reports/tests/testDebugUnitTest/**
+      - android/app/build/reports/lint-results-debug.html
+
+  android-fast-verify:
+    name: Hisab Android Verification
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+
+    environment:
+      java: 17
+      android_signing:
+        # Codemagic identity reference: hisab-upload-key; its key alias is hisab-upload.
+        - hisab-upload-key
+      groups:
+        - posapi      # API_BASE, API_TOKEN; mark both Secure
+
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+        - $HOME/.gradle/wrapper
+
+    scripts:
+      - name: Require API configuration
+        script: |
+          test -n "$API_BASE" || { echo "API_BASE is missing"; exit 1; }
+          test -n "$API_TOKEN" || { echo "API_TOKEN is missing"; exit 1; }
+          test -n "$CM_KEYSTORE_PATH" || { echo "Hisab keystore is missing"; exit 1; }
+          test -n "$CM_KEYSTORE_PASSWORD" || { echo "Keystore password is missing"; exit 1; }
+          test -n "$CM_KEY_ALIAS" || { echo "Keystore alias is missing"; exit 1; }
+          test -n "$CM_KEY_PASSWORD" || { echo "Key password is missing"; exit 1; }
+
+      - name: Report Hisab signing certificate
+        working_directory: android
+        script: gradle :app:signingReport --no-daemon
+
+      - name: Android tests and signed Hisab APK
+        working_directory: android
+        script: |
+          gradle test assembleRelease --no-daemon \
+            -PapiBase="$API_BASE" \
+            -PapiToken="$API_TOKEN"
+
+    artifacts:
+      - android/app/build/outputs/**/*.apk
+      - android/app/build/reports/tests/**
+
+    publishing:
+      email:
+        recipients:
+          - saikat212567@gmail.com
+        notify:
+          success: true
+          failure: true
+
+  android-debug:
+    name: Hisab Android Release APK
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+
+    environment:
+      java: 17
+      android_signing:
+        # Identity reference hisab-upload-key; configure alias hisab-upload in Codemagic.
+        - hisab-upload-key
       # Credentials come from this variable group, never from source.
-      # Until you create it in the UI the build still succeeds — it just
-      # produces an APK that can't reach Supabase (see the guard below).
       groups:
         - posapi      # API_BASE, API_TOKEN
         - github      # GH_TOKEN, for publishing releases
@@ -56,17 +142,14 @@ workflows:
       cancel_previous_builds: true
 
     scripts:
-      - name: Warn if API credentials are missing
+      - name: Require API and Hisab signing configuration
         script: |
-          # Not a hard failure: a credential-less APK is still useful for
-          # checking the UI. But it would silently never sync, so say so.
-          if [ -z "$API_BASE" ] || [ -z "$API_TOKEN" ]; then
-            echo "WARNING: API_BASE / API_TOKEN are not set."
-            echo "The APK will build but cannot reach the POS API."
-            echo "Set them in the 'posapi' variable group in the Codemagic UI."
-          else
-            echo "API credentials present."
-          fi
+          test -n "$API_BASE" || { echo "API_BASE is missing"; exit 1; }
+          test -n "$API_TOKEN" || { echo "API_TOKEN is missing"; exit 1; }
+          test -n "$CM_KEYSTORE_PATH" || { echo "Hisab keystore is missing"; exit 1; }
+          test -n "$CM_KEYSTORE_PASSWORD" || { echo "Keystore password is missing"; exit 1; }
+          test -n "$CM_KEY_ALIAS" || { echo "Keystore alias is missing"; exit 1; }
+          test -n "$CM_KEY_PASSWORD" || { echo "Key password is missing"; exit 1; }
 
       - name: Unit tests
         working_directory: android
@@ -74,10 +157,10 @@ workflows:
         # wrapper jar to keep in sync.
         script: gradle test
 
-      - name: Assemble debug APK
+      - name: Assemble signed Hisab APK
         working_directory: android
         script: |
-          gradle assembleDebug \
+          gradle assembleRelease \
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
 

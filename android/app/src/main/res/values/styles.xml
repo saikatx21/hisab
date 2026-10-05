@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Hisab design system. Colours resolve per light/dark through values(-night)/colors.xml,
+  so these styles need no night variant.
+-->
+<resources>
+    <!-- Typography scale: Navi Headline for titles, Navi Body DemiBold for figures. -->
+    <style name="TextAppearance.Hisab.PageTitle" parent="TextAppearance.Material3.HeadlineMedium">
+        <item name="android:fontFamily">@font/navi_headline_regular</item>
+        <item name="fontFamily">@font/navi_headline_regular</item>
+        <item name="android:textColor">@color/color_text_primary</item>
+        <item name="android:textSize">26sp</item>
+    </style>
+
+    <style name="TextAppearance.Hisab.Title" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:fontFamily">@font/navi_body_demibold</item>
+        <item name="fontFamily">@font/navi_body_demibold</item>
+        <item name="android:textColor">@color/color_text_primary</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="TextAppearance.Hisab.Body" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:fontFamily">@font/navi_body_regular</item>
+        <item name="fontFamily">@font/navi_body_regular</item>
+        <item name="android:textColor">@color/color_text_primary</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="TextAppearance.Hisab.Label" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:fontFamily">@font/navi_body_regular</item>
+        <item name="fontFamily">@font/navi_body_regular</item>
+        <item name="android:textColor">@color/color_text_secondary</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="TextAppearance.Hisab.Display" parent="TextAppearance.Material3.HeadlineSmall">
+        <item name="android:fontFamily">@font/navi_body_demibold</item>
+        <item name="fontFamily">@font/navi_body_demibold</item>
+        <item name="android:textColor">@color/color_text_primary</item>
+        <item name="android:textSize">26sp</item>
+    </style>
+
+    <style name="TextAppearance.Hisab.Overline" parent="TextAppearance.Material3.LabelSmall">
+        <item name="android:fontFamily">@font/navi_body_demibold</item>
+        <item name="fontFamily">@font/navi_body_demibold</item>
+        <item name="android:textColor">@color/color_text_secondary</item>
+        <item name="android:textSize">11sp</item>
+        <item name="android:letterSpacing">0.08</item>
+        <item name="android:textAllCaps">true</item>
+    </style>
+
+    <!-- Outlined, flat card used for every panel. -->
+    <style name="Widget.Hisab.Card" parent="Widget.Material3.CardView.Outlined">
+        <item name="cardBackgroundColor">@color/color_surface_container</item>
+        <item name="strokeColor">@color/color_border</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cardCornerRadius">16dp</item>
+        <item name="cardElevation">0dp</item>
+    </style>
+
+    <style name="Widget.Hisab.BottomNav" parent="Widget.Material3.BottomNavigationView">
+        <item name="backgroundTint">@color/color_surface_container</item>
+        <item name="itemIconTint">@color/nav_item_tint</item>
+        <item name="itemTextColor">@color/nav_item_tint</item>
+        <item name="itemTextAppearanceActive">@style/TextAppearance.Hisab.NavLabel</item>
+        <item name="itemTextAppearanceInactive">@style/TextAppearance.Hisab.NavLabel</item>
+        <item name="itemActiveIndicatorStyle">@style/Widget.Hisab.NavIndicator</item>
+        <item name="labelVisibilityMode">labeled</item>
+    </style>
+
+    <style name="Widget.Hisab.NavRail" parent="Widget.Material3.NavigationRailView">
+        <item name="backgroundTint">@color/color_surface_container</item>
+        <item name="itemIconTint">@color/nav_item_tint</item>
+        <item name="itemTextColor">@color/nav_item_tint</item>
+        <item name="itemTextAppearanceActive">@style/TextAppearance.Hisab.NavLabel</item>
+        <item name="itemTextAppearanceInactive">@style/TextAppearance.Hisab.NavLabel</item>
+        <item name="itemActiveIndicatorStyle">@style/Widget.Hisab.RailIndicator</item>
+        <item name="labelVisibilityMode">labeled</item>
+    </style>
+
+    <style name="Widget.Hisab.NavIndicator" parent="Widget.Material3.BottomNavigationView.ActiveIndicator">
+        <item name="android:color">@color/color_brand_mint</item>
+    </style>
+
+    <style name="Widget.Hisab.RailIndicator" parent="Widget.Material3.NavigationRailView.ActiveIndicator">
+        <item name="android:color">@color/color_brand_mint</item>
+    </style>
+
+    <style name="TextAppearance.Hisab.NavLabel" parent="TextAppearance.Material3.LabelMedium">
+        <item name="android:fontFamily">@font/navi_body_demibold</item>
+        <item name="fontFamily">@font/navi_body_demibold</item>
+    </style>
+</resources>

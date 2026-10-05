@@ -1,0 +1,61 @@
+# Hisab Phase 2 frontend — manual device checks
+
+Use the APK from the latest **successful** cloud verification of
+`feat/p2-client-foundation`. Record the build URL/commit, device model, Android
+version, selected theme and any failed step when reporting results.
+
+## Getting the APK
+
+- **GitHub Actions:** open the successful Android verification run and download
+  its `hisab-ui-debug-<run number>` artifact. Extract `app-debug.apk` and install
+  it. This build has no API credentials: a fresh installation has an empty
+  catalogue and explicitly says the API is not configured.
+- **Codemagic:** manually select `feat/p2-client-foundation` and the
+  `android-ui-verify` workflow. It uses Mac mini M2 and the existing secure
+  `posapi` group, so the catalogue can be refreshed with the configured till
+  access. Install the debug APK from that successful build's artifacts.
+- Signed Hisab updates continue to use the existing `android-fast-verify`
+  workflow and permanent Hisab signing identity. Preserve installed-app data,
+  especially pending/rejected sales; do not uninstall to work around a signing
+  mismatch.
+
+## Acceptance checklist
+
+1. **Launch:** Hisab opens Home. Navi headline/body fonts, navy/teal surfaces,
+   labels and icons are readable. No controls overlap the system bars.
+2. **Navigation:** Home, Stock, Books and More each show their own page. Sell
+   opens the full-screen till; Android Back returns to the previous workspace
+   page. From another workspace page, Back returns Home before leaving the app.
+3. **Themes:** in More, choose Light, Dark and Use device setting. Each selection
+   survives a relaunch. The selected workspace page and navigation highlight
+   agree after a theme change and rotation. On a tablet, verify the rail layout.
+4. **Cart preservation:** create a draft cart in Sell, switch its theme, and
+   rotate the screen. Item prices, quantities, displayed totals and settings
+   quoted for that draft must remain the same. This check does not submit a sale.
+5. **Device dashboard:** Home shows cached-item, pending-sale and rejected-sale
+   counts, labelled as device-local. Counts update when returning from Sell.
+   Confirm these are not labelled company-wide sales, payment collection or
+   cash-in-hand.
+6. **Catalogue:** on a configured Codemagic build, open Sell to refresh, then
+   return to Stock. Search by name, code, barcode and HSN/SAC. Verify All, Goods,
+   Services and Out of stock filters. A service is not treated as a zero-stock
+   good. Open an item to check the exact saved price and metadata.
+7. **Empty/offline states:** on a fresh unconfigured build, Home shows actual
+   local zero counts and Stock explains how to obtain a catalogue. With a saved
+   catalogue, browse Stock offline; the screen must still label quantities as
+   cached. An unmatched search explains how to change the search/filter.
+8. **Books:** financial, invoice/document and GSTR entries open explanatory
+   access-required dialogs. No balances, login success, report data or posting
+   confirmations are fabricated. Accounting access awaits server sign-in.
+9. **Accessibility:** increase Android font size, test long item names and the
+   on-screen keyboard, and use TalkBack if available. Check both themes for
+   clipped text and usable touch targets at phone/tablet widths.
+10. **Capture protection:** Android screenshots/screen recording remain blocked
+    on the workspace and till through `FLAG_SECURE`. Report UI issues in text.
+
+Device checks do not establish banking-standard security. Existing shared till
+credentials and the local offline database require separately reviewed security
+work. GST-adjusted credit notes and damage/ITC actions remain pending the existing
+CA decisions. Checkout posting, refunds and printer flows need a separately
+approved test environment and must not be trialled against production as part of
+this UI acceptance pass.

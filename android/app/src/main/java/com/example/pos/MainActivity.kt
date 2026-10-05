@@ -1,10 +1,13 @@
 package com.example.pos
 
 import android.os.Bundle
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -18,6 +21,8 @@ import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
 import com.example.pos.ui.ProductAdapter
+import com.example.pos.ui.ThemeDialog
+import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.availableOf
 import com.example.pos.ui.findItem
 import com.example.pos.ui.formatMoney
@@ -49,6 +54,7 @@ import java.util.UUID
 class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
+    private lateinit var themeManager: ThemeManager
     private val dao by lazy { PosDb.get(this).dao() }
 
     /** Cart state, keyed by product id, in insertion order. */
@@ -83,9 +89,18 @@ class MainActivity : AppCompatActivity() {
     private val formats = listOf("58mm", "80mm", "a4")
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        themeManager = ThemeManager(this)
+        themeManager.apply()
         super.onCreate(savedInstanceState)
+        // The till renders financial information. Prevent OS screenshots and
+        // screen-recording captures without affecting bill sharing intents.
+        window.setFlags(
+            WindowManager.LayoutParams.FLAG_SECURE,
+            WindowManager.LayoutParams.FLAG_SECURE,
+        )
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
+        restoreState(savedInstanceState)
 
         b.products.layoutManager = GridLayoutManager(this, 3)
         b.products.adapter = products
@@ -98,6 +113,10 @@ class MainActivity : AppCompatActivity() {
         b.charge.setOnClickListener { charge() }
         b.print.setOnClickListener { bill(share = false) }
         b.share.setOnClickListener { bill(share = true) }
+        b.print.isEnabled = lastRef != null
+        b.share.isEnabled = lastRef != null
+        b.theme.setOnClickListener { ThemeDialog(this, themeManager).show() }
+        b.theme.contentDescription = getString(R.string.theme_button_content_description)
 
         wireEntry()
         renderCart()
@@ -175,10 +194,21 @@ class MainActivity : AppCompatActivity() {
     // -----------------------------------------------------------------------
     private fun loadCatalog() = lifecycleScope.launch {
         catalog = dao.products()
+        // A recreated Activity can restore a sale before Room has returned the
+        // cache. Keep those snapshot products available for the cart and tiles.
+        catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }
         showFiltered()
 
+        // Never reprice a live sale after a configuration change. The cart holds
+        // the exact product prices/settings quoted to the customer.
+        if (cart.isNotEmpty()) {
+            renderCart()
+            status("Sale restored · prices held for this checkout")
+            return@launch
+        }
+
         if (!PosApi.configured) {
-            status("API not configured — local catalog only")
+            status("API not configured · local catalog only")
             return@launch
         }
 
@@ -188,28 +218,41 @@ class MainActivity : AppCompatActivity() {
             // disappear from this device, or its tile keeps working offline and
             // every sale of it is rejected at sync.
             dao.replaceCatalog(fresh)
-            catalog = fresh
+            catalog = (fresh + cart.values.map { it.product }).distinctBy { it.id }
 
-            // How prices are read. Fetched after the catalog so a failure here
-            // leaves the previous value standing rather than resetting it.
-            withContext(Dispatchers.IO) { PosApi.fetchShop() }?.let {
-                priceMode = it.priceMode
-                roundOff = it.roundOff
-                registration = it.registration
+            // Settings are only allowed to change an empty cart. A server refresh
+            // must not change the amount already shown to a customer.
+            if (cart.isEmpty()) {
+                withContext(Dispatchers.IO) { PosApi.fetchShop() }?.let {
+                    priceMode = it.priceMode
+                    roundOff = it.roundOff
+                    registration = it.registration
+                }
             }
 
             showFiltered()
             renderCart()   // totals may change if the pricing mode just did
-            status("Synced — ${fresh.size} items")
+            status(
+                if (cart.isEmpty()) "Connected · ${fresh.size} items refreshed"
+                else "Catalog refreshed · sale prices held"
+            )
         } catch (e: Exception) {
-            // Expected whenever offline. The cached catalog stays on screen.
-            status("Offline — cached catalog (${dao.pendingCount()} sales queued)")
+            // Keep the cached catalog, but distinguish setup/auth failures from
+            // an unavailable server so an operator is not told that offline mode
+            // is the cause when credentials are actually rejected.
+            val message = e.message.orEmpty()
+            val state = when {
+                message.contains(" 401") -> "API authentication failed"
+                message.contains(" 403") -> "API access denied"
+                else -> "Offline or server unavailable"
+            }
+            status("$state · cached catalog (${dao.pendingCount()} queued)")
         }
     }
 
     private fun status(text: String) {
         b.status.text = text
-        b.status.setTextColor(getColor(android.R.color.darker_gray))
+        b.status.setTextColor(ContextCompat.getColor(this, R.color.color_text_secondary))
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -254,6 +297,8 @@ class MainActivity : AppCompatActivity() {
     private fun renderCart() {
         val lines = cart.values.toList()
         cartView.submit(lines)
+        b.cartEmpty.isVisible = lines.isEmpty()
+        b.cart.isVisible = lines.isNotEmpty()
 
         val total = totalPaise(lines, priceMode, roundOff, registration)
         val tax = taxPaise(lines, priceMode, registration)
@@ -391,11 +436,107 @@ class MainActivity : AppCompatActivity() {
         val pending = dao.pendingCount()
         when {
             failed > 0 -> {
-                b.status.text = "$failed sale(s) REJECTED — not recorded on the server"
-                b.status.setTextColor(getColor(android.R.color.holo_red_dark))
+                b.syncStatus.text = "$failed sale(s) REJECTED · not recorded on the server"
+                b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_danger))
             }
-            pending > 0 -> status("$pending sale(s) waiting to sync")
-            else -> status("All sales synced")
+            pending > 0 -> {
+                b.syncStatus.text = "$pending sale(s) waiting to sync"
+                b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_text_secondary))
+            }
+            else -> {
+                b.syncStatus.text = "Sales queue · all recorded or empty"
+                b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_text_secondary))
+            }
         }
+    }
+
+    /**
+     * Theme changes recreate the Activity. Save the cart as a private snapshot,
+     * including displayed prices and tax metadata, rather than reconstructing it
+     * from a potentially refreshed server catalog.
+     */
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(KEY_CART, cartSnapshot())
+        outState.putString(KEY_PRICE_MODE, priceMode)
+        outState.putBoolean(KEY_ROUND_OFF, roundOff)
+        outState.putString(KEY_REGISTRATION, registration)
+        outState.putString(KEY_LAST_REF, lastRef)
+        outState.putString(KEY_LAST_INVOICE, lastInvoiceNo)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun restoreState(state: Bundle?) {
+        if (state == null) return
+        priceMode = state.getString(KEY_PRICE_MODE, priceMode)
+        roundOff = state.getBoolean(KEY_ROUND_OFF, roundOff)
+        registration = state.getString(KEY_REGISTRATION, registration)
+        lastRef = state.getString(KEY_LAST_REF)
+        lastInvoiceNo = state.getString(KEY_LAST_INVOICE)
+        state.getString(KEY_CART)?.let(::restoreCart)
+    }
+
+    private fun cartSnapshot(): String {
+        val array = JSONArray()
+        cart.values.forEach { line ->
+            val product = line.product
+            array.put(
+                JSONObject()
+                    .put("id", product.id)
+                    .put("name", product.name)
+                    .put("price_paise", product.pricePaise)
+                    .put("qty", line.qty)
+                    .put("stock", product.stock ?: JSONObject.NULL)
+                    .put("kind", product.kind)
+                    .put("tax_code", product.taxCode)
+                    .put("gst_rate_bps", product.gstRateBps)
+                    .put("unit", product.unit)
+                    .put("price_mode", product.priceMode ?: JSONObject.NULL)
+                    .put("code", product.code ?: JSONObject.NULL)
+                    .put("barcode", product.barcode ?: JSONObject.NULL)
+                    .put("image_key", product.imageKey ?: JSONObject.NULL)
+            )
+        }
+        return array.toString()
+    }
+
+    private fun restoreCart(snapshot: String) {
+        runCatching {
+            val array = JSONArray(snapshot)
+            repeat(array.length()) { index ->
+                val item = array.getJSONObject(index)
+                val qty = item.optInt("qty", 0)
+                if (qty < 1) return@repeat
+                val product = ProductEntity(
+                    id = item.getString("id"),
+                    name = item.getString("name"),
+                    pricePaise = item.getInt("price_paise"),
+                    stock = if (item.isNull("stock")) null else item.getInt("stock"),
+                    kind = item.optString("kind", "good"),
+                    taxCode = item.optString("tax_code", ""),
+                    gstRateBps = item.optInt("gst_rate_bps", 0),
+                    unit = item.optString("unit", "PCS"),
+                    priceMode = item.optNullableString("price_mode"),
+                    code = item.optNullableString("code"),
+                    barcode = item.optNullableString("barcode"),
+                    imageKey = item.optNullableString("image_key"),
+                )
+                cart[product.id] = CartLine(product, qty)
+            }
+        }.onFailure {
+            // A malformed framework state must never block the till from opening.
+            cart.clear()
+        }
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (isNull(key)) null else optString(key).ifBlank { null }
+
+    companion object {
+        private const val KEY_CART = "cart_snapshot"
+        private const val KEY_PRICE_MODE = "cart_price_mode"
+        private const val KEY_ROUND_OFF = "cart_round_off"
+        private const val KEY_REGISTRATION = "cart_registration"
+        private const val KEY_LAST_REF = "last_sale_ref"
+        private const val KEY_LAST_INVOICE = "last_invoice_no"
     }
 }

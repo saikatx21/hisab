@@ -1,78 +1,74 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  One catalog tile: image on top, then name, price and stock.
-
-  The image is a FrameLayout holding both an ImageView and a TextView so the
-  no-photo case can show a coloured initial in the same space rather than leaving
-  a hole. Most items in a real shop will never get a photo, so that case has to
-  look deliberate.
--->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="?android:attr/selectableItemBackground"
+    android:layout_margin="3dp"
+    android:background="@drawable/product_tile_background"
+    android:clickable="true"
+    android:focusable="true"
+    android:foreground="?android:attr/selectableItemBackground"
     android:orientation="vertical"
-    android:padding="6dp">
+    android:padding="8dp">
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="82dp">
+        android:layout_height="60dp">
 
         <ImageView
             android:id="@+id/image"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
-            android:background="#F3F4F6"
+            android:background="@color/color_product_placeholder"
             android:contentDescription="@null"
             android:scaleType="centerCrop" />
 
-        <!-- Stands in for a missing photo. Empty when there is a real image. -->
         <TextView
             android:id="@+id/initial"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:fontFamily="@font/navi_headline_regular"
             android:gravity="center"
-            android:textColor="#374151"
-            android:textSize="26sp"
-            android:textStyle="bold" />
+            android:textColor="@color/color_product_initial"
+            android:textSize="23sp" />
     </FrameLayout>
 
     <TextView
         android:id="@+id/name"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="7dp"
         android:ellipsize="end"
+        android:fontFamily="@font/navi_body_demibold"
         android:maxLines="2"
-        android:textSize="13sp"
-        android:textStyle="bold" />
+        android:minLines="2"
+        android:textColor="@color/color_text_primary"
+        android:textSize="12sp" />
 
     <TextView
         android:id="@+id/price"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:textSize="13sp" />
+        android:layout_marginTop="3dp"
+        android:fontFamily="@font/navi_body_demibold"
+        android:textColor="@color/color_brand_teal_dark"
+        android:textSize="14sp" />
 
-    <LinearLayout
+    <TextView
+        android:id="@+id/code"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal">
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/color_text_secondary"
+        android:textSize="10sp" />
 
-        <!-- The till code, so the counter can learn what to type. -->
-        <TextView
-            android:id="@+id/code"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="4dp"
-            android:textColor="#1D4ED8"
-            android:textSize="11sp" />
-
-        <TextView
-            android:id="@+id/stock"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:textColor="#6B7280"
-            android:textSize="11sp" />
-    </LinearLayout>
+    <TextView
+        android:id="@+id/stock"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:maxLines="1"
+        android:textColor="@color/color_text_secondary"
+        android:textSize="10sp" />
 </LinearLayout>
