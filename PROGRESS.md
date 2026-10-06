@@ -6,7 +6,7 @@
 
 **Implementation checkpoint:** `96a5865` (`feat: add Hisab theme foundation and till redesign`); current docs tip at session start: `a5dfc6b`.
 
-**Remote:** no upstream for the new branch; previous work remains on `origin/fix/refund-reversal-foundation`.
+**Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ### Automatic Codemagic APK trigger — 2026-10-06
 
@@ -42,6 +42,27 @@
   theme attribute; commit `5b3ce0c` added explicit `NewApi` suppression to all
   seven base/palette theme items. GitHub verification run `37450015356` passed
   tests, debug APK assembly, and lint; device acceptance remains pending.
+
+### Current Codemagic queue handoff — 2026-10-06
+
+- Latest pushed commit is `98a0d47` (`ci: retry Codemagic Android build`). It is
+  an intentionally empty CI-only commit; no application files were changed by
+  the retry request.
+- GitHub delivered that push to the active Codemagic webhook at
+  `2026-10-06 10:50:05 UTC` with delivery `3846752681722913000`. The branch
+  and commit are correct: `feat/p2-client-foundation` / `98a0d47`.
+- The Codemagic build is queued before any Gradle step starts. This indicates
+  free `mac_mini_m2` runner capacity/plan scheduling, not a source or lint
+  failure. Do not create additional retry commits while it is queued.
+- A passing equivalent cloud verification is available from GitHub run
+  `37450015356`; artifact `hisab-ui-debug-11` is available for manual checks:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37450015356/artifacts/11405112441
+- Current options are to wait for the free M2 runner, use the already-passing
+  GitHub artifact, or explicitly approve a billed Codemagic machine such as
+  `linux_x2`. No billing-machine change has been made.
+- Manual device acceptance remains pending. Do not submit a production sale;
+  use `docs/frontend-manual-checks.md` and record device model, Android version,
+  selected theme, navigation, catalogue, dashboard, Parties message, and issues.
 
 ## Session paused — 2026-10-05
 
