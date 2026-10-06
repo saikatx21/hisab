@@ -126,6 +126,23 @@ approved push or cloud verification step.
   pushed to the feature branch. The `posapi` variable group remains required;
   no credentials are stored in the repository.
 
+### M4 client hardening — 2026-10-06
+
+- The owner reports that the stable-signed APK and the Phase 2 frontend device
+  checks are working. Device model, Android version and individual checklist
+  results were not supplied, so this remains owner-reported evidence.
+- M4 adds optimized R8/resource shrinking for release builds, an explicit
+  system-trust network policy that rejects cleartext traffic, a device-credential
+  inactivity lock for the shell and till, and a warning-only modified-device
+  signal check. The lock preserves the underlying draft view and does not create
+  an app password or change server authentication.
+- The default inactivity policy is 15 minutes and is kept in one configurable
+  policy class. Certificate pinning, biometric dependency, app login and root
+  enforcement remain out of scope pending their separate reviewed policies.
+- Android unit tests for timeout, background locking, activity reset, invalid
+  timeout and warning signals were added. Cloud Android verification is required;
+  no local Gradle or emulator was started.
+
 ### Phase 2 frontend expansion — 2026-10-06
 
 - Added six persisted display palettes: Hisab Navy/Teal, Ocean Blue, Forest

@@ -5,6 +5,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
@@ -16,6 +17,7 @@ import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
+import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
@@ -56,6 +58,12 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
     private lateinit var themeManager: ThemeManager
+    private lateinit var inactivityLock: InactivityLockController
+    private val unlockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (::inactivityLock.isInitialized) inactivityLock.onUnlockResult(result.resultCode)
+    }
     private val dao by lazy { PosDb.get(this).dao() }
 
     /** Cart state, keyed by product id, in insertion order. */
@@ -101,6 +109,9 @@ class MainActivity : AppCompatActivity() {
         )
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
+        inactivityLock = InactivityLockController(this)
+        inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
+        inactivityLock.install()
         restoreState(savedInstanceState)
 
         b.products.layoutManager = GridLayoutManager(this, 3)
@@ -417,6 +428,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        inactivityLock.onResume()
         // Sync may have finished while backgrounded; refresh the counts.
         lifecycleScope.launch { refreshSyncStatus() }
 
@@ -426,6 +438,21 @@ class MainActivity : AppCompatActivity() {
         // server records and prints another. Skipped when a cart is open so a
         // sale in progress is never repriced under the cashier.
         if (cart.isEmpty()) loadCatalog()
+    }
+
+    override fun onPause() {
+        inactivityLock.onPause()
+        super.onPause()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        inactivityLock.onUserInteraction()
+    }
+
+    override fun onDestroy() {
+        inactivityLock.onDestroy()
+        super.onDestroy()
     }
 
     /**

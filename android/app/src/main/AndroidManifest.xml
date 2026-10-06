@@ -13,6 +13,7 @@
         android:roundIcon="@drawable/hisab_app_icon"
         android:supportsRtl="true"
         android:theme="@style/Theme.Hisab"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false">
 
         <activity

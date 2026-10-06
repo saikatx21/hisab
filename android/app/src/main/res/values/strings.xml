@@ -108,4 +108,15 @@
     <string name="more_server_not_configured">Not configured for this build. Sell can use an existing cached catalogue.</string>
     <string name="more_section_about">About Hisab</string>
     <string name="more_version">Version %1$s · Build %2$d</string>
+
+    <string name="inactivity_lock_title">Hisab is locked</string>
+    <string name="inactivity_lock_body">Unlock with the device screen lock to continue. Do not share your device credential.</string>
+    <string name="inactivity_lock_no_device_lock">Set a device screen lock before continuing. Hisab does not replace device security.</string>
+    <string name="inactivity_unlock_prompt">Confirm your device credential to return to Hisab.</string>
+    <string name="inactivity_unlock">Unlock Hisab</string>
+    <string name="inactivity_open_device_security">Open device security</string>
+
+    <string name="root_warning_title">Review device security</string>
+    <string name="root_warning_body">This device shows signals of a modified Android environment. Hisab cannot guarantee that the device is trustworthy. Avoid financial operations until the device is reviewed.</string>
+    <string name="root_warning_continue">Continue</string>
 </resources>

@@ -3,10 +3,14 @@ package com.example.pos.ui.shell
 import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import com.example.pos.MainActivity
 import com.example.pos.R
+import com.example.pos.security.InactivityLockController
+import com.example.pos.security.RootWarningDetector
 import com.example.pos.ui.ThemeManager
 import com.google.android.material.navigation.NavigationBarView
 
@@ -22,6 +26,13 @@ class ShellActivity : AppCompatActivity() {
     lateinit var themeManager: ThemeManager
         private set
     private lateinit var nav: NavigationBarView
+    private lateinit var inactivityLock: InactivityLockController
+    private var rootWarningShown = false
+    private val unlockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (::inactivityLock.isInitialized) inactivityLock.onUnlockResult(result.resultCode)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         themeManager = ThemeManager(this)
@@ -33,6 +44,10 @@ class ShellActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
         )
         setContentView(R.layout.activity_shell)
+        inactivityLock = InactivityLockController(this)
+        inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
+        inactivityLock.install()
+        rootWarningShown = savedInstanceState?.getBoolean(KEY_ROOT_WARNING_SHOWN) == true
 
         nav = findViewById(R.id.nav)
         nav.setOnItemSelectedListener { item ->
@@ -63,6 +78,31 @@ class ShellActivity : AppCompatActivity() {
                 }
             }
         })
+
+        if (!rootWarningShown && RootWarningDetector.current()) {
+            rootWarningShown = true
+            window.decorView.post { showRootWarning() }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inactivityLock.onResume()
+    }
+
+    override fun onPause() {
+        inactivityLock.onPause()
+        super.onPause()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        inactivityLock.onUserInteraction()
+    }
+
+    override fun onDestroy() {
+        inactivityLock.onDestroy()
+        super.onDestroy()
     }
 
     /** For in-app links such as Home quick actions. */
@@ -94,7 +134,16 @@ class ShellActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(KEY_DEST, current().name)
+        outState.putBoolean(KEY_ROOT_WARNING_SHOWN, rootWarningShown)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun showRootWarning() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.root_warning_title)
+            .setMessage(R.string.root_warning_body)
+            .setPositiveButton(R.string.root_warning_continue, null)
+            .show()
     }
 
     private fun destinationFor(menuId: Int): ShellDestination? = when (menuId) {
@@ -116,5 +165,6 @@ class ShellActivity : AppCompatActivity() {
 
     private companion object {
         const val KEY_DEST = "shell_destination"
+        const val KEY_ROOT_WARNING_SHOWN = "root_warning_shown"
     }
 }
