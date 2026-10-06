@@ -4,8 +4,9 @@
 # One-time setup in the Codemagic UI (I can't do this part for you):
 #   1. codemagic.io -> sign up with GitHub -> authorize access to pos-hybrid.
 #   2. Add application -> pick saikat212567-cell/pos-hybrid -> "Android app".
-#   3. It detects this file automatically. Pick `android-fast-verify` to build
-#      the Hisab side-by-side app on the feature branch.
+#   3. It detects this file automatically. `android-ui-verify` builds the debug
+#      APK automatically on pushes to feat/p2-client-foundation. Use
+#      `android-fast-verify` only when a signed release APK is required.
 #   4. Create group `posapi` with the deployed Worker URL and till token:
 #        API_BASE  = https://pos-api.your-subdomain.workers.dev
 #        API_TOKEN = the value you set with `wrangler secret put POS_TOKEN`
@@ -41,9 +42,22 @@ workflows:
         - $HOME/.gradle/caches
         - $HOME/.gradle/wrapper
 
-    # Start manually on feat/p2-client-foundation. This debug job uses the
-    # existing till configuration and does not require the release signing key.
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: feat/p2-client-foundation
+          include: true
+      cancel_previous_builds: true
+
+    # Build automatically on frontend-branch pushes using the existing till
+    # configuration. This debug job does not require the release signing key.
     scripts:
+      - name: Require API configuration
+        script: |
+          test -n "$API_BASE" || { echo "API_BASE is missing"; exit 1; }
+          test -n "$API_TOKEN" || { echo "API_TOKEN is missing"; exit 1; }
+
       - name: Verify frontend and create manual-test APK
         working_directory: android
         script: |

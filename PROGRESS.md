@@ -1,12 +1,23 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-05
+**Last Updated:** 2026-10-06
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
 **Implementation checkpoint:** `96a5865` (`feat: add Hisab theme foundation and till redesign`); current docs tip at session start: `a5dfc6b`.
 
 **Remote:** no upstream for the new branch; previous work remains on `origin/fix/refund-reversal-foundation`.
+
+### Automatic Codemagic APK trigger — 2026-10-06
+
+- `codemagic.yaml` workflow `android-ui-verify` now triggers automatically on
+  pushes to `feat/p2-client-foundation` and cancels older queued/running builds
+  when a newer push arrives.
+- The GitHub repository webhook for Codemagic is already active for `push`
+  events and its latest recorded response was `202 OK`.
+- This configuration takes effect after `codemagic.yaml` is committed and
+  pushed to the feature branch. The `posapi` variable group remains required;
+  no credentials are stored in the repository.
 
 ## Session paused — 2026-10-05
 
