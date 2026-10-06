@@ -1,18 +1,30 @@
 package com.example.pos.ui.shell
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.example.pos.BuildConfig
 import com.example.pos.MainActivity
 import com.example.pos.R
+import com.example.pos.net.PosApi
 import com.example.pos.security.InactivityLockController
 import com.example.pos.security.RootWarningDetector
 import com.example.pos.ui.ThemeManager
+import com.example.pos.update.ClientUpdate
+import com.example.pos.update.UpdateNoticePolicy
+import com.example.pos.update.UpdateNoticeStore
 import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * App shell: bottom navigation on phones, a navigation rail on tablets
@@ -28,6 +40,8 @@ class ShellActivity : AppCompatActivity() {
     private lateinit var nav: NavigationBarView
     private lateinit var inactivityLock: InactivityLockController
     private var rootWarningShown = false
+    private val updateNoticeStore by lazy { UpdateNoticeStore(this) }
+    private var updateCheckInFlight = false
     private val unlockLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -88,6 +102,7 @@ class ShellActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         inactivityLock.onResume()
+        checkForUpdate()
     }
 
     override fun onPause() {
@@ -144,6 +159,69 @@ class ShellActivity : AppCompatActivity() {
             .setMessage(R.string.root_warning_body)
             .setPositiveButton(R.string.root_warning_continue, null)
             .show()
+    }
+
+    private fun checkForUpdate() {
+        if (!PosApi.configured || updateCheckInFlight) return
+        updateCheckInFlight = true
+        lifecycleScope.launch {
+            val update = withContext(Dispatchers.IO) { PosApi.fetchClientUpdate() }
+            updateCheckInFlight = false
+            if (!isFinishing && update != null && UpdateNoticePolicy.shouldPrompt(
+                    BuildConfig.VERSION_CODE,
+                    update,
+                    updateNoticeStore.dismissedVersionCode(),
+                )
+            ) {
+                showUpdateNotice(update)
+            } else if (!isFinishing && update != null && UpdateNoticePolicy.shouldShowAnnouncement(
+                    update,
+                    updateNoticeStore.dismissedAnnouncementVersion(),
+                )
+            ) {
+                showAnnouncement(update)
+            }
+        }
+    }
+
+    private fun showUpdateNotice(update: ClientUpdate) {
+        val required = UpdateNoticePolicy.isRequired(BuildConfig.VERSION_CODE, update)
+        val notes = update.releaseNotes.ifBlank { getString(R.string.update_no_notes) }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(if (required) R.string.update_required_title else R.string.update_available_title)
+            .setMessage(getString(R.string.update_available_body, update.latestVersionName, notes))
+            .setPositiveButton(R.string.update_download) { _, _ ->
+                if (!required) updateNoticeStore.dismiss(update.latestVersionCode)
+                openUpdateDownload(update.downloadUrl)
+            }
+
+        if (!required) {
+            dialog.setNegativeButton(R.string.update_later) { _, _ ->
+                updateNoticeStore.dismiss(update.latestVersionCode)
+            }
+        }
+        dialog.setCancelable(!required).show()
+    }
+
+    private fun showAnnouncement(update: ClientUpdate) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(update.announcementTitle)
+            .setMessage(update.announcementMessage)
+            .setPositiveButton(R.string.close) { _, _ ->
+                updateNoticeStore.dismissAnnouncement(update.announcementVersion)
+            }
+            .setOnCancelListener {
+                updateNoticeStore.dismissAnnouncement(update.announcementVersion)
+            }
+            .show()
+    }
+
+    private fun openUpdateDownload(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.update_open_failed, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun destinationFor(menuId: Int): ShellDestination? = when (menuId) {

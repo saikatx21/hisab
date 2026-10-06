@@ -143,6 +143,22 @@ approved push or cloud verification step.
   timeout and warning signals were added. Cloud Android verification is required;
   no local Gradle or emulator was started.
 
+### Private update manifest — 2026-10-06
+
+- The next approved client slice uses private signed APK distribution rather
+  than Google Play. A low-privilege `/client-update` response carries only
+  version metadata, an HTTPS download URL and bounded release notes.
+- Android compares the response with its compiled version, shows a user-facing
+  download notice, and opens the browser. It never downloads or installs code,
+  DEX/JAR/SO files or an APK itself. Native changes continue through signed
+  `com.hisab.pos` releases.
+- Deployment variables and the package/update boundary are documented in
+  `docs/android-update-policy.md`. The website/direct-link URL can be supplied
+  later through `CLIENT_UPDATE_URL` without changing the APK.
+- The same manifest supports bounded plain-text announcements through
+  `CLIENT_UPDATE_ANNOUNCEMENT_*`; no HTML, script, executable resource, or
+  financial behavior can be supplied remotely.
+
 ### Phase 2 frontend expansion — 2026-10-06
 
 - Added six persisted display palettes: Hisab Navy/Teal, Ocean Blue, Forest

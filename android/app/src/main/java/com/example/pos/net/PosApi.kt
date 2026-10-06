@@ -3,6 +3,7 @@ package com.example.pos.net
 import com.example.pos.BuildConfig
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
+import com.example.pos.update.ClientUpdate
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -113,6 +114,58 @@ object PosApi {
             )
         }
     }
+
+    /**
+     * Reads private-distribution update metadata. This never downloads or
+     * installs an APK; the caller only opens the validated HTTPS URL in a
+     * browser after showing the operator a confirmation dialog.
+     */
+    fun fetchClientUpdate(): ClientUpdate? = runCatching {
+        if (!configured) return@runCatching null
+        val req = Request.Builder().url("$BASE/client-update").auth().build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val o = JSONObject(res.body?.string().orEmpty())
+            if (o.optInt("schema_version", 0) != 1) return@use null
+
+            val latestCode = o.optInt("latest_version_code", 0)
+            val minimumCode = o.optInt("minimum_version_code", 0)
+            val versionName = o.optString("latest_version_name", "").trim()
+            val downloadUrl = o.optString("download_url", "").trim()
+            val releaseNotes = o.optString("release_notes", "").trim().take(2_000)
+            val announcementVersion = o.optInt("announcement_version", 0)
+            val announcementTitle = o.optString("announcement_title", "").trim().take(80)
+            val announcementMessage = o.optString("announcement_message", "").trim().take(500)
+            val hasAnnouncement = announcementVersion > 0 &&
+                announcementTitle.isNotBlank() && announcementMessage.isNotBlank()
+            val hasUpdate = latestCode > 0 &&
+                minimumCode >= 0 &&
+                minimumCode <= latestCode &&
+                versionName.isNotBlank() &&
+                isSafeDownloadUrl(downloadUrl)
+            if (
+                !hasUpdate && !hasAnnouncement
+            ) return@use null
+
+            ClientUpdate(
+                latestVersionCode = if (hasUpdate) latestCode else 0,
+                latestVersionName = versionName.take(64),
+                minimumVersionCode = if (hasUpdate) minimumCode else 0,
+                downloadUrl = if (hasUpdate) downloadUrl else "",
+                releaseNotes = releaseNotes,
+                announcementVersion = if (hasAnnouncement) announcementVersion else 0,
+                announcementTitle = if (hasAnnouncement) announcementTitle else "",
+                announcementMessage = if (hasAnnouncement) announcementMessage else "",
+            )
+        }
+    }.getOrNull()
+
+    private fun isSafeDownloadUrl(value: String): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrBlank() &&
+            uri.userInfo == null
+    }.getOrDefault(false)
 
     /**
      * `registration` decides whether the till charges tax at all. A composition

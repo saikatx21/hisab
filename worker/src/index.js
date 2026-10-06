@@ -43,6 +43,7 @@ import {
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import { planReturn, RefundRejection } from './refunds.js';
+import { clientUpdateManifest } from './client-update.js';
 
 const cors = () => ({
   'Access-Control-Allow-Origin': '*',
@@ -138,6 +139,7 @@ export default {
         route('/settings', 'GET', 'settings.read', () => getSettings(env)) ??
         route('/settings', 'PUT', 'settings.write', () => putSettings(request, env)) ??
         route('/shop', 'GET', null, () => getShop(env)) ??
+        route('/client-update', 'GET', null, () => json(clientUpdateManifest(env))) ??
         route('/items', 'POST', 'inventory.write', () => createItem(request, env)) ??
         routeId('/items/:id', 'PATCH', 'inventory.write', p => updateItem(p.id, request, env)) ??
         routeId('/items/:id', 'DELETE', 'inventory.write', p => deactivateItem(p.id, env)) ??
