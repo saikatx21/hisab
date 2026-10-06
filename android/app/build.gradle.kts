@@ -45,11 +45,25 @@ android {
                 keyPassword = System.getenv("CM_KEY_PASSWORD")
             }
         }
+        create("hisabDebug") {
+            val keystorePath = System.getenv("CM_DEBUG_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("CM_DEBUG_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CM_DEBUG_KEY_ALIAS")
+                keyPassword = System.getenv("CM_DEBUG_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // Codemagic supplies a dedicated, stable debug key. Local builds
+            // without that key continue to use Android's normal debug signer.
+            if (!System.getenv("CM_DEBUG_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("hisabDebug")
+            }
         }
         release {
             isMinifyEnabled = false

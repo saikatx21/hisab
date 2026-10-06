@@ -5,8 +5,9 @@
 #   1. codemagic.io -> sign up with GitHub -> authorize access to pos-hybrid.
 #   2. Add application -> pick saikat212567-cell/pos-hybrid -> "Android app".
 #   3. It detects this file automatically. `android-ui-verify` builds the debug
-#      APK automatically on pushes to feat/p2-client-foundation. Use
-#      `android-fast-verify` only when a signed release APK is required.
+#      APK automatically on pushes to feat/p2-client-foundation using the
+#      dedicated stable `hisab-debug-key`. Use `android-fast-verify` only when
+#      a signed release APK is required.
 #   4. Create group `posapi` with the deployed Worker URL and till token:
 #        API_BASE  = https://pos-api.your-subdomain.workers.dev
 #        API_TOKEN = the value you set with `wrangler secret put POS_TOKEN`
@@ -20,6 +21,11 @@
 #      `hisab-upload-key` and key alias `hisab-upload`. Keep a secure backup.
 #      Do not use the unrelated Sankar key.
 #   7. Start `android-fast-verify` only after the keystore has been uploaded.
+#   8. Upload a second Android keystore with reference name
+#      `hisab-debug-key`, using alias `hisab-debug` and its own passwords. This
+#      key is only for the `com.hisab.pos.debug` UI-test package, so it must
+#      never replace `hisab-upload-key`. Generate it privately with keytool and
+#      keep an independent backup; never commit the keystore or passwords.
 #
 # `android-fast-verify` is manually triggered after the keystore is configured
 # and uses free individual-plan `mac_mini_m2`.
@@ -34,6 +40,13 @@ workflows:
 
     environment:
       java: 17
+      android_signing:
+        # Stable debug identity; configure this second keystore in Codemagic.
+        - keystore: hisab-debug-key
+          keystore_environment_variable: CM_DEBUG_KEYSTORE_PATH
+          keystore_password_environment_variable: CM_DEBUG_KEYSTORE_PASSWORD
+          key_alias_environment_variable: CM_DEBUG_KEY_ALIAS
+          key_password_environment_variable: CM_DEBUG_KEY_PASSWORD
       groups:
         - posapi
 
@@ -51,12 +64,16 @@ workflows:
       cancel_previous_builds: true
 
     # Build automatically on frontend-branch pushes using the existing till
-    # configuration. This debug job does not require the release signing key.
+    # configuration and the stable debug signing key.
     scripts:
       - name: Require API configuration
         script: |
           test -n "$API_BASE" || { echo "API_BASE is missing"; exit 1; }
           test -n "$API_TOKEN" || { echo "API_TOKEN is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEYSTORE_PATH" || { echo "Hisab debug keystore is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEYSTORE_PASSWORD" || { echo "Debug keystore password is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEY_ALIAS" || { echo "Debug keystore alias is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEY_PASSWORD" || { echo "Debug key password is missing"; exit 1; }
 
       - name: Verify frontend and create manual-test APK
         working_directory: android

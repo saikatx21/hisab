@@ -12,25 +12,48 @@ version, selected theme and any failed step when reporting results.
   catalogue and explicitly says the API is not configured.
 - **Codemagic:** manually select `feat/p2-client-foundation` and the
   `android-ui-verify` workflow. It uses Mac mini M2 and the existing secure
-  `posapi` group, so the catalogue can be refreshed with the configured till
-  access. Install the debug APK from that successful build's artifacts.
+  `posapi` group plus the stable `hisab-debug-key`, so the catalogue can be
+  refreshed with the configured till access. Install the debug APK from that
+  successful build's artifacts.
 - Signed Hisab updates continue to use the existing `android-fast-verify`
   workflow and permanent Hisab signing identity. Preserve installed-app data,
   especially pending/rejected sales; do not uninstall to work around a signing
   mismatch.
+
+### One-time stable debug key setup
+
+Generate the second keystore privately, then upload it in Codemagic Team
+settings → **codemagic.yaml settings** → **Code signing identities** →
+**Android keystores**:
+
+```bash
+keytool -genkeypair -v -keystore hisab-debug.keystore -storetype PKCS12 \
+  -keyalg RSA -keysize 2048 -validity 10000 -alias hisab-debug
+```
+
+Use reference name `hisab-debug-key`, keep the keystore and passwords backed up,
+and never commit them. The workflow supplies the key through the `CM_DEBUG_*`
+variables defined in `codemagic.yaml`.
 
 ### Android install error: parsing or existing package
 
 - The release package is `com.hisab.pos`; the debug APK package is
   `com.hisab.pos.debug`. The older `com.example.pos` app is a separate package
   and can remain installed beside either Hisab build.
+- The automatic `android-ui-verify` Codemagic debug APK is for UI checks and is
+  signed with the stable `hisab-debug-key`, so successive Codemagic debug builds
+  can update one another. GitHub Actions and local debug APKs use other debug
+  signers and are not update-compatible with that Codemagic package.
 - Install the complete `app-debug.apk` downloaded from a successful cloud build,
   not a preview, HTML error page, or partially extracted archive.
 - If Android says that a package already exists with a conflicting signature,
-  the device has an older Hisab build signed by a different key. A release APK
-  must be signed with the same permanent `hisab-upload-key`; for a disposable
-  debug install, remove only the old `com.hisab.pos.debug` app. Do not remove
-  `com.example.pos`, because it is the existing POS installation.
+  compare the two APKs with `aapt2 dump badging` and
+  `apksigner verify --print-certs`. A release APK must be signed with the same
+  permanent `hisab-upload-key`; for a disposable debug install, remove only
+  the old `com.hisab.pos.debug` app after checking that its local data is not
+  needed. The first build signed with `hisab-debug-key` cannot update an older
+  debug APK signed by a generated key, so this removal is a one-time migration.
+  Do not remove `com.example.pos`, because it is the existing POS installation.
 
 ## Acceptance checklist
 

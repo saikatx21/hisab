@@ -8,6 +8,90 @@
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
+## Current resume card — read this first
+
+**Active phase:** Phase 2 frontend presentation and stabilization. **Branch:**
+`feat/p2-client-foundation`. **Latest pushed commit:** `d240155` (`fix: polish
+frontend names and app icon`). **Do not use:** `main`, `git add .`, reset, stash,
+local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
+machine changes.
+
+### Fast startup
+
+Run this from WSL in the repository before choosing work:
+
+```bash
+node --version
+which omnirush
+omnirush --version
+omnirush doctor
+git status --short --branch
+```
+
+Then read `AGENTS.md`, this card, and the relevant spec section. Use the local
+Worker checks first:
+
+```bash
+cd worker
+npm run test:unit
+node --check src/<changed-file>.js
+```
+
+The full HTTP suite needs a disposable local Worker server and reviewed
+migrations only. Do not apply the unfinished `worker/migrations/0006`.
+
+### Latest verified cloud result
+
+- GitHub Actions run `37514558241` passed Android unit tests, debug APK
+  assembly, and lint for commit `d240155`.
+- Artifact: `hisab-ui-debug-12` —
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37514558241/artifacts/11436412650
+- APK package: `com.hisab.pos.debug`; app label `Hisab`; version `1.0.0`/code
+  `1`; launcher icon is present and the APK has a valid Android debug
+  signature.
+- The APK was downloaded locally to
+  `C:\Users\swastika\Downloads\hisab-ui-debug-12`. Manual device acceptance
+  remains the next product action. Follow `docs/frontend-manual-checks.md`,
+  record the device model/Android version and UI results, and do not submit a
+  production sale.
+
+### Replay-ready completion rule
+
+A session is complete only when it changes real project files, includes
+meaningful tests or verification, runs the relevant checks, and records exact
+evidence here. Read-only exploration or chat-only planning is not completion.
+Avoid account-specific tools for routine work; use them only for an explicitly
+approved push or cloud verification step.
+
+### Android package conflict diagnosis — 2026-10-06
+
+- The conflict is a signing mismatch between debug APKs, not a malformed APK.
+  `hisab-ui-debug-7` and `hisab-ui-debug-12` both use package
+  `com.hisab.pos.debug`, but their Android debug certificate SHA-256 digests
+  differ (`53e34a...` versus `58f145...`). Android correctly refuses the
+  update.
+- Codemagic `android-ui-verify` previously did not use a stable signing key.
+  Each earlier cloud debug build may therefore have received a different
+  generated debug certificate.
+- The registered `hisab-upload-key` is configured for `android-fast-verify`,
+  which builds the persistent release package `com.hisab.pos`. Use that signed
+  release workflow for updates; it is a different package from the disposable
+  debug build.
+- `android-ui-verify` is now configured to use a separate Codemagic identity
+  named `hisab-debug-key`, with explicit `CM_DEBUG_*` variables. Upload that
+  second keystore in Codemagic before starting the next debug build. Generate
+  it privately with keytool using alias `hisab-debug`; keep a separate backup
+  and never commit the keystore or passwords. Future Codemagic debug APKs will
+  then share one stable signer.
+- The stable debug keystore was generated with alias `hisab-debug`, verified as
+  a non-empty file, and moved to the Windows Downloads folder for Codemagic
+  upload. It is not stored in this repository.
+- Do not remove `com.example.pos`. Remove an old `com.hisab.pos.debug` only for
+  a disposable UI test after confirming its local data is not needed. The first
+  stable-key debug build cannot update an old generated-key debug installation,
+  so this is a one-time migration. The exact package/certificate inspection
+  commands are recorded in `AGENTS.md`.
+
 ### Frontend follow-up — display names, parsing error, and icon — 2026-10-06
 
 - Display-only name formatting now presents lowercase words in title case, so
@@ -28,8 +112,8 @@
   `npm test` command passed **247** and had **127 expected HTTP failures** because
   no local Worker server was running at `127.0.0.1:18801`; JavaScript syntax
   checks, browser formatter checks, icon checks, and package/icon metadata checks
-  passed. Android Gradle/emulator verification remains deferred to cloud per the
-  current handoff; no local Gradle or emulator was started.
+  passed. Cloud Android run `37514558241` then passed Android tests, debug APK
+  assembly and lint; no local Gradle or emulator was started.
 
 ### Automatic Codemagic APK trigger — 2026-10-06
 
