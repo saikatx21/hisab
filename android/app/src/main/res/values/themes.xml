@@ -28,7 +28,7 @@
         <item name="android:statusBarColor">@color/palette_hisab_brand_navy_deep</item>
         <item name="android:navigationBarColor">@color/palette_hisab_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
-        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
     <style name="Theme.Hisab.Ocean" parent="Theme.Hisab">
@@ -57,7 +57,7 @@
         <item name="android:statusBarColor">@color/palette_ocean_brand_navy_deep</item>
         <item name="android:navigationBarColor">@color/palette_ocean_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
-        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
     <style name="Theme.Hisab.Forest" parent="Theme.Hisab">
@@ -86,7 +86,7 @@
         <item name="android:statusBarColor">@color/palette_forest_brand_navy_deep</item>
         <item name="android:navigationBarColor">@color/palette_forest_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
-        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
     <style name="Theme.Hisab.Saffron" parent="Theme.Hisab">
@@ -115,7 +115,7 @@
         <item name="android:statusBarColor">@color/palette_saffron_brand_navy_deep</item>
         <item name="android:navigationBarColor">@color/palette_saffron_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
-        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
     <style name="Theme.Hisab.Plum" parent="Theme.Hisab">
@@ -144,7 +144,7 @@
         <item name="android:statusBarColor">@color/palette_plum_brand_navy_deep</item>
         <item name="android:navigationBarColor">@color/palette_plum_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
-        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
     <style name="Theme.Hisab.Graphite" parent="Theme.Hisab">
@@ -173,7 +173,7 @@
         <item name="android:statusBarColor">@color/palette_graphite_brand_navy_deep</item>
         <item name="android:navigationBarColor">@color/palette_graphite_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
-        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
     <style name="TextAppearance.Hisab.Wordmark" parent="TextAppearance.Material3.HeadlineSmall">

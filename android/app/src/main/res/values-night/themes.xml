@@ -28,7 +28,7 @@
         <item name="android:statusBarColor">@color/palette_hisab_brand_navy_deep</item>
         <item name="android:navigationBarColor">@color/palette_hisab_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
-        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+        <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
     <style name="TextAppearance.Hisab.Wordmark" parent="TextAppearance.Material3.HeadlineSmall">
