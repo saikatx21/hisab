@@ -8,6 +8,29 @@
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
+### Frontend follow-up — display names, parsing error, and icon — 2026-10-06
+
+- Display-only name formatting now presents lowercase words in title case, so
+  `Saikat das` is shown as `Saikat Das`. Stored catalog/legal-name values and
+  sale/refund payloads are unchanged; mixed-case branding and acronyms remain
+  unchanged.
+- The browser report page had a JavaScript parsing error in two `forEach`
+  callbacks. Both callbacks now use valid function bodies. The browser refund
+  test harness also loads the shared display-name helper used by the page.
+- The supplied `web/assets/media/1000354173.png` icon is used as the Android
+  launcher icon and `1000354174.svg` is linked as the favicon on the till,
+  admin, and reports pages.
+- Package identity remains side-by-side: release `com.hisab.pos`, debug
+  `com.hisab.pos.debug`, and the old `com.example.pos` package is untouched.
+  Install guidance for parsing/conflicting-signature errors is recorded in
+  `docs/frontend-manual-checks.md`.
+- Verification: `npm run test:unit` passed **247/247**; the full
+  `npm test` command passed **247** and had **127 expected HTTP failures** because
+  no local Worker server was running at `127.0.0.1:18801`; JavaScript syntax
+  checks, browser formatter checks, icon checks, and package/icon metadata checks
+  passed. Android Gradle/emulator verification remains deferred to cloud per the
+  current handoff; no local Gradle or emulator was started.
+
 ### Automatic Codemagic APK trigger — 2026-10-06
 
 - `codemagic.yaml` workflow `android-ui-verify` now triggers automatically on

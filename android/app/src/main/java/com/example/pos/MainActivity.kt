@@ -25,6 +25,7 @@ import com.example.pos.ui.ThemeDialog
 import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.availableOf
 import com.example.pos.ui.findItem
+import com.example.pos.ui.displayName
 import com.example.pos.ui.formatMoney
 import com.example.pos.ui.parseEntry
 import com.example.pos.ui.subtotalPaise
@@ -269,7 +270,7 @@ class MainActivity : AppCompatActivity() {
         // Refuse here rather than letting the server 409 at checkout: the counter
         // finds out now, with the customer in front of them.
         if (want > limit) {
-            toast("Only $limit ${p.name} in stock")
+            toast("Only $limit ${displayName(p.name)} in stock")
             if (line.qty == 0) cart.remove(p.id) else line.qty = limit
         } else {
             line.qty = want

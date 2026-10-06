@@ -11,6 +11,7 @@ import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
 import com.example.pos.databinding.FragmentStockBinding
+import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -109,7 +110,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             append("\n").append(getString(R.string.stock_cache_scope))
         }
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle(item.name)
+            .setTitle(displayName(item.name))
             .setMessage(details)
             .setPositiveButton(R.string.close, null)
             .show()

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
+const nameFormatSource = readFileSync(new URL('../../web/name-format.js', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../../web/admin.js', import.meta.url), 'utf8');
 
 function fixture() {
@@ -30,7 +31,7 @@ function fixture() {
       return typeof response === 'function' ? response() : response;
     },
   });
-  vm.runInContext(source, context);
+  vm.runInContext(nameFormatSource + '\n' + source, context);
   const reply = (body, status = 200) => ({ ok: status < 300, status, json: async () => body });
   const sale = { client_ref: 'sale-a', invoice_no: 'A/26-27/0001', total_paise: 200,
     lines: [{ sale_line_id: 7, name: '<img onerror=alert(1)>', kind: 'good', qty: 2, qty_returnable: 2 }] };

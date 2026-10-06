@@ -42,8 +42,9 @@ class ProductAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val p = items[position]
         val b = holder.b
+        val name = displayName(p.name)
 
-        b.name.text = p.name
+        b.name.text = name
         b.price.text = "₹${formatMoney(p.pricePaise)}"
 
         // A service has no stock to report, so saying "0 left" would be both
@@ -60,7 +61,7 @@ class ProductAdapter(
         b.root.isEnabled = sellable
         b.root.alpha = if (sellable) 1f else 0.4f
         b.root.contentDescription =
-            "${p.name}, ₹${formatMoney(p.pricePaise)}, ${if (sellable) "add to cart" else "out of stock"}"
+            "$name, ₹${formatMoney(p.pricePaise)}, ${if (sellable) "add to cart" else "out of stock"}"
         b.root.setOnClickListener { if (sellable) onTap(p) }
     }
 
@@ -89,7 +90,7 @@ class ProductAdapter(
                 android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.18f, 0.94f))
             )
             b.initial.setTextColor(ContextCompat.getColor(b.root.context, R.color.color_product_initial))
-            b.initial.text = p.name.trim().split(" ").take(2)
+            b.initial.text = displayName(p.name).split(" ").take(2)
                 .mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
         }
     }
@@ -119,8 +120,9 @@ class CartAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val l = lines[position]
         val b = holder.b
+        val name = displayName(l.product.name)
 
-        b.name.text = l.product.name
+        b.name.text = name
         b.qty.text = l.qty.toString()
         b.amount.text = formatMoney(l.product.pricePaise * l.qty)
         b.root.setBackgroundResource(
@@ -132,8 +134,8 @@ class CartAdapter(
         b.minus.setOnClickListener { onQtyChange(l, l.qty - 1) }
         b.remove.setOnClickListener { onQtyChange(l, 0) }
 
-        b.plus.contentDescription = "One more ${l.product.name}"
-        b.minus.contentDescription = "One less ${l.product.name}"
-        b.remove.contentDescription = "Remove ${l.product.name}"
+        b.plus.contentDescription = "One more $name"
+        b.minus.contentDescription = "One less $name"
+        b.remove.contentDescription = "Remove $name"
     }
 }

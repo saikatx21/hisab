@@ -8,7 +8,9 @@
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:icon="@drawable/hisab_app_icon"
         android:label="Hisab"
+        android:roundIcon="@drawable/hisab_app_icon"
         android:supportsRtl="true"
         android:theme="@style/Theme.Hisab"
         android:usesCleartextTraffic="false">

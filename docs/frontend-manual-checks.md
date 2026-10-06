@@ -19,6 +19,19 @@ version, selected theme and any failed step when reporting results.
   especially pending/rejected sales; do not uninstall to work around a signing
   mismatch.
 
+### Android install error: parsing or existing package
+
+- The release package is `com.hisab.pos`; the debug APK package is
+  `com.hisab.pos.debug`. The older `com.example.pos` app is a separate package
+  and can remain installed beside either Hisab build.
+- Install the complete `app-debug.apk` downloaded from a successful cloud build,
+  not a preview, HTML error page, or partially extracted archive.
+- If Android says that a package already exists with a conflicting signature,
+  the device has an older Hisab build signed by a different key. A release APK
+  must be signed with the same permanent `hisab-upload-key`; for a disposable
+  debug install, remove only the old `com.hisab.pos.debug` app. Do not remove
+  `com.example.pos`, because it is the existing POS installation.
+
 ## Acceptance checklist
 
 1. **Launch:** Hisab opens Home. Navi headline/body fonts, navy/teal surfaces,

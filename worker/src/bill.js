@@ -40,6 +40,18 @@ export const ratePercent = rateBps => String(rateBps / 100);
 const esc = s => String(s ?? '').replace(/[&<>"']/g,
   c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/** Presentation-only formatting; stored legal/item names remain unchanged. */
+export function displayName(value) {
+  return String(value ?? '').trim().replace(/\s+/g, ' ').split(' ').filter(Boolean)
+    .map(word => {
+      const lower = word.toLocaleLowerCase();
+      // Preserve existing mixed case and all-uppercase acronyms/branding.
+      return word === lower
+        ? lower.charAt(0).toLocaleUpperCase() + lower.slice(1)
+        : word;
+    }).join(' ');
+}
+
 // ---------------------------------------------------------------------------
 // Amount in words — Indian numbering system.
 //
@@ -226,7 +238,7 @@ export function billHtml(sale, settings, format = '58mm') {
 
   const header = `
 <div class="head">
-  <div class="b" style="font-size:1.25em">${esc(settings.legal_name || 'POS')}</div>
+  <div class="b" style="font-size:1.25em">${esc(displayName(settings.legal_name || 'POS'))}</div>
   ${settings.address ? `<div class="sm">${esc(settings.address)}</div>` : ''}
   ${settings.phone ? `<div class="sm">Ph: ${esc(settings.phone)}</div>` : ''}
   ${settings.gstin ? `<div class="sm">GSTIN: ${esc(settings.gstin)}</div>` : ''}
@@ -248,7 +260,7 @@ export function billHtml(sale, settings, format = '58mm') {
     const amount = l.taxable_paise + l.cgst_paise + l.sgst_paise + l.igst_paise;
     if (wide) {
       return `<tr>
-        <td>${esc(l.name)}</td>
+        <td>${esc(displayName(l.name))}</td>
         <td class="c">${esc(l.tax_code)}</td>
         <td class="c">${l.qty} ${esc(l.unit)}</td>
         <td class="r">${money(l.price_paise)}</td>
@@ -259,7 +271,7 @@ export function billHtml(sale, settings, format = '58mm') {
       </tr>`;
     }
     // Two lines per item on a narrow roll: the name needs the full width.
-    return `<tr><td colspan="3">${esc(l.name)}</td></tr>
+    return `<tr><td colspan="3">${esc(displayName(l.name))}</td></tr>
       <tr>
         <td class="sm">${l.qty} ${esc(l.unit)} x ${money(l.price_paise)}</td>
         <td></td>
