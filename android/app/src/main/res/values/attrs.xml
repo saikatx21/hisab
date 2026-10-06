@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Semantic colours used by the palette-aware colour resources. -->
+    <attr name="hisabSurfaceBase" format="color" />
+    <attr name="hisabNavyDeep" format="color" />
+    <attr name="hisabSuccess" format="color" />
+    <attr name="hisabDanger" format="color" />
+    <attr name="hisabProductPlaceholder" format="color" />
+    <attr name="hisabProductInitial" format="color" />
+    <attr name="hisabCartSelected" format="color" />
+    <attr name="hisabScrim" format="color" />
+</resources>

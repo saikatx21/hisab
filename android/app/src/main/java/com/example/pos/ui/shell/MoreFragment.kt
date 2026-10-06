@@ -4,9 +4,11 @@ import android.os.Bundle
 import android.view.View
 import com.example.pos.BuildConfig
 import com.example.pos.R
+import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.ThemeDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 
 /** Settings and app information. Only the display preference is persisted here. */
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
@@ -36,6 +38,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             ),
         )
 
+        val parties = Sections.section(b.pageBody, getString(R.string.more_section_parties))
+        Sections.row(
+            parties,
+            R.drawable.ic_lock,
+            getString(R.string.parties_title),
+            getString(R.string.parties_subtitle),
+        ) { showPartyAccess() }
+
         val about = Sections.section(b.pageBody, getString(R.string.more_section_about))
         Sections.row(
             about,
@@ -43,5 +53,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.app_name),
             getString(R.string.more_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
         )
+    }
+
+    private fun showPartyAccess() {
+        val content = DialogPartyAccessBinding.inflate(layoutInflater)
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.parties_dialog_title)
+            .setView(content.root)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 }

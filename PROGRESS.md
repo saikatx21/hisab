@@ -19,6 +19,23 @@
   pushed to the feature branch. The `posapi` variable group remains required;
   no credentials are stored in the repository.
 
+### Phase 2 frontend expansion — 2026-10-06
+
+- Added six persisted display palettes: Hisab Navy/Teal, Ocean Blue, Forest
+  Emerald, Saffron Amber, Plum Violet, and Graphite. Light, Dark, and Device
+  appearance modes remain independent and all palette choices use semantic
+  light/dark resources with contrast checks.
+- Expanded Home with a responsive device-local snapshot card for cached items,
+  sales awaiting sync, and rejected sales, including loading, empty, error, and
+  accessibility states. It does not present company-wide ledger figures.
+- Added a read-only Parties access shell that explains secure server sign-in is
+  required and performs no party reads or writes. The Phase 6 party data,
+  authentication, RBAC, tenant, and audit implementation remains separate.
+- Static validation passed for 68 Android XML resources and their local
+  references; the Worker unit suite remains 245/245. Cloud Android tests,
+  lint, and device acceptance are pending through the automatic Codemagic
+  trigger.
+
 ## Session paused — 2026-10-05
 
 The frontend batch is paused at the owner's request. Resume from this section.

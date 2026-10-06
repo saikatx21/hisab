@@ -97,11 +97,12 @@
                     layout="@layout/view_quick_action" />
             </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/device_status"
+            <include
+                android:id="@+id/dashboard_snapshot"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="vertical" />
+                android:layout_marginTop="12dp"
+                layout="@layout/view_dashboard_snapshot" />
         </LinearLayout>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

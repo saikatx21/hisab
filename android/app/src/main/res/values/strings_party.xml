@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="more_section_parties">Parties</string>
+    <string name="parties_title">Parties</string>
+    <string name="parties_subtitle">Secure server sign-in required to view party records.</string>
+    <string name="parties_dialog_title">Secure server sign-in required</string>
+    <string name="parties_dialog_body">Party records are server-backed. Secure server sign-in and permission checks are not connected in this app yet, so no party records are loaded here.</string>
+    <string name="parties_dialog_boundary">No party records are shown, and this screen cannot create, edit or delete a party.</string>
+    <string name="parties_dialog_icon_description">Secure access required</string>
+</resources>

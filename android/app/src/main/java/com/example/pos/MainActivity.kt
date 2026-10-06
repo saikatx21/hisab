@@ -90,7 +90,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         themeManager = ThemeManager(this)
-        themeManager.apply()
+        themeManager.apply(this)
         super.onCreate(savedInstanceState)
         // The till renders financial information. Prevent OS screenshots and
         // screen-recording captures without affecting bill sharing intents.

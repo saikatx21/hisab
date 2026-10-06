@@ -3,22 +3,175 @@
     <style name="Theme.Hisab" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:fontFamily">@font/navi_body_regular</item>
         <item name="fontFamily">@font/navi_body_regular</item>
-        <item name="colorPrimary">@color/color_brand_navy</item>
-        <item name="colorOnPrimary">@color/color_text_on_brand</item>
-        <item name="colorSecondary">@color/color_brand_teal</item>
-        <item name="colorOnSecondary">@color/color_on_brand_teal</item>
-        <item name="colorPrimaryContainer">@color/color_brand_mint</item>
-        <item name="colorOnPrimaryContainer">@color/color_brand_teal_dark</item>
-        <item name="colorSecondaryContainer">@color/color_brand_mint</item>
-        <item name="colorOnSecondaryContainer">@color/color_brand_teal_dark</item>
-        <item name="colorSurface">@color/color_surface_container</item>
-        <item name="colorOnSurface">@color/color_text_primary</item>
-        <item name="colorSurfaceVariant">@color/color_surface_elevated</item>
-        <item name="colorOnSurfaceVariant">@color/color_text_secondary</item>
-        <item name="colorOutline">@color/color_border</item>
-        <item name="android:windowBackground">@color/color_surface_base</item>
-        <item name="android:statusBarColor">@color/color_brand_navy_deep</item>
-        <item name="android:navigationBarColor">@color/color_surface_base</item>
+        <item name="hisabSurfaceBase">@color/palette_hisab_surface_base</item>
+        <item name="hisabNavyDeep">@color/palette_hisab_brand_navy_deep</item>
+        <item name="hisabSuccess">@color/palette_hisab_success</item>
+        <item name="hisabDanger">@color/palette_hisab_danger</item>
+        <item name="hisabProductPlaceholder">@color/palette_hisab_product_placeholder</item>
+        <item name="hisabProductInitial">@color/palette_hisab_product_initial</item>
+        <item name="hisabCartSelected">@color/palette_hisab_cart_selected</item>
+        <item name="hisabScrim">@color/palette_hisab_scrim</item>
+        <item name="colorPrimary">@color/palette_hisab_brand_navy</item>
+        <item name="colorOnPrimary">@color/palette_hisab_text_on_brand</item>
+        <item name="colorSecondary">@color/palette_hisab_brand_teal</item>
+        <item name="colorOnSecondary">@color/palette_hisab_on_brand_teal</item>
+        <item name="colorPrimaryContainer">@color/palette_hisab_brand_mint</item>
+        <item name="colorOnPrimaryContainer">@color/palette_hisab_brand_teal_dark</item>
+        <item name="colorSecondaryContainer">@color/palette_hisab_brand_mint</item>
+        <item name="colorOnSecondaryContainer">@color/palette_hisab_brand_teal_dark</item>
+        <item name="colorSurface">@color/palette_hisab_surface_container</item>
+        <item name="colorOnSurface">@color/palette_hisab_text_primary</item>
+        <item name="colorSurfaceVariant">@color/palette_hisab_surface_elevated</item>
+        <item name="colorOnSurfaceVariant">@color/palette_hisab_text_secondary</item>
+        <item name="colorOutline">@color/palette_hisab_border</item>
+        <item name="android:windowBackground">@color/palette_hisab_surface_base</item>
+        <item name="android:statusBarColor">@color/palette_hisab_brand_navy_deep</item>
+        <item name="android:navigationBarColor">@color/palette_hisab_surface_base</item>
+        <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
+        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+    </style>
+
+    <style name="Theme.Hisab.Ocean" parent="Theme.Hisab">
+        <item name="hisabSurfaceBase">@color/palette_ocean_surface_base</item>
+        <item name="hisabNavyDeep">@color/palette_ocean_brand_navy_deep</item>
+        <item name="hisabSuccess">@color/palette_ocean_success</item>
+        <item name="hisabDanger">@color/palette_ocean_danger</item>
+        <item name="hisabProductPlaceholder">@color/palette_ocean_product_placeholder</item>
+        <item name="hisabProductInitial">@color/palette_ocean_product_initial</item>
+        <item name="hisabCartSelected">@color/palette_ocean_cart_selected</item>
+        <item name="hisabScrim">@color/palette_ocean_scrim</item>
+        <item name="colorPrimary">@color/palette_ocean_brand_navy</item>
+        <item name="colorOnPrimary">@color/palette_ocean_text_on_brand</item>
+        <item name="colorSecondary">@color/palette_ocean_brand_teal</item>
+        <item name="colorOnSecondary">@color/palette_ocean_on_brand_teal</item>
+        <item name="colorPrimaryContainer">@color/palette_ocean_brand_mint</item>
+        <item name="colorOnPrimaryContainer">@color/palette_ocean_brand_teal_dark</item>
+        <item name="colorSecondaryContainer">@color/palette_ocean_brand_mint</item>
+        <item name="colorOnSecondaryContainer">@color/palette_ocean_brand_teal_dark</item>
+        <item name="colorSurface">@color/palette_ocean_surface_container</item>
+        <item name="colorOnSurface">@color/palette_ocean_text_primary</item>
+        <item name="colorSurfaceVariant">@color/palette_ocean_surface_elevated</item>
+        <item name="colorOnSurfaceVariant">@color/palette_ocean_text_secondary</item>
+        <item name="colorOutline">@color/palette_ocean_border</item>
+        <item name="android:windowBackground">@color/palette_ocean_surface_base</item>
+        <item name="android:statusBarColor">@color/palette_ocean_brand_navy_deep</item>
+        <item name="android:navigationBarColor">@color/palette_ocean_surface_base</item>
+        <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
+        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+    </style>
+
+    <style name="Theme.Hisab.Forest" parent="Theme.Hisab">
+        <item name="hisabSurfaceBase">@color/palette_forest_surface_base</item>
+        <item name="hisabNavyDeep">@color/palette_forest_brand_navy_deep</item>
+        <item name="hisabSuccess">@color/palette_forest_success</item>
+        <item name="hisabDanger">@color/palette_forest_danger</item>
+        <item name="hisabProductPlaceholder">@color/palette_forest_product_placeholder</item>
+        <item name="hisabProductInitial">@color/palette_forest_product_initial</item>
+        <item name="hisabCartSelected">@color/palette_forest_cart_selected</item>
+        <item name="hisabScrim">@color/palette_forest_scrim</item>
+        <item name="colorPrimary">@color/palette_forest_brand_navy</item>
+        <item name="colorOnPrimary">@color/palette_forest_text_on_brand</item>
+        <item name="colorSecondary">@color/palette_forest_brand_teal</item>
+        <item name="colorOnSecondary">@color/palette_forest_on_brand_teal</item>
+        <item name="colorPrimaryContainer">@color/palette_forest_brand_mint</item>
+        <item name="colorOnPrimaryContainer">@color/palette_forest_brand_teal_dark</item>
+        <item name="colorSecondaryContainer">@color/palette_forest_brand_mint</item>
+        <item name="colorOnSecondaryContainer">@color/palette_forest_brand_teal_dark</item>
+        <item name="colorSurface">@color/palette_forest_surface_container</item>
+        <item name="colorOnSurface">@color/palette_forest_text_primary</item>
+        <item name="colorSurfaceVariant">@color/palette_forest_surface_elevated</item>
+        <item name="colorOnSurfaceVariant">@color/palette_forest_text_secondary</item>
+        <item name="colorOutline">@color/palette_forest_border</item>
+        <item name="android:windowBackground">@color/palette_forest_surface_base</item>
+        <item name="android:statusBarColor">@color/palette_forest_brand_navy_deep</item>
+        <item name="android:navigationBarColor">@color/palette_forest_surface_base</item>
+        <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
+        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+    </style>
+
+    <style name="Theme.Hisab.Saffron" parent="Theme.Hisab">
+        <item name="hisabSurfaceBase">@color/palette_saffron_surface_base</item>
+        <item name="hisabNavyDeep">@color/palette_saffron_brand_navy_deep</item>
+        <item name="hisabSuccess">@color/palette_saffron_success</item>
+        <item name="hisabDanger">@color/palette_saffron_danger</item>
+        <item name="hisabProductPlaceholder">@color/palette_saffron_product_placeholder</item>
+        <item name="hisabProductInitial">@color/palette_saffron_product_initial</item>
+        <item name="hisabCartSelected">@color/palette_saffron_cart_selected</item>
+        <item name="hisabScrim">@color/palette_saffron_scrim</item>
+        <item name="colorPrimary">@color/palette_saffron_brand_navy</item>
+        <item name="colorOnPrimary">@color/palette_saffron_text_on_brand</item>
+        <item name="colorSecondary">@color/palette_saffron_brand_teal</item>
+        <item name="colorOnSecondary">@color/palette_saffron_on_brand_teal</item>
+        <item name="colorPrimaryContainer">@color/palette_saffron_brand_mint</item>
+        <item name="colorOnPrimaryContainer">@color/palette_saffron_brand_teal_dark</item>
+        <item name="colorSecondaryContainer">@color/palette_saffron_brand_mint</item>
+        <item name="colorOnSecondaryContainer">@color/palette_saffron_brand_teal_dark</item>
+        <item name="colorSurface">@color/palette_saffron_surface_container</item>
+        <item name="colorOnSurface">@color/palette_saffron_text_primary</item>
+        <item name="colorSurfaceVariant">@color/palette_saffron_surface_elevated</item>
+        <item name="colorOnSurfaceVariant">@color/palette_saffron_text_secondary</item>
+        <item name="colorOutline">@color/palette_saffron_border</item>
+        <item name="android:windowBackground">@color/palette_saffron_surface_base</item>
+        <item name="android:statusBarColor">@color/palette_saffron_brand_navy_deep</item>
+        <item name="android:navigationBarColor">@color/palette_saffron_surface_base</item>
+        <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
+        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+    </style>
+
+    <style name="Theme.Hisab.Plum" parent="Theme.Hisab">
+        <item name="hisabSurfaceBase">@color/palette_plum_surface_base</item>
+        <item name="hisabNavyDeep">@color/palette_plum_brand_navy_deep</item>
+        <item name="hisabSuccess">@color/palette_plum_success</item>
+        <item name="hisabDanger">@color/palette_plum_danger</item>
+        <item name="hisabProductPlaceholder">@color/palette_plum_product_placeholder</item>
+        <item name="hisabProductInitial">@color/palette_plum_product_initial</item>
+        <item name="hisabCartSelected">@color/palette_plum_cart_selected</item>
+        <item name="hisabScrim">@color/palette_plum_scrim</item>
+        <item name="colorPrimary">@color/palette_plum_brand_navy</item>
+        <item name="colorOnPrimary">@color/palette_plum_text_on_brand</item>
+        <item name="colorSecondary">@color/palette_plum_brand_teal</item>
+        <item name="colorOnSecondary">@color/palette_plum_on_brand_teal</item>
+        <item name="colorPrimaryContainer">@color/palette_plum_brand_mint</item>
+        <item name="colorOnPrimaryContainer">@color/palette_plum_brand_teal_dark</item>
+        <item name="colorSecondaryContainer">@color/palette_plum_brand_mint</item>
+        <item name="colorOnSecondaryContainer">@color/palette_plum_brand_teal_dark</item>
+        <item name="colorSurface">@color/palette_plum_surface_container</item>
+        <item name="colorOnSurface">@color/palette_plum_text_primary</item>
+        <item name="colorSurfaceVariant">@color/palette_plum_surface_elevated</item>
+        <item name="colorOnSurfaceVariant">@color/palette_plum_text_secondary</item>
+        <item name="colorOutline">@color/palette_plum_border</item>
+        <item name="android:windowBackground">@color/palette_plum_surface_base</item>
+        <item name="android:statusBarColor">@color/palette_plum_brand_navy_deep</item>
+        <item name="android:navigationBarColor">@color/palette_plum_surface_base</item>
+        <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
+        <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
+    </style>
+
+    <style name="Theme.Hisab.Graphite" parent="Theme.Hisab">
+        <item name="hisabSurfaceBase">@color/palette_graphite_surface_base</item>
+        <item name="hisabNavyDeep">@color/palette_graphite_brand_navy_deep</item>
+        <item name="hisabSuccess">@color/palette_graphite_success</item>
+        <item name="hisabDanger">@color/palette_graphite_danger</item>
+        <item name="hisabProductPlaceholder">@color/palette_graphite_product_placeholder</item>
+        <item name="hisabProductInitial">@color/palette_graphite_product_initial</item>
+        <item name="hisabCartSelected">@color/palette_graphite_cart_selected</item>
+        <item name="hisabScrim">@color/palette_graphite_scrim</item>
+        <item name="colorPrimary">@color/palette_graphite_brand_navy</item>
+        <item name="colorOnPrimary">@color/palette_graphite_text_on_brand</item>
+        <item name="colorSecondary">@color/palette_graphite_brand_teal</item>
+        <item name="colorOnSecondary">@color/palette_graphite_on_brand_teal</item>
+        <item name="colorPrimaryContainer">@color/palette_graphite_brand_mint</item>
+        <item name="colorOnPrimaryContainer">@color/palette_graphite_brand_teal_dark</item>
+        <item name="colorSecondaryContainer">@color/palette_graphite_brand_mint</item>
+        <item name="colorOnSecondaryContainer">@color/palette_graphite_brand_teal_dark</item>
+        <item name="colorSurface">@color/palette_graphite_surface_container</item>
+        <item name="colorOnSurface">@color/palette_graphite_text_primary</item>
+        <item name="colorSurfaceVariant">@color/palette_graphite_surface_elevated</item>
+        <item name="colorOnSurfaceVariant">@color/palette_graphite_text_secondary</item>
+        <item name="colorOutline">@color/palette_graphite_border</item>
+        <item name="android:windowBackground">@color/palette_graphite_surface_base</item>
+        <item name="android:statusBarColor">@color/palette_graphite_brand_navy_deep</item>
+        <item name="android:navigationBarColor">@color/palette_graphite_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>

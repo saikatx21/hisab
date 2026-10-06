@@ -14,6 +14,19 @@ class ThemeManagerTest {
     }
 
     @Test
+    fun invalid_saved_palette_falls_back_to_hisab() {
+        assertEquals(ThemeManager.Palette.HISAB, ThemeManager.parsePalette("not-a-palette"))
+        assertEquals(ThemeManager.Palette.HISAB, ThemeManager.parsePalette(null))
+        assertEquals(ThemeManager.Palette.OCEAN, ThemeManager.parsePalette("OCEAN"))
+    }
+
+    @Test
+    fun every_palette_has_a_distinct_theme_resource() {
+        val resources = ThemeManager.Palette.values().map { it.themeRes }
+        assertEquals(resources.size, resources.toSet().size)
+    }
+
+    @Test
     fun theme_modes_map_to_appcompat_night_modes() {
         assertEquals(AppCompatDelegate.MODE_NIGHT_NO, ThemeManager.nightModeFor(ThemeMode.LIGHT))
         assertEquals(AppCompatDelegate.MODE_NIGHT_YES, ThemeManager.nightModeFor(ThemeMode.DARK))

@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
 import com.example.pos.R
@@ -28,14 +29,14 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
         quickAction(b.qaStock, R.drawable.ic_nav_stock, R.string.qa_stock, R.string.qa_stock_hint, ShellDestination.STOCK)
         quickAction(b.qaBooks, R.drawable.ic_nav_books, R.string.qa_books, R.string.qa_books_hint, ShellDestination.BOOKS)
         quickAction(b.qaMore, R.drawable.ic_palette, R.string.qa_settings, R.string.qa_settings_hint, ShellDestination.MORE)
+        b.dashboardSnapshot.snapshotCachedMetric.setOnClickListener {
+            shell.navigateTo(ShellDestination.STOCK)
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        val card = b.deviceStatus
-        card.removeAllViews()
-        val rows = Sections.section(card, getString(R.string.home_device_status))
-        Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.home_device_scope))
+        renderSnapshotLoading()
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val db = PosDb.get(requireContext())
@@ -43,19 +44,73 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
                     val dao = db.dao()
                     Triple(dao.products().size, dao.pendingCount(), dao.failedCount())
                 }
-                rows.removeAllViews()
-                Sections.row(rows, R.drawable.ic_nav_stock, getString(R.string.home_cached_items), getString(R.string.home_catalogue_hint), snapshot.first.toString()) {
-                    shell.navigateTo(ShellDestination.STOCK)
-                }
-                Sections.row(rows, R.drawable.ic_cloud, getString(R.string.home_pending_sales), getString(R.string.home_pending_hint), snapshot.second.toString())
-                Sections.row(rows, R.drawable.ic_info, getString(R.string.home_rejected_sales), getString(R.string.home_rejected_hint), snapshot.third.toString())
-                Sections.row(rows, null, getString(R.string.home_device_scope))
+                renderSnapshot(snapshot.first, snapshot.second, snapshot.third)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                rows.removeAllViews()
-                Sections.empty(rows, R.drawable.ic_info, getString(R.string.local_data_error_title), getString(R.string.local_data_error_body))
+                renderSnapshotError()
             }
+        }
+    }
+
+    private fun renderSnapshotLoading() {
+        with(b.dashboardSnapshot) {
+            snapshotProgress.isVisible = true
+            snapshotLoading.isVisible = true
+            snapshotMetrics.isVisible = false
+            snapshotEmpty.root.isVisible = false
+        }
+    }
+
+    private fun renderSnapshot(cachedItems: Int, pendingSales: Int, rejectedSales: Int) {
+        if (cachedItems == 0 && pendingSales == 0 && rejectedSales == 0) {
+            renderSnapshotEmpty()
+            return
+        }
+        with(b.dashboardSnapshot) {
+            snapshotProgress.isVisible = false
+            snapshotLoading.isVisible = false
+            snapshotEmpty.root.isVisible = false
+            snapshotMetrics.isVisible = true
+            snapshotCachedValue.text = cachedItems.toString()
+            snapshotPendingValue.text = pendingSales.toString()
+            snapshotRejectedValue.text = rejectedSales.toString()
+            snapshotCachedMetric.contentDescription = getString(
+                R.string.home_snapshot_cached_content_description,
+                cachedItems,
+            )
+            snapshotPendingMetric.contentDescription = getString(
+                R.string.home_snapshot_pending_content_description,
+                pendingSales,
+            )
+            snapshotRejectedMetric.contentDescription = getString(
+                R.string.home_snapshot_rejected_content_description,
+                rejectedSales,
+            )
+        }
+    }
+
+    private fun renderSnapshotEmpty() {
+        with(b.dashboardSnapshot) {
+            snapshotProgress.isVisible = false
+            snapshotLoading.isVisible = false
+            snapshotMetrics.isVisible = false
+            snapshotEmpty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
+            snapshotEmpty.emptyTitle.setText(R.string.home_snapshot_empty_title)
+            snapshotEmpty.emptyBody.setText(R.string.home_snapshot_empty_body)
+            snapshotEmpty.root.isVisible = true
+        }
+    }
+
+    private fun renderSnapshotError() {
+        with(b.dashboardSnapshot) {
+            snapshotProgress.isVisible = false
+            snapshotLoading.isVisible = false
+            snapshotMetrics.isVisible = false
+            snapshotEmpty.emptyIcon.setImageResource(R.drawable.ic_info)
+            snapshotEmpty.emptyTitle.setText(R.string.home_snapshot_error_title)
+            snapshotEmpty.emptyBody.setText(R.string.home_snapshot_error_body)
+            snapshotEmpty.root.isVisible = true
         }
     }
 

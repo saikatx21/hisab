@@ -25,7 +25,7 @@ class ShellActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         themeManager = ThemeManager(this)
-        themeManager.apply()
+        themeManager.apply(this)
         super.onCreate(savedInstanceState)
         // Every tab can show business figures; block screenshots and recordings.
         window.setFlags(
