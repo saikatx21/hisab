@@ -35,8 +35,10 @@
   references; the Worker unit suite remains 245/245. Cloud run `37439552422`
   passed Android compilation, unit tests, and debug APK assembly, then found
   one lint error in the new Parties dialog: `UseAppTint` requires `app:tint`
-  instead of `android:tint`. The focused XML correction is queued for the next
-  automatic cloud run; device acceptance remains pending.
+  instead of `android:tint`. Corrective commit `4165b3a` passed the complete
+  Android verification run `37448010704`, including tests, debug APK assembly,
+  and lint. Artifact `hisab-ui-debug-10` is available from that run; device
+  acceptance remains pending.
 
 ## Session paused — 2026-10-05
 
