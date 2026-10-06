@@ -158,6 +158,12 @@ approved push or cloud verification step.
 - The same manifest supports bounded plain-text announcements through
   `CLIENT_UPDATE_ANNOUNCEMENT_*`; no HTML, script, executable resource, or
   financial behavior can be supplied remotely.
+- Verification: `npm run test:unit` passed **254/254**; Worker syntax checks and
+  Android XML checks passed. Cloud Android run `37532882883` passed Android
+  unit tests, debug APK assembly and lint for commit `aa1f1db`; verification
+  artifact `hisab-ui-debug-15` was downloaded to
+  `C:\Users\swastika\Downloads\hisab-ui-debug-15`. No local Gradle or emulator
+  was started.
 
 ### Phase 2 frontend expansion — 2026-10-06
 
