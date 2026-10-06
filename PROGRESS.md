@@ -37,8 +37,11 @@
   one lint error in the new Parties dialog: `UseAppTint` requires `app:tint`
   instead of `android:tint`. Corrective commit `4165b3a` passed the complete
   Android verification run `37448010704`, including tests, debug APK assembly,
-  and lint. Artifact `hisab-ui-debug-10` is available from that run; device
-  acceptance remains pending.
+  and lint. The Codemagic Gradle 8.14.1 toolchain then identified two
+  API-level lint errors for the intentional `windowLightNavigationBar` API-27
+  theme attribute; commit `5b3ce0c` added explicit `NewApi` suppression to all
+  seven base/palette theme items. GitHub verification run `37450015356` passed
+  tests, debug APK assembly, and lint; device acceptance remains pending.
 
 ## Session paused — 2026-10-05
 
