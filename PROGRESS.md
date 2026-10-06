@@ -32,9 +32,11 @@
   required and performs no party reads or writes. The Phase 6 party data,
   authentication, RBAC, tenant, and audit implementation remains separate.
 - Static validation passed for 68 Android XML resources and their local
-  references; the Worker unit suite remains 245/245. Cloud Android tests,
-  lint, and device acceptance are pending through the automatic Codemagic
-  trigger.
+  references; the Worker unit suite remains 245/245. Cloud run `37439552422`
+  passed Android compilation, unit tests, and debug APK assembly, then found
+  one lint error in the new Parties dialog: `UseAppTint` requires `app:tint`
+  instead of `android:tint`. The focused XML correction is queued for the next
+  automatic cloud run; device acceptance remains pending.
 
 ## Session paused — 2026-10-05
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
@@ -13,7 +14,7 @@
         android:layout_gravity="center_horizontal"
         android:contentDescription="@string/parties_dialog_icon_description"
         android:src="@drawable/ic_lock"
-        android:tint="@color/color_brand_teal_dark" />
+        app:tint="@color/color_brand_teal_dark" />
 
     <TextView
         android:id="@+id/party_dialog_body"
