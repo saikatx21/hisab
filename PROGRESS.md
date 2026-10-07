@@ -7,19 +7,20 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `3671b11` (`docs: update automated handoff checkpoint`).
+**Implementation checkpoint:** `71da84b` (`fix: preserve split payment drafts`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37673376658`.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 frontend presentation and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Latest pushed commit:** `3671b11` (`docs: update
-automated handoff checkpoint`). **Do not use:** `main`, `git add .`, reset, stash,
+`feat/p2-client-foundation`. **Cloud-verified code:** `71da84b` (`fix: preserve
+split payment drafts`); cloud run `37673376658` passed tests, assembly and lint.
+**Do not use:** `main`, `git add .`, reset, stash,
 local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
 machine changes.
 
-### Cloud Android verification handoff — 2026-10-07
+### Cloud Android verification complete — 2026-10-07
 
 - The owner approved committing/pushing the focused frontend change on
   `feat/p2-client-foundation` and downloading its cloud-built test APK.
@@ -27,8 +28,30 @@ machine changes.
   recreation, rejects invalid saved allocations, and clears them after checkout.
 - Local Android verification passed 70 tests, debug assembly and lint (0 errors,
   68 warnings). The existing Worker unit suite passed 261/261.
-- Cloud workflow: `.github/workflows/android-verify.yml`; its push-triggered
-  verification and APK download are pending at this handoff checkpoint.
+- Published source commit `71da84b` and previously verified overflow guard
+  `4e2a590` on `feat/p2-client-foundation` with the owner's approval.
+- GitHub Actions run **#21** / `37673376658` passed against source
+  `71da84bc3fa41aaa3b0f365322977b5d427f1f37`:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37673376658
+- `.github/workflows/android-verify.yml` ran
+  `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon`.
+  Cloud reports show **70 tests, 0 failures, 0 ignored/skipped**; lint passed
+  with **0 errors and 69 warnings**. PaymentDraftTest passed **13/13**.
+- Downloaded artifact `hisab-ui-debug-21` / `11506035963` into
+  `.cloud-verification/hisab-ui-debug-21/`. GitHub artifact download:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37673376658/artifacts/11506035963
+  It expires at `2026-10-10T19:21:11Z` under the existing three-day retention.
+- Test APK:
+  `.cloud-verification/hisab-ui-debug-21/outputs/apk/debug/app-debug.apk`.
+  `aapt2 dump badging` confirms `com.hisab.pos.debug`, `1.0.0`/version code `1`,
+  min/target SDK `24`/`34`. `apksigner verify --verbose --print-certs` passed.
+- APK SHA-256:
+  `99668be84dc1192df41a378cae92c0cc936bd95afe09b0bacaa9006cb0bf77e7`.
+  Public CI Android Debug certificate SHA-256:
+  `145b8abd29a80df3434356f588678e45ae92532d9dff5ec8c6dd01ceafce3225`.
+  This is a CI debug-signed APK, not verified as the stable Codemagic signer.
+  No API credentials were supplied by this workflow. Device acceptance remains
+  pending because no physical device is connected.
 - Generated artifacts and inherited differences remain unstaged.
 
 ### Saved continuation — 2026-10-07
