@@ -4,6 +4,9 @@
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
+**Workspace:** All implementation, verification, and documentation work for this
+session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
+
 **Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `3671b11` (`docs: update automated handoff checkpoint`).
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
@@ -76,6 +79,37 @@ machine changes.
 - This automation creates and publishes the APK; it cannot invent physical
   device model/version/UI results. Device acceptance remains an optional
   evidence step requiring a real device and must not be claimed automatically.
+
+### Phase 2 verification run — 2026-10-07
+
+- Stable APK preflight found only the private keystore at
+  `C:\Users\swastika\Downloads\hisab-debug.keystore`; no Codemagic APK was
+  available in the project or Downloads, so the stable signer could not be
+  inspected.
+- `adb devices -l` returned no attached devices. No device model, Android
+  version, update popup, lock behavior, or in-place update result is claimed.
+- From `worker/`, `npm run test:unit` passed **254/254** with zero failures.
+- `node --check src/client-update.js && node --check src/index.js` passed.
+- `codemagic.yaml` parsed successfully as YAML.
+- Phase 2 verification is therefore technically green for the Worker and build
+  configuration, but remains blocked on a successful stable-signed Codemagic
+  artifact and a connected Android device for the manual evidence checklist.
+
+### Phase 2 code slice — 2026-10-07
+
+- Hardened `worker/src/client-update.js` so latest/minimum version codes accept
+  only canonical non-negative decimal integers. Values such as `1.0` and `1e3`
+  now disable the update manifest instead of being silently coerced.
+- Applied the same strict parsing to announcement versions, so malformed values
+  cannot create a false “new announcement” state.
+- Hardened the HTTPS download validator to reject URL fragments, which are not
+  sent to the download server and therefore cannot be part of a reliable APK
+  handoff.
+- Added regression cases to `worker/test/client-update.test.js`. The new tests
+  failed before each implementation change and passed after it.
+- Verification: `node --test test/client-update.test.js` passed **10/10**;
+  `npm run test:unit` passed **257/257**; and both Worker entrypoint syntax
+  checks passed.
 
 ### Next actions
 

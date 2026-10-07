@@ -58,6 +58,23 @@ test('unsafe or inconsistent update configuration is disabled', () => {
   });
 });
 
+test('non-canonical version codes are disabled instead of being coerced', () => {
+  assert.deepEqual(clientUpdateManifest({
+    ...env,
+    CLIENT_UPDATE_MIN_VERSION_CODE: '1.0',
+  }), {
+    schema_version: 1,
+    latest_version_code: 0,
+    latest_version_name: '',
+    minimum_version_code: 0,
+    download_url: null,
+    release_notes: '',
+    announcement_version: 0,
+    announcement_title: '',
+    announcement_message: '',
+  });
+});
+
 test('release notes are bounded before being returned to the app', () => {
   const manifest = clientUpdateManifest({
     ...env,
@@ -81,6 +98,42 @@ test('bounded plain-text announcements work without an APK update', () => {
     announcement_version: 7,
     announcement_title: 'Counter notice',
     announcement_message: 'The catalogue refresh is planned for tonight.',
+  });
+});
+
+test('non-canonical announcement versions are ignored instead of being coerced', () => {
+  assert.deepEqual(clientUpdateManifest({
+    ...env,
+    CLIENT_UPDATE_ANNOUNCEMENT_VERSION: '1e3',
+    CLIENT_UPDATE_ANNOUNCEMENT_TITLE: 'Counter notice',
+    CLIENT_UPDATE_ANNOUNCEMENT_MESSAGE: 'The catalogue refresh is planned for tonight.',
+  }), {
+    schema_version: 1,
+    latest_version_code: 2,
+    latest_version_name: '1.1.0',
+    minimum_version_code: 1,
+    download_url: 'https://downloads.example.test/hisab-1.1.0.apk',
+    release_notes: 'Improves the shared-counter experience.',
+    announcement_version: 0,
+    announcement_title: '',
+    announcement_message: '',
+  });
+});
+
+test('download URLs with fragments are disabled', () => {
+  assert.deepEqual(clientUpdateManifest({
+    ...env,
+    CLIENT_UPDATE_URL: `${env.CLIENT_UPDATE_URL}#download`,
+  }), {
+    schema_version: 1,
+    latest_version_code: 0,
+    latest_version_name: '',
+    minimum_version_code: 0,
+    download_url: null,
+    release_notes: '',
+    announcement_version: 0,
+    announcement_title: '',
+    announcement_message: '',
   });
 });
 
