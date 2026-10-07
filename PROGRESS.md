@@ -94,6 +94,10 @@ machine changes.
 - Phase 2 verification is therefore technically green for the Worker and build
   configuration, but remains blocked on a successful stable-signed Codemagic
   artifact and a connected Android device for the manual evidence checklist.
+- Free GitHub Actions Android verification run `37598192770` (workflow run
+  `#18`, commit `3d6c0cb`) passed Android unit tests, debug APK assembly and
+  lint. Artifact: `hisab-ui-debug-18`. It is a CI debug-signed artifact, not
+  evidence of the stable `hisab-debug-key` signer or physical-device behavior.
 
 ### Phase 2 code slice — 2026-10-07
 
