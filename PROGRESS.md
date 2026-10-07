@@ -131,8 +131,13 @@ machine changes.
   in one atomic batch; retries remain idempotent by `client_ref`.
 - Domain tests cover exact Cash/Bank debits, malformed and mismatched input,
   atomic no-write rejection, retry behavior, and a zero-net trial balance.
+- Added a ledger-level safe-integer guard so direct callers cannot overflow the
+  accumulated split-settlement amount before balancing.
 - Verification: targeted ledger/API tests passed **25/25**; `npm run test:unit`
   passed **260/260**; Worker syntax checks passed; `git diff --check` passed.
+- Local follow-up verification: `node --test test/ledger.test.js` passed **14/14**;
+  `npm run test:unit` passed **261/261**; and `node --check` passed for the
+  changed Worker files.
 - The full HTTP `npm test` flow was not run because the existing `node_modules`
   contains the Windows `workerd` binary and cannot run Wrangler under WSL. The
   serverless and in-memory D1/API coverage passed.

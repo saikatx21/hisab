@@ -81,6 +81,9 @@ function saleSettlementLines(total, paymentMode, settlements) {
     if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
       throw new UnbalancedVoucher(`invalid settlement amount for ${mode}`);
     }
+    if (settled > Number.MAX_SAFE_INTEGER - amountPaise) {
+      throw new UnbalancedVoucher('settlement total is too large');
+    }
     seen.add(mode);
     settled += amountPaise;
     return dr(settlementAccount(mode), amountPaise);

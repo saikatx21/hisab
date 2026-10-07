@@ -303,6 +303,23 @@ test('a split sale debits each settlement account exactly once', () => {
   ]);
 });
 
+test('split settlement refuses an unsafe accumulated amount', () => {
+  assert.throws(() => saleVoucherLines({
+    total: Number.MAX_SAFE_INTEGER,
+    goodsTaxable: 0,
+    serviceTaxable: 0,
+    cgst: 0,
+    sgst: 0,
+    igst: 0,
+    roundOff: 0,
+    cogs: 0,
+    settlements: [
+      { paymentMode: 'cash', amountPaise: Number.MAX_SAFE_INTEGER },
+      { paymentMode: 'upi', amountPaise: 2 },
+    ],
+  }), /settlement total is too large/);
+});
+
 test('a credit sale posts to Sundry Debtors, not Cash', () => {
   const db = realDb();
   const v = saleVoucherLines({
