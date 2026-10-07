@@ -4,15 +4,15 @@
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
-**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `77e39d3` (`docs: record private update verification`).
+**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `fc82fac` (`docs: refresh Hisab resume checkpoint`).
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 frontend presentation and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Latest pushed commit:** `77e39d3` (`docs: record
-private update verification`). **Do not use:** `main`, `git add .`, reset, stash,
+`feat/p2-client-foundation`. **Latest pushed commit:** `fc82fac` (`docs: refresh
+Hisab resume checkpoint`). **Do not use:** `main`, `git add .`, reset, stash,
 local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
 machine changes.
 
@@ -36,6 +36,33 @@ machine changes.
   migration differences and the draft `0006`; preserve them. The index was empty
   when this checkpoint was resumed. GitHub CLI authentication worked for the
   previous approved pushes; recheck it before any future approved cloud operation.
+
+### Stable Codemagic APK verification attempt — 2026-10-07
+
+- The local stable keystore backup exists at
+  `C:\Users\swastika\Downloads\hisab-debug.keystore`, but no APK produced by
+  Codemagic with that identity is available locally, so the stable signer cannot
+  be matched yet.
+- Inspected local GitHub artifacts with Android SDK build-tools. All are the
+  debug package but use different generated Android Debug certificates:
+
+  | Artifact | Package | Certificate SHA-256 |
+  |---|---|---|
+  | `hisab-ui-debug-7` | `com.hisab.pos.debug` | `53e34a5398b30b7c45f0c0701c41e2c9ce9c2363c81b5318dc839653e8592209` |
+  | `hisab-ui-debug-12` | `com.hisab.pos.debug` | `58f145c5e0d6350a4083ce00e253267b94d5170fceea763e2b3a4a8854e84f81` |
+  | `hisab-ui-debug-14` | `com.hisab.pos.debug` | `268386c11c6269f720804fe3a0d9ba6da45c7601f9995a3248697bd2327a9c15` |
+  | `hisab-ui-debug-15` | `com.hisab.pos.debug` | `0098ac47f67fe6be77a676e10e2c973a19d8f73a0bcbaad6385fe3e78e95dce1` |
+
+- The inspection commands confirmed package metadata with `aapt2 dump badging`
+  and certificates with Windows `apksigner.bat verify --print-certs`. These
+  artifacts are not evidence of `hisab-debug-key`; do not install one for
+  persistent update testing.
+- `adb devices -l` found no attached physical device. No device UI, inactivity
+  lock, update popup, catalogue refresh, or in-place update result is claimed.
+- Next required input is a successful Codemagic `android-ui-verify` artifact
+  signed with `hisab-debug-key`, plus a connected device and its model/Android
+  version/checklist results. No local Gradle, emulator, APK install, production
+  request, or Worker deployment was run.
 
 ### Next actions
 
@@ -98,7 +125,7 @@ migrations only. Do not apply the unfinished `worker/migrations/0006`.
 > and Indian-BookKeeping-Software-Functional-Spec.md fully, then
 > docs/android-update-policy.md and docs/frontend-manual-checks.md. Work in WSL
 > at /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid on
-> feat/p2-client-foundation. Latest pushed checkpoint is 77e39d3; implementation
+> feat/p2-client-foundation. Latest pushed checkpoint is fc82fac; implementation
 > aa1f1db adds private APK update notices and versioned plain-text announcements;
 > 0918deb adds M4 client hardening. GitHub run 37532882883 passed Android debug
 > tests, assembly and lint; Worker unit tests were 254/254. Preserve inherited
