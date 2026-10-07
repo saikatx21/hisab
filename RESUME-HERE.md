@@ -4,7 +4,7 @@ Current checkpoint: **2026-10-07**, branch **`feat/p2-client-foundation`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
-- Latest pushed checkpoint: `c2c13bf`; implementation: `aa1f1db`.
+- Latest pushed checkpoint: `741250d`; implementation: `aa1f1db`.
 - M4 client hardening and private APK update notices/plain-text announcements are
   implemented. Worker unit tests passed **254/254**; GitHub Android debug run
   `37532882883` passed tests, APK assembly and lint.
