@@ -15,6 +15,10 @@ version, selected theme and any failed step when reporting results.
   `posapi` group plus the stable `hisab-debug-key`, so the catalogue can be
   refreshed with the configured till access. Install the debug APK from that
   successful build's artifacts.
+- **Automatic build handoff:** pushes to `feat/p2-client-foundation` already
+  trigger `android-ui-verify`, cancel older builds, and publish the APK artifact.
+  After the stable key is configured, do not manually start a second build;
+  wait for the successful run and download its artifact.
 - Signed Hisab updates continue to use the existing `android-fast-verify`
   workflow and permanent Hisab signing identity. Preserve installed-app data,
   especially pending/rejected sales; do not uninstall to work around a signing

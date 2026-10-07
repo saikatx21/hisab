@@ -4,15 +4,15 @@
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
-**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `fc82fac` (`docs: refresh Hisab resume checkpoint`).
+**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `c2c13bf` (`docs: record stable APK verification blocker`).
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 frontend presentation and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Latest pushed commit:** `fc82fac` (`docs: refresh
-Hisab resume checkpoint`). **Do not use:** `main`, `git add .`, reset, stash,
+`feat/p2-client-foundation`. **Latest pushed commit:** `c2c13bf` (`docs: record
+stable APK verification blocker`). **Do not use:** `main`, `git add .`, reset, stash,
 local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
 machine changes.
 
@@ -63,6 +63,19 @@ machine changes.
   signed with `hisab-debug-key`, plus a connected device and its model/Android
   version/checklist results. No local Gradle, emulator, APK install, production
   request, or Worker deployment was run.
+
+### Automated APK handoff — 2026-10-07
+
+- The Codemagic `android-ui-verify` workflow is configured to trigger on every
+  push to `feat/p2-client-foundation`, cancel older queued/running builds, use
+  the `posapi` group and stable `hisab-debug-key`, then publish
+  `android/app/build/outputs/apk/debug/*.apk` as a build artifact.
+- No manual Codemagic **Start new build** action is needed after a push. The
+  routine handoff is now: wait for the successful build, download its APK, and
+  install it through Android's normal package installer.
+- This automation creates and publishes the APK; it cannot invent physical
+  device model/version/UI results. Device acceptance remains an optional
+  evidence step requiring a real device and must not be claimed automatically.
 
 ### Next actions
 
@@ -125,7 +138,7 @@ migrations only. Do not apply the unfinished `worker/migrations/0006`.
 > and Indian-BookKeeping-Software-Functional-Spec.md fully, then
 > docs/android-update-policy.md and docs/frontend-manual-checks.md. Work in WSL
 > at /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid on
-> feat/p2-client-foundation. Latest pushed checkpoint is fc82fac; implementation
+> feat/p2-client-foundation. Latest pushed checkpoint is c2c13bf; implementation
 > aa1f1db adds private APK update notices and versioned plain-text announcements;
 > 0918deb adds M4 client hardening. GitHub run 37532882883 passed Android debug
 > tests, assembly and lint; Worker unit tests were 254/254. Preserve inherited

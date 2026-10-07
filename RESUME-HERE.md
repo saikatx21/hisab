@@ -4,7 +4,7 @@ Current checkpoint: **2026-10-07**, branch **`feat/p2-client-foundation`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
-- Latest pushed checkpoint: `77e39d3`; implementation: `aa1f1db`.
+- Latest pushed checkpoint: `c2c13bf`; implementation: `aa1f1db`.
 - M4 client hardening and private APK update notices/plain-text announcements are
   implemented. Worker unit tests passed **254/254**; GitHub Android debug run
   `37532882883` passed tests, APK assembly and lint.
@@ -12,6 +12,10 @@ Read the top **Current resume card** and **Current resume prompt** in
   HTTPS download URL, production approval and device-flow verification remain.
 - Use stable Codemagic signing, preserve offline sales and inherited changes,
   and keep Android builds in the cloud. M6 requires a separately approved plan.
+- Codemagic `android-ui-verify` auto-starts on pushes to
+  `feat/p2-client-foundation`; after a successful stable-signed build, the
+  routine user action is only downloading the APK artifact. Physical-device
+  results still require a real device and must not be fabricated.
 
 ## Historical checkpoint — 2026-10-03
 
