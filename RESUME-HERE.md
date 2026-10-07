@@ -1,6 +1,22 @@
 # Resume here
 
-Current checkpoint: **2026-10-03**, branch **`fix/refund-reversal-foundation`**. User selected a side-by-side app named Hisab; package/version/signing configuration is locally prepared, awaiting Hisab keystore creation/upload and cloud verification.
+Current checkpoint: **2026-10-07**, branch **`feat/p2-client-foundation`**.
+Read the top **Current resume card** and **Current resume prompt** in
+[`PROGRESS.md`](PROGRESS.md) before choosing work.
+
+- Latest pushed checkpoint: `77e39d3`; implementation: `aa1f1db`.
+- M4 client hardening and private APK update notices/plain-text announcements are
+  implemented. Worker unit tests passed **254/254**; GitHub Android debug run
+  `37532882883` passed tests, APK assembly and lint.
+- The update endpoint is not deployed/configured in production. A controlled
+  HTTPS download URL, production approval and device-flow verification remain.
+- Use stable Codemagic signing, preserve offline sales and inherited changes,
+  and keep Android builds in the cloud. M6 requires a separately approved plan.
+
+## Historical checkpoint — 2026-10-03
+
+The notes below describe the earlier `fix/refund-reversal-foundation` checkpoint;
+they are historical evidence, not the current next action.
 
 The user selected a side-by-side app called Hisab. New package is
 `com.hisab.pos` (debug package `.debug`), version is in `android/version.json`
@@ -14,7 +30,7 @@ GitHub Android run `37124271350` passed tests and debug compilation for
 `com.hisab.pos.debug`; no release APK was signed or published. Create and upload
 the Hisab-only keystore before manually running Codemagic `android-fast-verify`.
 
-## Exact verified continuation point — read this before coding
+## Historical refund continuation point
 
 The admin-only commercial refund flow is implemented and verified in `af7390e`.
 The implementation and mobile layout fix are committed and pushed. A full admin

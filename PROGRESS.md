@@ -1,20 +1,56 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-06
+**Last Updated:** 2026-10-07
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
-**Implementation checkpoint:** `96a5865` (`feat: add Hisab theme foundation and till redesign`); current docs tip at session start: `a5dfc6b`.
+**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `77e39d3` (`docs: record private update verification`).
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 frontend presentation and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Latest pushed commit:** `d240155` (`fix: polish
-frontend names and app icon`). **Do not use:** `main`, `git add .`, reset, stash,
+`feat/p2-client-foundation`. **Latest pushed commit:** `77e39d3` (`docs: record
+private update verification`). **Do not use:** `main`, `git add .`, reset, stash,
 local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
 machine changes.
+
+### Saved continuation — 2026-10-07
+
+- Stable Codemagic debug signing is implemented in `4285b27`; the owner reports
+  uploading `hisab-debug-key`. Release `com.hisab.pos` uses `hisab-upload-key`;
+  debug `com.hisab.pos.debug` uses the separate stable debug key.
+- M4 client hardening is implemented in `0918deb`. GitHub Android verification
+  run `37528487343` passed debug unit tests, assembly and lint. R8/resource
+  shrinking is configured for release; these debug results do not verify a
+  minified release build or physical-device lock behavior.
+- Private update notices and versioned plain-text announcements are implemented
+  in `aa1f1db`. This is a bounded update/content channel; new native functionality
+  still requires a signed APK. Google Play distribution is not selected.
+- The owner reported the preceding frontend APK working. Device model, Android
+  version and detailed results for the newer M4/update-notice APK remain unrecorded.
+- The new Worker endpoint and `CLIENT_UPDATE_*` variables have not been deployed
+  or configured in production. No website/direct APK download URL has been supplied.
+- Inherited tracked/untracked changes remain in the worktree, including applied
+  migration differences and the draft `0006`; preserve them. The index was empty
+  when this checkpoint was resumed. GitHub CLI authentication worked for the
+  previous approved pushes; recheck it before any future approved cloud operation.
+
+### Next actions
+
+1. Verify the latest stable-signed Codemagic build and record M4/update-notice
+   device results using `docs/frontend-manual-checks.md` and
+   `docs/android-update-policy.md`. Use a disposable environment for posting
+   scenarios; preserve pending/rejected sales during in-place APK updates.
+2. Once a controlled HTTPS download location is supplied, review package/channel,
+   signer and monotonically increasing version codes, then request approval for
+   Worker deployment and update-variable configuration. Test announcements and
+   the browser download popup before claiming the update channel is live.
+3. For further product development, present a bounded next-slice plan first.
+   M5 Books shells already exist; M6 server sign-in/RBAC is a separate Phase 5
+   plan requiring phase, API and schema approval. Do not activate draft auth
+   routes or apply migration `0006`.
 
 ### Fast startup
 
@@ -42,18 +78,39 @@ migrations only. Do not apply the unfinished `worker/migrations/0006`.
 
 ### Latest verified cloud result
 
-- GitHub Actions run `37514558241` passed Android unit tests, debug APK
-  assembly, and lint for commit `d240155`.
-- Artifact: `hisab-ui-debug-12` —
-  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37514558241/artifacts/11436412650
-- APK package: `com.hisab.pos.debug`; app label `Hisab`; version `1.0.0`/code
-  `1`; launcher icon is present and the APK has a valid Android debug
-  signature.
-- The APK was downloaded locally to
-  `C:\Users\swastika\Downloads\hisab-ui-debug-12`. Manual device acceptance
-  remains the next product action. Follow `docs/frontend-manual-checks.md`,
-  record the device model/Android version and UI results, and do not submit a
-  production sale.
+- GitHub Actions run `37532882883` passed Android unit tests, debug APK assembly
+  and lint for implementation commit `aa1f1db`:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37532882883
+- Artifact: `hisab-ui-debug-15`. Downloaded APK:
+  `C:\Users\swastika\Downloads\hisab-ui-debug-15\outputs\apk\debug\app-debug.apk`.
+- GitHub artifacts use the CI debug signer and have no API credentials. Stable
+  update-compatible debug APKs come from Codemagic `android-ui-verify`; release
+  APKs come from `android-fast-verify`. Do not use a GitHub artifact to establish
+  that the configured production catalogue/update endpoint works.
+- Latest recorded Worker checks: `npm run test:unit` passed **254/254**;
+  `node --check src/client-update.js` and `node --check src/index.js` passed.
+  Full HTTP-suite verification still requires a disposable local Worker server;
+  the earlier no-server baseline was **247 passed / 127 HTTP failures**.
+
+### Current resume prompt
+
+> Resume Hisab from the top Current resume card in PROGRESS.md. Read AGENTS.md
+> and Indian-BookKeeping-Software-Functional-Spec.md fully, then
+> docs/android-update-policy.md and docs/frontend-manual-checks.md. Work in WSL
+> at /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid on
+> feat/p2-client-foundation. Latest pushed checkpoint is 77e39d3; implementation
+> aa1f1db adds private APK update notices and versioned plain-text announcements;
+> 0918deb adds M4 client hardening. GitHub run 37532882883 passed Android debug
+> tests, assembly and lint; Worker unit tests were 254/254. Preserve inherited
+> changes, signing identities, offline sales and ledger-first boundaries. Use
+> cloud Android verification, no local Gradle/emulator, git add ., reset, stash,
+> migration 0006 or production sales. First verify the stable Codemagic APK and
+> record device results; the new update endpoint is not deployed/configured and
+> still needs a controlled HTTPS download URL and explicit production approval.
+> Keep OTA limited to the implemented metadata/plain-text content. Plan the next
+> bounded product slice with approval before coding; M5 shells already exist and
+> M6 sign-in/RBAC needs separate Phase 5/API/schema approval. Parallel agents are
+> permitted for independent work. Update PROGRESS.md with actual verification.
 
 ### Replay-ready completion rule
 
