@@ -137,6 +137,19 @@ machine changes.
   contains the Windows `workerd` binary and cannot run Wrangler under WSL. The
   serverless and in-memory D1/API coverage passed.
 
+### Android split-payment client — 2026-10-07
+
+- Android checkout now offers a Split payment mode with exact decimal-to-paise
+  validation for Cash, UPI, Card, Bank, and Credit allocations.
+- Split allocations are stored in the offline Room sale queue through migration
+  `MIGRATION_2_3`, then sent as the server `payments` array when synchronized.
+  Legacy single-mode queued sales continue to send `payment_mode` unchanged.
+- Added JVM coverage for exact paise parsing, unique supported modes, positive
+  amounts, and exact allocation totals.
+- Free GitHub Actions Android verification run `37609110948` (workflow `#20`,
+  commit `96895d2`) passed Android tests, debug APK assembly, and lint. Artifact:
+  `hisab-ui-debug-20`.
+
 ### Next actions
 
 1. Verify the latest stable-signed Codemagic build and record M4/update-notice
