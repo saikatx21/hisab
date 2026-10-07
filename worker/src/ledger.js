@@ -68,6 +68,30 @@ export class UnbalancedVoucher extends Error {}
 const dr = (account, paise) => ({ account, debit: paise, credit: 0 });
 const cr = (account, paise) => ({ account, debit: 0, credit: paise });
 
+function saleSettlementLines(total, paymentMode, settlements) {
+  if (settlements === undefined) return [dr(settlementAccount(paymentMode), total)];
+  if (!Array.isArray(settlements) || settlements.length === 0) {
+    throw new UnbalancedVoucher('sale must have at least one settlement');
+  }
+
+  const seen = new Set();
+  let settled = 0;
+  const lines = settlements.map(({ paymentMode: mode, amountPaise }) => {
+    if (seen.has(mode)) throw new UnbalancedVoucher(`duplicate settlement mode: ${mode}`);
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      throw new UnbalancedVoucher(`invalid settlement amount for ${mode}`);
+    }
+    seen.add(mode);
+    settled += amountPaise;
+    return dr(settlementAccount(mode), amountPaise);
+  });
+
+  if (settled !== total) {
+    throw new UnbalancedVoucher(`settlements ${settled} != sale total ${total}`);
+  }
+  return lines;
+}
+
 /**
  * Validate and prepare a voucher for writing.
  *
@@ -125,10 +149,11 @@ export function buildVoucher(lines) {
  *   Cr Stock in Hand       FIFO cost   }
  */
 export function saleVoucherLines({
-  total, goodsTaxable, serviceTaxable, cgst, sgst, igst, roundOff, cogs, paymentMode,
+  total, goodsTaxable, serviceTaxable, cgst, sgst, igst, roundOff, cogs,
+  paymentMode, settlements,
 }) {
   return buildVoucher([
-    dr(settlementAccount(paymentMode), total),
+    ...saleSettlementLines(total, paymentMode, settlements),
     cr(ACC.SALES, goodsTaxable),
     cr(ACC.SERVICE_INCOME, serviceTaxable),
     cr(ACC.OUTPUT_CGST, cgst),

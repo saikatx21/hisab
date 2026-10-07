@@ -309,6 +309,56 @@ const SERVICE_SENTINEL_STOCK = 999999;
 const MAX_LINE_QTY = 100000;
 
 /**
+ * Parse the optional split-payment shape at the request boundary. A legacy
+ * `payment_mode` remains the default; `payments` is a list only when the
+ * caller needs more than one settlement account for the same sale.
+ */
+function parseSalePayments(body) {
+  if (body.payments === undefined) {
+    const paymentMode = body.payment_mode ?? 'cash';
+    return PAYMENT_MODES.includes(paymentMode)
+      ? { payments: null, paymentMode }
+      : { error: `payment_mode must be one of: ${PAYMENT_MODES.join(', ')}` };
+  }
+
+  if (body.payment_mode !== undefined) {
+    return { error: 'payment_mode cannot be combined with payments' };
+  }
+  if (!Array.isArray(body.payments) || body.payments.length === 0 ||
+      body.payments.length > PAYMENT_MODES.length) {
+    return { error: `payments must contain 1-${PAYMENT_MODES.length} entries` };
+  }
+
+  const seen = new Set();
+  let total = 0;
+  const payments = [];
+  for (const payment of body.payments) {
+    const paymentMode = payment?.payment_mode;
+    const amountPaise = payment?.amount_paise;
+    if (!PAYMENT_MODES.includes(paymentMode)) {
+      return { error: `payment_mode must be one of: ${PAYMENT_MODES.join(', ')}` };
+    }
+    if (seen.has(paymentMode)) {
+      return { error: `payment_mode may appear only once: ${paymentMode}` };
+    }
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+      return { error: `amount_paise must be a positive safe integer for ${paymentMode}` };
+    }
+    if (total > Number.MAX_SAFE_INTEGER - amountPaise) {
+      return { error: 'payments total is too large' };
+    }
+    seen.add(paymentMode);
+    total += amountPaise;
+    payments.push({ paymentMode, amountPaise });
+  }
+
+  return {
+    payments,
+    paymentMode: payments.length === 1 ? payments[0].paymentMode : 'split',
+  };
+}
+
+/**
  * IST is UTC+5:30. A Worker's clock is UTC, and the business is in India, so
  * anything that depends on which calendar day it is — the financial year, and
  * therefore the invoice series — has to be evaluated in local time.
@@ -750,10 +800,9 @@ async function recordSale(request, env) {
   // Cash in Hand for anything it did not recognise, so a typo like "cheque"
   // booked a UPI or card sale as cash. The drawer then never reconciles with the
   // books and nothing records why.
-  const paymentMode = body.payment_mode ?? 'cash';
-  if (!PAYMENT_MODES.includes(paymentMode)) {
-    return json({ error: `payment_mode must be one of: ${PAYMENT_MODES.join(', ')}` }, 400);
-  }
+  const paymentInput = parseSalePayments(body);
+  if (paymentInput.error) return json({ error: paymentInput.error }, 400);
+  const { payments, paymentMode } = paymentInput;
 
   // Merge repeated ids into one line. Both clients key their cart by id so
   // this cannot happen from them, but a sale must have one line per item for
@@ -838,6 +887,17 @@ async function recordSale(request, env) {
     roundOffEnabled: settings.round_off_enabled !== '0',
   });
 
+  if (payments) {
+    const settled = payments.reduce((sum, payment) => sum + payment.amountPaise, 0);
+    if (settled !== totals.total) {
+      return json({
+        error: 'payments must equal the server-computed sale total',
+        expected_paise: totals.total,
+        received_paise: settled,
+      }, 400);
+    }
+  }
+
   // --- FIFO ----------------------------------------------------------------
   // Planned, not applied: the UPDATEs join the same batch as the sale below.
   let cogsTotal = 0;
@@ -879,6 +939,7 @@ async function recordSale(request, env) {
       roundOff: totals.roundOff,
       cogs: cogsTotal,
       paymentMode,
+      settlements: payments ?? undefined,
     });
   } catch (err) {
     if (err instanceof UnbalancedVoucher) {
@@ -930,6 +991,11 @@ async function recordSale(request, env) {
       ctx.buyerState, body.customer_gstin ?? null, paymentMode,
       body.actor_id ?? null, body.business_date ?? null,
     ),
+
+    ...(payments ?? []).map(payment => env.DB.prepare(
+      `INSERT INTO sale_payments (sale_ref, payment_mode, amount_paise)
+       VALUES (?, ?, ?)`
+    ).bind(client_ref, payment.paymentMode, payment.amountPaise)),
 
     ...lines.map(l => env.DB.prepare(
       `INSERT INTO sale_lines

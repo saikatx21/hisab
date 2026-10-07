@@ -1,9 +1,14 @@
 package com.example.pos
 
 import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -17,8 +22,13 @@ import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
+import com.example.pos.payment.PaymentAllocation
+import com.example.pos.payment.SINGLE_PAYMENT_MODES
+import com.example.pos.payment.parseAmountPaise
+import com.example.pos.payment.validSplitPayments
 import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
@@ -94,8 +104,9 @@ class MainActivity : AppCompatActivity() {
     private var lastRef: String? = null
     private var lastInvoiceNo: String? = null
 
-    private val payModes = listOf("cash", "upi", "card", "bank", "credit")
+    private val payModes = SINGLE_PAYMENT_MODES + "split"
     private val formats = listOf("58mm", "80mm", "a4")
+    private var splitPayments: List<PaymentAllocation> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         themeManager = ThemeManager(this)
@@ -121,6 +132,15 @@ class MainActivity : AppCompatActivity() {
 
         b.paymode.adapter = spinner(payModes.map { it.uppercase() })
         b.format.adapter = spinner(listOf("58mm roll", "80mm roll", "A4 invoice"))
+        b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                if (payModes[position] != "split") splitPayments = emptyList()
+                updatePaymentControls()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = updatePaymentControls()
+        }
+        b.splitPayment.setOnClickListener { configureSplitPayment() }
 
         b.charge.setOnClickListener { charge() }
         b.print.setOnClickListener { bill(share = false) }
@@ -326,6 +346,7 @@ class MainActivity : AppCompatActivity() {
         }
         b.total.text = "Total  ₹${formatMoney(total)}"
         b.charge.isEnabled = lines.isNotEmpty()
+        updatePaymentControls()
     }
 
     // -----------------------------------------------------------------------
@@ -337,6 +358,22 @@ class MainActivity : AppCompatActivity() {
 
         val lines = cart.values.toList()
         val total = totalPaise(lines, priceMode, roundOff, registration)
+        val selectedMode = payModes[b.paymode.selectedItemPosition]
+        val paymentsJson = if (selectedMode == "split") {
+            if (!validSplitPayments(splitPayments, total)) {
+                toast("Set split payments equal to ₹${formatMoney(total)}")
+                return
+            }
+            JSONArray().apply {
+                splitPayments.forEach { payment ->
+                    put(
+                        JSONObject()
+                            .put("payment_mode", payment.paymentMode)
+                            .put("amount_paise", payment.amountPaise)
+                    )
+                }
+            }.toString()
+        } else null
 
         // Only ids and quantities matter to the server, which recomputes price
         // and tax from its own catalog. The rest is sent for the record.
@@ -363,7 +400,8 @@ class MainActivity : AppCompatActivity() {
                     totalPaise = total,
                     itemsJson = items,
                     soldAtMillis = System.currentTimeMillis(),
-                    paymentMode = payModes[b.paymode.selectedItemPosition],
+                    paymentMode = selectedMode,
+                    paymentsJson = paymentsJson,
                 )
             )
             sold.forEach { (id, qty) -> dao.decrementStock(id, qty) }
@@ -384,6 +422,75 @@ class MainActivity : AppCompatActivity() {
             toast("Paid ₹${formatMoney(total)}")
             b.entry.requestFocus()
         }
+    }
+
+    private fun updatePaymentControls() {
+        val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
+        val isSplit = selectedMode == "split"
+        b.splitPayment.isVisible = isSplit
+        if (isSplit) {
+            val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+            b.splitPayment.text = if (validSplitPayments(splitPayments, total)) {
+                "Split payment set · ₹${formatMoney(total)}"
+            } else {
+                "Set split payment"
+            }
+        }
+        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+        b.charge.isEnabled = cart.isNotEmpty() &&
+            (!isSplit || validSplitPayments(splitPayments, total))
+    }
+
+    private fun configureSplitPayment() {
+        if (cart.isEmpty()) return
+        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+        val fields = SINGLE_PAYMENT_MODES.associateWith { mode ->
+            EditText(this).apply {
+                hint = "${mode.uppercase()} amount in ₹"
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                gravity = Gravity.CENTER_VERTICAL
+                singleLine = true
+            }
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 0, 48, 0)
+            fields.values.forEach { field ->
+                addView(field, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ))
+            }
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Split payment · ₹${formatMoney(total)}")
+            .setMessage("Enter one or more amounts. Their total must equal the sale total.")
+            .setView(content)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply") { _, _ ->
+                val payments = mutableListOf<PaymentAllocation>()
+                var invalidMode: String? = null
+                for ((mode, field) in fields) {
+                    val text = field.text?.toString().orEmpty().trim()
+                    if (text.isBlank()) continue
+                    val amount = parseAmountPaise(text)
+                    if (amount == null) {
+                        invalidMode = mode
+                        break
+                    }
+                    payments += PaymentAllocation(mode, amount)
+                }
+                if (invalidMode != null) {
+                    toast("Invalid $invalidMode amount")
+                } else if (!validSplitPayments(payments, total)) {
+                    toast("Amounts must equal ₹${formatMoney(total)}")
+                } else {
+                    splitPayments = payments
+                    updatePaymentControls()
+                }
+            }
+            .show()
     }
 
     // -----------------------------------------------------------------------

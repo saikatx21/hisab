@@ -115,6 +115,28 @@ machine changes.
   `npm run test:unit` passed **257/257**; and both Worker entrypoint syntax
   checks passed.
 
+### Phase 2 split-payment foundation — 2026-10-07
+
+- Implemented the approved first slice of multi-payment settlement. `POST /sales`
+  accepts `payments: [{ payment_mode, amount_paise }]` while preserving the
+  legacy single `payment_mode` payload.
+- Added `worker/migrations/0007_sale_payments.sql` with one immutable allocation
+  row per sale/payment mode and a positive integer-paise check. Migration 0007
+  is new and pending review/application; migration 0006 remains untouched.
+- Split settlement debits each mapped account exactly once, stores `sales.payment_mode`
+  as `split` for multiple modes, and keeps GST/FIFO/revenue lines unchanged.
+- Input rejects unknown/duplicate modes, non-positive or unsafe amounts, mixed
+  legacy/new payment fields, and allocations that do not equal the server-
+  computed invoice total. Sale rows, allocations, stock, and journal lines stay
+  in one atomic batch; retries remain idempotent by `client_ref`.
+- Domain tests cover exact Cash/Bank debits, malformed and mismatched input,
+  atomic no-write rejection, retry behavior, and a zero-net trial balance.
+- Verification: targeted ledger/API tests passed **25/25**; `npm run test:unit`
+  passed **260/260**; Worker syntax checks passed; `git diff --check` passed.
+- The full HTTP `npm test` flow was not run because the existing `node_modules`
+  contains the Windows `workerd` binary and cannot run Wrangler under WSL. The
+  serverless and in-memory D1/API coverage passed.
+
 ### Next actions
 
 1. Verify the latest stable-signed Codemagic build and record M4/update-notice

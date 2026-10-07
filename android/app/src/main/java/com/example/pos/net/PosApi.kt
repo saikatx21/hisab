@@ -219,9 +219,12 @@ object PosApi {
             .put("source", "android")
             .put("total", sale.totalPaise)
             .put("items", JSONArray(sale.itemsJson))
-            // Decides which account the sale settles against server-side: cash,
-            // bank, or Sundry Debtors when it is unpaid credit.
-            .put("payment_mode", sale.paymentMode)
+            // A legacy sale uses one payment_mode. Split sales carry their exact
+            // settlement allocations so the server can debit each account.
+            .apply {
+                if (sale.paymentsJson == null) put("payment_mode", sale.paymentMode)
+                else put("payments", JSONArray(sale.paymentsJson))
+            }
             .toString()
 
         val req = Request.Builder()

@@ -83,6 +83,8 @@ data class SaleEntity(
      * disagree and the app would crash on upgrade.
      */
     @ColumnInfo(defaultValue = "cash") val paymentMode: String = "cash",
+    /** JSON array of payment allocations for a split sale; null for legacy modes. */
+    val paymentsJson: String? = null,
 )
 
 @Dao
@@ -243,7 +245,13 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
     }
 }
 
-@Database(entities = [ProductEntity::class, SaleEntity::class], version = 2)
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sales ADD COLUMN paymentsJson TEXT")
+    }
+}
+
+@Database(entities = [ProductEntity::class, SaleEntity::class], version = 3)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -254,7 +262,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build().also { instance = it }
         }
     }

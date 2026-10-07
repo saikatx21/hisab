@@ -9,7 +9,7 @@ const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
   '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql',
+  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -154,6 +154,114 @@ test('creates an atomic credit note against a real sale', async t => {
       FROM voucher_lines
   `).get();
   assert.equal(trialBalance.debits, trialBalance.credits);
+});
+
+test('split sale stores payment allocations and posts exact settlement debits', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare(`INSERT INTO products
+    (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
+    VALUES ('split-good', 'Split good', 250, 'split', 'good', '2106', 1800, 'PCS')`).run();
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise, received_at)
+    VALUES ('split-good', 4, 4, 2000, 2000, '2026-01-01 00:00:00')`).run();
+
+  const saleRef = 'sale-for-split-payment-1';
+  const body = {
+    client_ref: saleRef,
+    total: 500,
+    items: [{ id: 'split-good', qty: 2 }],
+    payments: [
+      { payment_mode: 'cash', amount_paise: 200 },
+      { payment_mode: 'upi', amount_paise: 300 },
+    ],
+  };
+  const response = await f.call('/sales', {
+    method: 'POST',
+    body,
+  });
+  assert.equal(response.status, 201);
+
+  const retry = await f.call('/sales', { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), { ok: true, duplicate: true });
+
+  const sale = f.sqlite.prepare(
+    'SELECT payment_mode FROM sales WHERE client_ref = ?'
+  ).get(saleRef);
+  assert.equal(sale.payment_mode, 'split');
+
+  const payments = f.sqlite.prepare(
+    'SELECT payment_mode, amount_paise FROM sale_payments WHERE sale_ref = ? ORDER BY payment_mode'
+  ).all(saleRef);
+  assert.deepEqual(payments.map(row => ({ ...row })), [
+    { payment_mode: 'cash', amount_paise: 200 },
+    { payment_mode: 'upi', amount_paise: 300 },
+  ]);
+
+  const journal = f.sqlite.prepare(`
+    SELECT vl.account_code, vl.debit_paise
+      FROM voucher_lines vl
+      JOIN vouchers v ON v.id = vl.voucher_id
+     WHERE v.type = 'sale' AND v.ref = ?
+       AND vl.debit_paise > 0
+       AND vl.account_code IN ('1000', '1010')
+     ORDER BY vl.account_code
+  `).all(saleRef);
+  assert.deepEqual(journal.map(row => ({ ...row })), [
+    { account_code: '1000', debit_paise: 200 },
+    { account_code: '1010', debit_paise: 300 },
+  ]);
+
+  const trialBalance = f.sqlite.prepare(`
+    SELECT COALESCE(SUM(debit_paise), 0) AS debits,
+           COALESCE(SUM(credit_paise), 0) AS credits
+      FROM voucher_lines
+  `).get();
+  assert.equal(trialBalance.debits, trialBalance.credits);
+});
+
+test('split payment validation rejects malformed or mismatched allocations', async t => {
+  const f = fixture(t);
+  const base = {
+    client_ref: 'split-payment-invalid-1',
+    total: 500,
+    items: [{ id: 'not-read-after-validation', qty: 1 }],
+  };
+
+  for (const payments of [
+    [{ payment_mode: 'cash', amount_paise: 0 }],
+    [{ payment_mode: 'cheque', amount_paise: 500 }],
+    [
+      { payment_mode: 'cash', amount_paise: 250 },
+      { payment_mode: 'cash', amount_paise: 250 },
+    ],
+  ]) {
+    const response = await f.call('/sales', {
+      method: 'POST',
+      body: { ...base, client_ref: `${base.client_ref}-${payments.length}`, payments },
+    });
+    assert.equal(response.status, 400);
+  }
+
+  f.sqlite.prepare(`INSERT INTO products
+    (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
+    VALUES ('mismatch-good', 'Mismatch good', 250, 'split', 'good', '2106', 1800, 'PCS')`).run();
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise, received_at)
+    VALUES ('mismatch-good', 2, 2, 1000, 1000, '2026-01-01 00:00:00')`).run();
+
+  const mismatch = await f.call('/sales', {
+    method: 'POST',
+    body: {
+      client_ref: 'split-payment-mismatch-1',
+      total: 500,
+      items: [{ id: 'mismatch-good', qty: 2 }],
+      payments: [{ payment_mode: 'cash', amount_paise: 499 }],
+    },
+  });
+  assert.equal(mismatch.status, 400);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM sales').get().n, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM sale_payments').get().n, 0);
 });
 
 test('credit-note retries are idempotent and do not consume another number', async t => {

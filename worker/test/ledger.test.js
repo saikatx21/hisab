@@ -277,6 +277,32 @@ test('a sale posts revenue split by goods and services', () => {
   assert.equal(byAccount[ACC.STOCK].cr, 2000);
 });
 
+test('a split sale debits each settlement account exactly once', () => {
+  const db = realDb();
+  const v = saleVoucherLines({
+    total: 9000, goodsTaxable: 4237, serviceTaxable: 3390,
+    cgst: 686, sgst: 687, igst: 0, roundOff: 0, cogs: 2000,
+    settlements: [
+      { paymentMode: 'cash', amountPaise: 4000 },
+      { paymentMode: 'upi', amountPaise: 5000 },
+    ],
+  });
+  db.batch(voucherStatements(db, { type: 'sale', ref: 'split-1', narration: 'split' }, v.lines));
+
+  const settlementRows = db.query(
+    `SELECT account_code, debit_paise
+       FROM voucher_lines
+      WHERE debit_paise > 0 AND account_code IN (?, ?)
+      ORDER BY account_code`,
+    ACC.CASH,
+    ACC.BANK,
+  ).map(row => ({ ...row }));
+  assert.deepEqual(settlementRows, [
+    { account_code: ACC.CASH, debit_paise: 4000 },
+    { account_code: ACC.BANK, debit_paise: 5000 },
+  ]);
+});
+
 test('a credit sale posts to Sundry Debtors, not Cash', () => {
   const db = realDb();
   const v = saleVoucherLines({
