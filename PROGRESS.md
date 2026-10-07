@@ -19,6 +19,18 @@ automated handoff checkpoint`). **Do not use:** `main`, `git add .`, reset, stas
 local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
 machine changes.
 
+### Cloud Android verification handoff — 2026-10-07
+
+- The owner approved committing/pushing the focused frontend change on
+  `feat/p2-client-foundation` and downloading its cloud-built test APK.
+- The fix preserves payment mode and exact split allocations across Activity
+  recreation, rejects invalid saved allocations, and clears them after checkout.
+- Local Android verification passed 70 tests, debug assembly and lint (0 errors,
+  68 warnings). The existing Worker unit suite passed 261/261.
+- Cloud workflow: `.github/workflows/android-verify.yml`; its push-triggered
+  verification and APK download are pending at this handoff checkpoint.
+- Generated artifacts and inherited differences remain unstaged.
+
 ### Saved continuation — 2026-10-07
 
 - Stable Codemagic debug signing is implemented in `4285b27`; the owner reports

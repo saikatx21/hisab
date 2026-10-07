@@ -92,6 +92,24 @@ variables defined in `codemagic.yaml`.
    clipped text and usable touch targets at phone/tablet widths.
 10. **Capture protection:** Android screenshots/screen recording remain blocked
     on the workspace and till through `FLAG_SECURE`. Report UI issues in text.
+11. **Confirmed split-payment draft preservation (device acceptance pending):**
+    - With a cached catalogue offline, record Home's pending/rejected-sale counts.
+      Create a draft in Sell, select SPLIT, enter supported allocations totalling
+      the displayed cart total and tap Apply. Confirm “Split payment set” and
+      enabled Charge. Rotate, then change the till theme to recreate the screen;
+      after each, SPLIT remains selected, the cart/total are unchanged and the
+      confirmed split remains set with Charge enabled, without re-entering amounts.
+    - Change a quantity so the cart total no longer matches those allocations.
+      Confirm “Set split payment” and disabled Charge, including after rotation
+      and theme recreation. After recreation, Charge becomes enabled only after
+      applying valid replacement allocations matching the current cart total.
+    - Select a supported single-payment mode; verify it remains selected after
+      rotation and theme recreation. Do not tap Charge during these draft checks;
+      return Home and confirm pending/rejected-sale counts are unchanged.
+    - Checking that allocations clear for the next sale requires an already-
+      approved disposable posting test environment. Only there, after a test sale
+      is queued, create a new draft with the same total and select SPLIT: expect
+      “Set split payment” and disabled Charge until new valid allocations are applied.
 
 Device checks do not establish banking-standard security. Existing shared till
 credentials and the local offline database require separately reviewed security

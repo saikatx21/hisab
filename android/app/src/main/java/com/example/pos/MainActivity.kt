@@ -25,6 +25,8 @@ import com.example.pos.net.PosApi
 import com.example.pos.payment.PaymentAllocation
 import com.example.pos.payment.SINGLE_PAYMENT_MODES
 import com.example.pos.payment.parseAmountPaise
+import com.example.pos.payment.paymentDraftSnapshot
+import com.example.pos.payment.restorePaymentDraft
 import com.example.pos.payment.validSplitPayments
 import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
@@ -123,18 +125,22 @@ class MainActivity : AppCompatActivity() {
         inactivityLock = InactivityLockController(this)
         inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
         inactivityLock.install()
-        restoreState(savedInstanceState)
+        val restoredPaymentMode = restoreState(savedInstanceState)
 
         b.products.layoutManager = GridLayoutManager(this, 3)
         b.products.adapter = products
         b.cart.layoutManager = LinearLayoutManager(this)
         b.cart.adapter = cartView
 
+        // The explicit payment draft owns this selection, not view hierarchy state.
+        b.paymode.isSaveEnabled = false
+        b.paymode.isSaveFromParentEnabled = false
         b.paymode.adapter = spinner(payModes.map { it.uppercase() })
+        b.paymode.setSelection(payModes.indexOf(restoredPaymentMode).coerceAtLeast(0), false)
         b.format.adapter = spinner(listOf("58mm roll", "80mm roll", "A4 invoice"))
         b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                if (payModes[position] != "split") splitPayments = emptyList()
+                if (payModes.getOrNull(position) != "split") splitPayments = emptyList()
                 updatePaymentControls()
             }
 
@@ -358,7 +364,7 @@ class MainActivity : AppCompatActivity() {
 
         val lines = cart.values.toList()
         val total = totalPaise(lines, priceMode, roundOff, registration)
-        val selectedMode = payModes[b.paymode.selectedItemPosition]
+        val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
         val paymentsJson = if (selectedMode == "split") {
             if (!validSplitPayments(splitPayments, total)) {
                 toast("Set split payments equal to ₹${formatMoney(total)}")
@@ -407,6 +413,7 @@ class MainActivity : AppCompatActivity() {
             sold.forEach { (id, qty) -> dao.decrementStock(id, qty) }
 
             cart.clear()
+            splitPayments = emptyList()
             cartView.lastId = null
             catalog = dao.products()
             showFiltered()
@@ -591,6 +598,13 @@ class MainActivity : AppCompatActivity() {
      * from a potentially refreshed server catalog.
      */
     override fun onSaveInstanceState(outState: Bundle) {
+        val paymentDraft = paymentDraftSnapshot(
+            payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash",
+            splitPayments,
+        )
+        outState.putString(KEY_PAYMENT_MODE, paymentDraft.selectedMode)
+        outState.putStringArrayList(KEY_PAYMENT_MODES, ArrayList(paymentDraft.paymentModes))
+        outState.putIntegerArrayList(KEY_PAYMENT_AMOUNTS, ArrayList(paymentDraft.amountsPaise))
         outState.putString(KEY_CART, cartSnapshot())
         outState.putString(KEY_PRICE_MODE, priceMode)
         outState.putBoolean(KEY_ROUND_OFF, roundOff)
@@ -600,14 +614,22 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    private fun restoreState(state: Bundle?) {
-        if (state == null) return
+    private fun restoreState(state: Bundle?): String {
+        if (state == null) return "cash"
         priceMode = state.getString(KEY_PRICE_MODE, priceMode)
         roundOff = state.getBoolean(KEY_ROUND_OFF, roundOff)
         registration = state.getString(KEY_REGISTRATION, registration)
         lastRef = state.getString(KEY_LAST_REF)
         lastInvoiceNo = state.getString(KEY_LAST_INVOICE)
         state.getString(KEY_CART)?.let(::restoreCart)
+        val paymentDraft = restorePaymentDraft(
+            selectedMode = state.getString(KEY_PAYMENT_MODE),
+            paymentModes = state.getStringArrayList(KEY_PAYMENT_MODES),
+            amountsPaise = state.getIntegerArrayList(KEY_PAYMENT_AMOUNTS),
+            totalPaise = totalPaise(cart.values.toList(), priceMode, roundOff, registration),
+        )
+        splitPayments = paymentDraft.payments
+        return paymentDraft.selectedMode
     }
 
     private fun cartSnapshot(): String {
@@ -667,6 +689,9 @@ class MainActivity : AppCompatActivity() {
         if (isNull(key)) null else optString(key).ifBlank { null }
 
     companion object {
+        private const val KEY_PAYMENT_MODE = "payment_mode"
+        private const val KEY_PAYMENT_MODES = "payment_modes"
+        private const val KEY_PAYMENT_AMOUNTS = "payment_amounts_paise"
         private const val KEY_CART = "cart_snapshot"
         private const val KEY_PRICE_MODE = "cart_price_mode"
         private const val KEY_ROUND_OFF = "cart_round_off"
