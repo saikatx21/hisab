@@ -4,15 +4,15 @@
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
-**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `741250d` (`docs: automate APK build handoff`).
+**Implementation checkpoint:** `aa1f1db` (`feat: add private APK update notices`); latest pushed documentation checkpoint: `3671b11` (`docs: update automated handoff checkpoint`).
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 frontend presentation and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Latest pushed commit:** `741250d` (`docs: automate
-APK build handoff`). **Do not use:** `main`, `git add .`, reset, stash,
+`feat/p2-client-foundation`. **Latest pushed commit:** `3671b11` (`docs: update
+automated handoff checkpoint`). **Do not use:** `main`, `git add .`, reset, stash,
 local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
 machine changes.
 
@@ -138,7 +138,7 @@ migrations only. Do not apply the unfinished `worker/migrations/0006`.
 > and Indian-BookKeeping-Software-Functional-Spec.md fully, then
 > docs/android-update-policy.md and docs/frontend-manual-checks.md. Work in WSL
 > at /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid on
-> feat/p2-client-foundation. Latest pushed checkpoint is 741250d; implementation
+> feat/p2-client-foundation. Latest pushed checkpoint is 3671b11; implementation
 > aa1f1db adds private APK update notices and versioned plain-text announcements;
 > 0918deb adds M4 client hardening. GitHub run 37532882883 passed Android debug
 > tests, assembly and lint; Worker unit tests were 254/254. Preserve inherited
