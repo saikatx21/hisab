@@ -3,7 +3,7 @@
 #
 # One-time setup in the Codemagic UI (I can't do this part for you):
 #   1. codemagic.io -> sign up with GitHub -> authorize access to pos-hybrid.
-#   2. Add application -> pick saikat212567-cell/pos-hybrid -> "Android app".
+#   2. Add application -> pick saikatx21/hisab -> "Android app".
 #   3. It detects this file automatically. `android-ui-verify` builds the debug
 #      APK automatically on pushes to feat/p2-client-foundation using the
 #      dedicated stable `hisab-debug-key`. Use `android-fast-verify` only when
@@ -14,7 +14,7 @@
 #   5. Create group `github` with:
 #        GH_TOKEN  = a GitHub token with `repo` scope
 #      (github.com/settings/tokens -> fine-grained -> Contents: read+write
-#       on saikat212567-cell/pos-hybrid)
+#       on saikatx21/hisab)
 #      Tick "Secure" on all three so they're masked in build logs.
 #   6. Under Team settings > codemagic.yaml settings > Code signing identities
 #      > Android keystores, upload a new Hisab-only keystore with reference name
@@ -228,13 +228,13 @@ workflows:
           # --clobber so re-running a build for the same tag replaces the asset
           # instead of failing.
           gh release create "$CM_TAG" "pos-$CM_TAG.apk" \
-            --repo saikat212567-cell/pos-hybrid \
+            --repo saikatx21/hisab \
             --title "POS $CM_TAG" \
             --generate-notes \
             || gh release upload "$CM_TAG" "pos-$CM_TAG.apk" \
-                 --repo saikat212567-cell/pos-hybrid --clobber
+                 --repo saikatx21/hisab --clobber
 
-          echo "Published: https://github.com/saikat212567-cell/pos-hybrid/releases/tag/$CM_TAG"
+          echo "Published: https://github.com/saikatx21/hisab/releases/tag/$CM_TAG"
 
     artifacts:
       - android/app/build/outputs/**/*.apk
