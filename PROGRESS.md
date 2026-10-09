@@ -7,7 +7,7 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `dcf10da` (`fix: preserve shell navigation around till`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37984332339`.
+**Implementation checkpoint:** `dcf10da` (`fix: preserve shell navigation around till`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37984332339`; owner device acceptance passed.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -19,9 +19,10 @@ shell navigation around till`); cloud run `37984332339` passed Android tests,
 debug assembly, lint and artifact upload. Artifact: `hisab-ui-debug-25`.
 **Do not use:** `main`, `git add .`, reset, stash, local emulator,
 migration `0006`, production sales, or unapproved cloud machine changes.
-**Verification exception:** the owner approved the focused Stock refresh
-commit/push and cloud verification. Cloud verification remains the normal
-Android build path; physical-device acceptance is still pending.
+**Verification exception:** the owner approved the focused frontend
+commit/pushes and cloud verification. The owner also installed `hisab-ui-debug-25`
+and reported successful device acceptance for Back navigation and automatic
+credential unlock; device model/version were not supplied.
 
 ### Saved resume handoff — 2026-10-07
 
@@ -146,10 +147,13 @@ Android build path; physical-device acceptance is still pending.
   `SecurityPolicyTest.kt`. Scoped diff checks passed before commit. Cloud run
   `37984332339` passed `:app:testDebugUnitTest :app:assembleDebug
   :app:lintDebug`; artifact is `hisab-ui-debug-25`.
-- Next action: install the new artifact and retest Back from Sell, Stock, Books,
-  More and Home, plus automatic fingerprint prompt after a real lock. Record
-  the device model, Android version and exact result before changing behavior
-  again.
+- The owner installed `hisab-ui-debug-25` and reported that the automatic
+  credential prompt and Back behavior now work correctly. Device model and
+  Android version were not supplied, so the result is owner-reported rather
+  than a reproducible device record.
+- Frontend debug acceptance is complete for this checkpoint. The next build
+  step is the manually triggered Codemagic `android-fast-verify` signed release
+  APK using `hisab-upload-key`; it must not be replaced by a debug-signed APK.
 
 ### Remaining Phase 2 after supplier-return slice
 

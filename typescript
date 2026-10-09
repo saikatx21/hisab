@@ -63,12 +63,13 @@ Immediate frontend task: perform the manual device checks from
 `docs/frontend-manual-checks.md` using the compatible signed APK when it is
 available. Record the device model, Android version, theme and actual results.
 Do not claim physical-device acceptance from the successful cloud build alone.
-Retest Back from Sell, Stock, Books, More and Home, and automatic fingerprint
-prompt after a real lock. The owner previously reported Back exiting and then
-requesting fingerprint from every tested screen; device model and Android
-version remain unknown. After the retest, choose and approve another bounded
-Phase 2 client slice. Do not begin Phase 3, M6/RBAC or shared-database
-multi-company support.
+The owner installed `hisab-ui-debug-25` and reported that Back and automatic
+fingerprint unlock now work correctly; device model and Android version remain
+unknown. Frontend debug acceptance is complete. The next build is the manual
+Codemagic `android-fast-verify` signed release APK using `hisab-upload-key`.
+After the signed build, preserve installed data and verify update/signature
+compatibility before selecting another bounded Phase 2 client slice. Do not
+begin Phase 3, M6/RBAC or shared-database multi-company support.
 
 Stay in Phase 2. Supplier returns, separate damage/loss with ITC reversal and
 parts of GSTR reporting are still incomplete. GST-adjusting sales credit notes
