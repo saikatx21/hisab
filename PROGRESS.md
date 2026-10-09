@@ -152,8 +152,12 @@ credential unlock; device model/version were not supplied.
   Android version were not supplied, so the result is owner-reported rather
   than a reproducible device record.
 - Frontend debug acceptance is complete for this checkpoint. The next build
-  step is the manually triggered Codemagic `android-fast-verify` signed release
-  APK using `hisab-upload-key`; it must not be replaced by a debug-signed APK.
+  step is the Codemagic `android-fast-verify` signed release APK using
+  `hisab-upload-key`; it must not be replaced by a debug-signed APK. Commit
+  `0c374fb` now triggers that workflow only for pushed `v*` version tags.
+- Android `version.json` currently declares version `1.0.0` / code `1`, so the
+  first intentional release trigger would be tag `v1.0.0`. That tag has not
+  been created or pushed in this checkpoint.
 
 ### Remaining Phase 2 after supplier-return slice
 

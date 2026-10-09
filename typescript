@@ -67,9 +67,14 @@ The owner installed `hisab-ui-debug-25` and reported that Back and automatic
 fingerprint unlock now work correctly; device model and Android version remain
 unknown. Frontend debug acceptance is complete. The next build is the manual
 Codemagic `android-fast-verify` signed release APK using `hisab-upload-key`.
-After the signed build, preserve installed data and verify update/signature
-compatibility before selecting another bounded Phase 2 client slice. Do not
-begin Phase 3, M6/RBAC or shared-database multi-company support.
+Commit `0c374fb` automates that workflow for pushed `v*` tags only; normal
+feature pushes remain debug verification builds. `android/version.json` is
+currently version `1.0.0` / code `1`, so pushing `v1.0.0` will trigger the first
+release build after confirming the Codemagic key and `posapi` group. Do not
+create or push that release tag without explicit approval. After the signed
+build, preserve installed data and verify update/signature compatibility before
+selecting another bounded Phase 2 client slice. Do not begin Phase 3, M6/RBAC
+or shared-database multi-company support.
 
 Stay in Phase 2. Supplier returns, separate damage/loss with ITC reversal and
 parts of GSTR reporting are still incomplete. GST-adjusting sales credit notes
