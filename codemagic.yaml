@@ -27,8 +27,8 @@
 #      never replace `hisab-upload-key`. Generate it privately with keytool and
 #      keep an independent backup; never commit the keystore or passwords.
 #
-# `android-fast-verify` is manually triggered after the keystore is configured
-# and uses free individual-plan `mac_mini_m2`.
+# `android-fast-verify` is triggered by a version tag after the keystore is
+# configured and uses free individual-plan `mac_mini_m2`.
 # Linux X2 is faster but requires a billing-enabled Codemagic plan.
 # Push a v* tag     -> the opt-in release workflow publishes to GitHub Releases.
 
@@ -104,6 +104,14 @@ workflows:
       cache_paths:
         - $HOME/.gradle/caches
         - $HOME/.gradle/wrapper
+
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+          include: true
+      cancel_previous_builds: true
 
     scripts:
       - name: Require API configuration
