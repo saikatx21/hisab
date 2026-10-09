@@ -16,7 +16,7 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 **Active phase:** Phase 2 completion and stabilization. **Branch:**
 `feat/p2-client-foundation`. **Cloud-verified code:** `dcf10da` (`fix: preserve
 shell navigation around till`); cloud run `37984332339` passed Android tests,
-debug assembly, lint and artifact upload. Artifact: `hisab-ui-debug-24`.
+debug assembly, lint and artifact upload. Artifact: `hisab-ui-debug-25`.
 **Do not use:** `main`, `git add .`, reset, stash, local emulator,
 migration `0006`, production sales, or unapproved cloud machine changes.
 **Verification exception:** the owner approved the focused Stock refresh
@@ -145,7 +145,7 @@ Android build path; physical-device acceptance is still pending.
 - Added a regression for internal activity transitions in
   `SecurityPolicyTest.kt`. Scoped diff checks passed before commit. Cloud run
   `37984332339` passed `:app:testDebugUnitTest :app:assembleDebug
-  :app:lintDebug`; artifact is `hisab-ui-debug-24`.
+  :app:lintDebug`; artifact is `hisab-ui-debug-25`.
 - Next action: install the new artifact and retest Back from Sell, Stock, Books,
   More and Home, plus automatic fingerprint prompt after a real lock. Record
   the device model, Android version and exact result before changing behavior

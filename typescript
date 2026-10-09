@@ -12,7 +12,7 @@ Older handoffs are historical; the top PROGRESS.md card is authoritative.
 Current verified state:
 - The automatic credential-prompt and Shell/Sell Back-navigation fixes are in
   commit `dcf10da`. GitHub Android run `37984332339` passed tests, debug
-  assembly and lint; download artifact `hisab-ui-debug-24`.
+  assembly and lint; download artifact `hisab-ui-debug-25`.
 - Stock catalogue refresh is implemented in commit `ebed76d`. GitHub Android
   run `37970561469` passed `:app:testDebugUnitTest :app:assembleDebug
   :app:lintDebug` and uploaded `hisab-ui-debug-23`.
