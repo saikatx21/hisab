@@ -10,6 +10,9 @@ Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 1
 Older handoffs are historical; the top PROGRESS.md card is authoritative.
 
 Current verified state:
+- Stock catalogue refresh is implemented in commit `ebed76d`. GitHub Android
+  run `37970561469` passed `:app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` and uploaded `hisab-ui-debug-23`.
 - Split-payment draft preservation is implemented at 71da84b. GitHub Android
   run 37673376658 passed 70/70 tests, debug assembly and lint.
 - The downloaded test APK is
@@ -29,16 +32,15 @@ Current verified state:
 - Physical-device acceptance and stable Codemagic signer compatibility remain
   unverified; see docs/frontend-manual-checks.md and docs/android-update-policy.md.
 
-Current unverified frontend change:
+Frontend change just verified:
 - Stock now has an explicit Refresh catalogue action in
   android/app/src/main/java/com/example/pos/ui/shell/StockFragment.kt,
   android/app/src/main/res/layout/fragment_stock.xml and
   android/app/src/main/res/values/strings.xml. It reuses GET /items and the
   transactional Room cache replacement, preserving the last cache on failure.
-- Before the approved cloud handoff, only scoped git diff --check had passed for
-  this change. Do not claim Android tests, assembly, lint, an APK or device
-  acceptance until the cloud workflow has run. Do not use local Gradle or an
-  emulator.
+- The cloud workflow passed the Android tests, debug assembly and lint. The
+  uploaded manual-test APK is `hisab-ui-debug-23`; physical-device acceptance
+  is still unverified. Do not use local Gradle or an emulator.
 
 The approved supplier-return/debit-note slice is implemented and documented in
 docs/phase2-supplier-return-contract.md. Review the implementation and the
@@ -54,12 +56,12 @@ first. Do not implement a new posting/tax/schema/API slice without its own
 approval. Do not begin Phase 3, M6/RBAC or shared-database multi-company
 support.
 
-Immediate frontend verification task: obtain an approved cloud Android run for
-the uncommitted Stock catalogue-refresh change using
-`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. The normal workflow
-requires a permitted commit/push or equivalent cloud trigger; do not commit or
-push without explicit approval. After verification, perform the manual device
-checks when a compatible signed APK and physical device are available.
+Immediate frontend task: perform the manual device checks from
+`docs/frontend-manual-checks.md` using the compatible signed APK when it is
+available. Record the device model, Android version, theme and actual results.
+Do not claim physical-device acceptance from the successful cloud build alone.
+After that, choose and approve another bounded Phase 2 client slice. Do not
+begin Phase 3, M6/RBAC or shared-database multi-company support.
 
 Stay in Phase 2. Supplier returns, separate damage/loss with ITC reversal and
 parts of GSTR reporting are still incomplete. GST-adjusting sales credit notes

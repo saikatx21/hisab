@@ -7,20 +7,21 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `71da84b` (`fix: preserve split payment drafts`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37673376658`.
+**Implementation checkpoint:** `ebed76d` (`feat: add stock catalogue refresh`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37970561469`.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 completion and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Cloud-verified code:** `71da84b` (`fix: preserve
-split payment drafts`); cloud run `37673376658` passed tests, assembly and lint.
+`feat/p2-client-foundation`. **Cloud-verified code:** `ebed76d` (`feat: add
+stock catalogue refresh`); cloud run `37970561469` passed Android tests, debug
+assembly, lint and artifact upload. Artifact: `hisab-ui-debug-23`.
 **Do not use:** `main`, `git add .`, reset, stash, local emulator,
 migration `0006`, production sales, or unapproved cloud machine changes.
-**Verification exception:** the owner authorized autonomous verification of the
-current draft-preservation slice; the bounded installed Windows Gradle/SDK run
-is recorded below. Cloud verification remains the normal Android build path.
+**Verification exception:** the owner approved the focused Stock refresh
+commit/push and cloud verification. Cloud verification remains the normal
+Android build path; physical-device acceptance is still pending.
 
 ### Saved resume handoff — 2026-10-07
 
@@ -42,11 +43,9 @@ is recorded below. Cloud verification remains the normal Android build path.
   and logs remain in `.cloud-verification/`. Replay instructions are in
   `docs/local-phase2-verification.md`; the prior local-D1 approval was bounded to
   that completed verification slice.
-- The next frontend slice is an explicit Stock-screen catalogue refresh. The
-  implementation is present but not yet cloud-verified; do not claim Android
-  tests, assembly or lint for this uncommitted change. After that verification,
-  continue with the pending physical-device/signing checks or select another
-  bounded Phase 2 client slice.
+- The Stock-screen catalogue refresh is now cloud-verified in run
+  `37970561469`. Continue with the pending physical-device/signing checks or
+  select another bounded Phase 2 client slice.
 - Handoff verification: read back both edited files;
   `git diff --check -- PROGRESS.md` and
   `git diff --no-index --check -- /dev/null typescript` passed.
@@ -111,12 +110,11 @@ is recorded below. Cloud verification remains the normal Android build path.
   an honest failure message. An unconfigured build explains why refresh is not
   available.
 - Changed only `StockFragment.kt`, `fragment_stock.xml` and `strings.xml` for
-  this slice. Scoped `git diff --check` passed. No local Gradle, emulator,
-  cloud run or APK claim had been made before the approved cloud handoff.
-- The owner then approved a focused commit/push containing this Android slice
-  and its checkpoint documentation so the cloud workflow can run.
-- Next verification requires the approved cloud Android workflow:
-  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. Physical-device
+  the implementation. Scoped `git diff --check` passed before the handoff.
+- Commit `ebed76d` was pushed after approval. Cloud run `37970561469` passed
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` and uploaded
+  artifact `hisab-ui-debug-23` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/37970561469`). Physical-device
   acceptance remains a separate manual step.
 
 ### Supplier-return follow-up review — paused 2026-10-09
