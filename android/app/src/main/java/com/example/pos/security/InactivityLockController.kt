@@ -119,10 +119,17 @@ class InactivityLockController(
     }
 
     private fun lock() {
+        if (locked) return
         locked = true
         updateOverlayForDeviceSecurity()
         overlay?.visibility = View.VISIBLE
         overlay?.requestFocus()
+        // Show the system credential prompt as soon as the lock is visible.
+        // The overlay button remains available when the operator cancels or
+        // needs to retry the fingerprint/PIN prompt.
+        overlay?.post {
+            if (locked && !awaitingCredential && root != null) unlockAction?.invoke()
+        }
     }
 
     private fun updateOverlayForDeviceSecurity() {
