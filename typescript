@@ -1,0 +1,72 @@
+Resume Hisab Phase 2 completion from the top Current resume card in PROGRESS.md.
+
+Workspace: /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid
+Branch: feat/p2-client-foundation
+Saved HEAD: 7b010f9 (docs: record cloud payment draft verification)
+
+Read AGENTS.md fully, PROGRESS.md's current resume card, and
+docs/local-phase2-verification.md. Read the relevant sections of
+Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 13).
+Older handoffs are historical; the top PROGRESS.md card is authoritative.
+
+Current verified state:
+- Split-payment draft preservation is implemented at 71da84b. GitHub Android
+  run 37673376658 passed 70/70 tests, debug assembly and lint.
+- The downloaded test APK is
+  .cloud-verification/hisab-ui-debug-21/outputs/apk/debug/app-debug.apk.
+- Real local D1 split-payment acceptance passed 21/21; the full Worker suite
+  passed 388/388. These are recorded results; establish a fresh baseline when
+  beginning implementation and distinguish new runs from prior evidence.
+- Only migrations 0001–0005, 0007 and 0008 were applied to disposable local D1.
+  Migration 0006 remains untouched; 0007 and 0008 remain unapplied to production.
+- The local verification server is stopped. Persistence and logs remain in
+  .cloud-verification/. Windows Node.js 24 and Windows workerd are the working
+  runtime; Linux workerd hangs on this WSL1 host. Follow the replay document
+  and obtain approval before a new migration session.
+- worker/test/split-payment-live.test.js, docs/local-phase2-verification.md,
+  latest PROGRESS.md edits and this prompt remain uncommitted. Preserve all
+  inherited tracked/untracked changes, offline sales and signing identities.
+- Physical-device acceptance and stable Codemagic signer compatibility remain
+  unverified; see docs/frontend-manual-checks.md and docs/android-update-policy.md.
+
+Current unverified frontend change:
+- Stock now has an explicit Refresh catalogue action in
+  android/app/src/main/java/com/example/pos/ui/shell/StockFragment.kt,
+  android/app/src/main/res/layout/fragment_stock.xml and
+  android/app/src/main/res/values/strings.xml. It reuses GET /items and the
+  transactional Room cache replacement, preserving the last cache on failure.
+- Before the approved cloud handoff, only scoped git diff --check had passed for
+  this change. Do not claim Android tests, assembly, lint, an APK or device
+  acceptance until the cloud workflow has run. Do not use local Gradle or an
+  emulator.
+
+The approved supplier-return/debit-note slice is implemented and documented in
+docs/phase2-supplier-return-contract.md. Review the implementation and the
+recorded evidence in PROGRESS.md: targeted tests 6/6, Worker unit tests 267/267,
+full local HTTP suite 394/394, and real local-D1 split/debit-note checks 22/22.
+Migration 0008 is applied only to the disposable local D1; production has not
+been migrated or deployed. The local Worker is stopped.
+
+After the Stock refresh cloud verification, choose and approve one new bounded
+Phase 2 slice, preferably the damage/loss/write-off voucher with ITC reversal or
+the remaining GSTR work. Review the relevant spec sections and current code
+first. Do not implement a new posting/tax/schema/API slice without its own
+approval. Do not begin Phase 3, M6/RBAC or shared-database multi-company
+support.
+
+Immediate frontend verification task: obtain an approved cloud Android run for
+the uncommitted Stock catalogue-refresh change using
+`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. The normal workflow
+requires a permitted commit/push or equivalent cloud trigger; do not commit or
+push without explicit approval. After verification, perform the manual device
+checks when a compatible signed APK and physical device are available.
+
+Stay in Phase 2. Supplier returns, separate damage/loss with ITC reversal and
+parts of GSTR reporting are still incomplete. GST-adjusting sales credit notes
+remain disabled pending recorded CA decisions. Do not begin Phase 3 or M6/RBAC.
+
+Run routine checks yourself within approved scope. Do not use main, git add .,
+reset, stash, migration 0006, production sales or an emulator. Do not commit,
+push, deploy, change dependencies or apply new migrations without explicit
+approval. Keep accounting ledger-first and posted entries immutable. Finish
+by saving exact results, open questions and the next resume action in PROGRESS.md.

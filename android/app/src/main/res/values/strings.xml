@@ -30,7 +30,12 @@
     <string name="stock_title">Items &amp; stock</string>
     <string name="stock_subtitle">Browse the catalogue saved on this device.</string>
     <string name="stock_empty_title">No saved items yet</string>
-    <string name="stock_empty_body">Open Sell with a configured connection to refresh the catalogue, then return here to browse.</string>
+    <string name="stock_empty_body">Tap Refresh catalogue with a configured connection to load items onto this device.</string>
+    <string name="stock_refresh">Refresh catalogue</string>
+    <string name="stock_refreshing">Refreshing the saved catalogue…</string>
+    <string name="stock_refresh_success">Catalogue refreshed on this device.</string>
+    <string name="stock_refresh_failed">Refresh failed. The saved catalogue is unchanged.</string>
+    <string name="stock_refresh_not_configured">Configure the API connection before refreshing the catalogue.</string>
     <string name="stock_search_hint">Search name, code, barcode or HSN/SAC</string>
     <string name="stock_filter_all">All items</string>
     <string name="stock_filter_goods">Goods</string>

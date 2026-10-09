@@ -11,10 +11,14 @@ import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
 import com.example.pos.databinding.FragmentStockBinding
+import com.example.pos.net.PosApi
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Reads the existing device cache, not the admin-only stock valuation report. */
 class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding::inflate) {
@@ -32,6 +36,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueList.adapter = adapter
         b.catalogueSearch.doAfterTextChanged { render() }
         b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
+        b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.empty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
     }
 
@@ -80,6 +85,37 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         } else {
             b.empty.root.isVisible = false
             b.catalogueList.isVisible = true
+        }
+    }
+
+    /** Refreshes the device cache without making the Stock screen a valuation report. */
+    private fun refreshCatalog() {
+        if (!PosApi.configured) {
+            Snackbar.make(b.root, R.string.stock_refresh_not_configured, Snackbar.LENGTH_LONG).show()
+            return
+        }
+
+        b.refreshCatalog.isEnabled = false
+        b.catalogueStatus.setText(R.string.stock_refreshing)
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
+                withContext(Dispatchers.IO) {
+                    PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                }
+                catalog = fresh
+                loaded = true
+                render()
+                Snackbar.make(b.root, R.string.stock_refresh_success, Snackbar.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the last known cache visible. A failed refresh must not
+                // turn a usable offline catalogue into an empty screen.
+                render()
+                Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+            }
+            b.refreshCatalog.isEnabled = true
         }
     }
 

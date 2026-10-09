@@ -1,6 +1,6 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-07
+**Last Updated:** 2026-10-09
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
@@ -13,12 +13,384 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ## Current resume card — read this first
 
-**Active phase:** Phase 2 frontend presentation and stabilization. **Branch:**
+**Active phase:** Phase 2 completion and stabilization. **Branch:**
 `feat/p2-client-foundation`. **Cloud-verified code:** `71da84b` (`fix: preserve
 split payment drafts`); cloud run `37673376658` passed tests, assembly and lint.
-**Do not use:** `main`, `git add .`, reset, stash,
-local Gradle/emulator, migration `0006`, production sales, or unapproved cloud
-machine changes.
+**Do not use:** `main`, `git add .`, reset, stash, local emulator,
+migration `0006`, production sales, or unapproved cloud machine changes.
+**Verification exception:** the owner authorized autonomous verification of the
+current draft-preservation slice; the bounded installed Windows Gradle/SDK run
+is recorded below. Cloud verification remains the normal Android build path.
+
+### Saved resume handoff — 2026-10-07
+
+- The owner requested saving progress and updating the next-session prompt in
+  `typescript`. That plain-text file now contains the current Phase 2 checkpoint,
+  replacing its older Codemagic queue handoff; the updated Current resume prompt
+  below points to the same task.
+- Rechecked `git status --short --branch` and `git log --oneline -10`: branch
+  `feat/p2-client-foundation`, HEAD `7b010f9` (`docs: record cloud payment draft
+  verification`), with no ahead/behind marker. Inherited changes remain preserved.
+- Recorded results remain: real local D1 split-payment acceptance **21/21**,
+  full Worker suite **388/388**, and cloud Android tests **70/70**, assembly and
+  lint passed for `71da84b` in run `37673376658`. These are prior verified results,
+  not new test runs during this documentation handoff.
+- `worker/test/split-payment-live.test.js`, `docs/local-phase2-verification.md`,
+  the latest `PROGRESS.md` edits and `typescript` remain uncommitted. Saving this
+  handoff does not authorize a commit, push, deployment or new migration.
+- The local verification server was stopped after the successful run; persistence
+  and logs remain in `.cloud-verification/`. Replay instructions are in
+  `docs/local-phase2-verification.md`; the prior local-D1 approval was bounded to
+  that completed verification slice.
+- The next frontend slice is an explicit Stock-screen catalogue refresh. The
+  implementation is present but not yet cloud-verified; do not claim Android
+  tests, assembly or lint for this uncommitted change. After that verification,
+  continue with the pending physical-device/signing checks or select another
+  bounded Phase 2 client slice.
+- Handoff verification: read back both edited files;
+  `git diff --check -- PROGRESS.md` and
+  `git diff --no-index --check -- /dev/null typescript` passed.
+
+### Supplier return/debit-note implementation — 2026-10-08
+
+- The owner approved the linked-only supplier-return/debit-note contract and
+  confirmed: one Worker/D1 deployment is currently one company boundary,
+  changed request bodies under an existing `client_ref` must return 409, and
+  the CA confirmed the proposed input-tax reversal treatment.
+- Added new migration `worker/migrations/0008_supplier_returns.sql`. It adds
+  server-owned purchase company/tax evidence, frozen line-level GST and stock
+  returnable counters, configurable debit-note numbering, debit-note headers and
+  lines, and source-lot return allocations. Migration `0006` was not modified or
+  applied; `0008` remains unapplied to production.
+- Updated `worker/src/index.js` with admin-only `POST /debit-notes`. The route is
+  linked-purchase-only, derives all amounts from frozen purchase evidence and
+  current source lots, rejects standalone/unsupported/legacy-evidence returns,
+  scopes source purchases to the server-side `COMPANY_ID`/D1 boundary, and
+  freezes a SHA-256 request fingerprint for exact idempotent retries and changed
+  `client_ref` conflict detection.
+- Updated `worker/src/fifo.js` with exact FIFO purchase-line removal planning and
+  stale-lot assertions. Updated `worker/src/ledger.js` with the balanced
+  debit-note journal builder:
+  **Dr 2000 Sundry Creditors; Cr 1200 Stock; Cr 1300/1310/1320 Input GST**.
+- Updated `POST /purchases` to store supplier state, registration/ITC snapshot,
+  line CGST/SGST/IGST components, stock cost and returnable counters. Existing
+  legacy purchase rows retain zero returnable evidence and are rejected rather
+  than reconstructed from mutable settings.
+- Added `worker/test/debit-note-http.test.js` with six real-SQLite HTTP-handler
+  scenarios: intra/inter-state journals, non-creditable treatment, exact
+  333/334/333 conservation, retry/fingerprint conflict, sold/cross-company/
+  standalone rejection and stale-batch rollback.
+- Updated the opt-in local-D1 test to include one real HTTP/D1 debit-note flow.
+  The local allowlist now contains exactly `0001`–`0005`, `0007` and `0008`; no
+  deferred `0006` tables are present.
+- Verification evidence:
+  - `npm run test:unit`: **267/267** passed.
+  - `node --test test/debit-note-http.test.js`: **6/6** passed.
+  - Full Worker HTTP suite against native Windows Worker/local D1:
+    **394/394** passed, zero failures/skips.
+  - Opt-in local-D1 split/debit-note suite:
+    **22/22** passed, zero failures/skips. The new debit-note flow verified
+    `DN/...` numbering, exact **333 stock + 30 CGST + 30 SGST = 393** journal,
+    stock/counter/allocation persistence and exact retry behavior.
+  - `node --check` passed for `src/index.js`, `src/fifo.js`, `src/ledger.js`,
+    `test/debit-note-http.test.js` and `test/split-payment-live.test.js`.
+  - The native verification Worker was stopped after the run; loopback returned
+    connection refused. Local D1 persistence and logs remain for inspection.
+- No production migration, deployment, commit or push was performed in this
+  slice. The implementation and new tests/docs are uncommitted alongside the
+  inherited worktree changes.
+
+### Frontend catalogue refresh slice — 2026-10-09
+
+- Added an explicit **Refresh catalogue** action to the native Android Stock
+  screen. It uses the existing authenticated `GET /items` client path and the
+  transactional Room `replaceCatalog` cache update; it does not write stock,
+  call valuation/report APIs or change ledger/posting behavior.
+- A successful refresh replaces the device cache and redraws the current
+  search/filter view. A failed refresh preserves the last known cache and shows
+  an honest failure message. An unconfigured build explains why refresh is not
+  available.
+- Changed only `StockFragment.kt`, `fragment_stock.xml` and `strings.xml` for
+  this slice. Scoped `git diff --check` passed. No local Gradle, emulator,
+  cloud run or APK claim had been made before the approved cloud handoff.
+- The owner then approved a focused commit/push containing this Android slice
+  and its checkpoint documentation so the cloud workflow can run.
+- Next verification requires the approved cloud Android workflow:
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`. Physical-device
+  acceptance remains a separate manual step.
+
+### Supplier-return follow-up review — paused 2026-10-09
+
+- Before treating the supplier-return implementation as production-ready,
+  reproduce and resolve two review questions: whether credit purchases settle
+  against Sundry Creditors in every purchase path, and whether stock-history
+  reporting includes supplier-return movements. No fix has been made and no
+  production migration/deployment is authorized.
+
+### Remaining Phase 2 after supplier-return slice
+
+- Supplier-linked debit notes are implemented and locally verified. Production
+  rollout still needs a separately approved migration/deployment operation.
+- Separate damage/loss/write-off vouchers with automatic ITC reversal remain
+  unimplemented. GST-adjusting sales credit notes remain disabled pending the
+  existing recorded policy decisions. GSTR-2A/2B reconciliation and some GSTR
+  classifications remain incomplete.
+- Next work must be a new bounded Phase 2 contract and approval for either the
+  damage/ITC-reversal slice or the remaining GSTR work. Do not begin Phase 3,
+  M6/RBAC or shared-database multi-company support under this checkpoint.
+
+### Supplier-return/debit-note planning — 2026-10-08
+
+- Resumed from the saved prompt and rechecked the branch/worktree. The branch is
+  `feat/p2-client-foundation`, HEAD is `7b010f9`, and inherited tracked/untracked
+  changes remain preserved. No commit, push, deployment, migration or test
+  server was started for this planning slice.
+- Reviewed the current purchase writer in `worker/src/index.js`, FIFO source
+  provenance in `worker/src/fifo.js`, ledger accounts/builders in
+  `worker/src/ledger.js`, the sales-return foundation in `worker/src/refunds.js`,
+  migrations `0002`, `0004`, `0005`, and the related Worker tests.
+- Added the planning contract at
+  [`docs/phase2-supplier-return-contract.md`](docs/phase2-supplier-return-contract.md).
+  It specifies the proposed linked-only v1 request, exact integer-paise journal
+  entries, FIFO lot depletion, returnable counters, atomic batch ordering,
+  numbering, idempotency and the acceptance matrix.
+- The design deliberately does not invent missing evidence: current purchases
+  do not persist supplier state, original registration/ITC status or line-level
+  CGST/SGST/IGST splits, and the current schema has no server-side tenant
+  context. Legacy tax-bearing purchases, standalone returns and a new public
+  route therefore need explicit review before implementation.
+- Exact proposed regular intra-state example: returning one of three units from
+  a 1000-paise stock-cost / 90-CGST / 90-SGST purchase uses FIFO cost 333 and
+  posts **Dr 2000 Sundry Creditors 393; Cr 1200 Stock 333; Cr 1300 Input CGST
+  30; Cr 1310 Input SGST 30**. Non-creditable purchases credit Stock for the
+  full source-lot cost and do not reverse an Input GST asset.
+- Approval gate remains active. Before implementation, obtain posting/API,
+  schema/migration, numbering, tenant-boundary and CA/tax-policy decisions listed
+  in the new contract. No supplier-return code has been written.
+- Documentation verification after the update: `git diff --check -- PROGRESS.md`
+  and `git diff --no-index --check -- /dev/null typescript` passed. The new
+  contract document should receive the same scoped diff check before it is
+  staged or committed.
+
+### Phase 2 local D1 verification complete — 2026-10-07
+
+- The owner chose to finish Phase 2 rather than advance to Phase 3, then
+  explicitly approved applying only `0001`–`0005` and `0007` to a disposable
+  local D1 and running split-payment HTTP verification.
+- Reviewed the six migration files and copied them unchanged into the isolated
+  `.cloud-verification/local-migrations/` directory. Applied exactly those six
+  migrations to dummy database `pos-local-phase2-verify`, ID
+  `00000000-0000-0000-0000-000000000007`. The new test independently checked
+  their names in `d1_migrations`. Migration `0006` was not applied or modified.
+- WSL Wrangler initially failed due to its Windows-only workerd package.
+  Installing the already-locked Linux optional package timed out, leaving a
+  truncated binary. A clean `npm pack` download matched the lockfile SHA-512;
+  the restored full Linux binary still hung under the current WSL1 runtime.
+  No dependency versions were added to the manifests. Used the installed
+  Windows Node.js 24 and Windows workerd instead; `workerd --version` returned
+  `workerd 2026-09-21`.
+- Native Windows Wrangler 4.136.3 successfully applied the local migrations,
+  then started the Worker on `http://127.0.0.1:8817`. The config, dummy D1 and
+  optional test R2 bucket were local-only; persistence is
+  `.cloud-verification/local-d1/`. Commands were launched from `worker/` via
+  PowerShell `Start-Process` with file-backed logs:
+
+  ```text
+  node_modules/wrangler/bin/wrangler.js d1 migrations apply pos-local-phase2-verify --local --persist-to ../.cloud-verification/local-d1 --config ../.cloud-verification/local-wrangler.jsonc
+  node_modules/wrangler/bin/wrangler.js dev --local --ip 127.0.0.1 --port 8817 --persist-to ../.cloud-verification/local-d1 --config ../.cloud-verification/local-wrangler.jsonc
+  ```
+
+- Added `worker/test/split-payment-live.test.js`, an opt-in real HTTP/D1 check.
+  It pins the loopback endpoint and dummy config, creates fixtures through
+  existing ledger-posting APIs, and performs read-only SQL inspection.
+  Its initial Node-major guard rejected the installed Windows Node 24; corrected
+  the guard to Node 22+ to match the supported runtime requirement.
+- With Windows Node, `POS_API=http://127.0.0.1:8817`, `POS_TOKEN=test-token` and
+  `POS_ADMIN_TOKEN=admin-token-x`,
+  `node --test test/split-payment-live.test.js` passed **21/21**, zero failures
+  or skips. Exact sale allocation/journal/stock rows, all per-voucher balances,
+  trial-balance equality, retry identity and rejected-request atomicity passed.
+- Exact zero-rated fixture sale, integer paise: **Cash Dr 200 + Bank Dr 300;
+  Sales Cr 500; COGS Dr 1000 / Stock Cr 1000**. Opening fixtures also posted
+  **Stock Dr / Opening Stock Adjustment Cr** through the existing API.
+- From `worker/`,
+  `POS_API=http://127.0.0.1:8817 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test`
+  passed **388/388**, zero failures or skips. The first run had **380 passed /
+  8 failed** solely because the isolated config lacked image storage. Adding
+  a local `IMAGES` R2 binding resolved all eight image-test failures; application
+  code and assertions were not changed.
+- Added `docs/local-phase2-verification.md` with replayable Windows setup,
+  exact allowlist/config, execution order and cleanup instructions. Independent
+  review found no blocking assertion/target issues and confirmed replayability.
+  `node --check worker/test/split-payment-live.test.js` and scoped diff checks
+  passed. No posting/tax/numbering implementation changes were made.
+- Stopped only this verification process tree after matching its PID/command
+  line. Windows required forced process termination; a loopback probe confirmed
+  `ECONNREFUSED` afterward. Test persistence and logs remain for inspection;
+  no database was reset or deleted. New tests/docs are uncommitted.
+- Local result logs: `.cloud-verification/local-migrations.{stdout,stderr}.log`,
+  `.cloud-verification/local-worker.{stdout,stderr}.log`, and
+  `.cloud-verification/split-payment-live.{stdout,stderr}.log`.
+
+### Remaining Phase 2 work and next action
+
+- The latest frontend slice is cloud-verified, and live split-payment D1
+  acceptance is now verified locally. These results do not complete Phase 2.
+- Supplier purchase returns/debit notes are not implemented in the active API.
+  Separate damage/loss vouchers with ITC reversal are also missing.
+- GST-adjusting sales credit notes remain explicitly disabled pending the
+  recorded CA decisions on original supply evidence and tax eligibility.
+  GSTR-2A/2B reconciliation and some GSTR export classifications remain incomplete.
+- Migration `0007` remains unapplied to production; production migration and
+  deployment require separate approval. No remote migration or production
+  sale occurred during this verification.
+- Next bounded task: prepare the supplier-return/debit-note contract and exact
+  journal/stock acceptance plan (spec §3.5), then obtain posting/API/schema and
+  any applicable tax-policy approvals before implementation. Stay in Phase 2.
+  Existing compliance questions remain open; this verification adds none.
+
+### Active frontend slice — split-payment draft preservation — 2026-10-07
+
+- The owner requested resumed frontend development and parallel work on the
+  proposed Phase 2 slice (spec §§6, 8, 13): preserve confirmed payment mode and
+  split allocations across rotation/theme recreation; clear allocations after
+  checkout is queued. Native Android remains the selected frontend.
+- Source review found that `MainActivity.kt` saves the cart and pricing snapshot
+  but omits `splitPayments` from its explicit saved state. A device reproduction
+  has not been run in this session.
+- Parallel preparation added 13 JVM tests in
+  `android/app/src/test/java/com/example/pos/PaymentDraftTest.kt` and item 11 in
+  `docs/frontend-manual-checks.md`. The tests cover exact paise restoration,
+  corrupt/missing allocations, changed totals, overflow, and single-mode state.
+- The owner subsequently authorized autonomous command execution. Repository
+  status/log checks confirmed `feat/p2-client-foundation` at `4e2a590`, with
+  inherited changes preserved. At that local checkpoint, no commit or push had
+  been made; the subsequently approved cloud handoff is recorded below.
+- Observed the tests-first compilation failure for unresolved `PaymentDraft`,
+  `PaymentDraftSnapshot`, and restoration functions using the existing cached
+  Kotlin 2.0.20 compiler. This establishes missing restoration support, not a
+  runtime Activity/device reproduction.
+- Implemented `payment/PaymentDraft.kt` with independent primitive snapshots
+  and restoration through the existing exact-paise split validator. Invalid
+  saved splits retain SPLIT with empty allocations, leaving Charge disabled.
+- Integrated explicit mode/allocation state in `MainActivity.kt`. Restore the
+  cart/settings first, then validate allocations and select the payment mode
+  before attaching the spinner listener. Disable competing spinner hierarchy
+  state. Clear allocations alongside cart cleanup after checkout is queued.
+- Java 17 and already-cached Kotlin/JUnit dependencies provide a lightweight
+  local verification path. `KOTLIN_CP` contains Kotlin compiler 2.0.20 and its
+  cached runtime dependencies; `TEST_CP` contains Kotlin stdlib 2.0.20, JUnit
+  4.13.2, Hamcrest 1.3 and JetBrains annotations 13.0. Both classpaths were set
+  in the same shell invocation. An initial rerun using prior-call variables
+  failed with `ClassNotFoundException`; same-invocation setup resolved it.
+- From the project root, the following compilation passed, followed by JUnit
+  **16/16 passed** (13 new draft cases and 3 existing payment cases):
+
+  ```bash
+  java -Xmx512m -cp "$KOTLIN_CP:$TEST_CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 17 -classpath "$TEST_CP" -d .cloud-verification/payment-draft-tests.jar android/app/src/main/java/com/example/pos/payment/Payment.kt android/app/src/main/java/com/example/pos/payment/PaymentDraft.kt android/app/src/test/java/com/example/pos/PaymentTest.kt android/app/src/test/java/com/example/pos/PaymentDraftTest.kt
+  java -cp "$TEST_CP:.cloud-verification/payment-draft-tests.jar" org.junit.runner.JUnitCore com.example.pos.PaymentTest com.example.pos.PaymentDraftTest
+  ```
+
+- From `worker/`, `npm run test:unit` passed **261/261**, matching the recorded
+  passing baseline. The full HTTP-suite missing-server/platform limitations
+  remain as recorded below.
+- Independent source review found no blocking issues; scoped diff checks
+  passed. Subsequent full Activity compilation, Android unit tests, debug APK
+  assembly and lint passed as recorded below.
+- Next verification: item 11 of `docs/frontend-manual-checks.md` on a connected
+  physical device. Device acceptance is pending. No new compliance questions
+  were introduced.
+
+### Android draft build and lint verification — 2026-10-07
+
+- Following the owner's request to perform the remaining checks autonomously,
+  used the already-installed Windows JDK 17, Gradle 8.9 and Android SDK against
+  the current local working tree. Native Java was launched with PowerShell
+  `Start-Process` and file-backed stdout/stderr to avoid the known WSL console
+  handle issue. The Gradle heap was limited to 768 MB and workers to one.
+- From `android/`, the initial Gradle task arguments were:
+
+  ```text
+  :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --offline --no-daemon --max-workers=1 --console=plain -Dorg.gradle.jvmargs=-Xmx768m -Pkotlin.compiler.execution.strategy=in-process -PapiBase= -PapiToken= -PbuildOut=C:/Users/swastika/OneDrive/Desktop/pos-hybrid/.cloud-verification/android-draft-build
+  ```
+
+- Full app/resource compilation, unit tests and debug assembly passed. The
+  initial invocation then failed at `:app:generateDebugAndroidTestLintModel`
+  because four existing transitive dependencies were unavailable offline.
+  Retried only lint with normal dependency resolution and the same settings:
+
+  ```text
+  :app:lintDebug --no-daemon --max-workers=1 --console=plain -Dorg.gradle.jvmargs=-Xmx768m -Pkotlin.compiler.execution.strategy=in-process -PapiBase= -PapiToken= -PbuildOut=C:/Users/swastika/OneDrive/Desktop/pos-hybrid/.cloud-verification/android-draft-build
+  ```
+
+- Lint finished **BUILD SUCCESSFUL** with exit code zero. The XML report
+  contains **0 fatal/errors and 68 warnings**. Existing dependency declarations
+  were used; no source/build configuration change was needed for this retry.
+- Parsed all eight unit-test XML reports and matched declared counts against
+  actual test cases: **70 tests, 0 failures, 0 errors, 0 skipped**. This includes
+  **13 PaymentDraftTest** and **3 PaymentTest** cases.
+- APK: `.cloud-verification/android-draft-build/app/outputs/apk/debug/app-debug.apk`.
+  `aapt2 dump badging` confirms `com.hisab.pos.debug`, version `1.0.0`/code `1`,
+  min/target SDK `24`/`34`. API build properties were explicitly empty.
+- `apksigner verify --verbose --print-certs-pem` passed (v2, one signer).
+  The public certificate is `CN=Android Debug, O=Android, C=US`, SHA-256
+  `b1fe4c5cec43e842aee0e58125b8ff2642bf23226a97e6086989473e52ab3ca1`.
+  It is a local debug artifact; stable Codemagic signer/update compatibility
+  was not established. APK SHA-256:
+  `58a74cf272235741ef47f08a4590a6eccb361f8146b0ff9f9ed907cd8f6c6021`.
+- Reports: `.cloud-verification/android-draft-build/app/reports/` and
+  `.cloud-verification/android-draft-build/app/test-results/testDebugUnitTest/`.
+  Process logs:
+  `.cloud-verification/android-draft-build.stdout.log`,
+  `.cloud-verification/android-draft-build.stderr.log`,
+  `.cloud-verification/android-draft-lint.stdout.log`, and
+  `.cloud-verification/android-draft-lint.stderr.log`.
+- Room's build processor generated the existing database version-3 export at
+  `android/app/schemas/com.example.pos.data.PosDb/3.json`. Preserve this generated
+  untracked output; it was not manually edited or staged.
+- `/mnt/c/Users/swastika/tools/android-sdk/platform-tools/adb.exe devices -l`
+  returned an empty device list. No model/Android version or rotation/theme
+  acceptance result can be recorded yet. Next input is a connected physical
+  device with USB debugging enabled and this computer authorized.
+- Scoped diff checks passed. At this local-build checkpoint, changes were still
+  uncommitted; no APK installation, app data change, push or deployment had been
+  performed. The subsequent approved commit/push is recorded below.
+
+### Local session baseline — 2026-10-07
+
+- `pwd` confirmed `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
+  Read `AGENTS.md`, the full functional spec, the current resume card,
+  `docs/android-update-policy.md`, and `docs/frontend-manual-checks.md`.
+- `node --version` returned `v22.23.3`; `which omnirush` returned
+  `/usr/bin/omnirush`; `omnirush --version` returned `2.2.1`.
+  `omnirush doctor` reported signed-in authentication and all checks `ok`.
+- `git status --short --branch` and `git log --oneline -10` confirmed the Phase 2
+  branch and local HEAD above. `git log -1 --oneline
+  origin/feat/p2-client-foundation` returned `a8b61a4`. The index is empty;
+  inherited tracked/untracked changes, including migration differences, remain
+  preserved.
+- From `worker/`, `npm run test:unit` passed **261/261**, with zero failures.
+- With the HTTP target explicitly pinned to loopback,
+  `POS_API=http://127.0.0.1:8801 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test`
+  recorded **261 passed / 127 failed**. A TCP preflight returned `ECONNREFUSED`;
+  HTTP tests reported no server at `http://127.0.0.1:8801`. This is a missing-server
+  baseline, not a passing real-D1 integration result.
+- `node -e "require('workerd')"` reproduced the existing platform mismatch:
+  `@cloudflare/workerd-windows-64` is installed, but WSL requires
+  `@cloudflare/workerd-linux-64`. No dependency reinstall or migration application
+  was performed.
+- `node --check src/index.js && node --check src/client-update.js && node --check src/ledger.js`
+  passed. Repository APK search found no `*.apk`; no device result is claimed.
+- The owner clarified that routine development stays local. Any required
+  account/machine-specific operation, such as `gh`, `ssh`, `aws`, or `osascript`,
+  must be handed to the owner's separate AI console with its exact command and
+  required working directory. No such tool, push, or deployment was used here.
+- Next input: the latest successful stable-signed Codemagic `android-ui-verify`
+  APK and its build URL/commit, followed by the device model, Android version,
+  and manual-check results. Full HTTP verification also needs the existing
+  dependencies installed for Linux and a disposable Worker database using only
+  reviewed migrations. This session establishes startup evidence; it does not
+  implement a new product slice or resolve existing compliance questions.
 
 ### Cloud Android verification complete — 2026-10-07
 
@@ -74,6 +446,13 @@ machine changes.
   migration differences and the draft `0006`; preserve them. The index was empty
   when this checkpoint was resumed. GitHub CLI authentication worked for the
   previous approved pushes; recheck it before any future approved cloud operation.
+
+### Instruction-file punctuation — 2026-10-07
+
+- Read `instructions` and `AGENTS.md`; added a full stop after “take it seriously”
+  and capitalized “And” at the start of the next sentence in `instructions`.
+- Verification: re-read the edited `instructions` file and this checkpoint.
+- The owner will run any needed shell commands, as requested in `instructions`.
 
 ### Stable Codemagic APK verification attempt — 2026-10-07
 
@@ -247,23 +626,34 @@ migrations only. Do not apply the unfinished `worker/migrations/0006`.
 
 ### Current resume prompt
 
-> Resume Hisab from the top Current resume card in PROGRESS.md. Read AGENTS.md
-> and Indian-BookKeeping-Software-Functional-Spec.md fully, then
-> docs/android-update-policy.md and docs/frontend-manual-checks.md. Work in WSL
-> at /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid on
-> feat/p2-client-foundation. Latest pushed checkpoint is 3671b11; implementation
-> aa1f1db adds private APK update notices and versioned plain-text announcements;
-> 0918deb adds M4 client hardening. GitHub run 37532882883 passed Android debug
-> tests, assembly and lint; Worker unit tests were 254/254. Preserve inherited
-> changes, signing identities, offline sales and ledger-first boundaries. Use
-> cloud Android verification, no local Gradle/emulator, git add ., reset, stash,
-> migration 0006 or production sales. First verify the stable Codemagic APK and
-> record device results; the new update endpoint is not deployed/configured and
-> still needs a controlled HTTPS download URL and explicit production approval.
-> Keep OTA limited to the implemented metadata/plain-text content. Plan the next
-> bounded product slice with approval before coding; M5 shells already exist and
-> M6 sign-in/RBAC needs separate Phase 5/API/schema approval. Parallel agents are
-> permitted for independent work. Update PROGRESS.md with actual verification.
+The full copy-paste prompt is saved in [`typescript`](typescript).
+
+> Resume Hisab Phase 2 completion from the top Current resume card in PROGRESS.md
+> and the saved prompt in typescript. Read AGENTS.md fully, then the relevant
+> sections of Indian-BookKeeping-Software-Functional-Spec.md and
+> docs/local-phase2-verification.md. Work at
+> /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid on feat/p2-client-foundation.
+> Recheck git status and recent commits; saved HEAD is 7b010f9. Preserve all
+> inherited tracked/untracked changes and offline sales.
+>
+> Split-payment draft preservation is cloud-verified at 71da84b: run 37673376658
+> passed 70 Android tests, debug assembly and lint. Real local D1 split-payment
+> acceptance passed 21/21 and the full Worker suite passed 388/388. The local
+> server is stopped; Windows Node/workerd is the working runtime on this WSL1
+> host. New live tests, replay docs and checkpoint changes remain uncommitted.
+>
+> Supplier-linked debit notes are implemented and verified. Read the supplier
+> contract and the implementation evidence in PROGRESS.md. Targeted tests passed
+> 6/6, Worker unit tests 267/267, the full local HTTP suite 394/394, and the
+> real local-D1 split/debit-note suite 22/22. Migration 0008 is applied only to
+> disposable local D1; production has not been migrated or deployed. The local
+> server is stopped. Preserve inherited changes and stay on
+> feat/p2-client-foundation. Choose and approve one new bounded Phase 2 slice:
+> damage/loss/write-off with ITC reversal or remaining GSTR work. Do not begin
+> Phase 3, M6/RBAC or shared-database multi-company support. Do not apply
+> migration 0006, submit production sales, reset/stash/batch-stage inherited
+> changes, or commit/push/deploy without explicit approval. Record exact checks
+> and the next checkpoint in PROGRESS.md.
 
 ### Replay-ready completion rule
 
