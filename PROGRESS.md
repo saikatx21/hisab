@@ -156,8 +156,9 @@ credential unlock; device model/version were not supplied.
   `hisab-upload-key`; it must not be replaced by a debug-signed APK. Commit
   `0c374fb` now triggers that workflow only for pushed `v*` version tags.
 - Android `version.json` currently declares version `1.0.0` / code `1`, so the
-  first intentional release trigger would be tag `v1.0.0`. That tag has not
-  been created or pushed in this checkpoint.
+  first intentional release trigger is tag `v1.0.0`. It was created and pushed
+  to `origin` at `d96bc1f`; Codemagic must now receive the tag webhook and run
+  `android-fast-verify`.
 
 ### Remaining Phase 2 after supplier-return slice
 
