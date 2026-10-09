@@ -7,16 +7,16 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `ebed76d` (`feat: add stock catalogue refresh`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37970561469`.
+**Implementation checkpoint:** `dcf10da` (`fix: preserve shell navigation around till`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37984332339`.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 completion and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Cloud-verified code:** `ebed76d` (`feat: add
-stock catalogue refresh`); cloud run `37970561469` passed Android tests, debug
-assembly, lint and artifact upload. Artifact: `hisab-ui-debug-23`.
+`feat/p2-client-foundation`. **Cloud-verified code:** `dcf10da` (`fix: preserve
+shell navigation around till`); cloud run `37984332339` passed Android tests,
+debug assembly, lint and artifact upload. Artifact: `hisab-ui-debug-24`.
 **Do not use:** `main`, `git add .`, reset, stash, local emulator,
 migration `0006`, production sales, or unapproved cloud machine changes.
 **Verification exception:** the owner approved the focused Stock refresh
@@ -124,6 +124,32 @@ Android build path; physical-device acceptance is still pending.
   against Sundry Creditors in every purchase path, and whether stock-history
   reporting includes supplier-return movements. No fix has been made and no
   production migration/deployment is authorized.
+
+### Device feedback and navigation/lock fix — 2026-10-09
+
+- The owner reported that the installed debug APK passed the other manual checks
+  but failed the Back/lock check: Android Back appeared to leave the app and
+  reopening required the fingerprint/device credential again. The owner said
+  this occurred from every tested screen; the reported device model and Android
+  version were not supplied.
+- The first fix, commit `3fff5de`, launches the Android device-credential prompt
+  automatically when the inactivity overlay appears, while keeping its button
+  as a retry path. Its first cloud attempt hit a transient existing KSP plugin
+  resolution failure; rerunning that job passed, but the later navigation fix
+  supersedes its APK for acceptance.
+- The current fix, commit `dcf10da`, treats Shell → full-screen Sell as an
+  internal activity transition instead of app backgrounding. Returning with
+  Back therefore returns to the shell without immediately requesting a second
+  credential. Real app backgrounding still requires unlock, and the Home Back
+  exit behavior remains protected.
+- Added a regression for internal activity transitions in
+  `SecurityPolicyTest.kt`. Scoped diff checks passed before commit. Cloud run
+  `37984332339` passed `:app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug`; artifact is `hisab-ui-debug-24`.
+- Next action: install the new artifact and retest Back from Sell, Stock, Books,
+  More and Home, plus automatic fingerprint prompt after a real lock. Record
+  the device model, Android version and exact result before changing behavior
+  again.
 
 ### Remaining Phase 2 after supplier-return slice
 
