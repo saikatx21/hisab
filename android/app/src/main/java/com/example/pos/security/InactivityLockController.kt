@@ -63,8 +63,17 @@ class InactivityLockController(
     }
 
     fun onPause() {
+        onPause(internalTransition = false)
+    }
+
+    /**
+     * Pauses the timer while another in-app activity is in front of this one.
+     * This is different from leaving Hisab: returning from the full-screen till
+     * should not make the shell ask for the device credential again.
+     */
+    fun onPause(internalTransition: Boolean) {
         handler.removeCallbacks(lockRunnable)
-        if (!awaitingCredential) policy.markBackgrounded()
+        if (!awaitingCredential) policy.markBackgrounded(internalTransition)
     }
 
     fun onUserInteraction() {

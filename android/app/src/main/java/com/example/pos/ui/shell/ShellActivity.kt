@@ -39,6 +39,7 @@ class ShellActivity : AppCompatActivity() {
         private set
     private lateinit var nav: NavigationBarView
     private lateinit var inactivityLock: InactivityLockController
+    private var openingTill = false
     private var rootWarningShown = false
     private val updateNoticeStore by lazy { UpdateNoticeStore(this) }
     private var updateCheckInFlight = false
@@ -101,12 +102,13 @@ class ShellActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        openingTill = false
         inactivityLock.onResume()
         checkForUpdate()
     }
 
     override fun onPause() {
-        inactivityLock.onPause()
+        inactivityLock.onPause(internalTransition = openingTill)
         super.onPause()
     }
 
@@ -125,7 +127,10 @@ class ShellActivity : AppCompatActivity() {
         if (dest.opensTill) openTill() else nav.selectedItemId = menuIdFor(dest)
     }
 
-    private fun openTill() = startActivity(Intent(this, MainActivity::class.java))
+    private fun openTill() {
+        openingTill = true
+        startActivity(Intent(this, MainActivity::class.java))
+    }
 
     private fun current(): ShellDestination =
         ShellDestination.parse(supportFragmentManager.findFragmentById(R.id.shell_content)?.tag)

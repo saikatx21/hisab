@@ -28,9 +28,9 @@ class InactivityPolicy(
         backgrounded = false
     }
 
-    fun markBackgrounded() {
+    fun markBackgrounded(internalTransition: Boolean = false) {
         check(lastActivityAtMs != null) { "Policy must be started before backgrounding" }
-        backgrounded = true
+        if (!internalTransition) backgrounded = true
     }
 
     fun shouldLock(nowMs: Long): Boolean {

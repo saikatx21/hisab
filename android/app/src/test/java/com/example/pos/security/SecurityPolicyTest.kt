@@ -33,6 +33,18 @@ class SecurityPolicyTest {
         assertTrue(policy.shouldLock(nowMs = 1_001L))
     }
 
+    @Test
+    fun internal_activity_transition_does_not_count_as_backgrounding() {
+        val policy = InactivityPolicy(timeoutMs = 15_000L)
+        policy.start(nowMs = 1_000L)
+
+        policy.markBackgrounded(internalTransition = true)
+
+        // Shell -> full-screen till is still inside Hisab. The shell must not
+        // demand a second credential when the till returns to it.
+        assertFalse(policy.shouldLock(nowMs = 1_001L))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun inactivity_timeout_must_be_positive() {
         InactivityPolicy(timeoutMs = 0L)
