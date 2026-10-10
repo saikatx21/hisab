@@ -69,10 +69,6 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
     }
 
     private fun renderSnapshot(cachedItems: Int, pendingSales: Int, rejectedSales: Int) {
-        if (cachedItems == 0 && pendingSales == 0 && rejectedSales == 0) {
-            renderSnapshotEmpty()
-            return
-        }
         with(b.dashboardSnapshot) {
             snapshotProgress.isVisible = false
             snapshotLoading.isVisible = false
@@ -93,18 +89,6 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
                 R.string.home_snapshot_rejected_content_description,
                 rejectedSales,
             )
-        }
-    }
-
-    private fun renderSnapshotEmpty() {
-        with(b.dashboardSnapshot) {
-            snapshotProgress.isVisible = false
-            snapshotLoading.isVisible = false
-            snapshotMetrics.isVisible = false
-            snapshotEmpty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
-            snapshotEmpty.emptyTitle.setText(R.string.home_snapshot_empty_title)
-            snapshotEmpty.emptyBody.setText(R.string.home_snapshot_empty_body)
-            snapshotEmpty.root.isVisible = true
         }
     }
 

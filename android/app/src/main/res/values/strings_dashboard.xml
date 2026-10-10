@@ -7,8 +7,6 @@
     <string name="home_snapshot_rejected_sales">Needs attention</string>
     <string name="home_snapshot_scope">Local only · This card does not represent company-wide sales, collections, profit, cash or party balances.</string>
     <string name="home_snapshot_loading">Reading saved device data</string>
-    <string name="home_snapshot_empty_title">No local snapshot yet</string>
-    <string name="home_snapshot_empty_body">This device has no cached catalogue or sales waiting for sync. Device-local activity will appear here when available.</string>
     <string name="home_snapshot_error_title">Device snapshot unavailable</string>
     <string name="home_snapshot_error_body">Saved device data could not be read. Reopen Home to try again. Nothing was changed.</string>
     <string name="home_snapshot_cached_content_description">Saved catalogue: %1$d items. Open the cached catalogue.</string>
