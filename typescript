@@ -10,6 +10,10 @@ Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 1
 Older handoffs are historical; the top PROGRESS.md card is authoritative.
 
 Current verified state:
+- API connection status explanation is implemented at `073f01f`. The More → API
+  configuration row now opens truthful configured/unconfigured details without
+  storing credentials. Cloud run `38082287920` passed Android tests, debug
+  assembly and lint; download artifact `hisab-ui-debug-27`.
 - Split-payment editor improvement is implemented at `fc4128c`. It pre-fills
   confirmed allocations, shows live remaining/over-by feedback, keeps invalid
   Apply attempts in the dialog, and uses exact BigDecimal money display. Cloud
@@ -59,7 +63,8 @@ full local HTTP suite 394/394, and real local-D1 split/debit-note checks 22/22.
 Migration 0008 is applied only to the disposable local D1; production has not
 been migrated or deployed. The local Worker is stopped.
 
-After installing `hisab-ui-debug-26`, complete the split-payment editor manual
+After installing `hisab-ui-debug-27`, verify More → API configuration shows the
+truthful unconfigured explanation. Also complete the split-payment editor manual
 checks in `docs/frontend-manual-checks.md`: reopen a confirmed split, verify
 prefilled amounts and Remaining/Over by feedback, and verify invalid Apply keeps
 the dialog open and the confirmed draft unchanged. Then choose and approve one

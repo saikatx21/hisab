@@ -7,16 +7,16 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `fc4128c` (`feat: improve split payment editor`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38080670008`; owner device acceptance passed for the preceding lock/navigation fix.
+**Implementation checkpoint:** `073f01f` (`feat: explain API connection status`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38082287920`; owner device acceptance passed for the preceding lock/navigation fix.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 completion and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Cloud-verified code:** `fc4128c` (`feat: improve
-split payment editor`); cloud run `38080670008` passed Android tests, debug
-assembly, lint and artifact upload. Artifact: `hisab-ui-debug-26`.
+`feat/p2-client-foundation`. **Cloud-verified code:** `073f01f` (`feat: explain
+API connection status`); cloud run `38082287920` passed Android tests, debug
+assembly, lint and artifact upload. Artifact: `hisab-ui-debug-27`.
 **Do not use:** `main`, `git add .`, reset, stash, local emulator,
 migration `0006`, production sales, or unapproved cloud machine changes.
 **Verification exception:** the owner approved the focused frontend
@@ -57,6 +57,21 @@ credential unlock; device model/version were not supplied.
   created purchases were dated `2026-10-10`, producing the expected date-order
   validation error. No Worker or accounting code was changed for this frontend
   slice.
+
+### API connection status explanation — 2026-10-10
+
+- Made the More → API configuration row actionable. It now opens a truthful
+  explanation of whether the build has the till connection, what Stock/Sell can
+  do online, and why Books/admin actions still require separate secure access.
+- The unconfigured debug build explicitly explains that cached data remains
+  available but catalogue refresh and new-sale sync require a configured build.
+  No credentials are entered, stored or exposed by this UI.
+- Commit `073f01f` was pushed after scoped diff checks. Cloud run
+  `38082287920` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  and uploaded artifact `hisab-ui-debug-27` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/38082287920`).
+- Manual follow-up: install `hisab-ui-debug-27`, open More, tap API
+  configuration, and verify the unconfigured explanation is displayed.
 
 ### Saved resume handoff — 2026-10-07
 
