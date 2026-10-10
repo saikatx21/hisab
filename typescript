@@ -10,6 +10,10 @@ Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 1
 Older handoffs are historical; the top PROGRESS.md card is authoritative.
 
 Current verified state:
+- Local sales queue review is implemented in `ef830e4`. Sell's queue status line
+  opens a device-local pending/rejected reference dialog without retrying or
+  posting. Stable-signed cloud run `38087742285` passed tests, assembly and
+  lint; download artifact `hisab-ui-debug-33`.
 - Fixed Home so the Device snapshot always shows zero-valued Saved catalogue,
   Awaiting sync and Needs attention metrics. Commit `15cfda0` passed stable-signed
   cloud Android run `38086826778`; download artifact `hisab-ui-debug-31`.
