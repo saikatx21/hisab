@@ -16,6 +16,10 @@ Current verified state:
   artifact `hisab-ui-debug-28` used the temporary signer. Add the exact same
   keystore/password values in GitHub repository Actions secrets before claiming
   update compatibility.
+- The owner added the secrets and run `38084958509` passed Android tests,
+  assembly and lint with the `CM_DEBUG_*` variables populated. Download the
+  stable-signed artifact `hisab-ui-debug-29` from:
+  `https://github.com/saikatx21/hisab/actions/runs/38084958509/artifacts/11682580580`.
 - API connection status explanation is implemented at `073f01f`. The More → API
   configuration row now opens truthful configured/unconfigured details without
   storing credentials. Cloud run `38082287920` passed Android tests, debug

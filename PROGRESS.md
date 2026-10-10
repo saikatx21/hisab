@@ -95,6 +95,14 @@ credential unlock; device model/version were not supplied.
   → Secrets and variables → Actions**, using the exact same keystore as
   Codemagic's `hisab-debug-key`. Then push any Android/workflow change or use
   **Run workflow** to produce the stable-signed artifact.
+- The owner added the four secrets and the manually triggered run
+  `38084958509` confirmed the `CM_DEBUG_*` signing variables were populated;
+  Gradle validation, Android tests, assembly and lint all passed. The resulting
+  stable-signed artifact is `hisab-ui-debug-29`:
+  `https://github.com/saikatx21/hisab/actions/runs/38084958509/artifacts/11682580580`.
+- This is the first GitHub Actions debug artifact intended to update the
+  Codemagic `com.hisab.pos.debug` package, assuming the uploaded keystore is the
+  exact same `hisab-debug-key` certificate.
 
 ### Saved resume handoff — 2026-10-07
 
