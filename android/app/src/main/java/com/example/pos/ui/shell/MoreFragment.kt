@@ -36,7 +36,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 if (PosApi.configured) R.string.more_server_configured
                 else R.string.more_server_not_configured
             ),
-        )
+        ) { showConnectionDetails() }
 
         val parties = Sections.section(b.pageBody, getString(R.string.more_section_parties))
         Sections.row(
@@ -60,6 +60,22 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.parties_dialog_title)
             .setView(content.root)
+            .setPositiveButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showConnectionDetails() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.more_server)
+            .setMessage(
+                getString(
+                    if (PosApi.configured) {
+                        R.string.more_connection_configured_body
+                    } else {
+                        R.string.more_connection_not_configured_body
+                    },
+                ),
+            )
             .setPositiveButton(R.string.close, null)
             .show()
     }
