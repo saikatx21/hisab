@@ -109,6 +109,9 @@ device-local cache.
    Confirm these are not labelled company-wide sales, payment collection or
    cash-in-hand. Tap the pending and rejected metrics and confirm they open Sell
    for queue/status review without silently retrying or posting a sale.
+   In Sell, tap the sales-queue status line and confirm the local queue dialog
+   lists pending/rejected client references and explicitly says it does not retry
+   or post a sale.
 6. **Catalogue:** on a configured Codemagic build, open Sell to refresh, then
    return to Stock. Search by name, code, barcode and HSN/SAC. Verify All, Goods,
    Services and Out of stock filters. A service is not treated as a zero-stock

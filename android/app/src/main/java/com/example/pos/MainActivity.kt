@@ -127,6 +127,7 @@ class MainActivity : AppCompatActivity() {
         )
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
+        b.syncStatus.setOnClickListener { showSyncQueue() }
         inactivityLock = InactivityLockController(this)
         inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
         inactivityLock.install()
@@ -296,6 +297,36 @@ class MainActivity : AppCompatActivity() {
     private fun status(text: String) {
         b.status.text = text
         b.status.setTextColor(ContextCompat.getColor(this, R.color.color_text_secondary))
+    }
+
+    private fun showSyncQueue() {
+        lifecycleScope.launch {
+            val pending = withContext(Dispatchers.IO) { dao.pendingSales() }
+            val failed = withContext(Dispatchers.IO) { dao.failedSales() }
+            val message = buildString {
+                if (pending.isEmpty() && failed.isEmpty()) {
+                    append(getString(R.string.sync_queue_empty)).append("\n\n")
+                }
+                if (pending.isNotEmpty()) {
+                    append(getString(R.string.sync_queue_pending_heading, pending.size)).append("\n")
+                    pending.forEach { append("• ").append(it.clientRef).append("\n") }
+                    append("\n")
+                }
+                if (failed.isNotEmpty()) {
+                    append(getString(R.string.sync_queue_failed_heading, failed.size)).append("\n")
+                    failed.forEach { append("• ").append(it.clientRef).append("\n") }
+                    append("\n")
+                }
+                append(getString(R.string.sync_queue_scope))
+            }
+            if (!isFinishing && !isDestroyed) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.sync_queue_title)
+                    .setMessage(message)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+            }
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

@@ -10,6 +10,12 @@
     <string name="current_sale_content_description">Current sale</string>
     <string name="payment_mode_content_description">Payment mode</string>
     <string name="bill_format_content_description">Bill format</string>
+    <string name="sync_status_content_description">Open the local sales queue</string>
+    <string name="sync_queue_title">Local sales queue</string>
+    <string name="sync_queue_empty">No sales are waiting for sync or need attention.</string>
+    <string name="sync_queue_pending_heading">Awaiting sync: %1$d</string>
+    <string name="sync_queue_failed_heading">Needs attention: %1$d</string>
+    <string name="sync_queue_scope">Device-local only. This view does not retry or post a sale.</string>
 
     <string name="nav_home">Home</string>
     <string name="nav_sell">Sell</string>
