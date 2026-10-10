@@ -93,15 +93,20 @@ variables defined in `codemagic.yaml`.
 10. **Capture protection:** Android screenshots/screen recording remain blocked
     on the workspace and till through `FLAG_SECURE`. Report UI issues in text.
 11. **Confirmed split-payment draft preservation (device acceptance pending):**
-    - With a cached catalogue offline, record Home's pending/rejected-sale counts.
-      Create a draft in Sell, select SPLIT, enter supported allocations totalling
-      the displayed cart total and tap Apply. Confirm “Split payment set” and
-      enabled Charge. Rotate, then change the till theme to recreate the screen;
-      after each, SPLIT remains selected, the cart/total are unchanged and the
-      confirmed split remains set with Charge enabled, without re-entering amounts.
-    - Change a quantity so the cart total no longer matches those allocations.
-      Confirm “Set split payment” and disabled Charge, including after rotation
-      and theme recreation. After recreation, Charge becomes enabled only after
+     - With a cached catalogue offline, record Home's pending/rejected-sale counts.
+       Create a draft in Sell, select SPLIT, enter supported allocations totalling
+       the displayed cart total and tap Apply. Confirm “Split payment set” and
+       enabled Charge. Rotate, then change the till theme to recreate the screen;
+       after each, SPLIT remains selected, the cart/total are unchanged and the
+       confirmed split remains set with Charge enabled, without re-entering amounts.
+     - Reopen the split-payment editor after a confirmed split. Confirm each
+       previously entered amount is prefilled. Change one field and verify the
+       live status shows the remaining amount or the amount over the sale total.
+       Enter malformed text and tap Apply: the dialog must remain open, identify
+       the invalid field, and leave the previously confirmed split unchanged.
+     - Change a quantity so the cart total no longer matches those allocations.
+       Confirm “Set split payment” and disabled Charge, including after rotation
+       and theme recreation. After recreation, Charge becomes enabled only after
       applying valid replacement allocations matching the current cart total.
     - Select a supported single-payment mode; verify it remains selected after
       rotation and theme recreation. Do not tap Charge during these draft checks;

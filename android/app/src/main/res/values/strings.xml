@@ -60,6 +60,11 @@
     <string name="item_detail_stock">Stock: %1$s</string>
     <string name="item_detail_tax_code">HSN / SAC: %1$s</string>
     <string name="item_detail_barcode">Barcode: %1$s</string>
+    <string name="split_payment_remaining">Remaining: ₹%1$s</string>
+    <string name="split_payment_over">Over by: ₹%1$s</string>
+    <string name="split_payment_exact">Payment total matches the sale.</string>
+    <string name="split_payment_fix_amount">Fix the highlighted amount.</string>
+    <string name="split_payment_invalid_amount">Enter a valid positive amount.</string>
 
     <string name="loading_title">Loading device data</string>
     <string name="local_data_error_title">Device data unavailable</string>

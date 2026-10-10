@@ -9,11 +9,15 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,7 +28,8 @@ import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
 import com.example.pos.payment.PaymentAllocation
 import com.example.pos.payment.SINGLE_PAYMENT_MODES
-import com.example.pos.payment.parseAmountPaise
+import com.example.pos.payment.SplitPaymentEvaluation
+import com.example.pos.payment.evaluateSplitPaymentAmounts
 import com.example.pos.payment.paymentDraftSnapshot
 import com.example.pos.payment.restorePaymentDraft
 import com.example.pos.payment.validSplitPayments
@@ -457,11 +462,22 @@ class MainActivity : AppCompatActivity() {
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 gravity = Gravity.CENTER_VERTICAL
                 setSingleLine(true)
+                splitPayments.firstOrNull { it.paymentMode == mode }?.amountPaise?.let {
+                    setText(formatMoney(it))
+                    setSelection(text?.length ?: 0)
+                }
             }
+        }
+        val balance = TextView(this).apply {
+            setPadding(0, 16, 0, 8)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 0, 48, 0)
+            addView(balance, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
             fields.values.forEach { field ->
                 addView(field, LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -469,35 +485,61 @@ class MainActivity : AppCompatActivity() {
                 ))
             }
         }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
 
-        MaterialAlertDialogBuilder(this)
+        fun evaluate(): SplitPaymentEvaluation = evaluateSplitPaymentAmounts(
+            fields.map { (mode, field) -> mode to field.text?.toString().orEmpty() },
+            total,
+        )
+
+        fun renderBalance() {
+            val evaluation = evaluate()
+            fields.forEach { (mode, field) ->
+                field.error = if (evaluation.invalidMode == mode) {
+                    getString(R.string.split_payment_invalid_amount)
+                } else null
+            }
+            balance.text = when {
+                evaluation.invalidMode != null -> getString(R.string.split_payment_fix_amount)
+                evaluation.remainingPaise > 0L -> getString(
+                    R.string.split_payment_remaining,
+                    formatMoney(evaluation.remainingPaise),
+                )
+                evaluation.remainingPaise < 0L -> getString(
+                    R.string.split_payment_over,
+                    formatMoney(-evaluation.remainingPaise),
+                )
+                else -> getString(R.string.split_payment_exact)
+            }
+        }
+        fields.values.forEach { it.doAfterTextChanged { renderBalance() } }
+
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("Split payment · ₹${formatMoney(total)}")
             .setMessage("Enter one or more amounts. Their total must equal the sale total.")
-            .setView(content)
+            .setView(scroll)
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Apply") { _, _ ->
-                val payments = mutableListOf<PaymentAllocation>()
-                var invalidMode: String? = null
-                for ((mode, field) in fields) {
-                    val text = field.text?.toString().orEmpty().trim()
-                    if (text.isBlank()) continue
-                    val amount = parseAmountPaise(text)
-                    if (amount == null) {
-                        invalidMode = mode
-                        break
-                    }
-                    payments += PaymentAllocation(mode, amount)
+            .setPositiveButton("Apply", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val evaluation = evaluate()
+                if (evaluation.invalidMode != null ||
+                    !validSplitPayments(evaluation.payments, total)
+                ) {
+                    renderBalance()
+                    return@setOnClickListener
                 }
-                if (invalidMode != null) {
-                    toast("Invalid $invalidMode amount")
-                } else if (!validSplitPayments(payments, total)) {
-                    toast("Amounts must equal ₹${formatMoney(total)}")
-                } else {
-                    splitPayments = payments
-                    updatePaymentControls()
-                }
+                splitPayments = evaluation.payments
+                updatePaymentControls()
+                dialog.dismiss()
             }
-            .show()
+        }
+        dialog.show()
+        renderBalance()
     }
 
     // -----------------------------------------------------------------------
