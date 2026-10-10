@@ -14,7 +14,9 @@ version, selected theme and any failed step when reporting results.
   Pull-request builds intentionally use a temporary signer because secrets are
   unavailable to forked pull requests. This build has no API credentials: a
   fresh installation has an empty catalogue and explicitly says the API is not
-  configured.
+  configured unless the GitHub Actions `API_BASE` and `API_TOKEN` secrets have
+  also been supplied. `API_TOKEN` must be the low-privilege till token, never
+  the admin token.
 - **Codemagic:** manually select `feat/p2-client-foundation` and the
   `android-ui-verify` workflow. It uses Mac mini M2 and the existing secure
   `posapi` group plus the stable `hisab-debug-key`, so the catalogue can be
@@ -57,6 +59,17 @@ HISAB_DEBUG_KEY_PASSWORD       key password
 The workflow decodes the keystore only in the runner's temporary directory and
 deletes it with the runner after the job. Never add the keystore, passwords or
 base64 text to Git, an issue, a log, or chat.
+
+To build a connected GitHub Actions APK, add these encrypted repository secrets
+using the same values as Codemagic's `posapi` group:
+
+```text
+API_BASE   deployed Worker HTTPS URL
+API_TOKEN  low-privilege till token
+```
+
+Without them, the APK remains intentionally unconfigured and can only use its
+device-local cache.
 
 ### Android install error: parsing or existing package
 

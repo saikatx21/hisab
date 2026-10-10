@@ -76,7 +76,13 @@ jobs:
 
       - name: Run Android tests, assemble debug APK and lint
         working-directory: android
-        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+        run: |
+          gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon \
+            -PapiBase="${API_BASE:-}" \
+            -PapiToken="${API_TOKEN:-}"
 
       - name: Upload manual-test APK and verification reports
         if: always()
