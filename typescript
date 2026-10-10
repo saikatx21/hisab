@@ -10,6 +10,12 @@ Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 1
 Older handoffs are historical; the top PROGRESS.md card is authoritative.
 
 Current verified state:
+- GitHub Actions now supports the same stable `hisab-debug-key` as Codemagic.
+  Commit `286954b` passed cloud Android tests, assembly and lint in run
+  `38083100282`, but the four encrypted `HISAB_DEBUG_*` secrets were absent, so
+  artifact `hisab-ui-debug-28` used the temporary signer. Add the exact same
+  keystore/password values in GitHub repository Actions secrets before claiming
+  update compatibility.
 - API connection status explanation is implemented at `073f01f`. The More → API
   configuration row now opens truthful configured/unconfigured details without
   storing credentials. Cloud run `38082287920` passed Android tests, debug
@@ -72,6 +78,14 @@ new bounded Phase 2 slice, preferably damage/loss/write-off with ITC reversal or
 remaining GSTR work. Do not implement a new posting/tax/schema/API slice without
 its own approval. Do not begin Phase 3, M6/RBAC or shared-database multi-company
 support.
+
+Stable debug signing owner action: in `saikatx21/hisab` go to **Settings →
+Secrets and variables → Actions** and add `HISAB_DEBUG_KEYSTORE_B64`,
+`HISAB_DEBUG_KEYSTORE_PASSWORD`, `HISAB_DEBUG_KEY_ALIAS=hisab-debug`, and
+`HISAB_DEBUG_KEY_PASSWORD` from the exact keystore already registered in
+Codemagic. Never commit or paste the keystore/passwords into chat. Then trigger
+the Android workflow again; the resulting APK can update the Codemagic debug
+package when the certificate matches.
 
 Immediate frontend task: perform the manual device checks from
 `docs/frontend-manual-checks.md` using the compatible signed APK when it is

@@ -73,6 +73,29 @@ credential unlock; device model/version were not supplied.
 - Manual follow-up: install `hisab-ui-debug-27`, open More, tap API
   configuration, and verify the unconfigured explanation is displayed.
 
+### GitHub Actions stable debug signing — 2026-10-10
+
+- Updated `.github/workflows/android-verify.yml` to accept the same
+  `hisab-debug-key` as four encrypted GitHub Actions secrets. Push/workflow
+  builds decode the keystore only under the runner's temporary directory and
+  export the existing `CM_DEBUG_*` variables already consumed by Gradle.
+  Pull-request builds do not receive signing secrets and intentionally retain a
+  temporary signer.
+- Updated `docs/frontend-manual-checks.md` with the secret names and the
+  package-signature boundary. No keystore, password or base64 material was
+  added to the repository.
+- Commit `286954b` was pushed. Cloud run `38083100282` passed Android tests,
+  debug assembly and lint. Because the four secrets were not configured at run
+  time, the workflow logged the safe fallback and artifact `hisab-ui-debug-28`
+  still uses the temporary runner signer; it is not yet update-compatible with
+  the Codemagic stable debug APK.
+- Required owner action: add `HISAB_DEBUG_KEYSTORE_B64`,
+  `HISAB_DEBUG_KEYSTORE_PASSWORD`, `HISAB_DEBUG_KEY_ALIAS` (`hisab-debug`) and
+  `HISAB_DEBUG_KEY_PASSWORD` under the `saikatx21/hisab` repository's **Settings
+  → Secrets and variables → Actions**, using the exact same keystore as
+  Codemagic's `hisab-debug-key`. Then push any Android/workflow change or use
+  **Run workflow** to produce the stable-signed artifact.
+
 ### Saved resume handoff — 2026-10-07
 
 - The owner requested saving progress and updating the next-session prompt in
