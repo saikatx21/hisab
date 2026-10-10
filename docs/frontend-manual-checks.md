@@ -8,8 +8,13 @@ version, selected theme and any failed step when reporting results.
 
 - **GitHub Actions:** open the successful Android verification run and download
   its `hisab-ui-debug-<run number>` artifact. Extract `app-debug.apk` and install
-  it. This build has no API credentials: a fresh installation has an empty
-  catalogue and explicitly says the API is not configured.
+  it. Push/workflow builds use the stable `hisab-debug-key` after the four
+  `HISAB_DEBUG_*` GitHub Actions secrets are configured; this makes successive
+  GitHub Actions APKs update-compatible with Codemagic's `android-ui-verify`.
+  Pull-request builds intentionally use a temporary signer because secrets are
+  unavailable to forked pull requests. This build has no API credentials: a
+  fresh installation has an empty catalogue and explicitly says the API is not
+  configured.
 - **Codemagic:** manually select `feat/p2-client-foundation` and the
   `android-ui-verify` workflow. It uses Mac mini M2 and the existing secure
   `posapi` group plus the stable `hisab-debug-key`, so the catalogue can be
@@ -38,6 +43,20 @@ keytool -genkeypair -v -keystore hisab-debug.keystore -storetype PKCS12 \
 Use reference name `hisab-debug-key`, keep the keystore and passwords backed up,
 and never commit them. The workflow supplies the key through the `CM_DEBUG_*`
 variables defined in `codemagic.yaml`.
+
+For GitHub Actions, add the same keystore and values as encrypted repository
+secrets under **Settings → Secrets and variables → Actions**:
+
+```text
+HISAB_DEBUG_KEYSTORE_B64       base64 contents of hisab-debug.keystore
+HISAB_DEBUG_KEYSTORE_PASSWORD  keystore password
+HISAB_DEBUG_KEY_ALIAS          hisab-debug
+HISAB_DEBUG_KEY_PASSWORD       key password
+```
+
+The workflow decodes the keystore only in the runner's temporary directory and
+deletes it with the runner after the job. Never add the keystore, passwords or
+base64 text to Git, an issue, a log, or chat.
 
 ### Android install error: parsing or existing package
 
