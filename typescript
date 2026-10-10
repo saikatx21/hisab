@@ -2,7 +2,7 @@ Resume Hisab Phase 2 completion from the top Current resume card in PROGRESS.md.
 
 Workspace: /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid
 Branch: feat/p2-client-foundation
-Saved HEAD: 7b010f9 (docs: record cloud payment draft verification)
+Saved HEAD: fc4128c (feat: improve split payment editor)
 
 Read AGENTS.md fully, PROGRESS.md's current resume card, and
 docs/local-phase2-verification.md. Read the relevant sections of
@@ -10,6 +10,11 @@ Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 1
 Older handoffs are historical; the top PROGRESS.md card is authoritative.
 
 Current verified state:
+- Split-payment editor improvement is implemented at `fc4128c`. It pre-fills
+  confirmed allocations, shows live remaining/over-by feedback, keeps invalid
+  Apply attempts in the dialog, and uses exact BigDecimal money display. Cloud
+  run `38080670008` passed Android tests, debug assembly and lint; download
+  artifact `hisab-ui-debug-26`.
 - The automatic credential-prompt and Shell/Sell Back-navigation fixes are in
   commit `dcf10da`. GitHub Android run `37984332339` passed tests, debug
   assembly and lint; download artifact `hisab-ui-debug-25`.
@@ -18,8 +23,8 @@ Current verified state:
   :app:lintDebug` and uploaded `hisab-ui-debug-23`.
 - Split-payment draft preservation is implemented at 71da84b. GitHub Android
   run 37673376658 passed 70/70 tests, debug assembly and lint.
-- The downloaded test APK is
-  .cloud-verification/hisab-ui-debug-21/outputs/apk/debug/app-debug.apk.
+- The current downloadable test APK is artifact `hisab-ui-debug-26` from run
+  `38080670008`; no local APK path is claimed for this checkpoint.
 - Real local D1 split-payment acceptance passed 21/21; the full Worker suite
   passed 388/388. These are recorded results; establish a fresh baseline when
   beginning implementation and distinguish new runs from prior evidence.
@@ -29,10 +34,12 @@ Current verified state:
   .cloud-verification/. Windows Node.js 24 and Windows workerd are the working
   runtime; Linux workerd hangs on this WSL1 host. Follow the replay document
   and obtain approval before a new migration session.
-- worker/test/split-payment-live.test.js, docs/local-phase2-verification.md,
-  latest PROGRESS.md edits and this prompt remain uncommitted. Preserve all
-  inherited tracked/untracked changes, offline sales and signing identities.
-- Physical-device acceptance and stable Codemagic signer compatibility remain
+- The latest checkpoint documentation remains uncommitted until its focused
+  documentation commit; preserve all inherited tracked/untracked changes,
+  offline sales and signing identities.
+- The owner reported successful device acceptance for the prior Back-navigation
+  and automatic-unlock fix; device model/version and split-editor device result
+  remain to be recorded. Stable Codemagic signer compatibility remains
   unverified; see docs/frontend-manual-checks.md and docs/android-update-policy.md.
 
 Frontend change just verified:
@@ -42,8 +49,8 @@ Frontend change just verified:
   android/app/src/main/res/values/strings.xml. It reuses GET /items and the
   transactional Room cache replacement, preserving the last cache on failure.
 - The cloud workflow passed the Android tests, debug assembly and lint. The
-  uploaded manual-test APK is `hisab-ui-debug-23`; physical-device acceptance
-  is still unverified. Do not use local Gradle or an emulator.
+  uploaded manual-test APK is `hisab-ui-debug-23`. Do not use local Gradle or
+  an emulator.
 
 The approved supplier-return/debit-note slice is implemented and documented in
 docs/phase2-supplier-return-contract.md. Review the implementation and the
@@ -52,17 +59,20 @@ full local HTTP suite 394/394, and real local-D1 split/debit-note checks 22/22.
 Migration 0008 is applied only to the disposable local D1; production has not
 been migrated or deployed. The local Worker is stopped.
 
-After the Stock refresh cloud verification, choose and approve one new bounded
-Phase 2 slice, preferably the damage/loss/write-off voucher with ITC reversal or
-the remaining GSTR work. Review the relevant spec sections and current code
-first. Do not implement a new posting/tax/schema/API slice without its own
-approval. Do not begin Phase 3, M6/RBAC or shared-database multi-company
+After installing `hisab-ui-debug-26`, complete the split-payment editor manual
+checks in `docs/frontend-manual-checks.md`: reopen a confirmed split, verify
+prefilled amounts and Remaining/Over by feedback, and verify invalid Apply keeps
+the dialog open and the confirmed draft unchanged. Then choose and approve one
+new bounded Phase 2 slice, preferably damage/loss/write-off with ITC reversal or
+remaining GSTR work. Do not implement a new posting/tax/schema/API slice without
+its own approval. Do not begin Phase 3, M6/RBAC or shared-database multi-company
 support.
 
 Immediate frontend task: perform the manual device checks from
 `docs/frontend-manual-checks.md` using the compatible signed APK when it is
 available. Record the device model, Android version, theme and actual results.
-Do not claim physical-device acceptance from the successful cloud build alone.
+Do not claim split-editor device acceptance from the successful cloud build
+alone.
 The owner installed `hisab-ui-debug-25` and reported that Back and automatic
 fingerprint unlock now work correctly; device model and Android version remain
 unknown. Frontend debug acceptance is complete. The next build is the manual

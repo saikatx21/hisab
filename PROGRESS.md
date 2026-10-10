@@ -1,28 +1,62 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-09
+**Last Updated:** 2026-10-10
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `dcf10da` (`fix: preserve shell navigation around till`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `37984332339`; owner device acceptance passed.
+**Implementation checkpoint:** `fc4128c` (`feat: improve split payment editor`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38080670008`; owner device acceptance passed for the preceding lock/navigation fix.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 completion and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Cloud-verified code:** `dcf10da` (`fix: preserve
-shell navigation around till`); cloud run `37984332339` passed Android tests,
-debug assembly, lint and artifact upload. Artifact: `hisab-ui-debug-25`.
+`feat/p2-client-foundation`. **Cloud-verified code:** `fc4128c` (`feat: improve
+split payment editor`); cloud run `38080670008` passed Android tests, debug
+assembly, lint and artifact upload. Artifact: `hisab-ui-debug-26`.
 **Do not use:** `main`, `git add .`, reset, stash, local emulator,
 migration `0006`, production sales, or unapproved cloud machine changes.
 **Verification exception:** the owner approved the focused frontend
 commit/pushes and cloud verification. The owner also installed `hisab-ui-debug-25`
 and reported successful device acceptance for Back navigation and automatic
 credential unlock; device model/version were not supplied.
+
+### Split-payment editor improvement — 2026-10-10
+
+- Resumed frontend work with the bounded Phase 2 payment slice previously
+  identified under spec §§6, 8 and 13. The editor now pre-fills the last
+  confirmed allocation values when reopened, shows an exact paise-based
+  Remaining/Over by/total-matches status while typing, and keeps the dialog open
+  when Apply receives malformed or mismatched input. A cancelled edit leaves the
+  confirmed draft unchanged.
+- Added `SplitPaymentEvaluation` and regression tests for exact allocation,
+  remaining balance, malformed input preservation and over-allocation. Money
+  display now uses `BigDecimal` formatting, including long-paise balances, rather
+  than binary floating-point conversion.
+- Updated `docs/frontend-manual-checks.md` with the reopened-editor, live-balance
+  and invalid-input acceptance checks. No sale posting, payment API, ledger,
+  tax, schema or migration behavior changed.
+- Commit `fc4128c` was pushed after scoped diff checks. Cloud Android run
+  `38080670008` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  and uploaded artifact `hisab-ui-debug-26` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/38080670008`).
+- Manual follow-up: install `hisab-ui-debug-26`, create a split draft, reopen the
+  editor, verify prefilled values and Remaining/Over by feedback, then enter an
+  invalid amount and confirm the dialog stays open and the prior confirmed split
+  remains unchanged.
+
+### Baseline evidence at frontend resume — 2026-10-10
+
+- `cd worker && POS_API=http://127.0.0.1:8801 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test`
+  ran **394 tests: 261 passed, 133 failed**. The failures are pre-existing
+  environment/fixture problems: HTTP tests could not connect to the stopped
+  local Worker, and the six debit-note cases used `2026-10-08` while their newly
+  created purchases were dated `2026-10-10`, producing the expected date-order
+  validation error. No Worker or accounting code was changed for this frontend
+  slice.
 
 ### Saved resume handoff — 2026-10-07
 
