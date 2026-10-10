@@ -10,6 +10,9 @@ Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 1
 Older handoffs are historical; the top PROGRESS.md card is authoritative.
 
 Current verified state:
+- Fixed Home so the Device snapshot always shows zero-valued Saved catalogue,
+  Awaiting sync and Needs attention metrics. Commit `15cfda0` passed stable-signed
+  cloud Android run `38086826778`; download artifact `hisab-ui-debug-31`.
 - Dashboard pending-sync and rejected-sale metrics are now actionable in commit
   `219306e`; they open Sell for local queue/status review without retrying or
   posting. Cloud run `38085788160` passed tests, assembly and lint using the

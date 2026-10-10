@@ -7,7 +7,7 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `219306e` (`feat: link dashboard sales queue metrics`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38085788160`; stable debug signing remained active.
+**Implementation checkpoint:** `15cfda0` (`fix: show zero dashboard queue metrics`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38086826778`; stable debug signing remained active.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -120,6 +120,22 @@ credential unlock; device model/version were not supplied.
 - Manual follow-up: install `hisab-ui-debug-30`, create local pending/rejected
   state only in an approved disposable environment if needed, and tap each Home
   queue metric to confirm Sell opens without an automatic retry or post.
+
+### Dashboard zero-count visibility fix — 2026-10-10
+
+- Fixed the fresh/unconfigured Home state so Device snapshot always shows the
+  three local metrics, including zero values. Awaiting sync and Needs attention
+  are therefore visible tap targets even when there is no queued sale; the
+  previous empty-state card hid them entirely.
+- Removed the now-unused empty snapshot copy while retaining the data-read error
+  state. No sale, sync, retry, ledger or API behavior changed.
+- Commit `15cfda0` was pushed after scoped diff checks. Cloud run
+  `38086826778` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  with stable debug signing and uploaded artifact `hisab-ui-debug-31` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/38086826778`).
+- Manual follow-up: install `hisab-ui-debug-31`; Home should show 0 Saved
+  catalogue, 0 Awaiting sync and 0 Needs attention, and both queue metrics
+  should open Sell when tapped.
 
 ### Saved resume handoff — 2026-10-07
 
