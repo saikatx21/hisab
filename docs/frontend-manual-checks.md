@@ -94,7 +94,8 @@ base64 text to Git, an issue, a log, or chat.
 5. **Device dashboard:** Home shows cached-item, pending-sale and rejected-sale
    counts, labelled as device-local. Counts update when returning from Sell.
    Confirm these are not labelled company-wide sales, payment collection or
-   cash-in-hand.
+   cash-in-hand. Tap the pending and rejected metrics and confirm they open Sell
+   for queue/status review without silently retrying or posting a sale.
 6. **Catalogue:** on a configured Codemagic build, open Sell to refresh, then
    return to Stock. Search by name, code, barcode and HSN/SAC. Verify All, Goods,
    Services and Out of stock filters. A service is not treated as a zero-stock

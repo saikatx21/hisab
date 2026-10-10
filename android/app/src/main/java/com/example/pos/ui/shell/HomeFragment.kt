@@ -32,6 +32,12 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
         b.dashboardSnapshot.snapshotCachedMetric.setOnClickListener {
             shell.navigateTo(ShellDestination.STOCK)
         }
+        b.dashboardSnapshot.snapshotPendingMetric.setOnClickListener {
+            shell.navigateTo(ShellDestination.SELL)
+        }
+        b.dashboardSnapshot.snapshotRejectedMetric.setOnClickListener {
+            shell.navigateTo(ShellDestination.SELL)
+        }
     }
 
     override fun onResume() {
