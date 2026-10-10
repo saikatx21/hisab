@@ -10,6 +10,10 @@ Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 1
 Older handoffs are historical; the top PROGRESS.md card is authoritative.
 
 Current verified state:
+- Dashboard pending-sync and rejected-sale metrics are now actionable in commit
+  `219306e`; they open Sell for local queue/status review without retrying or
+  posting. Cloud run `38085788160` passed tests, assembly and lint using the
+  stable debug signer. Download artifact `hisab-ui-debug-30`.
 - GitHub Actions now supports the same stable `hisab-debug-key` as Codemagic.
   Commit `286954b` passed cloud Android tests, assembly and lint in run
   `38083100282`, but the four encrypted `HISAB_DEBUG_*` secrets were absent, so

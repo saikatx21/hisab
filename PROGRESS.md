@@ -7,7 +7,7 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `073f01f` (`feat: explain API connection status`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38082287920`; owner device acceptance passed for the preceding lock/navigation fix.
+**Implementation checkpoint:** `219306e` (`feat: link dashboard sales queue metrics`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38085788160`; stable debug signing remained active.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -103,6 +103,23 @@ credential unlock; device model/version were not supplied.
 - This is the first GitHub Actions debug artifact intended to update the
   Codemagic `com.hisab.pos.debug` package, assuming the uploaded keystore is the
   exact same `hisab-debug-key` certificate.
+
+### Actionable dashboard queue metrics — 2026-10-10
+
+- Home's pending-sync and rejected-sale metrics are now accessible controls.
+  Tapping either opens the existing full-screen Sell activity, where the local
+  queue/status is visible; no retry, sale posting or financial mutation occurs
+  from the dashboard tap. Cached catalogue remains linked to Stock.
+- Updated content descriptions and the manual checklist so TalkBack and visual
+  users are told what each metric opens. Added minimum touch targets and
+  selectable feedback to the two queue metrics.
+- Commit `219306e` was pushed after scoped diff checks. Cloud run
+  `38085788160` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  with the stable GitHub debug signer and uploaded artifact `hisab-ui-debug-30`
+  (run URL: `https://github.com/saikatx21/hisab/actions/runs/38085788160`).
+- Manual follow-up: install `hisab-ui-debug-30`, create local pending/rejected
+  state only in an approved disposable environment if needed, and tap each Home
+  queue metric to confirm Sell opens without an automatic retry or post.
 
 ### Saved resume handoff — 2026-10-07
 
