@@ -7,7 +7,7 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `e1a3ec7` (`fix: escape Android queue status text`), pushed to `origin/feat/p2-client-foundation` and verified by cloud run `38239865537`; artifact `hisab-ui-debug-35` was uploaded with stable debug signing.
+**Implementation checkpoint:** `fbe7dca` (`feat: show purchase return access state`), pushed to `origin/feat/p2-client-foundation` and verified by cloud run `38242953204`; artifact `hisab-ui-debug-36` was uploaded with stable debug signing.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -49,6 +49,18 @@ credential unlock; device model/version were not supplied.
   no production migration, deployment or sale was performed.
 - The next development step is a new bounded Phase 2 slice selected and
   approved by the owner; the split-payment foundation is no longer pending.
+
+### Android purchase-return access-state slice — 2026-10-12
+
+- Added a locked **Purchase returns & debit notes** row to the Books document
+  section. Its dialog explains that linked supplier returns require secure admin
+  access and that the till cannot post a debit note.
+- Updated the Books manual check to include purchase-return/debit-note access
+  state. No API, permission, schema, migration, ledger, tax or posting behavior
+  changed.
+- Commit `fbe7dca` was pushed to `feat/p2-client-foundation`. Cloud run
+  `38242953204` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  and uploaded stable-signed artifact `hisab-ui-debug-36`.
 
 ### Android rejected-sale recovery slice — 2026-10-12
 
