@@ -16,11 +16,48 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
 **Active phase:** Phase 3 service module — **Slice A delivered** (service master
-+ date-effective rate card, no posting). **Branch:**
-`feat/p3-service-foundation` (not yet on origin).
-**Next action (requires owner approval before coding):** **Slice B** — projects
-+ timesheets (capture only, migration `0010`, **no ledger posting**). Do not
-write posting code until the Ind AS 115 / TDS CA questions are resolved.
++ date-effective rate card, no posting) and **Slice B delivered** (projects +
+timesheets, capture only, migration `0010`, no posting). **Branch:**
+`feat/p3-service-foundation` (committed locally; see implementation checkpoint
+below).
+**Next action (requires owner approval before coding):** either **Slice C** —
+Android service/project/timesheet workspace against the reviewed contract — or a
+separately bounded **service billing / posting** slice. Do not write any posting
+code until the Ind AS 115 / TDS CA questions in
+`docs/phase3-service-foundation-scope.md` Section 5 are resolved.
+
+#### Slice B — projects + timesheets (capture only, no posting) — 2026-10-13
+
+- Migration `0010_projects_timesheets.sql` (additive): `projects` table
+  (`company_id`, unique-per-company `code`, `name`, nullable `client_ref`,
+  nullable `budget_paise` integer `>= 0`, `start_date`/`end_date`, `status`
+  CHECK `active|on_hold|completed|cancelled`, `cost_center` seam, `actor_id`,
+  `business_date`, and a `end_date >= start_date` window CHECK) with a unique
+  `(company_id, code)` index and a `(company_id, status)` index; `timesheets`
+  table (`project_id` FK, nullable `service_item_id` FK, `actor_id`,
+  `work_date`, `minutes` integer CHECK `> 0`, `billable` flag, nullable
+  `rate_paise` snapshot, `narration`, `billed` flag default 0) with project and
+  unbilled-time indexes. No posting, no new chart-of-accounts codes.
+- `worker/src/projects.js` (pure, no DB, no posting): `validateProject`
+  (partial-aware; reuses `isIsoDate` from `services.js`; rejects float/negative
+  budget, reversed date window, unknown status, bad code) and
+  `validateTimesheet` (integer-minute capture, nullable rate snapshot, rejects a
+  positive rate on a non-billable entry).
+- Routes in `index.js` (admin/inventory-permission, capture + read only):
+  `GET|POST /projects`, `PATCH /projects/:id`, `GET|POST /timesheets`. No
+  `buildVoucher`/`voucherStatements` path is touched.
+- Tests: `test/projects.test.js` (16) and `test/projects-http.test.js` (14,
+  in-memory sqlite harness, migrations include `0010`), registered in the
+  `test`/`test:unit` scripts.
+- **Verified:** `npm run test:unit` = **328/328** (was 298; +30 new, zero
+  regressions). `node --check` on `src/index.js` and `src/projects.js` clean.
+  Full migration chain `0001-0005,0007,0008,0009,0010` applied to a disposable
+  in-memory sqlite: both tables + 4 indexes present; duplicate `(company_id,
+  code)` blocked while the same code is reusable in another company; the
+  zero-minute and reversed-window CHECKs fire; timesheet defaults are
+  `billed=0`/`billable=1`; and `COUNT(*) FROM vouchers = 0` after capture
+  confirms **no ledger posting**. Migration `0006` untouched; no
+  production/deploy/sale performed.
 
 #### Slice A — service master + rate card — 2026-10-13
 
