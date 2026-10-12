@@ -22,33 +22,97 @@ in a system where **wrong numbers are worse than missing features**.
 
 ---
 
-## 1. Project Facts (FILL THESE IN)
+## 1. Project Facts
 
 | Item | Value |
 |---|---|
-| Backend language / framework | `<e.g. Python 3.12 + FastAPI>` |
-| Database | `<e.g. PostgreSQL 16>` |
-| Frontend / mobile | `<e.g. React + React Native>` |
-| Package manager | `<pnpm / uv / npm>` |
-| Install | `<command>` |
-| Run (dev) | `<command>` |
-| Test (all) | `<command>` |
-| Test (single file) | `<command>` |
-| Lint / format | `<command>` |
-| Type check / build | `<command>` |
-| Migrations | `<command>` |
-| Main branch | `<main>` |
-| Architecture summary | `<folders, layers, module boundaries>` |
-| **Never touch** | `<applied migrations, generated code, vendor, .env, docs/SPEC.md unless asked>` |
-| **Needs approval** | `<new deps, schema changes, posting-logic changes, public API changes, deleting files>` |
+| Backend language / framework | JavaScript ES modules + Cloudflare Workers/Wrangler |
+| Database | Cloudflare D1 (SQLite); R2 is used for optional item images |
+| Frontend / mobile | Native Android Kotlin/XML/Material 3 plus the legacy browser client in `web/` |
+| Package manager | npm |
+| Install | `cd worker && npm install` |
+| Run (dev) | `cd worker && npm run dev:test` in a disposable local environment |
+| Test (all) | `cd worker && npm test` (requires the test Worker server) |
+| Test (serverless) | `cd worker && npm run test:unit` |
+| Test (single file) | `cd worker && node --test test/<file>.test.js` |
+| Lint / format | No repository lint/format script; run syntax checks with `node --check` |
+| Type check / build | Android: cloud workflow `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`; Worker: `node --check` |
+| Migrations | `wrangler d1 migrations apply`; inspect and allowlist reviewed migrations only |
+| Main branch | `main` (never work or push there) |
+| Architecture summary | `worker/src/` owns API, ledger, GST, FIFO, reports and refunds; `web/` contains browser clients; `android/` contains the offline-first native client and Room cache |
+| **Never touch** | Applied migrations, generated code, vendor, `.env`, secrets, `worker/migrations/0006_user_rbac_audit.sql`, and the functional spec unless asked |
+| **Needs approval** | New dependencies, schema/migration changes, posting/tax/numbering logic, public API changes, deleting files, production actions, and pushes |
 
 If a command is missing or fails, tell me. Do not guess commands.
 
 ---
 
+## 1A. OmniRush / WSL Fast Start
+
+Use this short path at the beginning of a new session. It incorporates the
+OmniRush setup guide and keeps the session reproducible.
+
+1. Work from the project folder in WSL/Ubuntu. Do not create the feature in a
+   temporary home folder or outside the repository.
+2. Confirm the local toolchain before spending tokens:
+
+   ```bash
+   node --version                 # Node.js 22.19+ preferred
+   which omnirush                 # should resolve under /home/
+   omnirush --version
+   omnirush doctor                # expect signed-in auth and no FAIL lines
+   pwd
+   git status --short --branch
+   git log --oneline -10
+   ```
+
+3. If the OmniRush CLI is missing, use the documented WSL setup: install Node
+   through `nvm` (`nvm install --lts`), then run `npm i -g omnirush@latest`,
+   `omnirush login`, and `omnirush doctor`. Do not use `sudo apt install npm`
+   for the global Node/npm setup.
+4. Read `PROGRESS.md` before choosing work. Its top **Current resume card** is
+   the authoritative next action; historical notes are evidence, not new work.
+   The current functional specification file is
+   `Indian-BookKeeping-Software-Functional-Spec.md`; `docs/SPEC.md` is absent
+   in this checkout.
+5. A replay-ready session must change real files inside this project, add or
+   update meaningful tests, run the relevant checks, and record the result.
+   A chat-only or read-only session is not a completed implementation.
+6. Prefer local, project-scoped tools for implementation and verification. Do
+   not use `gh`, `ssh`, `aws`, `osascript`, or other account/machine-specific
+   tools for routine work. Use cloud/push tools only when the current task and
+   approval explicitly require them.
+
+The fast path does not override the ledger, phase, migration, secret, branch,
+production-sale, or approval rules below.
+
+---
+
+## 1B. Android Package and Signing Contract
+
+- Release package: `com.hisab.pos`. It is built by Codemagic
+  `android-fast-verify` and must use the registered permanent
+  `hisab-upload-key` for every update.
+- Debug package: `com.hisab.pos.debug`. Codemagic `android-ui-verify` uses the
+  separate stable `hisab-debug-key`; it must never use the release key. Local
+  debug builds without Codemagic variables may use Android's default debug
+  signer and are not update-compatible with the cloud debug APK.
+- The existing legacy package is `com.example.pos` and remains separate.
+- When Android reports an existing-package/signature conflict, inspect both
+  APKs with `aapt2 dump badging` and `apksigner verify --print-certs` before
+  changing `applicationId`, uninstalling an app, or changing signing config.
+- For a disposable debug UI check, remove only the old
+  `com.hisab.pos.debug` installation after confirming it has no local data that
+  must be preserved. For persistent data or update testing, install the signed
+  `com.hisab.pos` release produced by `android-fast-verify`.
+
+---
+
 ## 2. Session Start Routine
 
-1. Read this file, `docs/SPEC.md` sections relevant to the task (see Section 4), and `PROGRESS.md`.
+1. Read this file, the relevant sections of
+   `Indian-BookKeeping-Software-Functional-Spec.md` (the current spec in this
+   checkout), and `PROGRESS.md`.
 2. Run `git status` and `git log --oneline -10`.
 3. Confirm you are on the correct branch (Section 12). Never work on `main`.
 4. Run the full test suite once to record the **baseline**. Note pre-existing failures.

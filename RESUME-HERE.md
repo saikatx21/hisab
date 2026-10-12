@@ -1,13 +1,15 @@
 # Resume here
 
-Current checkpoint: **2026-10-07**, branch **`feat/p2-client-foundation`**.
+Current checkpoint: **2026-10-12**, branch **`feat/p2-client-foundation`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
-- Latest pushed checkpoint: `3671b11`; implementation: `aa1f1db`.
-- M4 client hardening and private APK update notices/plain-text announcements are
-  implemented. Worker unit tests passed **254/254**; GitHub Android debug run
-  `37532882883` passed tests, APK assembly and lint.
+- Latest pushed checkpoint: `7f08965`; the latest Android product slice is
+  purchase-return/debit-note access state, verified by Android run
+  `38242953204` with artifact `hisab-ui-debug-36`.
+- Split payments, rejected-sale recovery, supplier-linked debit-note backend
+  foundations, and the Phase 2 Android shell are already implemented and
+  verified. Worker unit tests currently pass **267/267**.
 - The update endpoint is not deployed/configured in production. A controlled
   HTTPS download URL, production approval and device-flow verification remain.
 - Use stable Codemagic signing, preserve offline sales and inherited changes,

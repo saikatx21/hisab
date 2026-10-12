@@ -7,7 +7,7 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `fbe7dca` (`feat: show purchase return access state`), pushed to `origin/feat/p2-client-foundation` and verified by cloud run `38242953204`; artifact `hisab-ui-debug-36` was uploaded with stable debug signing.
+**Implementation checkpoint:** `7f08965` (`docs: record purchase return access verification`), pushed to `origin/feat/p2-client-foundation`; the implementation was verified by cloud run `38242953204` with artifact `hisab-ui-debug-36` and stable debug signing.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -61,6 +61,19 @@ credential unlock; device model/version were not supplied.
 - Commit `fbe7dca` was pushed to `feat/p2-client-foundation`. Cloud run
   `38242953204` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
   and uploaded stable-signed artifact `hisab-ui-debug-36`.
+
+### Codespaces handoff synchronization — 2026-10-12
+
+- Updated the reviewed Codespaces continuation prompt in `prompt.txt` with the
+  current Phase 2 checkpoint, branch-specific Android workflow instructions,
+  and the exact local-only exclusions.
+- Updated `RESUME-HERE.md` to point to the current Phase 2 checkpoint rather than
+  the historical 2026-10-07 handoff.
+- Reviewed `AGENTS.md` contains the current Worker, Android, branch, migration,
+  and approval rules and is included in this documentation sync.
+- Protected items remain intentionally unsynced: `main`, migration `0006`,
+  applied-migration edits, `.cloud-verification/`, agent worktrees, and local
+  runner scripts other than the reviewed `prompt.txt`.
 
 ### Android rejected-sale recovery slice — 2026-10-12
 

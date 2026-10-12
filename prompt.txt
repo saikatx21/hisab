@@ -1,0 +1,83 @@
+Continue the Hisab Indian bookkeeping project in GitHub Codespaces.
+
+Repository: https://github.com/saikatx21/hisab
+Current base branch: feat/p2-client-foundation
+Latest pushed checkpoint: 7f08965 (`docs: record purchase return access verification`)
+
+Read these files first:
+1. AGENTS.md
+2. PROGRESS.md
+3. Indian-BookKeeping-Software-Functional-Spec.md
+4. docs/frontend-manual-checks.md
+5. RESUME-HERE.md, if present
+
+Branch and safety rules:
+- Never work on or push to main. Keep main protected.
+- Create a focused feature branch from feat/p2-client-foundation before new work:
+  git switch -c feat/p2-<short-feature-name>
+- Never use git add .
+- Stage only explicit reviewed paths.
+- Never reset, stash, force-push, or delete files.
+- Never apply or modify worker/migrations/0006_user_rbac_audit.sql.
+- Do not make production sales, deployments, or remote database changes.
+- Preserve unfamiliar local files and inspect them before changing or deleting them.
+
+Current phase: Phase 2 completion and stabilization.
+
+Already completed:
+- Split-payment backend and Android client support.
+- Exact paise split-payment validation and Room draft preservation.
+- Offline sale queue and rejected-sale review.
+- Rejected-sale recovery for configured till builds.
+- Books access state for purchase returns and debit notes.
+- Supplier-linked debit-note backend foundation and tests.
+- Android cloud verification run 38242953204 passed Android tests, debug assembly,
+  and lint. Artifact: hisab-ui-debug-36.
+
+Frontend boundaries:
+- Never place admin credentials in Android.
+- Books, reports, purchases, refunds, and debit notes remain secure-admin areas.
+- Do not fabricate login, report data, balances, posting success, or permissions.
+- Do not add ledger, tax, numbering, schema, or public API behavior without an
+  approved bounded plan.
+- Money uses integer paise and all money-moving features remain ledger-first.
+- Do not start Phase 3 services, Phase 5 RBAC, or Phase 6 party/WhatsApp work.
+
+Work process:
+1. Inspect the current Phase 2 Android frontend and choose one small bounded slice.
+2. Present the goal, files, acceptance criteria, risks, and out-of-scope items.
+3. Stop and ask for approval if the slice needs a migration, posting logic, tax,
+   numbering, public API, new dependency, admin authentication, or production action.
+4. Add meaningful tests when appropriate.
+5. Run Worker checks:
+   cd worker
+   npm run test:unit
+6. For Android changes, use GitHub Actions **Run workflow** with the feature
+   branch selected, because automatic push verification is configured for the
+   protected Phase 2 branch. The required workflow tasks are:
+   :app:testDebugUnitTest :app:assembleDebug :app:lintDebug
+7. Record exact verification results in PROGRESS.md.
+8. Review the final diff and stage only intended paths.
+9. Commit with the repository style, for example:
+   feat: short imperative description
+   fix: short imperative description
+   docs: short imperative description
+10. Push only the feature branch.
+
+Important synchronization fact:
+The GitHub branch contains the reviewed committed project files only. It does not
+contain every local filesystem item. Do not expect these local-only items in
+Codespaces: worker/migrations/0006_user_rbac_audit.sql, applied-migration edits,
+.cloud-verification/, .claude/, .kilo/, __agent__/, instructions, run.sh, and
+run_omni.js. This reviewed `prompt.txt` is synced as a continuation document;
+the other local runner files remain excluded.
+
+Final report must include:
+- Implemented work
+- Branch name and commit hash
+- Files changed
+- Exact tests and results
+- Cloud workflow URL and artifact for Android changes
+- Remaining manual device checks
+- Compliance questions
+- Local files intentionally left unsynced
