@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="more_section_services">Services</string>
+    <string name="services_title">Service workspace</string>
+    <string name="services_subtitle">Projects, rate cards and timesheets — read-only until secure sign-in.</string>
+
+    <string name="services_section_access">Access</string>
+    <string name="services_section_catalogue">On this device</string>
+    <string name="services_section_master">Server master data</string>
+
+    <string name="services_row_cached">Cached service items</string>
+    <string name="services_row_cached_hint">Browse the services saved from the catalogue on this device.</string>
+    <string name="services_row_rate_cards">Service rate cards</string>
+    <string name="services_row_rate_cards_hint">Date-effective rates per service and client tier.</string>
+    <string name="services_row_projects">Projects &amp; engagements</string>
+    <string name="services_row_projects_hint">Budgets, status and the client each engagement is for.</string>
+    <string name="services_row_timesheets">Timesheets</string>
+    <string name="services_row_timesheets_hint">Billable and non-billable time logged against a project.</string>
+
+    <string name="services_access_capability_body">This is available on this device now. It is read-only and does not create any accounting entry.</string>
+    <string name="services_access_configure_body">Configure the till API connection first. Even then, managing this requires secure sign-in, which this app does not yet provide.</string>
+</resources>

@@ -15,16 +15,40 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — **Slice A delivered** (service master
-+ date-effective rate card, no posting) and **Slice B delivered** (projects +
-timesheets, capture only, migration `0010`, no posting). **Branch:**
-`feat/p3-service-foundation` (committed locally; see implementation checkpoint
-below).
-**Next action (requires owner approval before coding):** either **Slice C** —
-Android service/project/timesheet workspace against the reviewed contract — or a
-separately bounded **service billing / posting** slice. Do not write any posting
-code until the Ind AS 115 / TDS CA questions in
+**Active phase:** Phase 3 service module — **Slices A, B, C delivered** (service
+master + rate card; projects + timesheets capture; Android service workspace —
+all no posting). Slice C's **cloud Android verification is pending** (push to
+`feat/p3-service-foundation` now triggers the Android workflow). **Branch:**
+`feat/p3-service-foundation`.
+**Next action (requires owner approval before coding):** a separately bounded
+**service billing / WIP / posting** slice. Do not write any posting code until
+the Ind AS 115 / TDS CA questions in
 `docs/phase3-service-foundation-scope.md` Section 5 are resolved.
+
+#### Slice C — Android service workspace (read-only, no posting) — 2026-10-13
+
+- `ServiceWorkspacePolicy.kt` (pure, `com.example.pos.ui.shell`): `ServiceAccess`
+  (`CAPABILITY`/`SECURE_SIGN_IN`/`CONFIGURE`), `ServiceWorkspaceRow`, and
+  `serviceRowAccess(row, signedIn, apiConfigured)` — cached services are always a
+  browsable capability; rate cards / projects / timesheets are admin master data
+  that stay `SECURE_SIGN_IN` for a configured till and `CONFIGURE` for an
+  unconfigured one, and only become a capability once a server sign-in exists.
+  Mirrors the accepted Books access boundary.
+- `ServiceWorkspacePolicyTest.kt` (6 JVM tests) covering every state, including
+  that the till token never unlocks management by itself.
+- `ServicesFragment.kt` presents the boundary via the policy using the shared
+  `Sections` builders; reached from a new **Services** row in `MoreFragment`,
+  pushed by `ShellActivity.openServices()` with a back stack (back pops the
+  detail before the HOME redirect). Read/presentation only — no create/edit/post
+  control. `strings_services.xml` added; manual check item 13 added.
+- Android build/test/lint cannot run in WSL (no local Kotlin/Gradle toolchain),
+  so Slice C's `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` runs in
+  the cloud. `feat/p3-service-foundation` was added to the Android workflow push
+  triggers so the push verifies this slice; **the run result is not yet
+  recorded** and device acceptance still requires a real device.
+- Static checks done locally: test imports resolve exactly to the policy's
+  declarations; every referenced `R.string.services_*`/`more_section_services` is
+  defined; same-package symbol references need no imports.
 
 #### Slice B — projects + timesheets (capture only, no posting) — 2026-10-13
 

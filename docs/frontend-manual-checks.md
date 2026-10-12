@@ -163,6 +163,17 @@ device-local cache.
     existing worker is triggered. On an unconfigured build, verify the dialog
     remains review-only and does not offer a retry action or change the row.
 
+13. **Service workspace access boundary:** from More, open **Service workspace**.
+    Confirm the top shows the "Secure sign-in required" access state, the
+    **On this device** section lists *Cached service items* as an available
+    (unlocked) row, and the **Server master data** section shows *Service rate
+    cards*, *Projects & engagements* and *Timesheets*. On a configured build each
+    master row opens a dialog explaining it needs secure sign-in; on an
+    unconfigured build each opens a dialog telling you to configure the
+    connection first. Verify the screen never offers a create/edit/post action
+    and that system Back returns to More, not Home. No accounting entry is
+    created by anything on this screen.
+
 Device checks do not establish banking-standard security. Existing shared till
 credentials and the local offline database require separately reviewed security
 work. GST-adjusted credit notes and damage/ITC actions remain pending the existing

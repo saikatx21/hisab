@@ -5,6 +5,7 @@ on:
     branches:
       - fix/refund-reversal-foundation
       - feat/p2-client-foundation
+      - feat/p3-service-foundation
     paths:
       - "android/**"
       - ".github/workflows/android-verify.yml"

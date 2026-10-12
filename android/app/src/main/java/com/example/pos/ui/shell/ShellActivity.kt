@@ -85,7 +85,10 @@ class ShellActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (current() != ShellDestination.HOME) {
+                if (supportFragmentManager.backStackEntryCount > 0) {
+                    // A pushed detail screen (e.g. the service workspace) is on top.
+                    supportFragmentManager.popBackStack()
+                } else if (current() != ShellDestination.HOME) {
                     navigateTo(ShellDestination.HOME)
                 } else {
                     isEnabled = false
@@ -125,6 +128,20 @@ class ShellActivity : AppCompatActivity() {
     /** For in-app links such as Home quick actions. */
     fun navigateTo(dest: ShellDestination) {
         if (dest.opensTill) openTill() else nav.selectedItemId = menuIdFor(dest)
+    }
+
+    /**
+     * Push the service workspace as a detail screen over the current tab. It is
+     * not a tab itself: it is a read-only Phase 3 presentation reached from More,
+     * and system back pops it (see the back callback) rather than switching tabs.
+     */
+    fun openServices() {
+        if (supportFragmentManager.findFragmentByTag(TAG_SERVICES) != null) return
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, ServicesFragment(), TAG_SERVICES)
+            .addToBackStack(TAG_SERVICES)
+            .commit()
     }
 
     private fun openTill() {
@@ -249,5 +266,6 @@ class ShellActivity : AppCompatActivity() {
     private companion object {
         const val KEY_DEST = "shell_destination"
         const val KEY_ROOT_WARNING_SHOWN = "root_warning_shown"
+        const val TAG_SERVICES = "services_workspace"
     }
 }
