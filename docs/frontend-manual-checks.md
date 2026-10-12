@@ -147,10 +147,18 @@ device-local cache.
     - Select a supported single-payment mode; verify it remains selected after
       rotation and theme recreation. Do not tap Charge during these draft checks;
       return Home and confirm pending/rejected-sale counts are unchanged.
-    - Checking that allocations clear for the next sale requires an already-
-      approved disposable posting test environment. Only there, after a test sale
-      is queued, create a new draft with the same total and select SPLIT: expect
-      “Set split payment” and disabled Charge until new valid allocations are applied.
+     - Checking that allocations clear for the next sale requires an already-
+       approved disposable posting test environment. Only there, after a test sale
+       is queued, create a new draft with the same total and select SPLIT: expect
+       “Set split payment” and disabled Charge until new valid allocations are applied.
+
+12. **Rejected-sale recovery:** on a configured disposable till build, create a
+    retained rejected sale through an approved test setup, open the local sales
+    queue, and confirm the dialog names the rejected client reference and
+    explains the retry. Tap **Retry rejected** only after confirming the
+    rejection and connection; verify the row returns to Awaiting sync and the
+    existing worker is triggered. On an unconfigured build, verify the dialog
+    remains review-only and does not offer a retry action or change the row.
 
 Device checks do not establish banking-standard security. Existing shared till
 credentials and the local offline database require separately reviewed security

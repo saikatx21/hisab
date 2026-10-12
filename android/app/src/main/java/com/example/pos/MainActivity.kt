@@ -35,6 +35,8 @@ import com.example.pos.payment.restorePaymentDraft
 import com.example.pos.payment.validSplitPayments
 import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
+import com.example.pos.sync.QueueRecoveryAction
+import com.example.pos.sync.failedSalesAction
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
@@ -303,6 +305,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val pending = withContext(Dispatchers.IO) { dao.pendingSales() }
             val failed = withContext(Dispatchers.IO) { dao.failedSales() }
+            val recovery = failedSalesAction(failed.size, PosApi.configured)
             val message = buildString {
                 if (pending.isEmpty() && failed.isEmpty()) {
                     append(getString(R.string.sync_queue_empty)).append("\n\n")
@@ -319,13 +322,41 @@ class MainActivity : AppCompatActivity() {
                 }
                 append(getString(R.string.sync_queue_scope))
             }
-            if (!isFinishing && !isDestroyed) {
-                MaterialAlertDialogBuilder(this@MainActivity)
-                    .setTitle(R.string.sync_queue_title)
-                    .setMessage(message)
-                    .setPositiveButton(R.string.close, null)
-                    .show()
+            val fullMessage = buildString {
+                append(message)
+                if (failed.isNotEmpty()) {
+                    append("\n\n")
+                    append(
+                        if (recovery == QueueRecoveryAction.RETRY) {
+                            getString(R.string.sync_queue_retry_body)
+                        } else {
+                            getString(R.string.sync_queue_retry_unavailable)
+                        }
+                    )
+                }
             }
+            if (!isFinishing && !isDestroyed) {
+                val builder = MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.sync_queue_title)
+                    .setMessage(fullMessage)
+                if (recovery == QueueRecoveryAction.RETRY) {
+                    builder
+                        .setNegativeButton(R.string.close, null)
+                        .setPositiveButton(R.string.sync_queue_retry) { _, _ -> retryFailedSales() }
+                } else {
+                    builder.setPositiveButton(R.string.close, null)
+                }
+                builder.show()
+            }
+        }
+    }
+
+    private fun retryFailedSales() {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { dao.retryFailed() }
+            SyncWorker.enqueue(this@MainActivity)
+            refreshSyncStatus()
+            toast(getString(R.string.sync_queue_retry_started))
         }
     }
 

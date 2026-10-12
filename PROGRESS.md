@@ -1,13 +1,13 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-10
+**Last Updated:** 2026-10-12
 
 **Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
 
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `ef830e4` (`feat: add local sales queue review`), pushed to `origin/feat/p2-client-foundation` and verified by successful cloud Android run `38087742285`; stable debug signing remained active.
+**Implementation checkpoint:** `ff8ec7b` (`docs: add static showcase website`), pushed to `origin/feat/p2-client-foundation`. The latest Android product checkpoint remains `ef830e4`, verified by cloud run `38087742285`; stable debug signing remained active.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -23,6 +23,49 @@ migration `0006`, production sales, or unapproved cloud machine changes.
 commit/pushes and cloud verification. The owner also installed `hisab-ui-debug-25`
 and reported successful device acceptance for Back navigation and automatic
 credential unlock; device model/version were not supplied.
+
+### Current verification checkpoint — 2026-10-12
+
+- Resumed from this card and confirmed that the approved split-payment
+  foundation is already present in the inherited worktree. It includes
+  `worker/migrations/0007_sale_payments.sql`, server-side allocation validation
+  and atomic persistence in `POST /sales`, split settlement debits in the
+  ledger, Android offline queue support, and the associated domain tests. The
+  slice is complete; it must not be reimplemented or duplicated.
+- The deterministic debit-note fixture mismatch was fixed only in
+  `worker/test/debit-note-http.test.js`: after the real purchase route creates a
+  fixture, its `invoice_date` is pinned to `2026-10-07` before notes dated
+  `2026-10-08` through `2026-10-10` are issued. Production date validation and
+  posting logic were not changed.
+- Verification now passes:
+  - `node --test test/debit-note-http.test.js`: **6/6**
+  - `npm run test:unit`: **267/267**
+  - `node --test test/ledger.test.js test/credit-note-http.test.js test/debit-note-http.test.js`: **32/32**
+  - Worker syntax checks for `src/index.js`, `src/ledger.js`, `src/fifo.js` and
+    the changed/opt-in tests passed.
+  - Scoped `git diff --check -- worker/test/debit-note-http.test.js PROGRESS.md` passed.
+- The repository remains intentionally unclean with inherited tracked and
+  untracked work. Do not batch-stage it. Migration `0006` remains untouched and
+  no production migration, deployment or sale was performed.
+- The next development step is a new bounded Phase 2 slice selected and
+  approved by the owner; the split-payment foundation is no longer pending.
+
+### Android rejected-sale recovery slice — 2026-10-12
+
+- Added a bounded local-client recovery action for retained rejected sales. The
+  queue dialog now offers **Retry rejected** only when the till API is
+  configured; unconfigured builds remain review-only and do not change local
+  rejected rows.
+- Confirmation reuses the existing Room `retryFailed()` operation and
+  `SyncWorker` queue. No endpoint, schema, ledger, tax, numbering or migration
+  behavior changed; the server's existing `client_ref` remains the idempotency
+  boundary.
+- Added `QueueRecoveryPolicy.kt` and `QueueRecoveryPolicyTest.kt` covering an
+  empty queue, configured retry, and unconfigured review-only states. Added
+  item 12 to `docs/frontend-manual-checks.md`.
+- Android cloud verification is required after synchronization because the WSL
+  checkout has no local Gradle/Kotlin toolchain. The push-triggered workflow
+  must pass `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
 
 ### Split-payment editor improvement — 2026-10-10
 

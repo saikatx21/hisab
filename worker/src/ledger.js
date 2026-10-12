@@ -193,6 +193,27 @@ export function purchaseVoucherLines({ taxable, cgst, sgst, igst, total, payment
 }
 
 /**
+ * Journal entry for a linked supplier return / debit note.
+ *
+ * The vendor balance is reduced; no cash or bank account moves until a later
+ * supplier settlement is recorded. Input tax is reversed only from the frozen
+ * source-purchase components supplied by the debit-note planner.
+ *
+ *   Dr Sundry Creditors       stock cost + input tax
+ *   Cr Stock in Hand          exact FIFO cost removed
+ *   Cr Input CGST/SGST/IGST  exact returned tax components
+ */
+export function purchaseDebitNoteVoucherLines({ stockCost, cgst, sgst, igst, total }) {
+  return buildVoucher([
+    dr(ACC.CREDITORS, total),
+    cr(ACC.STOCK, stockCost),
+    cr(ACC.INPUT_CGST, cgst),
+    cr(ACC.INPUT_SGST, sgst),
+    cr(ACC.INPUT_IGST, igst),
+  ]);
+}
+
+/**
  * Journal entry for a credit note.
  *
  * Mirrors saleVoucherLines with sides swapped, then drops zero-value lines

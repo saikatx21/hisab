@@ -27,10 +27,14 @@ import {
   lineTax, invoiceTotals, splitExclusive, splitByPlace, normalizeStateCode,
   divRound, roundOff,
 } from './gst.js';
-import { planConsume, lotInsert, InsufficientStock } from './fifo.js';
+import {
+  planConsume, planPurchaseReturn, lotInsert, InsufficientStock,
+  PurchaseReturnRejection,
+} from './fifo.js';
 import {
   saleVoucherLines, purchaseVoucherLines, voucherStatements,
   buildVoucher, UnbalancedVoucher, ACC, PAYMENT_MODES, creditNoteVoucherLines,
+  purchaseDebitNoteVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
 import { putItemImage, getImage } from './images.js';
@@ -123,6 +127,7 @@ export default {
         route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
         route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env)) ??
+        route('/debit-notes', 'POST', 'purchases.return', () => recordDebitNoteAtomic(request, env)) ??
         route('/reports/stock', 'GET', 'reports.view', () => reportStock(url, env)) ??
         route('/reports/trial-balance', 'GET', 'reports.view', () => reportResponse(url, env, buildTrialBalance)) ??
         route('/reports/profit-loss', 'GET', 'reports.view', () => reportResponse(url, env, reportProfitLoss)) ??
@@ -750,6 +755,36 @@ async function getOriginalPaymentMode(db, saleRef) {
 }
 
 /**
+ * Current deployment boundary: one D1 binding represents one company/GSTIN.
+ * The client never supplies this value. A shared-database tenant context is a
+ * separate approved phase and must not be simulated with a request field.
+ */
+function companyIdFor(env) {
+  const id = typeof env.COMPANY_ID === 'string' && env.COMPANY_ID.trim()
+    ? env.COMPANY_ID.trim()
+    : 'default';
+  if (id.length > 128) throw new Error('COMPANY_ID is too long');
+  return id;
+}
+
+async function debitNoteFingerprint(input) {
+  const canonical = JSON.stringify({
+    original_purchase_id: input.original_purchase_id,
+    lines: [...input.lines]
+      .map(line => ({ purchase_line_id: line.purchase_line_id, qty: line.qty }))
+      .sort((a, b) => a.purchase_line_id - b.purchase_line_id),
+    reason: input.reason,
+    note_date: input.note_date,
+    source: input.source,
+    actor_id: input.actor_id ?? null,
+    business_date: input.business_date ?? null,
+    narration: input.narration ?? '',
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+
+/**
  * Record a sale: consume stock FIFO, compute GST, assign an invoice number and
  * post a journal entry — all in one D1 batch(), which is one transaction.
  * Either every part lands or none does. Stock decremented for a sale that was
@@ -1161,6 +1196,7 @@ async function recordPurchase(request, env) {
   }
 
   const settings = await loadSettings(env);
+  const companyId = companyIdFor(env);
   const sellerState = normalizeStateCode(settings.state_code) ?? '';
 
   // Same trust boundary as a sale: the supplier's state decides whether input
@@ -1197,11 +1233,15 @@ async function recordPurchase(request, env) {
     taxable += l.taxable_paise;
     total += l.taxable_paise + tax;
 
+    let lineCgst = 0, lineSgst = 0, lineIgst = 0;
     if (claimsCredit) {
       const split = splitByPlace(tax, sellerState, supplierState);
-      cgst += split.cgst;
-      sgst += split.sgst;
-      igst += split.igst;
+      lineCgst = split.cgst;
+      lineSgst = split.sgst;
+      lineIgst = split.igst;
+      cgst += lineCgst;
+      sgst += lineSgst;
+      igst += lineIgst;
     }
 
     lots.push({
@@ -1213,6 +1253,9 @@ async function recordPurchase(request, env) {
       costPaise: claimsCredit ? l.taxable_paise : l.taxable_paise + tax,
       rate,
       tax,
+      cgstPaise: lineCgst,
+      sgstPaise: lineSgst,
+      igstPaise: lineIgst,
     });
   }
 
@@ -1240,12 +1283,14 @@ async function recordPurchase(request, env) {
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO purchases
-         (supplier_name, supplier_gstin, supplier_inv_no, taxable_paise,
-          cgst_paise, sgst_paise, igst_paise, total_paise, payment_mode,
-          actor_id, business_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (company_id, supplier_name, supplier_gstin, supplier_inv_no, supplier_state,
+          registration_snapshot, input_tax_creditable, taxable_paise,
+           cgst_paise, sgst_paise, igst_paise, total_paise, payment_mode,
+           actor_id, business_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
-      supplier_name ?? '', supplier_gstin ?? null, supplier_inv_no ?? null,
+      companyId, supplier_name ?? '', supplier_gstin ?? null, supplier_inv_no ?? null,
+      supplierState, settings.gst_registration ?? 'regular', claimsCredit ? 1 : 0,
       taxable, cgst, sgst, igst, total, payment_mode ?? 'cash',
       actor_id ?? null, business_date ?? null,
     ),
@@ -1255,9 +1300,16 @@ async function recordPurchase(request, env) {
       // creditable, which is why the two are tracked separately.
       env.DB.prepare(
         `INSERT INTO purchase_lines
-           (purchase_id, product_id, qty, taxable_paise, gst_rate_bps, tax_paise)
-         VALUES ((SELECT MAX(id) FROM purchases), ?, ?, ?, ?, ?)`
-      ).bind(l.productId, l.qty, l.taxablePaise, l.rate, l.tax),
+           (purchase_id, product_id, qty, taxable_paise, gst_rate_bps, tax_paise,
+            cgst_paise, sgst_paise, igst_paise, stock_cost_paise,
+            returnable_qty, taxable_returnable_paise, cgst_returnable_paise,
+            sgst_returnable_paise, igst_returnable_paise, stock_cost_returnable_paise)
+         VALUES ((SELECT MAX(id) FROM purchases), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        l.productId, l.qty, l.taxablePaise, l.rate, l.tax,
+        l.cgstPaise, l.sgstPaise, l.igstPaise, l.costPaise,
+        l.qty, l.taxablePaise, l.cgstPaise, l.sgstPaise, l.igstPaise, l.costPaise,
+      ),
       // Must stay immediately after its purchase_lines insert: linkPurchaseLine
       // resolves that row by MAX(id) within this transaction, so anything
       // inserted between the two would be picked up instead.
@@ -1278,6 +1330,332 @@ async function recordPurchase(request, env) {
   ]);
 
   return json({ ok: true, taxable_paise: taxable, total_paise: total, lots: lots.length }, 201);
+}
+
+const DEBIT_NOTE_REASONS = new Set([
+  'wrong_item', 'quality_issue', 'excess_supply', 'damaged_in_transit',
+]);
+
+function purchaseLineSnapshotStatements(db, line, portions) {
+  const snapshot = [
+    line.returnable_qty,
+    line.taxable_returnable_paise,
+    line.cgst_returnable_paise,
+    line.sgst_returnable_paise,
+    line.igst_returnable_paise,
+    line.stock_cost_returnable_paise,
+  ];
+  return [
+    // A stale or missing source row attempts qty=0. The CHECK on purchase_lines
+    // aborts the whole batch, including the numbering and any earlier lines.
+    db.prepare(`
+      INSERT INTO purchase_lines
+        (purchase_id, product_id, qty, taxable_paise, gst_rate_bps, tax_paise,
+         cgst_paise, sgst_paise, igst_paise, stock_cost_paise,
+         returnable_qty, taxable_returnable_paise, cgst_returnable_paise,
+         sgst_returnable_paise, igst_returnable_paise, stock_cost_returnable_paise)
+      SELECT ?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+       WHERE NOT EXISTS (
+         SELECT 1 FROM purchase_lines
+          WHERE id = ? AND purchase_id = ?
+            AND returnable_qty = ?
+            AND taxable_returnable_paise = ?
+            AND cgst_returnable_paise = ?
+            AND sgst_returnable_paise = ?
+            AND igst_returnable_paise = ?
+            AND stock_cost_returnable_paise = ?
+       )
+    `).bind(line.purchase_id, line.product_id, line.id, line.purchase_id, ...snapshot),
+    db.prepare(`
+      UPDATE purchase_lines
+         SET returnable_qty = returnable_qty - ?,
+             taxable_returnable_paise = taxable_returnable_paise - ?,
+             cgst_returnable_paise = cgst_returnable_paise - ?,
+             sgst_returnable_paise = sgst_returnable_paise - ?,
+             igst_returnable_paise = igst_returnable_paise - ?,
+             stock_cost_returnable_paise = stock_cost_returnable_paise - ?
+       WHERE id = ? AND purchase_id = ?
+    `).bind(
+      portions.qty, portions.taxable, portions.cgst, portions.sgst,
+      portions.igst, portions.stockCost, line.id, line.purchase_id,
+    ),
+  ];
+}
+
+/**
+ * Create one linked supplier debit note and its reversing journal in one D1
+ * batch. The purchase and its source lots are the only permitted provenance in
+ * this Phase 2 slice; standalone returns remain rejected.
+ */
+async function recordDebitNoteAtomic(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  const {
+    client_ref,
+    original_purchase_id,
+    lines,
+    reason,
+    note_date,
+    source = 'web',
+    actor_id,
+    business_date,
+    narration = '',
+  } = body ?? {};
+
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  if (!Number.isSafeInteger(original_purchase_id) || original_purchase_id <= 0)
+    return json({ error: 'original_purchase_id must be a positive safe integer' }, 400);
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > 200)
+    return json({ error: 'lines must be a non-empty array (max 200)' }, 400);
+  if (!DEBIT_NOTE_REASONS.has(reason))
+    return json({ error: 'reason must be wrong_item, quality_issue, excess_supply, or damaged_in_transit' }, 400);
+  if (source !== 'web' && source !== 'android')
+    return json({ error: 'source must be web or android' }, 400);
+
+  const seenLineIds = new Set();
+  for (const line of lines) {
+    if (!Number.isSafeInteger(line?.purchase_line_id) || line.purchase_line_id <= 0 ||
+        !Number.isSafeInteger(line?.qty) || line.qty <= 0) {
+      return json({ error: 'each line needs a positive safe-integer purchase_line_id and qty' }, 400);
+    }
+    if (seenLineIds.has(line.purchase_line_id))
+      return json({ error: `purchase line ${line.purchase_line_id} appears more than once` }, 400);
+    seenLineIds.add(line.purchase_line_id);
+  }
+
+  const issuedDate = refundDate(note_date ?? business_date);
+  if (!issuedDate) return json({ error: 'note_date must be a valid date' }, 400);
+  const noteDate = dbDate(issuedDate);
+  const effectiveBusinessDate = business_date ?? istDateKey(issuedDate);
+  const companyId = companyIdFor(env);
+  const requestFingerprint = await debitNoteFingerprint({
+    original_purchase_id,
+    lines,
+    reason,
+    note_date: istDateKey(issuedDate),
+    source,
+    actor_id,
+    business_date: effectiveBusinessDate,
+    narration,
+  });
+
+  // A lost response may repeat the exact request. A changed body under the
+  // same key is a conflict, never a second stock movement.
+  const existingNote = await env.DB.prepare(
+    'SELECT note_no, company_id, request_fingerprint FROM purchase_debit_notes WHERE client_ref = ?'
+  ).bind(client_ref).first();
+  if (existingNote) {
+    if (existingNote.company_id !== companyId)
+      return json({ error: 'client_ref belongs to another company' }, 409);
+    if (existingNote.request_fingerprint !== requestFingerprint)
+      return json({ error: 'client_ref was already used for a different debit note' }, 409);
+    return json({ ok: true, duplicate: true, debit_note_no: existingNote.note_no }, 200);
+  }
+
+  const settings = await getSettingsForTransaction(env.DB);
+  const series = settings.debit_note_series ?? 'DN';
+  if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
+    return json({ error: 'debit_note_series would produce a document number longer than 16 characters' }, 500);
+  const fy = fyLabel(issuedDate, settings.fy_start ?? '04-01');
+
+  const purchase = await env.DB.prepare(`
+    SELECT id, company_id, supplier_name, supplier_gstin, supplier_inv_no,
+           invoice_date, registration_snapshot, supplier_state,
+           input_tax_creditable
+      FROM purchases
+     WHERE id = ? AND company_id = ?
+  `).bind(original_purchase_id, companyId).first();
+  if (!purchase) return json({ error: `purchase ${original_purchase_id} does not exist` }, 404);
+
+  const purchaseDate = refundDate(purchase.invoice_date);
+  if (!purchaseDate) return json({ error: 'original purchase has an invalid invoice date' }, 500);
+  if (istDateKey(issuedDate) < istDateKey(purchaseDate))
+    return json({ error: 'note_date cannot precede the original purchase date' }, 400);
+  if (!['regular', 'composition', 'unregistered'].includes(purchase.registration_snapshot) ||
+      ![0, 1].includes(purchase.input_tax_creditable)) {
+    return json({ error: 'original purchase lacks valid tax treatment evidence' }, 409);
+  }
+
+  const ids = lines.map(line => line.purchase_line_id);
+  const { results: purchaseLines } = await env.DB.prepare(`
+    SELECT pl.id, pl.purchase_id, pl.product_id, pl.qty, pl.taxable_paise,
+           pl.gst_rate_bps, pl.cgst_paise, pl.sgst_paise, pl.igst_paise,
+           pl.stock_cost_paise, pl.returnable_qty, pl.taxable_returnable_paise,
+           pl.cgst_returnable_paise, pl.sgst_returnable_paise,
+           pl.igst_returnable_paise, pl.stock_cost_returnable_paise,
+           p.name, p.kind, p.tax_code, p.unit
+      FROM purchase_lines pl
+      JOIN products p ON p.id = pl.product_id
+     WHERE pl.purchase_id = ? AND pl.id IN (${ids.map(() => '?').join(',')})
+  `).bind(original_purchase_id, ...ids).all();
+  const byId = new Map(purchaseLines.map(line => [line.id, line]));
+
+  const plannedLines = [];
+  let taxablePaise = 0;
+  let cgstPaise = 0;
+  let sgstPaise = 0;
+  let igstPaise = 0;
+  let stockCostPaise = 0;
+
+  for (const requested of lines) {
+    const line = byId.get(requested.purchase_line_id);
+    if (!line) return json({ error: `purchase line ${requested.purchase_line_id} does not belong to the purchase` }, 404);
+    if (line.kind !== 'good') return json({ error: `purchase line ${line.id} is not a stock good` }, 400);
+
+    for (const key of [
+      'returnable_qty', 'taxable_returnable_paise', 'cgst_returnable_paise',
+      'sgst_returnable_paise', 'igst_returnable_paise', 'stock_cost_returnable_paise',
+    ]) {
+      if (!Number.isSafeInteger(line[key]) || line[key] < 0)
+        return json({ error: `purchase line ${line.id} has invalid returnable figures` }, 409);
+    }
+    if (line.returnable_qty === 0)
+      return json({ error: `purchase line ${line.id} lacks frozen returnable evidence` }, 409);
+    if (requested.qty > line.returnable_qty)
+      return json({ error: `insufficient returnable quantity (have ${line.returnable_qty}, want ${requested.qty})` }, 409);
+
+    let plan;
+    try {
+      plan = await planPurchaseReturn(env.DB, line.id, requested.qty, client_ref);
+    } catch (error) {
+      if (error instanceof PurchaseReturnRejection)
+        return json({ error: error.message }, 409);
+      throw error;
+    }
+
+    const portions = {
+      qty: requested.qty,
+      taxable: safePortion(line.taxable_returnable_paise, requested.qty, line.returnable_qty),
+      cgst: safePortion(line.cgst_returnable_paise, requested.qty, line.returnable_qty),
+      sgst: safePortion(line.sgst_returnable_paise, requested.qty, line.returnable_qty),
+      igst: safePortion(line.igst_returnable_paise, requested.qty, line.returnable_qty),
+      stockCost: plan.costPaise,
+    };
+    if (portions.stockCost > line.stock_cost_returnable_paise ||
+        (requested.qty === line.returnable_qty && portions.stockCost !== line.stock_cost_returnable_paise)) {
+      return json({ error: `purchase line ${line.id} stock-cost evidence is inconsistent` }, 409);
+    }
+
+    taxablePaise = safeAdd(taxablePaise, portions.taxable);
+    cgstPaise = safeAdd(cgstPaise, portions.cgst);
+    sgstPaise = safeAdd(sgstPaise, portions.sgst);
+    igstPaise = safeAdd(igstPaise, portions.igst);
+    stockCostPaise = safeAdd(stockCostPaise, portions.stockCost);
+    plannedLines.push({ line, requested, portions, plan });
+  }
+
+  // A non-creditable purchase has already capitalised its tax into stock. Its
+  // frozen tax counters must remain zero; current settings cannot change that.
+  if (purchase.input_tax_creditable === 0 && (cgstPaise || sgstPaise || igstPaise))
+    return json({ error: 'non-creditable purchase contains input-tax evidence' }, 409);
+
+  const taxPaise = safeAdd(safeAdd(cgstPaise, sgstPaise), igstPaise);
+  const totalPaise = safeAdd(stockCostPaise, taxPaise);
+  let voucher;
+  try {
+    voucher = purchaseDebitNoteVoucherLines({
+      stockCost: stockCostPaise,
+      cgst: cgstPaise,
+      sgst: sgstPaise,
+      igst: igstPaise,
+      total: totalPaise,
+    });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher)
+      return json({ error: 'debit note figures do not balance' }, 400);
+    throw error;
+  }
+
+  const noteNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
+    FROM invoice_series WHERE series = ? AND fy = ?)`;
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
+       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy),
+    env.DB.prepare(`
+      INSERT INTO purchase_debit_notes
+        (client_ref, company_id, source, note_no, note_date, purchase_id,
+         original_supplier_name, original_supplier_gstin, original_supplier_inv_no,
+         original_invoice_date, reason, registration, supplier_state,
+         input_tax_creditable, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+         stock_cost_paise, total_paise, request_fingerprint, narration, actor_id,
+         business_date)
+      VALUES (?, ?, ?, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      client_ref, companyId, source, series, fy, series, fy, noteDate,
+      purchase.id, purchase.supplier_name, purchase.supplier_gstin,
+      purchase.supplier_inv_no, purchase.invoice_date, reason,
+      purchase.registration_snapshot, purchase.supplier_state,
+      purchase.input_tax_creditable, taxablePaise, cgstPaise, sgstPaise,
+      igstPaise, stockCostPaise, totalPaise, requestFingerprint, narration,
+      actor_id ?? null, effectiveBusinessDate,
+    ),
+    ...plannedLines.map(({ line, requested, portions }) => env.DB.prepare(`
+      INSERT INTO purchase_debit_note_lines
+        (note_ref, purchase_line_id, product_id, name, tax_code, unit, qty,
+         gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+         stock_cost_paise)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      client_ref, line.id, line.product_id, line.name, line.tax_code, line.unit,
+      requested.qty, line.gst_rate_bps, portions.taxable, portions.cgst,
+      portions.sgst, portions.igst, portions.stockCost,
+    )),
+    ...plannedLines.flatMap(({ line, portions, plan }) => [
+      ...purchaseLineSnapshotStatements(env.DB, line, portions),
+      ...plan.statements,
+      ...plan.allocations.map(allocation => env.DB.prepare(`
+        INSERT INTO purchase_return_allocations
+          (debit_note_line_id, purchase_line_id, lot_id, qty, cost_paise, mode)
+        VALUES ((SELECT id FROM purchase_debit_note_lines
+                  WHERE note_ref = ? AND purchase_line_id = ?), ?, ?, ?, ?, 'original_lot')
+      `).bind(
+        client_ref, line.id, line.id, allocation.lotId,
+        allocation.qty, allocation.costPaise,
+      )),
+    ]),
+    ...voucherStatements(
+      env.DB,
+      {
+        type: 'debit_note',
+        ref: client_ref,
+        narration: narration || `Debit note against ${purchase.supplier_inv_no ?? purchase.id}`,
+        date: noteDate,
+      },
+      voucher.lines,
+    ),
+  ];
+
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? '')) {
+      const existing = await env.DB.prepare(
+        'SELECT note_no, company_id, request_fingerprint FROM purchase_debit_notes WHERE client_ref = ?'
+      ).bind(client_ref).first();
+      if (existing?.company_id === companyId && existing.request_fingerprint === requestFingerprint) {
+        return json({ ok: true, duplicate: true, debit_note_no: existing.note_no }, 200);
+      }
+      if (existing) return json({ error: 'client_ref was already used for a different debit note' }, 409);
+      return json({ error: 'debit note numbering conflict; retry' }, 409);
+    }
+    if (/CHECK constraint failed|FOREIGN KEY constraint failed/i.test(error.message ?? '')) {
+      return json({ error: 'stock or purchase figures changed; refresh and retry', retryable: false }, 409);
+    }
+    throw error;
+  }
+
+  const created = await env.DB.prepare(
+    'SELECT note_no FROM purchase_debit_notes WHERE client_ref = ?'
+  ).bind(client_ref).first();
+  return json({ ok: true, debit_note_no: created.note_no }, 201);
 }
 
 // ===========================================================================

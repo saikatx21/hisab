@@ -15,7 +15,11 @@
     <string name="sync_queue_empty">No sales are waiting for sync or need attention.</string>
     <string name="sync_queue_pending_heading">Awaiting sync: %1$d</string>
     <string name="sync_queue_failed_heading">Needs attention: %1$d</string>
-    <string name="sync_queue_scope">Device-local only. This view does not retry or post a sale.</string>
+    <string name="sync_queue_retry_body">Retrying puts these retained sales back into the normal sync queue. Confirm only after checking the rejection and the till connection.</string>
+    <string name="sync_queue_retry_unavailable">A configured till connection is required before rejected sales can be retried. This review has not changed their status.</string>
+    <string name="sync_queue_retry">Retry rejected</string>
+    <string name="sync_queue_retry_started">Rejected sales returned to the sync queue</string>
+    <string name="sync_queue_scope">Device-local queue status. Retry uses the server's existing sale reference for idempotency.</string>
 
     <string name="nav_home">Home</string>
     <string name="nav_sell">Sell</string>

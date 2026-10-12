@@ -11,6 +11,22 @@ export class InsufficientStock extends Error {
   }
 }
 
+export class PurchaseReturnRejection extends Error {
+  constructor(message) {
+    super(message);
+  }
+}
+
+function returnCost(costRemaining, qtyTaken, qtyRemaining) {
+  if (qtyTaken === qtyRemaining) return costRemaining;
+  const product = costRemaining * qtyTaken;
+  const half = Math.floor(qtyRemaining / 2);
+  if (!Number.isSafeInteger(product) || product > Number.MAX_SAFE_INTEGER - half) {
+    throw new PurchaseReturnRejection('supplier return allocation arithmetic exceeds safe integer range');
+  }
+  return divRound(product, qtyRemaining);
+}
+
 /**
  * Plan the consumption of `qty` units of `item`, oldest lot first.
  *
@@ -92,6 +108,102 @@ export async function planConsume(db, item, qty) {
   }
 
   return { allocations, cogsPaise, statements };
+}
+
+/**
+ * Plan removal of stock received on one purchase line, oldest source lot first.
+ *
+ * A purchase currently creates one lot per line, but keeping the planner
+ * allocation-based means future GRN/lot splitting does not change the debit-note
+ * contract. The assertion statement is deliberately tied to the debit-note line
+ * that the caller inserts before this plan runs. A stale or missing lot creates
+ * a zero-quantity allocation, which violates the table CHECK and rolls back the
+ * complete D1 batch rather than allowing a zero-row UPDATE to succeed silently.
+ */
+export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) {
+  if (!Number.isSafeInteger(purchaseLineId) || purchaseLineId <= 0 ||
+      !Number.isSafeInteger(qty) || qty <= 0 ||
+      typeof debitNoteRef !== 'string' || debitNoteRef.length === 0) {
+    throw new PurchaseReturnRejection(
+      'purchaseLineId, qty and debitNoteRef must be valid positive values'
+    );
+  }
+
+  const { results: lots } = await db.prepare(`
+      SELECT id, product_id, purchase_line_id, qty_remaining, cost_remaining_paise
+        FROM stock_lots
+       WHERE purchase_line_id = ? AND qty_remaining > 0
+       ORDER BY received_at, id
+    `).bind(purchaseLineId).all();
+
+  let available = 0;
+  for (const lot of lots) {
+    if (!Number.isSafeInteger(lot.id) || lot.id <= 0 ||
+        !Number.isSafeInteger(lot.purchase_line_id) || lot.purchase_line_id !== purchaseLineId ||
+        !Number.isSafeInteger(lot.qty_remaining) || lot.qty_remaining <= 0 ||
+        !Number.isSafeInteger(lot.cost_remaining_paise) || lot.cost_remaining_paise < 0 ||
+        available > Number.MAX_SAFE_INTEGER - lot.qty_remaining) {
+      throw new PurchaseReturnRejection('invalid supplier return stock state');
+    }
+    available += lot.qty_remaining;
+  }
+  if (available < qty) {
+    throw new PurchaseReturnRejection(
+      `insufficient stock for purchase line ${purchaseLineId}: wanted ${qty}, have ${available}`
+    );
+  }
+
+  const allocations = [];
+  const statements = [];
+  let remaining = qty;
+  let costPaise = 0;
+
+  for (const lot of lots) {
+    if (remaining === 0) break;
+    const take = Math.min(remaining, lot.qty_remaining);
+    const cost = returnCost(lot.cost_remaining_paise, take, lot.qty_remaining);
+    if (!Number.isSafeInteger(cost) || cost < 0 || cost > lot.cost_remaining_paise ||
+        costPaise > Number.MAX_SAFE_INTEGER - cost) {
+      throw new PurchaseReturnRejection('supplier return cost exceeds safe integer range');
+    }
+
+    allocations.push({
+      lotId: lot.id,
+      purchaseLineId,
+      qty: take,
+      costPaise: cost,
+    });
+    costPaise += cost;
+    remaining -= take;
+
+    statements.push(
+      db.prepare(`
+        INSERT INTO purchase_return_allocations
+          (debit_note_line_id, purchase_line_id, lot_id, qty, cost_paise, mode)
+        SELECT (SELECT id FROM purchase_debit_note_lines
+                 WHERE note_ref = ? AND purchase_line_id = ?), ?, ?, 0, 0, 'original_lot'
+         WHERE NOT EXISTS (
+           SELECT 1 FROM stock_lots
+            WHERE id = ? AND purchase_line_id = ?
+              AND qty_remaining = ? AND cost_remaining_paise = ?
+         )
+      `).bind(
+        debitNoteRef, purchaseLineId, purchaseLineId, lot.id,
+        lot.id, purchaseLineId, lot.qty_remaining, lot.cost_remaining_paise,
+      ),
+      db.prepare(`
+        UPDATE stock_lots
+           SET qty_remaining = qty_remaining - ?,
+               cost_remaining_paise = cost_remaining_paise - ?
+         WHERE id = ? AND purchase_line_id = ?
+      `).bind(take, cost, lot.id, purchaseLineId),
+    );
+  }
+
+  if (remaining !== 0) {
+    throw new PurchaseReturnRejection('insufficient stock for supplier return');
+  }
+  return { allocations, costPaise, statements };
 }
 
 /**

@@ -1,0 +1,310 @@
+/** Linked supplier debit notes against the approved 0008 schema. */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/index.js';
+
+const TOKEN = 'test-token';
+const ADMIN = 'admin-token-x';
+const migrations = [
+  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
+  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+
+function fixture(t, companyId = 'shop-a') {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const sql of migrations) sqlite.exec(sql);
+  t.after(() => sqlite.close());
+
+  function statement(sql, params = []) {
+    return {
+      bind: (...values) => statement(sql, values),
+      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+      async run() { return sqlite.prepare(sql).run(...params); },
+    };
+  }
+  let beforeBatch;
+  const DB = {
+    prepare: sql => statement(sql),
+    async batch(statements) {
+      if (beforeBatch) {
+        const hook = beforeBatch;
+        beforeBatch = null;
+        await hook();
+      }
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statement of statements) results.push(await statement.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const env = { DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), env);
+  };
+  return {
+    sqlite,
+    env,
+    call,
+    setBeforeBatch(hook) { beforeBatch = hook; },
+  };
+}
+
+async function purchase(f, {
+  productId = 'return-good', qty = 3, taxablePaise = 1000,
+  supplierState = '19', paymentMode = 'credit', companyId,
+} = {}) {
+  if (companyId !== undefined) f.env.COMPANY_ID = companyId;
+  const response = await f.call('/purchases', {
+    method: 'POST',
+    body: {
+      supplier_name: 'Supplier A',
+      supplier_gstin: '19ABCDE1234F1Z5',
+      supplier_inv_no: `PUR-${crypto.randomUUID()}`,
+      supplier_state: supplierState,
+      payment_mode: paymentMode,
+      lines: [{ product_id: productId, qty, taxable_paise: taxablePaise }],
+    },
+  });
+  assert.equal(response.status, 201, await response.text());
+  // The production purchase route owns invoice_date through SQLite's current
+  // timestamp. Pin the disposable fixture before issuing notes with their
+  // fixed 2026-10-08..10 dates, so the test remains deterministic across days.
+  const fixturePurchaseDate = '2026-10-07 00:00:00';
+  const created = f.sqlite.prepare('SELECT id FROM purchases ORDER BY id DESC LIMIT 1').get();
+  f.sqlite.prepare('UPDATE purchases SET invoice_date = ? WHERE id = ?')
+    .run(fixturePurchaseDate, created.id);
+  return {
+    purchase: f.sqlite.prepare('SELECT * FROM purchases ORDER BY id DESC LIMIT 1').get(),
+    line: f.sqlite.prepare('SELECT * FROM purchase_lines ORDER BY id DESC LIMIT 1').get(),
+  };
+}
+
+function seedProduct(f, id = 'return-good') {
+  f.sqlite.prepare(`INSERT INTO products
+    (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
+    VALUES (?, 'Return good', 500, 'returns', 'good', '2106', 1800, 'PCS')`).run(id);
+}
+
+function journal(f, ref) {
+  return f.sqlite.prepare(`
+    SELECT vl.account_code, vl.debit_paise, vl.credit_paise
+      FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+     WHERE v.type = 'debit_note' AND v.ref = ?
+     ORDER BY vl.account_code
+  `).all(ref).map(row => ({ ...row }));
+}
+
+function snapshot(f) {
+  return {
+    purchases: f.sqlite.prepare('SELECT COUNT(*) AS n FROM purchases').get().n,
+    notes: f.sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_debit_notes').get().n,
+    lines: f.sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_debit_note_lines').get().n,
+    allocations: f.sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_return_allocations').get().n,
+    vouchers: f.sqlite.prepare("SELECT COUNT(*) AS n FROM vouchers WHERE type = 'debit_note'").get().n,
+    series: f.sqlite.prepare("SELECT COALESCE(last_no, 0) AS n FROM invoice_series WHERE series = 'DN' AND fy = '26-27'").get()?.n ?? 0,
+    lots: f.sqlite.prepare('SELECT qty_remaining, cost_remaining_paise FROM stock_lots ORDER BY id').all(),
+  };
+}
+
+test('linked intra-state debit note removes FIFO stock and reverses exact input GST', async t => {
+  const f = fixture(t);
+  seedProduct(f);
+  const { purchase: source, line } = await purchase(f);
+
+  const body = {
+    client_ref: 'debit-note-intra-1',
+    original_purchase_id: source.id,
+    lines: [{ purchase_line_id: line.id, qty: 1 }],
+    reason: 'wrong_item',
+    note_date: '2026-10-08',
+    source: 'web',
+  };
+  const response = await f.call('/debit-notes', { method: 'POST', body });
+  const responseText = await response.text();
+  assert.equal(response.status, 201, responseText);
+  const result = JSON.parse(responseText);
+  assert.equal(result.debit_note_no, 'DN/26-27/0001');
+
+  const note = f.sqlite.prepare('SELECT * FROM purchase_debit_notes WHERE client_ref = ?').get(body.client_ref);
+  assert.deepEqual({
+    stock_cost_paise: note.stock_cost_paise,
+    cgst_paise: note.cgst_paise,
+    sgst_paise: note.sgst_paise,
+    igst_paise: note.igst_paise,
+    total_paise: note.total_paise,
+  }, { stock_cost_paise: 333, cgst_paise: 30, sgst_paise: 30, igst_paise: 0, total_paise: 393 });
+
+  assert.deepEqual(journal(f, body.client_ref), [
+    { account_code: '1200', debit_paise: 0, credit_paise: 333 },
+    { account_code: '1300', debit_paise: 0, credit_paise: 30 },
+    { account_code: '1310', debit_paise: 0, credit_paise: 30 },
+    { account_code: '2000', debit_paise: 393, credit_paise: 0 },
+  ]);
+  assert.deepEqual({ ...f.sqlite.prepare('SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE purchase_line_id = ?').get(line.id) }, {
+    qty_remaining: 2, cost_remaining_paise: 667,
+  });
+  assert.deepEqual({ ...f.sqlite.prepare(`SELECT returnable_qty, taxable_returnable_paise,
+      cgst_returnable_paise, sgst_returnable_paise, stock_cost_returnable_paise
+      FROM purchase_lines WHERE id = ?`).get(line.id) }, {
+    returnable_qty: 2, taxable_returnable_paise: 667,
+    cgst_returnable_paise: 60, sgst_returnable_paise: 60,
+    stock_cost_returnable_paise: 667,
+  });
+  const trial = f.sqlite.prepare('SELECT SUM(debit_paise) AS dr, SUM(credit_paise) AS cr FROM voucher_lines').get();
+  assert.equal(trial.dr, trial.cr);
+});
+
+test('inter-state and non-creditable purchases use frozen original tax treatment', async t => {
+  const interstate = fixture(t);
+  seedProduct(interstate, 'igst-good');
+  const { purchase: source, line } = await purchase(interstate, { productId: 'igst-good', supplierState: '27' });
+  const response = await interstate.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'debit-note-igst-1', original_purchase_id: source.id,
+    lines: [{ purchase_line_id: line.id, qty: 1 }], reason: 'quality_issue', note_date: '2026-10-08',
+  }});
+  assert.equal(response.status, 201, await response.text());
+  assert.deepEqual(journal(interstate, 'debit-note-igst-1'), [
+    { account_code: '1200', debit_paise: 0, credit_paise: 333 },
+    { account_code: '1320', debit_paise: 0, credit_paise: 60 },
+    { account_code: '2000', debit_paise: 393, credit_paise: 0 },
+  ]);
+
+  const nonCreditable = fixture(t);
+  seedProduct(nonCreditable, 'composition-good');
+  await nonCreditable.call('/settings', { method: 'PUT', body: { gst_registration: 'composition' } });
+  const composition = await purchase(nonCreditable, { productId: 'composition-good' });
+  const note = await nonCreditable.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'debit-note-composition-1', original_purchase_id: composition.purchase.id,
+    lines: [{ purchase_line_id: composition.line.id, qty: 1 }], reason: 'excess_supply', note_date: '2026-10-08',
+  }});
+  assert.equal(note.status, 201, await note.text());
+  assert.deepEqual(journal(nonCreditable, 'debit-note-composition-1'), [
+    { account_code: '1200', debit_paise: 0, credit_paise: 393 },
+    { account_code: '2000', debit_paise: 393, credit_paise: 0 },
+  ]);
+});
+
+test('multiple partial debit notes conserve FIFO cost, tax and numbering exactly', async t => {
+  const f = fixture(t);
+  seedProduct(f);
+  const { purchase: source, line } = await purchase(f);
+  const notes = [];
+  for (const [i, client_ref] of ['debit-note-partial-1', 'debit-note-partial-2', 'debit-note-partial-3'].entries()) {
+    const response = await f.call('/debit-notes', { method: 'POST', body: {
+      client_ref, original_purchase_id: source.id,
+      lines: [{ purchase_line_id: line.id, qty: 1 }], reason: 'damaged_in_transit',
+      note_date: `2026-10-${String(8 + i).padStart(2, '0')}`,
+    }});
+    assert.equal(response.status, 201, `partial ${i + 1}: ${await response.text()}`);
+    notes.push({ ...f.sqlite.prepare('SELECT stock_cost_paise, cgst_paise, sgst_paise FROM purchase_debit_notes WHERE client_ref = ?').get(client_ref) });
+  }
+  assert.deepEqual(notes, [
+    { stock_cost_paise: 333, cgst_paise: 30, sgst_paise: 30 },
+    { stock_cost_paise: 334, cgst_paise: 30, sgst_paise: 30 },
+    { stock_cost_paise: 333, cgst_paise: 30, sgst_paise: 30 },
+  ]);
+  assert.deepEqual({ ...f.sqlite.prepare('SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE purchase_line_id = ?').get(line.id) }, {
+    qty_remaining: 0, cost_remaining_paise: 0,
+  });
+  assert.equal(f.sqlite.prepare('SELECT returnable_qty FROM purchase_lines WHERE id = ?').get(line.id).returnable_qty, 0);
+  assert.equal(f.sqlite.prepare("SELECT last_no FROM invoice_series WHERE series = 'DN' AND fy = '26-27'").get().last_no, 3);
+});
+
+test('exact retries are idempotent and changed bodies under one key conflict', async t => {
+  const f = fixture(t);
+  seedProduct(f);
+  const { purchase: source, line } = await purchase(f);
+  const body = {
+    client_ref: 'debit-note-retry-1', original_purchase_id: source.id,
+    lines: [{ purchase_line_id: line.id, qty: 1 }], reason: 'wrong_item', note_date: '2026-10-08',
+  };
+  const first = await f.call('/debit-notes', { method: 'POST', body });
+  assert.equal(first.status, 201);
+  const firstResult = await first.json();
+  const before = snapshot(f);
+  const retry = await f.call('/debit-notes', { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), { ok: true, duplicate: true, debit_note_no: firstResult.debit_note_no });
+  assert.deepEqual(snapshot(f), before);
+
+  const conflict = await f.call('/debit-notes', { method: 'POST', body: {
+    ...body, lines: [{ purchase_line_id: line.id, qty: 2 }],
+  }});
+  assert.equal(conflict.status, 409);
+  assert.deepEqual(snapshot(f), before);
+});
+
+test('invalid, sold, standalone and cross-company returns write nothing', async t => {
+  const f = fixture(t);
+  seedProduct(f);
+  const { purchase: source, line } = await purchase(f, { qty: 1, taxablePaise: 500 });
+  const sale = await f.call('/sales', { method: 'POST', body: {
+    client_ref: 'sale-before-debit-note', total: 500,
+    items: [{ id: 'return-good', qty: 1 }],
+  }});
+  assert.equal(sale.status, 201, await sale.text());
+  const beforeSold = snapshot(f);
+  const sold = await f.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'debit-note-sold-1', original_purchase_id: source.id,
+    lines: [{ purchase_line_id: line.id, qty: 1 }], reason: 'wrong_item', note_date: '2026-10-08',
+  }});
+  assert.equal(sold.status, 409);
+  assert.deepEqual(snapshot(f), beforeSold);
+
+  const standalone = await f.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'debit-note-standalone-1', lines: [{ purchase_line_id: line.id, qty: 1 }],
+    reason: 'wrong_item', note_date: '2026-10-08',
+  }});
+  assert.equal(standalone.status, 400);
+  assert.deepEqual(snapshot(f), beforeSold);
+
+  f.env.COMPANY_ID = 'shop-b';
+  const other = await purchase(f, { companyId: 'shop-b' });
+  f.env.COMPANY_ID = 'shop-a';
+  const crossCompany = await f.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'debit-note-cross-company-1', original_purchase_id: other.purchase.id,
+    lines: [{ purchase_line_id: other.line.id, qty: 1 }], reason: 'wrong_item', note_date: '2026-10-08',
+  }});
+  assert.equal(crossCompany.status, 404);
+});
+
+test('stale stock and returnable counters roll back the entire debit note batch', async t => {
+  const f = fixture(t);
+  seedProduct(f);
+  const { purchase: source, line } = await purchase(f);
+  const before = snapshot(f);
+  f.setBeforeBatch(async () => {
+    f.sqlite.prepare('UPDATE stock_lots SET qty_remaining = qty_remaining - 1, cost_remaining_paise = cost_remaining_paise - 333 WHERE purchase_line_id = ?').run(line.id);
+  });
+  const response = await f.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'debit-note-stale-1', original_purchase_id: source.id,
+    lines: [{ purchase_line_id: line.id, qty: 1 }], reason: 'wrong_item', note_date: '2026-10-08',
+  }});
+  assert.equal(response.status, 409);
+  const after = snapshot(f);
+  assert.equal(after.purchases, before.purchases);
+  assert.equal(after.notes, before.notes);
+  assert.equal(after.lines, before.lines);
+  assert.equal(after.allocations, before.allocations);
+  assert.equal(after.vouchers, before.vouchers);
+  assert.equal(after.series, before.series);
+  assert.deepEqual({ ...after.lots.find(lot => lot.qty_remaining === 2) }, { qty_remaining: 2, cost_remaining_paise: 667 });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_debit_notes').get().n, 0);
+});

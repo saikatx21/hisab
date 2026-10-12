@@ -9,7 +9,7 @@ const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
   '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql',
+  '0004_refunds.sql', '0005_actor_identity.sql', '0008_supplier_returns.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -97,6 +97,7 @@ test('till credentials cannot reach books, settings, purchases, refunds or inven
     ['GET', '/reports/stock'], ['GET', '/reports/trial-balance'],
     ['GET', '/reports/profit-loss'], ['GET', '/reports/sales-register'],
     ['GET', '/reports/gstr1'], ['POST', '/purchases'], ['POST', '/credit-notes'],
+    ['POST', '/debit-notes'],
     ['POST', '/items'], ['PATCH', '/items/espresso'], ['DELETE', '/items/espresso'],
     ['POST', '/items/espresso/image'], ['POST', '/items/espresso/opening-stock'],
   ];
