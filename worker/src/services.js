@@ -167,3 +167,58 @@ export function resolveRate(cards, { product_id, date, client_tier = null } = {}
   }
   return pick(null);
 }
+
+
+/**
+ * Resolve the TDS section/rate applicable to a document (CA answer Q4, seeded
+ * in migration 0011). Pure and read-only — this never posts and never computes
+ * a deduction amount: the client deducts and tests thresholds, we only surface
+ * the applicable rate for display/reconciliation.
+ *
+ * @param sections rows shaped like tds_section_master (section_code, payee_type,
+ *                 rate_bps, effective_from, inclusive effective_to or null).
+ * @param {{section_code, date, payee_type}} doc
+ * @param override optional client_tds_override row (s.197 certificate). When it
+ *        matches the section and its [valid_from, valid_to] window covers the
+ *        date, its rate replaces the master rate and the result is flagged
+ *        `overridden: true`.
+ * @returns the matching section row (optionally overridden), or null when no
+ *          window covers the date.
+ *
+ * Date and payee semantics mirror resolveRate: inclusive window, latest
+ * effective_from wins, a row with payee_type 'any' matches any payee.
+ */
+export function resolveTds(sections, { section_code, date, payee_type = 'any' } = {}, override = null) {
+  if (!isIsoDate(date)) bad('document date must be an ISO calendar date (YYYY-MM-DD)');
+
+  const covers = s =>
+    s.section_code === section_code &&
+    (s.payee_type === 'any' || s.payee_type === payee_type) &&
+    s.effective_from <= date &&
+    (s.effective_to === null || s.effective_to === undefined || s.effective_to >= date);
+
+  // Latest applicable window wins; a payee-specific row is preferred over 'any'.
+  const match = sections
+    .filter(covers)
+    .sort((a, b) => {
+      if (a.effective_from !== b.effective_from) return a.effective_from < b.effective_from ? 1 : -1;
+      // Same start date: a specific payee_type beats 'any'.
+      return (a.payee_type === 'any' ? 1 : 0) - (b.payee_type === 'any' ? 1 : 0);
+    })[0] ?? null;
+
+  if (!match) return null;
+
+  // A section 197 lower/nil certificate overrides the master rate when it is for
+  // this section and valid on the document date.
+  if (
+    override &&
+    override.section_code === section_code &&
+    isIsoDate(override.valid_from) && isIsoDate(override.valid_to) &&
+    override.valid_from <= date && override.valid_to >= date &&
+    Number.isInteger(override.override_rate_bps) && override.override_rate_bps >= 0
+  ) {
+    return { ...match, rate_bps: override.override_rate_bps, overridden: true };
+  }
+
+  return match;
+}

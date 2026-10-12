@@ -7,7 +7,13 @@ tests — no posting); **Slice C implemented and cloud-verified** (Android servi
 workspace: `ServiceWorkspacePolicy` + JVM test, `ServicesFragment` access
 boundary, strings — read-only, no posting UI; Android run `38299391819` passed
 `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`, artifact
-`hisab-ui-debug-38`; on-device acceptance still pending).
+`hisab-ui-debug-38`; on-device acceptance still pending);
+**Slice D implemented and verified** (migration `0011`: service posting
+FOUNDATION from the CA answers in `docs/answer.md` — 8 new chart-of-accounts
+entries, `accounting_framework` flag, and date-effective TDS config tables
+seeded with the CA's values incl `[verify]` flags; `resolveTds` pure helper;
+tests — **no revenue/WIP/advance-GST/deferred posting**, which still needs the
+per-engagement PO assessment and the entity framework sign-off).
 **Phase:** 3 (service module). **Spec sections:** 4 (service module), 5 (hybrid
 invoice), 6 (TDS-adjusted receipt), 8 (ledger-first, decimal, numbering, audit).
 **Branch:** `feat/p3-service-foundation`.
@@ -178,6 +184,21 @@ own bounded plan + approval before any code:
 Per AGENTS.md Section 6, these are recorded now and must be resolved with a CA
 before the posting slices are built. None of them block Slices A/B (which post
 nothing).
+
+> **UPDATE 2026-10-13 — answered.** A CA opinion addressing all five questions
+> is recorded in `docs/answer.md`. Slice D (migration `0011`) loaded its account
+> and date-effective TDS config consequences as seed data (no posting). The
+> following RESIDUAL items from that opinion must still be settled by the
+> reviewing CA before the service-billing / posting slice is built:
+> (i) confirm the **entity framework** (Ind AS vs AS) and set
+> `accounting_framework` + `accounting_framework_confirmed`;
+> (ii) verify the `[verify]`-flagged TDS rows (194C/194H/194-O section serials,
+> rates, thresholds under the Income-tax Act 2025);
+> (iii) confirm advances are treated **tax-inclusive** for GST;
+> (iv) confirm the book-tax approach (s.43CB / ICDS-IV);
+> (v) sign off the per-engagement **performance-obligation assessment** table
+> that drives over-time vs point-in-time recognition.
+> The original questions are kept below for reference.
 
 1. **Ind AS 115 revenue recognition trigger:** for milestone billing, is
    revenue recognized on milestone acceptance (point in time) or by measured

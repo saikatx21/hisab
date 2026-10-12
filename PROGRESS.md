@@ -15,12 +15,47 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — **Slices A, B, C delivered and
+**Active phase:** Phase 3 service module — **Slices A, B, C, D delivered and
 verified** (service master + rate card; projects + timesheets capture; Android
-service workspace — all no posting). Slice C's cloud Android run `38299391819`
-**passed** (`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`, artifact
-`hisab-ui-debug-38`); on-device acceptance of item 13 still pending a real
-device. **Branch:** `feat/p3-service-foundation`.
+service workspace; service posting FOUNDATION — all no posting). Slice C's cloud
+Android run `38299391819` **passed**; Slice D loaded the CA answers
+(`docs/answer.md`) as accounts + date-effective TDS config. **Branch:**
+`feat/p3-service-foundation`.
+**Next action (requires owner approval before coding):** the service
+**billing / WIP / revenue-recognition / TDS-receipt posting** slice. It is still
+gated: the CA opinion is in hand, but the RESIDUAL open items (entity framework
+sign-off, `[verify]` TDS rows, per-engagement PO assessment) in
+`docs/phase3-service-foundation-scope.md` Section 5 must be settled first, and
+posting is a Large task to be split and approved.
+
+#### Slice D — service posting FOUNDATION from CA answers — 2026-10-13
+
+- Source: `docs/answer.md` (CA opinion on `docs/phase3-ca-brief.md`). This slice
+  loads the answer's structural consequences **without posting anything**.
+- Migration `0011_service_posting_foundation.sql` (additive): 8 new accounts
+  (`1110` Unbilled Revenue, `1210` WIP Services, `1330` TDS Receivable, `1340`
+  TDS Mismatch, `2010` Advance from Customer, `2020` Deferred Revenue, `2030`
+  Refund Liability, `5110` Cost of Services); `accounting_framework` (default
+  `as`) + `accounting_framework_confirmed` (`0`) settings; three date-effective
+  TDS tables — `tds_section_master` (6 seeded rows, rates in basis points,
+  thresholds in paise, 4 rows carrying the CA's `[verify]` flag),
+  `service_tds_map`, `client_tds_override`.
+- `worker/src/ledger.js`: `ACC` map extended with the 8 codes (reference by
+  name, not literal). `worker/src/services.js`: `resolveTds()` pure helper —
+  date-effective, payee-type aware, with s.197 certificate override.
+- Tests: `test/tds.test.js` (9) and `test/service-posting-foundation.test.js`
+  (7, applies the full chain and asserts accounts/config seeded, framework
+  default, `verify` flags, and **0 vouchers / 0 voucher lines**). Registered in
+  `test`/`test:unit`; `0011` added to the `projects-http` chain.
+- **Verified:** `npm run test:unit` = **344/344** (was 328; +16, zero
+  regressions). `node --check` clean. Full chain `0001-0005,0007-0011` applied
+  to disposable sqlite: 8/8 accounts, 6 TDS rows (4 `verify`), framework `as`,
+  **trial balance unaffected (0 vouchers/0 lines)**, and `0011` idempotent on
+  re-apply. Migration `0006` untouched; no production/deploy/sale/posting.
+- **Not built (still gated):** any revenue/WIP/advance-GST/deferred-revenue/
+  TDS-receipt posting. Those need the residual CA sign-offs above and a separate
+  approved slice.
+
 **Next action (requires owner approval before coding):** a separately bounded
 **service billing / WIP / posting** slice. Do not write any posting code until
 the Ind AS 115 / TDS CA questions in

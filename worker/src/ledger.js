@@ -29,6 +29,16 @@ export const ACC = {
   GOODS_WRITTEN_OFF: '5100',
   GST_NOT_RECOVERABLE: '5910',
   ROUND_OFF: '5900',
+  // Phase 3 service posting foundation (migration 0011). Seeded, not yet posted:
+  // the service-billing slice will use these. See docs/answer.md.
+  UNBILLED_REVENUE: '1110',     // Ind AS 115 contract asset (over-time revenue)
+  WIP_SERVICES: '1210',         // Ind AS 2 point-in-time service WIP, at cost
+  TDS_RECEIVABLE: '1330',       // client-deducted TDS claimed vs income tax
+  TDS_MISMATCH: '1340',         // booked but not yet in 26AS/AIS
+  ADVANCE_FROM_CUSTOMER: '2010',// advance/retainer received before supply
+  DEFERRED_REVENUE: '2020',     // retainer/AMC billed up front, contract liability
+  REFUND_LIABILITY: '2030',     // owed back on cancellation/overbilling
+  COST_OF_SERVICES: '5110',     // direct cost of services at point-in-time delivery
 };
 
 /** Where the money lands (or is owed from) for a given payment mode. */
