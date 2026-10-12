@@ -1,0 +1,287 @@
+# Phase 3 Service Billing / Posting — Design (for review)
+
+**Status:** DESIGN ONLY. No posting code is written. This document is the
+reviewable plan for the service billing / WIP / revenue-recognition / TDS-receipt
+posting slice. Nothing here changes behaviour until each step below is separately
+approved and the CA residual items (Section 7) are signed off.
+
+**Phase:** 3. **Spec:** §4.3 (billing cycle), §4.5 (recurring), §5 (hybrid), §6
+(advances, TDS receipt), §8 (ledger-first, decimal, numbering, audit).
+**Branch:** `feat/p3-service-foundation` (posting steps would get their own
+`feat/p3-service-billing-*` branches).
+**Sources:** `docs/answer.md` (CA opinion), `docs/phase3-service-foundation-scope.md`,
+migration `0011` (accounts + TDS config already seeded), `worker/src/ledger.js`
+(`ACC`, `buildVoucher`, `voucherStatements`), `worker/src/services.js`
+(`resolveRate`, `resolveTds`).
+
+**Baseline:** `cd worker && npm run test:unit` = **344/344**.
+
+---
+
+## 1. Principles carried in from the existing engine
+
+- **Ledger-first.** Every entry below is built by `buildVoucher(lines)` (throws
+  unless debits = credits) and persisted with `voucherStatements(db, …)` in the
+  **same D1 batch** as the document write. No module writes balances.
+- **Integer paise; basis-point rates.** Reuse `divRound` and the GST split
+  helpers already used by sales. No float.
+- **Date-effective everything.** Rates come from `service_rate_cards`
+  (`resolveRate`) and `tds_section_master` (`resolveTds`); GST from the SAC rate
+  valid on the document date. A document uses the rate valid on **its own** date.
+- **Idempotency.** Every posting endpoint takes a `client_ref`; the
+  `(type, ref)` unique index on `vouchers` plus the document table's primary key
+  make a retried request a no-op (`duplicate: true`), exactly like
+  `/sales`, `/credit-notes`, `/debit-notes`.
+- **Immutability.** Posted vouchers are never edited; corrections are reversing
+  entries or credit notes.
+- **Accounts already exist** (migration `0011`): `ACC.UNBILLED_REVENUE` 1110,
+  `ACC.WIP_SERVICES` 1210, `ACC.TDS_RECEIVABLE` 1330, `ACC.TDS_MISMATCH` 1340,
+  `ACC.ADVANCE_FROM_CUSTOMER` 2010, `ACC.DEFERRED_REVENUE` 2020,
+  `ACC.REFUND_LIABILITY` 2030, `ACC.COST_OF_SERVICES` 5110, plus existing
+  `SERVICE_INCOME` 4100, `DEBTORS` 1100, `BANK`/`CASH`, `OUTPUT_*` GST.
+
+---
+
+## 2. The behaviour switch (CA Q1 / framework)
+
+A single resolved value decides the revenue path for a service engagement:
+
+```
+recognition_method ∈ {
+  OVER_TIME_INPUT, OVER_TIME_OUTPUT, OVER_TIME_RIGHT_TO_INVOICE, POINT_IN_TIME
+}
+```
+
+- It is read from the engagement/project (`service_engagement_type.recognition_method`,
+  new column — Step 1 schema), **gated** on `accounting_framework_confirmed = 1`
+  (AS entities still accrue over time under AS 9 / ICDS-IV, so the switch applies
+  to both frameworks, but the entity flag must be confirmed first).
+- **Hybrid invoices** (goods + service lines) keep the existing goods path
+  untouched: goods lines post `Sales`/`COGS`/`Stock` as today; only service
+  lines route through this design. GST stays **per line**.
+
+This document gives the exact Dr/Cr for each path. The amounts in brackets are
+the inputs each step computes.
+
+---
+
+## 3. Exact journal entries by scenario
+
+Notation: `Dr`/`Cr ACCOUNT  [amount]`. GST shown as a single `Output GST`
+line for brevity — in code it splits into CGST+SGST (intra-state) or IGST
+(inter-state) per the existing `splitByPlace` helper, per line.
+
+### 3.1 Point-in-time service invoice (POINT_IN_TIME)
+
+The simple case: recognise at acceptance/invoice, like a service-only sale today.
+
+```
+Dr Sundry Debtors (1100)        [gross = taxable + gst]
+   Cr Service Income (4100)     [taxable]
+   Cr Output GST (2100/2110/2120)[gst]
+   Cr/Dr Round Off (5900)       [rounding adjustment, signed]
+```
+
+If the engagement carried **WIP at cost** (Section 3.6), also release it:
+
+```
+Dr Cost of Services (5110)      [accumulated WIP cost]
+   Cr Work-in-Progress (1210)   [same]
+```
+
+### 3.2 Over-time revenue accrual (period close, no invoice yet)
+
+Run per open over-time engagement at each period close. Measure of progress is
+input (cost/hours) or output per `recognition_method` (CA Q1).
+
+```
+Dr Unbilled Revenue (1110)      [revenue earned this period, ex-GST]
+   Cr Service Income (4100)     [same]
+```
+
+**No GST on the accrual** — GST arises on the invoice/receipt (Section 3.4).
+Costs are expensed as incurred (not capitalised), so no WIP for over-time
+engagements (CA Q2).
+
+### 3.3 Over-time milestone invoice (relieves the contract asset)
+
+When a milestone is billed, convert the accrued contract asset to a receivable
+and raise GST:
+
+```
+Dr Sundry Debtors (1100)        [gross invoiced]
+   Cr Unbilled Revenue (1110)   [portion previously accrued, ex-GST]
+   Cr Service Income (4100)     [any excess billed over accrued, ex-GST]  (0 if fully accrued)
+   Cr Output GST                [gst on the invoiced taxable value]
+   Cr/Dr Round Off (5900)
+```
+
+If billing runs **ahead** of accrual (invoice > earned-to-date), the excess is a
+contract **liability**, not income:
+
+```
+Dr Sundry Debtors (1100)        [gross]
+   Cr Unbilled Revenue (1110)   [earned to date]
+   Cr Deferred Revenue (2020)   [billed in advance of performance]
+   Cr Output GST
+```
+
+### 3.4 Advance / retainer received before supply (CA Q3)
+
+GST is payable on receipt (s.13(2)). Advance is a liability; GST is **not**
+deferred.
+
+```
+Dr Bank/Cash (1010/1000)        [amount received, inclusive]
+   Cr Advance from Customer (2010)[received × 100/(100+r)]
+   Cr Output GST                 [received × r/(100+r)]   ← tax-inclusive [CA-VERIFY Q3]
+```
+
+A **Receipt Voucher** (s.31(3)(d)) is generated — new document type, its own
+number series (Step 3). On the later invoice, adjust the advance and avoid double
+GST:
+
+```
+Dr Sundry Debtors (1100)        [gross invoice]
+   Cr Service Income (4100)     [taxable]
+   Cr Output GST                [gst, reduced by GST already paid on the advance]
+Dr Advance from Customer (2010) [advance applied]
+   Cr Sundry Debtors (1100)     [same]  ← settles part/all of the receivable
+```
+
+Refund of an unused advance issues a **refund voucher** (s.31(3)(e)) and reverses
+the GST.
+
+### 3.5 TDS-adjusted receipt (CA Q4)
+
+Client pays net of TDS; we book TDS Receivable against the **full** invoice value.
+Rate/section come from `resolveTds(...)` (already built) for the document date;
+base excludes GST when GST is shown separately (Circular 23/2017).
+
+```
+Dr Bank (1010)                  [net received]
+Dr TDS Receivable (1330)        [tds deducted = base × rate_bps/10000]
+   Cr Sundry Debtors (1100)     [gross invoice value settled]
+```
+
+Until the deduction appears in 26AS/AIS, the TDS debit may be staged in
+`TDS Mismatch (1340)` and moved to `TDS Receivable (1330)` on reconciliation
+(Step 4). If the client wrongly deducts on the GST-inclusive amount, the excess
+is a recoverable, raised with the client — **Output GST is never reduced**.
+
+### 3.6 Point-in-time WIP accrual (CA Q2, at cost)
+
+For POINT_IN_TIME engagements only, carry cost as WIP until delivery:
+
+```
+Dr Work-in-Progress (1210)      [direct labour at COSTING rate + attributable overhead]
+   Cr Cost absorbed / Service cost pool   [same]
+```
+
+Released to `Cost of Services (5110)` at recognition (Section 3.1). Costing rate
+is the employee CTC-based rate, **not** the billing rate (CA Q2) — needs a
+`costing_rate_paise` input (Step 2 schema).
+
+### 3.7 Deferred revenue for retainer / AMC billed up front (CA Q5)
+
+On the up-front invoice:
+
+```
+Dr Sundry Debtors (1100)        [gross]
+   Cr Deferred Revenue (2020)   [contract value, ex-GST]
+   Cr Output GST                [gst on full value — payable now, not deferred]
+```
+
+Each period (straight-line daily, posted monthly; last period takes the
+remainder so the total ties exactly):
+
+```
+Dr Deferred Revenue (2020)      [contract value × days-in-period / total-days]
+   Cr Service Income (4100)     [same]
+```
+
+Pause/cancel/modify handled per CA Q5 table (Step 5): pause stops/continues
+recognition per contract; cancellation with refund reverses the unrecognised
+balance and issues a GST credit note (s.34, within the s.34 time limit).
+
+---
+
+## 4. Schema deltas (each additive, no edit to applied migrations)
+
+| Migration | Adds | For |
+|---|---|---|
+| `0012` | `service_engagement_type` (project-level: `recognition_method`, `costing_rate_paise`, `tds_section_code` default, PO-assessment note ref) | Steps 1-2 switch |
+| `0013` | `service_invoices` + `service_invoice_lines` (SAC, taxable, gst split, section, link to project/milestone), their own FY-scoped number series | Steps 1,3 |
+| `0014` | `service_receipts` (advance + against-invoice; `is_advance`, GST-on-receipt split) + receipt/refund voucher series | Step 3 |
+| `0015` | `deferred_revenue_schedule` (line, start, end, total ex-GST, recognised_to_date, status, method) + month-end idempotency key `(schedule_id, period)` | Step 5 |
+| `0016` | `tds_receipt_allocations` + 26AS reconciliation status | Step 4 |
+
+All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
+`company_id`, `actor_id`, `business_date`, `client_ref` like existing documents.
+
+---
+
+## 5. Split into Medium steps (each separately approved)
+
+1. **Point-in-time service invoice** (3.1) — closest to the existing service-only
+   sale; lowest risk; no accrual. Delivers `service_engagement_type` +
+   `service_invoices` + posting via `buildVoucher`. **Gate:** framework confirmed.
+2. **Point-in-time WIP at cost** (3.6) — costing-rate capture + WIP accrual and
+   release. **Gate:** CA Q2 costing basis + overhead allocation rule.
+3. **Advances + GST on receipt + receipt voucher** (3.4) — new receipt document
+   and series; advance adjustment on invoice. **Gate:** CA Q3 tax-inclusive
+   confirmation.
+4. **TDS-adjusted receipt + 26AS reconciliation** (3.5) — reuses `resolveTds`;
+   staging via `TDS Mismatch`. **Gate:** `[verify]` TDS rows confirmed.
+5. **Over-time accrual + milestone invoice** (3.2, 3.3) — the Ind AS 115 engine;
+   highest judgement. **Gate:** per-engagement PO assessment signed off.
+6. **Deferred revenue / AMC schedule + month-end job** (3.7) — recurring
+   recognition; pause/cancel/modify. **Gate:** CA Q5 schedule rules.
+
+Order rationale: value early and risk-low first (1), then the independent
+receipt/TDS mechanics (3,4), then the judgement-heavy recognition engine (5,6).
+Steps 1-4 can proceed as each gate clears; 5-6 wait on the PO assessment.
+
+---
+
+## 6. Verification plan (per step, AGENTS.md Section 9)
+
+- A **failing test first** for each scenario's exact entries.
+- Per-document assertions: exact accounts and paise on both sides (not just a
+  balanced trial balance — a balanced TB can still be misattributed).
+- Trial-balance net = 0 after each scenario.
+- GST per line: intra-state CGST+SGST, inter-state IGST; advance GST reconciles
+  with invoice GST (no double tax).
+- Idempotency: retried `client_ref` posts once (`duplicate: true`).
+- Date-effective: a backdated document uses the rate/section valid on its date.
+- TDS: `Bank + TDS Receivable = gross Debtors`; base excludes GST when shown
+  separately.
+- Deferred schedule: sum of period recognitions = contract value exactly (last
+  period remainder); month-end job idempotent on `(schedule_id, period)`.
+- Reversal/credit-note path fully reverses GST and revenue for the credited
+  portion.
+
+---
+
+## 7. Gated dependencies (must be settled before the matching step)
+
+| CA item (docs/answer.md) | Blocks step | What is needed |
+|---|---|---|
+| Entity framework (Ind AS / AS) | 1,5,6 | Set `accounting_framework` + `accounting_framework_confirmed = 1` |
+| `[verify]` TDS rows (194C/194H/194-O) | 4 | Confirm section serials, rates, thresholds under IT Act 2025 |
+| Advances tax-inclusive for GST | 3 | Confirm inclusive treatment and GSTR-1 Table 11 handling |
+| Book-tax approach (s.43CB / ICDS-IV) | 1-6 (reporting) | Confirm for the tax module (out of this slice's posting) |
+| Per-engagement PO assessment table | 5,6 | Management + CA sign-off of over-time vs point-in-time by type |
+
+No posting step starts until its row is cleared. Steps 1-4 are independently
+unblockable; 5-6 are the Ind AS 115 core and wait on the PO assessment.
+
+---
+
+## 8. Explicitly NOT in this design
+
+- No change to the goods sales/COGS/stock path or to existing GST/returns logic.
+- No e-invoice / IRN / e-way bill (Phase 4).
+- No automatic TDS computation (the client computes; we record and reconcile).
+- No new chart-of-accounts codes beyond those already seeded in `0011`.
+- No posting code in this document — this is the plan only.
