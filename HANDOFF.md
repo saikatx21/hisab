@@ -1,7 +1,54 @@
-# POS rebuild — status and handoff
+# Hisab — current status and handoff
 
-Last updated: 2026-09-23. Nothing is committed yet; all of the work below is in
-the working tree.
+Last updated: 2026-10-12.
+
+## Current checkpoint
+
+- Branch: `feat/p2-client-foundation`
+- Latest pushed commit: `e6e03d8` (`docs: sync Codespaces handoff files`)
+- `main` remains protected and was not modified.
+- Codespaces continuation files are synchronized: `AGENTS.md`, `PROGRESS.md`,
+  `RESUME-HERE.md`, and `prompt.txt`.
+
+## Completed Phase 2 work
+
+- Ledger-first sales, GST, FIFO stock and integer-paise accounting foundation.
+- Split-payment backend and Android client support with exact settlement validation.
+- Android split-payment draft preservation across recreation and theme changes.
+- Offline sale queue, pending/rejected review, and configured rejected-sale retry.
+- Android Books access states for reports, credit notes and purchase returns/debit
+  notes without fabricating admin access or posting success.
+- Supplier-linked debit-note backend foundation with frozen tax evidence, FIFO
+  source-lot removal, idempotency, numbering and balanced reversal journals.
+- Private update-manifest validation and stable debug APK workflow support.
+
+## Verification evidence
+
+- Worker serverless suite: `npm run test:unit` — **267/267 passed**.
+- Focused accounting/API suite: **32/32 passed**.
+- Debit-note HTTP suite: **6/6 passed**.
+- Android cloud run `38242953204` passed:
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+- Stable-signed Android artifact: `hisab-ui-debug-36`.
+
+## Continue from here
+
+1. Open Codespaces on `feat/p2-client-foundation`.
+2. Read `AGENTS.md`, `PROGRESS.md`, this file, and `prompt.txt`.
+3. Create a focused branch for the next approved Phase 2 slice.
+4. Keep `main`, migration `0006`, production actions, and admin credentials
+   protected.
+5. Use GitHub Actions **Run workflow** with the feature branch selected for
+   Android verification, because automatic push verification is configured for
+   `feat/p2-client-foundation`.
+
+## Intentionally local-only
+
+These are not part of the Codespaces branch: migration `0006`, applied-migration
+edits, `.cloud-verification/`, `.claude/`, `.kilo/`, `__agent__/`, `instructions`,
+`run.sh`, and `run_omni.js`.
+
+The historical implementation notes below are retained for context.
 
 This project is turning a coffee-shop demo POS into an Indian retail and service
 business system: FIFO stock costing, GST, double-entry books, fast counter entry,

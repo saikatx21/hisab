@@ -7,7 +7,7 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `7f08965` (`docs: record purchase return access verification`), pushed to `origin/feat/p2-client-foundation`; the implementation was verified by cloud run `38242953204` with artifact `hisab-ui-debug-36` and stable debug signing.
+**Implementation checkpoint:** `e6e03d8` (`docs: sync Codespaces handoff files`), pushed to `origin/feat/p2-client-foundation`; the latest Android implementation was verified by cloud run `38242953204` with artifact `hisab-ui-debug-36` and stable debug signing.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -74,6 +74,8 @@ credential unlock; device model/version were not supplied.
 - Protected items remain intentionally unsynced: `main`, migration `0006`,
   applied-migration edits, `.cloud-verification/`, agent worktrees, and local
   runner scripts other than the reviewed `prompt.txt`.
+- Documentation sync commit `e6e03d8` pushed the reviewed `AGENTS.md`,
+  `PROGRESS.md`, `RESUME-HERE.md`, and `prompt.txt` files to the Phase 2 branch.
 
 ### Android rejected-sale recovery slice — 2026-10-12
 

@@ -2,7 +2,7 @@ Continue the Hisab Indian bookkeeping project in GitHub Codespaces.
 
 Repository: https://github.com/saikatx21/hisab
 Current base branch: feat/p2-client-foundation
-Latest pushed checkpoint: 7f08965 (`docs: record purchase return access verification`)
+Latest pushed checkpoint: e6e03d8 (`docs: sync Codespaces handoff files`)
 
 Read these files first:
 1. AGENTS.md

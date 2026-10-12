@@ -4,7 +4,7 @@ Current checkpoint: **2026-10-12**, branch **`feat/p2-client-foundation`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
-- Latest pushed checkpoint: `7f08965`; the latest Android product slice is
+- Latest pushed checkpoint: `e6e03d8`; the latest Android product slice is
   purchase-return/debit-note access state, verified by Android run
   `38242953204` with artifact `hisab-ui-debug-36`.
 - Split payments, rejected-sale recovery, supplier-linked debit-note backend
