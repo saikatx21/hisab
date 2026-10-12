@@ -25,6 +25,26 @@ class BooksFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::
             getString(R.string.signin_required_body),
         )
 
+        val boundary = Sections.section(b.pageBody, getString(R.string.books_section_boundary))
+        Sections.row(
+            boundary,
+            R.drawable.ic_nav_sell,
+            getString(R.string.books_boundary_sell),
+            getString(R.string.books_boundary_sell_hint),
+        )
+        Sections.row(
+            boundary,
+            R.drawable.ic_nav_stock,
+            getString(R.string.books_boundary_stock),
+            getString(R.string.books_boundary_stock_hint),
+        )
+        Sections.row(
+            boundary,
+            R.drawable.ic_cloud,
+            getString(R.string.books_boundary_queue),
+            getString(R.string.books_boundary_queue_hint),
+        )
+
         val financial = Sections.section(b.pageBody, getString(R.string.books_section_financial))
         lockedRow(financial, R.string.report_trial_balance, R.string.report_trial_balance_hint)
         lockedRow(financial, R.string.report_day_book, R.string.report_day_book_hint)

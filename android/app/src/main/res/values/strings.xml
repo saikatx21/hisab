@@ -93,6 +93,13 @@
     <string name="books_section_access">Accounting access</string>
     <string name="signin_required_title">Secure sign-in required</string>
     <string name="signin_required_body">Books and reports will be available when server-side sign-in and permissions are connected. This app does not yet provide accountant sign-in.</string>
+    <string name="books_section_boundary">Current access boundary</string>
+    <string name="books_boundary_sell">Counter sales</string>
+    <string name="books_boundary_sell_hint">Sell uses the till connection when online and saves the checkout locally first.</string>
+    <string name="books_boundary_stock">Catalogue and stock view</string>
+    <string name="books_boundary_stock_hint">Stock shows the cached catalogue and can refresh through the till connection.</string>
+    <string name="books_boundary_queue">Device-local sales queue</string>
+    <string name="books_boundary_queue_hint">Pending and rejected sales stay visible on this device; company books require secure sign-in.</string>
     <string name="books_section_financial">Financial reports</string>
     <string name="books_section_documents">Invoices &amp; documents</string>
     <string name="books_section_tax">GST reporting</string>

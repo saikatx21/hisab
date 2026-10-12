@@ -120,10 +120,12 @@ device-local cache.
    local zero counts and Stock explains how to obtain a catalogue. With a saved
    catalogue, browse Stock offline; the screen must still label quantities as
    cached. An unmatched search explains how to change the search/filter.
-8. **Books:** financial, invoice/document, purchase-return/debit-note and GSTR
-   entries open explanatory access-required dialogs. No balances, login
-   success, report data or posting confirmations are fabricated. Accounting
-   access awaits server sign-in.
+8. **Books:** the Current access boundary section identifies Sell, cached
+   Stock/catalogue and the device-local queue as till capabilities. Financial,
+   invoice/document, purchase-return/debit-note and GSTR entries open
+   explanatory access-required dialogs. No balances, login success, report data
+   or posting confirmations are fabricated. Accounting access awaits server
+   sign-in.
 9. **Accessibility:** increase Android font size, test long item names and the
    on-screen keyboard, and use TalkBack if available. Check both themes for
    clipped text and usable touch targets at phone/tablet widths.
