@@ -185,19 +185,29 @@ Per AGENTS.md Section 6, these are recorded now and must be resolved with a CA
 before the posting slices are built. None of them block Slices A/B (which post
 nothing).
 
-> **UPDATE 2026-10-13 — answered.** A CA opinion addressing all five questions
-> is recorded in `docs/answer.md`. Slice D (migration `0011`) loaded its account
-> and date-effective TDS config consequences as seed data (no posting). The
-> following RESIDUAL items from that opinion must still be settled by the
-> reviewing CA before the service-billing / posting slice is built:
-> (i) confirm the **entity framework** (Ind AS vs AS) and set
-> `accounting_framework` + `accounting_framework_confirmed`;
-> (ii) verify the `[verify]`-flagged TDS rows (194C/194H/194-O section serials,
-> rates, thresholds under the Income-tax Act 2025);
-> (iii) confirm advances are treated **tax-inclusive** for GST;
-> (iv) confirm the book-tax approach (s.43CB / ICDS-IV);
-> (v) sign off the per-engagement **performance-obligation assessment** table
-> that drives over-time vs point-in-time recognition.
+> **UPDATE 2026-10-13 — DETERMINED.** The superseding CA opinion in
+> `docs/answer.md` ("Final determinations on the five residual items") closes all
+> five. Slice D (migration `0011`) loaded the accounts + date-effective TDS
+> config; **Slice D.1 (migration `0012`)** then encoded the final determinations
+> as config and structure, still with **no posting**:
+> - (ii) TDS rows carry their Income-tax Act 2025 **payment codes**
+>   (194C→1023/1024, 194H→1006, 194-O→1035 at **0.1%**, 194J(a)→1026, 194J(b)→1027)
+>   and their `[verify]` flags are **cleared**.
+> - (iii) advances are **tax-inclusive** by default via `advance_tax_basis`
+>   (`INCLUSIVE`/`EXCLUSIVE`); helper `advanceTaxSplit` back-calculates tax.
+> - (iv) book-tax uses **s.57 of the Income-tax Act 2025**; `tax_method`
+>   (`POC`/`PROJECT_COMPLETION_LE_90D`/`STRAIGHT_LINE`) + `contract_duration_days`
+>   live on each engagement type.
+> - (i) + (v) the `service_engagement_type` table holds the CA's PROPOSED
+>   classification; a DB CHECK and the pure `engagementPostingAllowed` helper
+>   mean **the posting engine refuses any engagement type not `APPROVED`**.
+>
+> **Still requires the entity (not the software):** (1) record the entity facts
+> (`entity_listed`, `entity_net_worth_paise`, `entity_in_ind_as_group`,
+> `entity_ind_as_voluntary`) and set `accounting_framework` +
+> `accounting_framework_confirmed`; (5) obtain **management + CA signatures** on
+> each engagement-type row (`approved_by_management`, `approved_by_ca`) to move it
+> to `APPROVED`. Until a row is `APPROVED`, no live revenue posts for it.
 > The original questions are kept below for reference.
 
 1. **Ind AS 115 revenue recognition trigger:** for milestone billing, is

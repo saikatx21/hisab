@@ -15,18 +15,45 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — **Slices A, B, C, D delivered and
-verified** (service master + rate card; projects + timesheets capture; Android
-service workspace; service posting FOUNDATION — all no posting). Slice C's cloud
-Android run `38299391819` **passed**; Slice D loaded the CA answers
-(`docs/answer.md`) as accounts + date-effective TDS config. **Branch:**
-`feat/p3-service-foundation`.
+**Active phase:** Phase 3 service module — **Slices A, B, C, D, D.1 delivered and
+verified** (service master + rate card; projects + timesheets; Android workspace;
+posting FOUNDATION; billing GATING + TDS refinement — all no posting). The
+superseding CA opinion (`docs/answer.md`, "Final determinations") is now encoded:
+TDS payment codes, `advance_tax_basis`, `tax_method`/s.57, and the
+`service_engagement_type` table whose non-`APPROVED` status **blocks posting**.
+**Branch:** `feat/p3-service-foundation`.
 **Next action (requires owner approval before coding):** the service
-**billing / WIP / revenue-recognition / TDS-receipt posting** slice. It is still
-gated: the CA opinion is in hand, but the RESIDUAL open items (entity framework
-sign-off, `[verify]` TDS rows, per-engagement PO assessment) in
-`docs/phase3-service-foundation-scope.md` Section 5 must be settled first, and
-posting is a Large task to be split and approved.
+**billing / WIP / revenue-recognition / TDS-receipt posting** slice (Large; split
+in `docs/phase3-service-billing-design.md`). Two inputs the software cannot supply
+still gate live posting: the **entity framework facts** (set `accounting_framework*`)
+and the **management + CA signatures** on each `service_engagement_type` row.
+
+#### Slice D.1 — service billing GATING + TDS refinement (CA final answers) — 2026-10-13
+
+- Canonicalised the superseding CA opinion into `docs/answer.md` (removed the
+  duplicate `answer1.md` and `answer (1).md`; fixed a stray leading char).
+- Migration `0012_service_billing_gating.sql` (additive, no posting):
+  - `tds_section_master` gains `payment_code`; seeded 194C→`1023`/`1024`,
+    194H→`1006`, 194-O→`1035` (**0.1%**), 194J(a)→`1026`, 194J(b)→`1027`; all
+    `verify` flags **cleared** (CA confirmed).
+  - entity-fact settings (`entity_listed`, `entity_net_worth_paise`,
+    `entity_in_ind_as_group`, `entity_ind_as_voluntary`,
+    `accounting_framework_basis`) — blank until onboarding.
+  - `service_engagement_type` table: `recognition_method`, `measure_of_progress`,
+    `tax_method` (`POC`/`PROJECT_COMPLETION_LE_90D`/`STRAIGHT_LINE`),
+    `contract_duration_days`, `advance_tax_basis` (default `INCLUSIVE`),
+    `tds_section_code`, `status` (`PROPOSED`/`APPROVED`) + sign-off columns, and a
+    **DB CHECK that APPROVED requires both management and CA signatures**. Seeded
+    the CA's 7-row PROPOSED classification; **nothing APPROVED**.
+- `worker/src/services.js`: `engagementPostingAllowed(status)` (true only for
+  `APPROVED`) and `advanceTaxSplit(amountPaise, rateBps, basis)` (tax-inclusive
+  back-calc via `divRound`, remainder to tax so parts re-sum exactly).
+- Tests: `service-billing-gating.test.js` (7), `service-billing-gating-migration.test.js`
+  (7); registered. **Verified:** `npm run test:unit` = **358/358** (was 344; +14,
+  zero regressions); `node --check` clean; full chain `0001-0012` on disposable
+  sqlite: 6 TDS codes correct, 194-O 10 bps, 0 `verify`, 7 engagement types / **0
+  APPROVED**, DB refuses APPROVED without signatures, **0 vouchers (trial balance
+  unaffected)**. Migration `0006` untouched; no production/deploy/sale/posting.
 
 #### Slice D — service posting FOUNDATION from CA answers — 2026-10-13
 

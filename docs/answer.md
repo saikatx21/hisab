@@ -4,7 +4,7 @@
 **Position date:** 13 October 2026 (FY 2026-27)
 **Framework:** Indian GST, Ind AS 115 / Ind AS 2, Companies Act 2013 (Schedule III), Income-tax law (Income-tax Act 1961 up to 31 Mar 2026; Income-tax Act 2025 from 1 Apr 2026)
 
-> **Basis and limits of this opinion.** Answers rest on the statutory provisions and standards cited. The TDS rate and threshold for section 194J was cross-checked against current published sources. Other rates and thresholds come from my working knowledge and are flagged **[verify]** where an amendment could have changed them. Nothing here is hardcoded: every rate, threshold, section and date must live in the date-effective config tables described in each answer. A practising CA should sign off before go-live.
+> **Basis and limits of this opinion.** Answers rest on the statutory provisions and standards cited. The TDS sections, rates and thresholds (194J, 194C, 194H, 194-O under section 393 of the Income-tax Act 2025) and section 57 of the 2025 Act were cross-checked against published sources, including the Income Tax Department's text of section 57. The five residual items are closed in the last section. Nothing here is hardcoded: every rate, threshold, section and date must live in the date-effective config tables described in each answer. Entity facts (Ind AS applicability) and management and CA signatures on the PO table must still be recorded by the entity.
 
 ---
 
@@ -65,7 +65,7 @@ If none is met, revenue is recognised at the **point in time** control transfers
 - `service_engagement_type.recognition_method` ∈ {`OVER_TIME_INPUT`, `OVER_TIME_OUTPUT`, `OVER_TIME_RIGHT_TO_INVOICE`, `POINT_IN_TIME`}
 - A documented PO assessment note per engagement type, with reviewer and date.
 
-> **Tax note:** for income-tax, service contracts follow section 43CB of the 1961 Act / ICDS-IV and its counterpart in the Income-tax Act 2025 (percentage-completion for service contracts). Book-tax differences must be tracked **[verify the section number under the 2025 Act]**.
+> **Tax note:** for income-tax, service contracts follow section 43CB of the 1961 Act, now **section 57 of the Income-tax Act 2025** (percentage-completion for service contracts). Book-tax differences must be tracked (section 57 of the Income-tax Act 2025; see the final determinations below).
 
 ---
 
@@ -128,7 +128,7 @@ If none is met, revenue is recognised at the **point in time** control transfers
 
 - **Receipt (advance of ₹ X inclusive of GST at rate r):**
   `Dr Bank (X) / Cr Advance from Customer (X × 100/(100+r)) / Cr Output CGST+SGST or IGST (X × r/(100+r))`
-  Advances are commonly treated as **tax-inclusive** when no tax is shown separately **[verify against current GSTR-1 Table 11 instructions]**.
+  Advances are treated as **tax-inclusive** when no tax is shown separately (confirmed in the final determinations below).
 - **Invoice raised later:**
   `Dr Debtors (gross invoice value) / Cr Service Income / Cr Output GST`
   `Dr Advance from Customer / Cr Debtors` to adjust the advance.
@@ -161,9 +161,9 @@ If none is met, revenue is recognised at the **point in time** control transfers
 |---|---|---|---|---|---|
 | **Professional services**: legal, medical, engineering, architecture, accountancy, technical consultancy, interior decoration, advertising, other notified professions | **194J(b)** | s.393(1) Table Sl. 6(iii).D(b) | **10%** | **₹50,000** per payee per FY | Threshold ₹50,000 from **1 Apr 2025** (was ₹30,000) |
 | **Technical services** (managerial, technical, consultancy, not being professional), **call centre** | **194J(a)** | s.393(1) Table Sl. 6(iii).D(a) | **2%** | **₹50,000** per payee per FY | Rate 2% from **1 Apr 2020**; threshold ₹50,000 from **1 Apr 2025** |
-| **Works / labour / service contracts** (contractor, sub-contractor), including advertising and catering | **194C** | s.393(1) Table, contractor entry **[verify serial number]** | **1%** (payee individual / HUF), **2%** (others) | **₹30,000** single payment **or** **₹1,00,000** aggregate in FY | Current rates and thresholds in force since 2010 and unchanged |
-| **Commission / brokerage** (non-insurance) | **194H** | s.393(1) Table, commission entry **[verify serial number]** | **2%** | **₹20,000** per FY | 2% from **1 Oct 2024**; threshold ₹20,000 from **1 Apr 2025** **[verify]** |
-| Payments through an **e-commerce operator** (if the client is an e-commerce operator paying us for platform sales) | **194-O** | s.393(1) Table **[verify]** | **0.1%** | ₹5,00,000 (individual / HUF sellers) | 0.1% from **1 Oct 2024** **[verify]** |
+| **Works / labour / service contracts** (contractor, sub-contractor), including advertising and catering | **194C** | s.393(1) Table Sl. 6(i): D(a) individual/HUF payee (code 1023), D(b) others (code 1024) | **1%** (payee individual / HUF), **2%** (others) | **₹30,000** single payment **or** **₹1,00,000** aggregate in FY | Unchanged under the 2025 Act; confirmed for FY 2026-27 |
+| **Commission / brokerage** (non-insurance) | **194H** | s.393(1) Table Sl. 1(ii) (code 1006) | **2%** | **₹20,000** per FY | 2% from **1 Oct 2024**; threshold ₹20,000 from **1 Apr 2025** |
+| Payments through an **e-commerce operator** (if the client is an e-commerce operator paying us for platform sales) | **194-O** | s.393(1) Table Sl. 8(v) (code 1035) | **0.1%** | ₹5,00,000 per participant per FY for individual / HUF participants (see s.393(4)); no threshold otherwise | 0.1% from **1 Oct 2024** |
 
 **Rules the system must follow:**
 
@@ -258,10 +258,80 @@ Names are suggested for **Division II (Ind AS)**. For AS-following entities use 
 
 ---
 
-## Open items for the reviewing CA
+## Final determinations on the five residual items
 
-1. Confirm the **entity's framework** (Ind AS or AS) before activating Q1 / Q2 logic.
-2. Verify the **section 393 table serial numbers** for 194C, 194H and 194-O against the Income-tax Act 2025, and confirm the **194H** and **194-O** rates and thresholds in force.
-3. Confirm treatment of **advances as tax-inclusive** for GST.
-4. Confirm the **book-tax** approach for service contracts (s.43CB / ICDS-IV and the 2025 Act equivalent).
-5. Obtain **management sign-off** on the engagement-type PO assessment table.
+These close the items earlier left open. Each one states the determination, the basis, and what the system must store.
+
+### 1. Entity framework: Ind AS or AS
+
+**Determination: build on Ind AS 115 / Ind AS 2, with an entity-level `accounting_framework` flag so the AS 9 path can be switched on.**
+
+- The brief itself sets an "Ind AS 115 context", so Ind AS is the working assumption.
+- Rule for confirming it from entity facts (Companies (Indian Accounting Standards) Rules, 2015): Ind AS is mandatory for listed or about-to-be-listed companies, for unlisted companies with net worth of ₹250 crore or more, and for their holding, subsidiary, associate and joint-venture companies. Any other company may adopt it voluntarily, and once adopted it cannot be reverted. All remaining entities follow AS (AS 9, AS 7 and others).
+- Fact the system cannot see and must record at onboarding: listing status, net worth, group position, and whether Ind AS was voluntarily adopted. The framework flag is set from these facts and approved by the CA.
+- If the flag is AS: no Contract Asset / Contract Liability terminology (use unbilled revenue and income received in advance), proportionate-completion revenue for services, and WIP per AS 2. The ledger accounts stay the same; only the recognition rules and presentation differ.
+
+### 2. TDS rows under the Income-tax Act 2025
+
+**Determination: confirmed against the published section 393(1) tables. No change in rates or thresholds from the 1961 Act.**
+
+| Old section | Section 393(1) table serial | Payment code | Rate | Threshold |
+|---|---|---|---|---|
+| 194C, individual / HUF payee | Sl. 6(i).D(a) | 1023 | 1% | ₹30,000 single, ₹1,00,000 aggregate per FY |
+| 194C, other payee | Sl. 6(i).D(b) | 1024 | 2% | ₹30,000 single, ₹1,00,000 aggregate per FY |
+| 194H | Sl. 1(ii) | 1006 | 2% | ₹20,000 per FY |
+| 194-O | Sl. 8(v) | 1035 | 0.1% | ₹5,00,000 per participant per FY for individual / HUF participants (s.393(4)) |
+| 194J(a) technical / call centre | Sl. 6(iii).D(a) | 1026 | 2% | ₹50,000 per FY |
+| 194J(b) professional | Sl. 6(iii).D(b) | 1027 | 10% | ₹50,000 per FY |
+
+- Effective dates: the 2025 Act applies from **1 April 2026**. Rates and thresholds for 194C, 194H and 194-O carry over unchanged. 194H at 2% runs from 1 Oct 2024 with the ₹20,000 threshold from 1 Apr 2025. 194-O at 0.1% runs from 1 Oct 2024.
+- Some secondary sources still show 194-O at 1%. That is the pre-October 2024 rate. Use 0.1%.
+- Store the payment code in `tds_section_master` alongside the old section name. Return filing and Form 26AS / AIS matching now work on the code and table serial.
+- Engineering note: seed these as rows with `effective_from`. Do not branch in code on the Act. Receipts dated before 1 Apr 2026 map to the 1961 Act section, and receipts from that date map to the 2025 Act table serial.
+
+### 3. GST on advances: tax-inclusive
+
+**Determination: confirmed. Where the advance is received as a lump sum without GST shown separately, treat it as inclusive of GST and back-calculate tax as advance × rate / (100 + rate).**
+
+- This is the established departmental position and it is how GSTR-1 Table 11 expects advances to be reported (tax computed on the gross amount received).
+- **Exception:** if the contract or receipt voucher quotes the advance exclusive of GST and the customer pays GST on top, the taxable value is the amount quoted and tax is added.
+- System rule: a flag on each receipt, `advance_tax_basis` ∈ {`INCLUSIVE` (default), `EXCLUSIVE`}, set from the payment terms. The receipt voucher must show taxable value, tax and total on whichever basis is used. The same basis must be used when the advance is later adjusted against the invoice.
+- On the final invoice, show the advance adjusted and the GST already paid, so GST is not charged twice.
+
+### 4. Book-tax approach for service contracts
+
+**Determination: confirmed. Tax follows a prescribed method by contract type, and book recognition may differ.**
+
+- Section 43CB of the 1961 Act is re-enacted as **section 57 of the Income-tax Act 2025** (Chapter IV, Computation of Total Income), applying from 1 April 2026. ICDS are notified under section 276(2) of the 2025 Act (previously section 145(2)).
+- Section 57 requires:
+  - **Percentage-of-completion** as the default for service and construction contracts.
+  - **Project completion method** for service contracts of **90 days or less**.
+  - **Straight-line method** for service contracts involving an **indeterminate number of acts over a specified period** (typically retainers and AMCs).
+- Contract revenue includes **retention money**, and contract costs are not reduced by incidental interest, dividends or capital gains.
+- Effect on the build:
+  - AMC / retainer: book (Q5) and tax both straight-line, so no timing difference.
+  - Point-in-time engagements (Q1) longer than 90 days: book may recognise at acceptance while tax requires percentage-of-completion. This creates a **timing difference** and deferred tax (Ind AS 12, or AS 22 for AS entities).
+  - Retention money: included in tax revenue even where book revenue is constrained.
+- System fields: `tax_method` per engagement type ∈ {`POC`, `PROJECT_COMPLETION_LE_90D`, `STRAIGHT_LINE`}, `contract_duration_days`, and a book-tax reconciliation report listing the difference per contract per year. The tax-method rules also go in `act_reference` (s.43CB / s.57) so the reference follows the effective date.
+
+### 5. Performance-obligation assessment table (starting position for sign-off)
+
+**Determination: the table below is the CA's proposed classification. It becomes effective only when management and the CA sign each row, with reviewer name and date. No engagement type posts until signed.**
+
+| Engagement type | Recognition (book) | Basis (Ind AS 115) | Measure of progress | Tax method (s.57) | Status |
+|---|---|---|---|---|---|
+| Time and material / hourly | Over time | Para 35(a), right-to-invoice expedient B16 | Hours × rate-card rate | POC | Proposed |
+| Fixed-fee consulting / advisory | Over time | Para 35(a) | Input method: hours (or cost) to total estimated | POC (or project completion if 90 days or less) | Proposed |
+| Implementation / development on customer-owned environment | Over time | Para 35(b) | Input method, cost-to-cost | POC | Proposed |
+| Development where customer gets nothing until final delivery and there is no enforceable right to payment for work to date | Point in time | Para 38 | Acceptance | POC if over 90 days (timing difference) | Proposed, needs contract review |
+| Retainer / AMC (time-based, stand-ready) | Over time | Para 35(a) | Time elapsed, daily straight-line | Straight-line | Proposed |
+| AMC with fixed visits or defined deliverables | Over time | Para 35(a) | Output method (visits delivered / total) | POC | Proposed, needs contract review |
+| Certification / audit sign-off deliverable | Point in time | Para 38 | Acceptance or issue of report | Project completion if 90 days or less, else POC | Proposed, needs contract review |
+
+Each row also needs, before sign-off: the distinct-PO analysis, standalone selling price approach, variable-consideration treatment, and principal-vs-agent view for pass-through costs.
+
+**Store per row:** `recognition_method`, `measure_of_progress`, `tax_method`, `assessed_by`, `assessed_on`, `approved_by_management`, `approved_by_ca`, `status` ∈ {`PROPOSED`, `APPROVED`}. The posting engine must refuse to post for an engagement type whose status is not `APPROVED`.
+
+---
+
+*All five items are now determined. The only inputs the system cannot supply are the entity facts in item 1 and the signatures in item 5.*

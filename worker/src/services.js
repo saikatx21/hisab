@@ -14,6 +14,8 @@
  * rule GST rates already follow (AGENTS.md 5.1).
  */
 
+import { divRound } from './gst.js';
+
 /** How a service is billed. A closed set; an unknown value is a bug, not a tier. */
 export const BILLING_BASES = ['fixed', 'hourly', 'milestone', 'retainer'];
 
@@ -221,4 +223,46 @@ export function resolveTds(sections, { section_code, date, payee_type = 'any' } 
   }
 
   return match;
+}
+
+
+/**
+ * Posting gate (CA final determination 5). The posting engine must refuse any
+ * service engagement type whose sign-off status is not exactly 'APPROVED'.
+ * Anything else — PROPOSED, blank, a near-miss like 'approved' or a trailing
+ * space — refuses. A posting path calls this before writing a service voucher.
+ */
+export function engagementPostingAllowed(status) {
+  return status === 'APPROVED';
+}
+
+/**
+ * Split a service advance into taxable value and GST (CA final determination 3).
+ *
+ * INCLUSIVE (default): the amount received already contains GST, so tax is
+ * back-calculated as amount × rate / (100 + rate). Computed in integer paise
+ * with the shared rounding rule; the TAX takes the remainder so taxable + tax
+ * always re-sums to the received amount exactly (no lost paise).
+ *
+ * EXCLUSIVE: the amount IS the taxable value and tax is added on top.
+ *
+ * @param amountPaise integer paise (the received advance for INCLUSIVE, the
+ *        quoted taxable value for EXCLUSIVE).
+ * @param rateBps GST rate in basis points (1800 = 18%).
+ * @param basis 'INCLUSIVE' | 'EXCLUSIVE'.
+ * @returns {{taxable_paise, tax_paise, total_paise}}
+ */
+export function advanceTaxSplit(amountPaise, rateBps, basis) {
+  if (!Number.isInteger(amountPaise) || amountPaise < 0) bad('amount must be a non-negative integer in paise');
+  if (!Number.isInteger(rateBps) || rateBps < 0) bad('rate_bps must be a non-negative integer');
+  if (basis !== 'INCLUSIVE' && basis !== 'EXCLUSIVE') bad("basis must be 'INCLUSIVE' or 'EXCLUSIVE'");
+
+  if (basis === 'EXCLUSIVE') {
+    const tax = divRound(amountPaise * rateBps, 10000);
+    return { taxable_paise: amountPaise, tax_paise: tax, total_paise: amountPaise + tax };
+  }
+  // INCLUSIVE: taxable = amount × 10000 / (10000 + rateBps); tax = remainder.
+  const taxable = divRound(amountPaise * 10000, 10000 + rateBps);
+  const tax = amountPaise - taxable;
+  return { taxable_paise: taxable, tax_paise: tax, total_paise: amountPaise };
 }
