@@ -1,13 +1,17 @@
 # Phase 3 Service Foundation — Approved Scope
 
 **Status:** scope recorded; **Slice A implemented and verified** (migration
-`0009`, `services.js`, read/master routes, tests). Slices B/C NOT started.
+`0009`, `services.js`, read/master routes, tests); **Slice B implemented and
+verified** (migration `0010`, `projects.js`, project/timesheet capture routes,
+tests — no posting). Slice C NOT started.
 **Phase:** 3 (service module). **Spec sections:** 4 (service module), 5 (hybrid
 invoice), 6 (TDS-adjusted receipt), 8 (ledger-first, decimal, numbering, audit).
 **Branch:** `feat/p3-service-foundation`.
 **Baseline at recording:** `cd worker && npm run test:unit` = **267/267 pass**.
 **After Slice A:** `npm run test:unit` = **298/298 pass** (+19 services, +12
-service-http; zero regressions). No posting introduced.
+service-http; zero regressions).
+**After Slice B:** `npm run test:unit` = **328/328 pass** (+16 projects, +14
+projects-http; zero regressions). No posting introduced in either slice.
 
 This document is the reviewable scope artifact for the Phase 3 service
 foundation. It defines what the next bounded slices build, what they
@@ -91,29 +95,49 @@ create no journal entries.
 **Out of scope for Slice A:** any invoice, any posting, any TDS, any WIP,
 any project/timesheet (that is Slice B).
 
-### Slice B — Project + timesheet foundation (schema + capture only, NO posting)
+### Slice B — Project + timesheet foundation (schema + capture only, NO posting) — DELIVERED
 
 **Goal:** capture projects and billable/non-billable time so that a later,
 separately approved billing slice can turn them into invoices. This slice posts
 **nothing** to the ledger.
 
-Planned schema (migration `0010`, additive):
+**As built (migration `0010_projects_timesheets.sql`, additive):**
 
-- `projects` — `code`, `name`, `client/party` reference (nullable until the
-  Phase 6 party module exists), `budget_paise`, `start_date`, `end_date`,
-  `status`, `cost_center` seam column, `actor_id`, `business_date`.
-- `timesheets` — `project_id`, `service_item_id` (nullable), `actor_id` (who
-  logged), `work_date`, `minutes` (integer, never float), `billable` flag,
-  `rate_paise` snapshot resolved from the effective rate card at capture time,
-  `narration`. Unbilled rows are the raw material for WIP.
+- `projects` — `code` (unique per `company_id`), `name`, nullable `client_ref`
+  (free-text until the Phase 6 party module links a real party), nullable
+  `budget_paise` (integer, `>= 0`), `start_date`/`end_date` (ISO), `status`
+  CHECK (`active`/`on_hold`/`completed`/`cancelled`), `cost_center` seam column,
+  `actor_id`, `business_date`, and a window CHECK (`end_date >= start_date`).
+  Two indexes: unique `(company_id, code)` and `(company_id, status)`.
+- `timesheets` — `project_id` FK, nullable `service_item_id` FK (app enforces
+  `kind='service'`), `actor_id`, `work_date` (ISO), `minutes` (integer CHECK
+  `> 0`, never float), `billable` flag, nullable `rate_paise` snapshot resolved
+  from the effective rate card at capture time, `narration`, `billed` flag
+  (default 0; the raw material a future WIP/billing slice consumes). Two
+  indexes for the project and unbilled-time reads.
+- `worker/src/projects.js` (pure, no DB, no posting): `validateProject`
+  (partial-aware, reuses `isIsoDate` from `services.js`, rejects float/negative
+  budget, reversed window, bad status), `validateTimesheet` (integer-minute
+  capture, nullable rate snapshot, rejects a positive rate on a non-billable
+  entry).
+- Routes in `index.js` (admin/inventory-permission, capture + read only):
+  `GET|POST /projects`, `PATCH /projects/:id`, `GET|POST /timesheets`. No
+  posting path; `buildVoucher`/`voucherStatements` are not touched.
+- Tests: `test/projects.test.js` (16) and `test/projects-http.test.js` (14,
+  in-memory sqlite harness, migrations include `0010`), registered in the
+  `test`/`test:unit` scripts.
 
-API: create/list projects, log/list timesheet entries, mark billable/
-non-billable. **No invoice, no WIP posting, no revenue recognition.**
+**Verified:** `npm run test:unit` = **328/328** (was 298; +30 new, zero
+regressions). `node --check` on `src/index.js` and `src/projects.js` clean. Full
+migration chain `0001-0005,0007,0008,0009,0010` applied to a disposable
+in-memory sqlite: both tables and 4 indexes present; duplicate `(company_id,
+code)` blocked while the same code is reusable in another company; zero-minute
+and reversed-window CHECKs fire; timesheet defaults are `billed=0`,
+`billable=1`; and `COUNT(*) FROM vouchers = 0` after capture confirms **no
+ledger posting**. Migration `0006` untouched; no production/deploy/sale.
 
-**Why posting is deferred:** WIP / unbilled-revenue and deferred-revenue
-posting is Ind AS 115 territory with open CA questions (Section 5). Capturing
-the data first lets the posting slice be designed against real rows and
-reviewed on its own.
+**Out of scope for Slice B (unchanged):** any invoice, any posting, any TDS,
+any WIP/unbilled-revenue/deferred-revenue entry, any revenue recognition.
 
 ### Slice C — Android service workspace (against the reviewed contract only)
 
@@ -187,7 +211,9 @@ domain checks and the Verification Ladder:
 
 ## 7. Approval boundary (STOP here)
 
-This scope is recorded. The next action requires explicit owner approval to
-start **Slice A** (service master + effective rate card, schema migration
-`0009` + read/master API, no posting). Do not write migration or posting code
-until that approval is given.
+This scope is recorded. Slices A and B are implemented and verified (no
+posting). The next action requires explicit owner approval to start **Slice C**
+(Android service/project/timesheet workspace against the reviewed contract), or
+a separately bounded **service billing / posting** slice — which must not begin
+until the Ind AS 115 / TDS CA questions in Section 5 are resolved. Do not write
+posting code until that approval and those answers are in place.

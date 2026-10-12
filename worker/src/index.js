@@ -41,6 +41,10 @@ import {
   validateBillingBasis, validateRateCard, resolveRate,
   Invalid as InvalidService,
 } from './services.js';
+import {
+  validateProject, validateTimesheet,
+  Invalid as InvalidProject,
+} from './projects.js';
 import { putItemImage, getImage } from './images.js';
 import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
@@ -159,6 +163,11 @@ export default {
         route('/service-rate-cards', 'POST', 'inventory.write', () => createRateCard(request, env)) ??
         route('/service-rate-cards/resolve', 'GET', 'inventory.read', () => resolveServiceRate(url, env)) ??
         routeId('/service-rate-cards/:id', 'DELETE', 'inventory.write', p => deactivateRateCard(p.id, env)) ??
+        route('/projects', 'GET', 'inventory.read', () => listProjects(url, env)) ??
+        route('/projects', 'POST', 'inventory.write', () => createProject(request, env)) ??
+        routeId('/projects/:id', 'PATCH', 'inventory.write', p => updateProject(p.id, request, env)) ??
+        route('/timesheets', 'GET', 'inventory.read', () => listTimesheets(url, env)) ??
+        route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
@@ -776,6 +785,204 @@ async function deactivateRateCard(id, env) {
   await env.DB.prepare('UPDATE service_rate_cards SET is_active = 0 WHERE id = ? AND company_id = ?')
     .bind(numeric, companyId).run();
   return json({ ok: true, id: numeric, deactivated: true });
+}
+
+// ===========================================================================
+// Projects + timesheets (Phase 3 Slice B, capture only, NO posting)
+// ===========================================================================
+
+/** Turn a projects.js validation failure into a 400 that names the field. */
+const projectInvalidToResponse = err => {
+  if (err instanceof InvalidProject) return json({ error: err.message }, 400);
+  return null;
+};
+
+/**
+ * List projects for this company, newest first, optionally filtered by status.
+ * Capture-side read; nothing financial is computed or posted here.
+ */
+async function listProjects(url, env) {
+  const companyId = companyIdFor(env);
+  const status = url.searchParams.get('status');
+  const where = ['company_id = ?'];
+  const binds = [companyId];
+  if (status !== null) { where.push('status = ?'); binds.push(status); }
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, code, name, client_ref, budget_paise, start_date, end_date,
+            status, cost_center, actor_id, business_date, created_at
+       FROM projects
+      WHERE ${where.join(' AND ')}
+      ORDER BY created_at DESC, id DESC`
+  ).bind(...binds).all();
+  return json(results);
+}
+
+/**
+ * Create a project / engagement. Operational master data — this creates NO
+ * journal entry. The project code is unique within the company.
+ */
+async function createProject(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  let project;
+  try {
+    project = validateProject(body);
+  } catch (err) {
+    return projectInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+
+  const companyId = companyIdFor(env);
+  let result;
+  try {
+    result = await env.DB.prepare(
+      `INSERT INTO projects
+         (company_id, code, name, client_ref, budget_paise, start_date,
+          end_date, status, cost_center, actor_id, business_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      companyId, project.code, project.name, project.client_ref,
+      project.budget_paise, project.start_date, project.end_date,
+      project.status, project.cost_center, project.actor_id,
+      project.business_date,
+    ).run();
+  } catch (err) {
+    if (/UNIQUE constraint failed/i.test(err.message ?? '')) {
+      return json({ error: 'a project with that code already exists' }, 409);
+    }
+    throw err;
+  }
+
+  const id = result?.meta?.last_row_id ?? result?.lastInsertRowid ?? undefined;
+  return json({ ok: true, id, code: project.code }, 201);
+}
+
+/**
+ * Patch a project's mutable fields (status, dates, budget, name, client ref).
+ * The code is not changed here — it is the stable reference. Capture-side only;
+ * no posting.
+ */
+async function updateProject(id, request, env) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    return json({ error: 'project id must be a positive integer' }, 400);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  let patch;
+  try {
+    patch = validateProject(body, { partial: true });
+  } catch (err) {
+    return projectInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+
+  const companyId = companyIdFor(env);
+  const existing = await env.DB
+    .prepare('SELECT id FROM projects WHERE id = ? AND company_id = ?')
+    .bind(numeric, companyId).first();
+  if (!existing) return json({ error: 'unknown project' }, 404);
+
+  const sets = [];
+  const binds = [];
+  for (const [k, v] of Object.entries(patch)) {
+    sets.push(`${k} = ?`);
+    binds.push(v);
+  }
+  binds.push(numeric, companyId);
+
+  try {
+    await env.DB.prepare(
+      `UPDATE projects SET ${sets.join(', ')} WHERE id = ? AND company_id = ?`
+    ).bind(...binds).run();
+  } catch (err) {
+    if (/UNIQUE constraint failed/i.test(err.message ?? '')) {
+      return json({ error: 'a project with that code already exists' }, 409);
+    }
+    throw err;
+  }
+  return json({ ok: true, id: numeric });
+}
+
+/**
+ * List timesheet entries, filtered by project (and optional billable flag).
+ * Capture-side read; no WIP, no revenue recognition, no posting.
+ */
+async function listTimesheets(url, env) {
+  const companyId = companyIdFor(env);
+  const projectId = url.searchParams.get('project_id');
+  const where = ['company_id = ?'];
+  const binds = [companyId];
+  if (projectId !== null) { where.push('project_id = ?'); binds.push(Number(projectId)); }
+  const billable = url.searchParams.get('billable');
+  if (billable === '0' || billable === '1') { where.push('billable = ?'); binds.push(Number(billable)); }
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, project_id, service_item_id, actor_id, work_date, minutes,
+            billable, rate_paise, narration, billed, created_at
+       FROM timesheets
+      WHERE ${where.join(' AND ')}
+      ORDER BY work_date DESC, id DESC`
+  ).bind(...binds).all();
+  return json(results);
+}
+
+/**
+ * Log a timesheet entry against a project. Captures time only — this creates NO
+ * journal entry, computes no WIP and recognises no revenue. The project must
+ * exist in this company; a service_item_id, if given, must be a service item.
+ */
+async function createTimesheet(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  let entry;
+  try {
+    entry = validateTimesheet(body);
+  } catch (err) {
+    return projectInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+
+  const companyId = companyIdFor(env);
+  const project = await env.DB
+    .prepare('SELECT id FROM projects WHERE id = ? AND company_id = ?')
+    .bind(entry.project_id, companyId).first();
+  if (!project) return json({ error: 'unknown project' }, 404);
+
+  if (entry.service_item_id) {
+    const svc = await env.DB
+      .prepare('SELECT id, kind FROM products WHERE id = ?').bind(entry.service_item_id).first();
+    if (!svc) return json({ error: 'unknown service item' }, 404);
+    if (svc.kind !== 'service') return json({ error: 'service_item_id must be a service item' }, 400);
+  }
+
+  const result = await env.DB.prepare(
+    `INSERT INTO timesheets
+       (company_id, project_id, service_item_id, actor_id, work_date, minutes,
+        billable, rate_paise, narration)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    companyId, entry.project_id, entry.service_item_id, entry.actor_id,
+    entry.work_date, entry.minutes, entry.billable, entry.rate_paise,
+    entry.narration,
+  ).run();
+
+  const id = result?.meta?.last_row_id ?? result?.lastInsertRowid ?? undefined;
+  return json({ ok: true, id }, 201);
 }
 
 /**
