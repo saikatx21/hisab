@@ -2,21 +2,21 @@
 
 **Last Updated:** 2026-10-12
 
-**Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
+**Branch:** `feat/p2-books-boundary` (focused frontend branch from `feat/p2-client-foundation`)
 
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `e6e03d8` (`docs: sync Codespaces handoff files`), pushed to `origin/feat/p2-client-foundation`; the latest Android implementation was verified by cloud run `38242953204` with artifact `hisab-ui-debug-36` and stable debug signing.
+**Implementation checkpoint:** `edb16e1` (`feat: clarify Books access boundary`), pushed to `origin/feat/p2-books-boundary`; Android verification run `38285004395` passed with artifact `hisab-ui-debug-37` and stable debug signing.
 
-**Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
+**Remote:** `origin/feat/p2-books-boundary`; the reviewed base remains on `origin/feat/p2-client-foundation`.
 
 ## Current resume card — read this first
 
 **Active phase:** Phase 2 completion and stabilization. **Branch:**
-`feat/p2-client-foundation`. **Cloud-verified code:** `073f01f` (`feat: explain
-API connection status`); cloud run `38082287920` passed Android tests, debug
-assembly, lint and artifact upload. Artifact: `hisab-ui-debug-27`.
+`feat/p2-books-boundary`. **Cloud-verified code:** `edb16e1` (`feat: clarify
+Books access boundary`); cloud run `38285004395` passed Android tests, debug
+assembly, lint and artifact upload. Artifact: `hisab-ui-debug-37`.
 **Do not use:** `main`, `git add .`, reset, stash, local emulator,
 migration `0006`, production sales, or unapproved cloud machine changes.
 **Verification exception:** the owner approved the focused frontend
@@ -49,6 +49,21 @@ credential unlock; device model/version were not supplied.
   no production migration, deployment or sale was performed.
 - The next development step is a new bounded Phase 2 slice selected and
   approved by the owner; the split-payment foundation is no longer pending.
+
+### Android Books current access-boundary slice — 2026-10-12
+
+- Added a non-interactive **Current access boundary** section to Books. It
+  identifies counter sales, cached catalogue/stock and the device-local sales
+  queue as till capabilities, while the existing reports and accounting rows
+  remain secure-sign-in states.
+- Updated the manual checklist to cover the new boundary copy. No API,
+  permission, schema, migration, ledger, tax or posting behavior changed.
+- Commit `edb16e1` was pushed to `feat/p2-books-boundary`.
+- Android workflow run `38285004395` passed
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` and uploaded
+  stable-signed artifact `hisab-ui-debug-37`.
+- Physical-device visual and accessibility checks remain pending for this
+  slice; no device result has been claimed.
 
 ### Android purchase-return access-state slice — 2026-10-12
 

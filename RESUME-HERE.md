@@ -1,23 +1,23 @@
 # Resume here
 
-Current checkpoint: **2026-10-12**, branch **`feat/p2-client-foundation`**.
+Current checkpoint: **2026-10-12**, branch **`feat/p2-books-boundary`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
-- Latest pushed checkpoint: `e6e03d8`; the latest Android product slice is
-  purchase-return/debit-note access state, verified by Android run
-  `38242953204` with artifact `hisab-ui-debug-36`.
+- Latest frontend checkpoint: `edb16e1`; Books now explains the current till
+  access boundary. Android run `38285004395` passed with artifact
+  `hisab-ui-debug-37`.
 - Split payments, rejected-sale recovery, supplier-linked debit-note backend
-  foundations, and the Phase 2 Android shell are already implemented and
-  verified. Worker unit tests currently pass **267/267**.
+  foundations, the Phase 2 Android shell and the Books access-boundary slice
+  are implemented and verified. Worker unit tests currently pass **267/267**.
 - The update endpoint is not deployed/configured in production. A controlled
   HTTPS download URL, production approval and device-flow verification remain.
 - Use stable Codemagic signing, preserve offline sales and inherited changes,
   and keep Android builds in the cloud. M6 requires a separately approved plan.
-- Codemagic `android-ui-verify` auto-starts on pushes to
-  `feat/p2-client-foundation`; after a successful stable-signed build, the
-  routine user action is only downloading the APK artifact. Physical-device
-  results still require a real device and must not be fabricated.
+- Android verification for focused branches is dispatched from GitHub Actions;
+  after a successful stable-signed build, the routine user action is only
+  downloading the APK artifact. Physical-device results still require a real
+  device and must not be fabricated.
 
 ## Historical checkpoint — 2026-10-03
 

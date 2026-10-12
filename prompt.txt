@@ -2,7 +2,8 @@ Continue the Hisab Indian bookkeeping project in GitHub Codespaces.
 
 Repository: https://github.com/saikatx21/hisab
 Current base branch: feat/p2-client-foundation
-Latest pushed checkpoint: e6e03d8 (`docs: sync Codespaces handoff files`)
+Latest focused frontend checkpoint: edb16e1 (`feat: clarify Books access boundary`)
+Focused branch: feat/p2-books-boundary
 
 Read these files first:
 1. AGENTS.md
@@ -30,9 +31,11 @@ Already completed:
 - Offline sale queue and rejected-sale review.
 - Rejected-sale recovery for configured till builds.
 - Books access state for purchase returns and debit notes.
+- Books current access boundary for counter sales, cached catalogue/stock and
+  the device-local sales queue.
 - Supplier-linked debit-note backend foundation and tests.
-- Android cloud verification run 38242953204 passed Android tests, debug assembly,
-  and lint. Artifact: hisab-ui-debug-36.
+- Android cloud verification run 38285004395 passed Android tests, debug assembly,
+  and lint for `feat/p2-books-boundary`. Artifact: hisab-ui-debug-37.
 
 Frontend boundaries:
 - Never place admin credentials in Android.

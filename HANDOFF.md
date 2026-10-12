@@ -4,11 +4,11 @@ Last updated: 2026-10-12.
 
 ## Current checkpoint
 
-- Branch: `feat/p2-client-foundation`
-- Latest pushed commit: `e6e03d8` (`docs: sync Codespaces handoff files`)
+- Branch: `feat/p2-books-boundary`
+- Latest frontend commit: `edb16e1` (`feat: clarify Books access boundary`)
 - `main` remains protected and was not modified.
-- Codespaces continuation files are synchronized: `AGENTS.md`, `PROGRESS.md`,
-  `RESUME-HERE.md`, and `prompt.txt`.
+- Codespaces continuation files and the focused frontend checkpoint are
+  synchronized: `AGENTS.md`, `PROGRESS.md`, `RESUME-HERE.md`, and `prompt.txt`.
 
 ## Completed Phase 2 work
 
@@ -18,6 +18,8 @@ Last updated: 2026-10-12.
 - Offline sale queue, pending/rejected review, and configured rejected-sale retry.
 - Android Books access states for reports, credit notes and purchase returns/debit
   notes without fabricating admin access or posting success.
+- Android Books current access-boundary section for counter sales, cached
+  catalogue/stock and the device-local sales queue.
 - Supplier-linked debit-note backend foundation with frozen tax evidence, FIFO
   source-lot removal, idempotency, numbering and balanced reversal journals.
 - Private update-manifest validation and stable debug APK workflow support.
@@ -27,20 +29,22 @@ Last updated: 2026-10-12.
 - Worker serverless suite: `npm run test:unit` — **267/267 passed**.
 - Focused accounting/API suite: **32/32 passed**.
 - Debit-note HTTP suite: **6/6 passed**.
-- Android cloud run `38242953204` passed:
+- Android cloud run `38285004395` passed:
   `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
-- Stable-signed Android artifact: `hisab-ui-debug-36`.
+- Stable-signed Android artifact: `hisab-ui-debug-37`.
 
 ## Continue from here
 
-1. Open Codespaces on `feat/p2-client-foundation`.
+1. Open Codespaces on `feat/p2-books-boundary` to inspect the verified
+   frontend slice, or use `feat/p2-client-foundation` as the base for an
+   independently reviewed next slice.
 2. Read `AGENTS.md`, `PROGRESS.md`, this file, and `prompt.txt`.
 3. Create a focused branch for the next approved Phase 2 slice.
 4. Keep `main`, migration `0006`, production actions, and admin credentials
    protected.
 5. Use GitHub Actions **Run workflow** with the feature branch selected for
-   Android verification, because automatic push verification is configured for
-   `feat/p2-client-foundation`.
+   Android verification; this feature branch was verified by run
+   `38285004395`.
 
 ## Intentionally local-only
 
