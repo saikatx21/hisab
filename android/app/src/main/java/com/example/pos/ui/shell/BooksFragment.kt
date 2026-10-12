@@ -37,6 +37,7 @@ class BooksFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::
         lockedRow(documents, R.string.report_purchase_register, R.string.report_purchase_register_hint)
         lockedRow(documents, R.string.workspace_purchases, R.string.workspace_purchases_hint)
         lockedRow(documents, R.string.workspace_credit_notes, R.string.workspace_credit_notes_hint)
+        lockedRow(documents, R.string.workspace_debit_notes, R.string.workspace_debit_notes_hint)
 
         val tax = Sections.section(b.pageBody, getString(R.string.books_section_tax))
         lockedRow(tax, R.string.report_gstr1, R.string.report_gstr1_hint)

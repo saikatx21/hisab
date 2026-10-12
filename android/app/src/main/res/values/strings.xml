@@ -114,6 +114,8 @@
     <string name="workspace_purchases_hint">Purchase entry requires approved server access and matching controls.</string>
     <string name="workspace_credit_notes">Returns &amp; credit notes</string>
     <string name="workspace_credit_notes_hint">Linked returns require server permissions. GST-adjusted notes remain pending compliance review.</string>
+    <string name="workspace_debit_notes">Purchase returns &amp; debit notes</string>
+    <string name="workspace_debit_notes_hint">Linked supplier returns require secure admin access. This till cannot post a debit note.</string>
     <string name="report_gstr1">GSTR-1</string>
     <string name="report_gstr1_hint">Review outward-supply reporting from posted documents.</string>
     <string name="report_gstr3b">GSTR-3B</string>
