@@ -34,12 +34,12 @@ import {
 import {
   saleVoucherLines, purchaseVoucherLines, voucherStatements,
   buildVoucher, UnbalancedVoucher, ACC, PAYMENT_MODES, creditNoteVoucherLines,
-  purchaseDebitNoteVoucherLines,
+  purchaseDebitNoteVoucherLines, advanceReceiptVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
 import {
   validateBillingBasis, validateRateCard, resolveRate,
-  engagementPostingAllowed,
+  engagementPostingAllowed, advanceTaxSplit,
   Invalid as InvalidService,
 } from './services.js';
 import {
@@ -172,6 +172,7 @@ export default {
         route('/service-engagement-types', 'GET', 'inventory.read', () => listEngagementTypes(env)) ??
         routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
         route('/service-invoices', 'POST', 'sales.create', () => recordServiceInvoice(request, env)) ??
+        route('/service-receipts', 'POST', 'sales.create', () => recordServiceReceipt(request, env)) ??
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
@@ -244,7 +245,7 @@ const WRITABLE_SETTINGS = new Set([
   'accounting_framework', 'accounting_framework_confirmed',
   'entity_listed', 'entity_net_worth_paise', 'entity_in_ind_as_group',
   'entity_ind_as_voluntary', 'accounting_framework_basis',
-  'service_invoice_series',
+  'service_invoice_series', 'receipt_voucher_series',
 ]);
 
 /**
@@ -1251,6 +1252,159 @@ async function recordServiceInvoice(request, env) {
   return json({
     ok: true, invoice_no: created.invoice_no,
     taxable_paise: taxable, total_paise: rounded.total,
+  }, 201);
+}
+
+/**
+ * Record a SERVICE ADVANCE RECEIPT and its journal entry in one D1 batch
+ * (Phase 3 Step 3, CA answer Q3). GST is payable on receipt; the advance is a
+ * liability, not revenue:
+ *   Dr Cash/Bank / Cr Advance from Customer / Cr Output GST.
+ *
+ * Tax basis is INCLUSIVE by default (tax back-calculated from the gross) or
+ * EXCLUSIVE (tax added on top). GST is split by place of supply. A Receipt
+ * Voucher number (series RV) is allocated. Idempotent on client_ref.
+ *
+ * GATE: the accounting framework must be confirmed. Advances do not depend on an
+ * APPROVED engagement type (no revenue is recognised here), but the entity must
+ * have chosen its framework before any service money posts.
+ */
+async function recordServiceReceipt(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  const {
+    client_ref, received_paise, gst_rate_bps, receipt_mode = 'bank',
+    advance_tax_basis = 'INCLUSIVE', place_of_supply,
+    engagement_type_code = null, client_name = '', client_gstin = null,
+    receipt_date, source = 'web', actor_id = null, business_date = null,
+    narration = '',
+  } = body ?? {};
+
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  if (!Number.isInteger(received_paise) || received_paise <= 0)
+    return json({ error: 'received_paise must be a positive integer' }, 400);
+  if (!Number.isInteger(gst_rate_bps) || gst_rate_bps < 0)
+    return json({ error: 'gst_rate_bps must be a non-negative integer' }, 400);
+  if (receipt_mode !== 'cash' && receipt_mode !== 'bank')
+    return json({ error: 'receipt_mode must be cash or bank' }, 400);
+  if (advance_tax_basis !== 'INCLUSIVE' && advance_tax_basis !== 'EXCLUSIVE')
+    return json({ error: 'advance_tax_basis must be INCLUSIVE or EXCLUSIVE' }, 400);
+  if (source !== 'web' && source !== 'android')
+    return json({ error: 'source must be web or android' }, 400);
+
+  const companyId = companyIdFor(env);
+
+  // Idempotent retry.
+  const existing = await env.DB
+    .prepare('SELECT receipt_no, company_id FROM service_receipts WHERE client_ref = ?')
+    .bind(client_ref).first();
+  if (existing) {
+    if (existing.company_id !== companyId)
+      return json({ error: 'client_ref belongs to another company' }, 409);
+    return json({ ok: true, duplicate: true, receipt_no: existing.receipt_no }, 200);
+  }
+
+  const settings = await getSettingsForTransaction(env.DB);
+
+  // GATE: the entity's accounting framework must be confirmed (CA item 1).
+  if (settings.accounting_framework_confirmed !== '1') {
+    return json({
+      error: 'accounting framework is not confirmed; set accounting_framework and accounting_framework_confirmed first',
+    }, 409);
+  }
+
+  // Split the advance into taxable value and tax (CA Q3), then by place of
+  // supply. For INCLUSIVE the received amount is the gross; for EXCLUSIVE the
+  // received amount is taxable and tax is added, so the money actually in is
+  // taxable + tax.
+  let split;
+  try {
+    split = advanceTaxSplit(received_paise, gst_rate_bps, advance_tax_basis);
+  } catch (err) {
+    return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+  const receivedActual = split.total_paise;      // INCLUSIVE: == received_paise
+  const sellerState = normalizeStateCode(settings.state_code) ?? '';
+  const buyerState = normalizeStateCode(place_of_supply) ?? sellerState;
+  const taxSplit = splitByPlace(split.tax_paise, sellerState, buyerState);
+
+  let voucher;
+  try {
+    voucher = advanceReceiptVoucherLines({
+      receivedPaise: receivedActual,
+      taxablePaise: split.taxable_paise,
+      cgst: taxSplit.cgst, sgst: taxSplit.sgst, igst: taxSplit.igst,
+      receiptMode: receipt_mode,
+    });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher)
+      return json({ error: 'advance receipt figures do not balance' }, 400);
+    throw error;
+  }
+
+  const issued = refundDate(receipt_date);
+  if (!issued) return json({ error: 'receipt_date must be a valid date' }, 400);
+  const receiptDate = dbDate(issued);
+  const series = settings.receipt_voucher_series ?? 'RV';
+  if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
+    return json({ error: 'receipt_voucher_series would produce a number longer than 16 characters' }, 500);
+  const fy = fyLabel(issued, settings.fy_start ?? '04-01');
+
+  const receiptNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
+    FROM invoice_series WHERE series = ? AND fy = ?)`;
+
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
+       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy),
+    env.DB.prepare(`
+      INSERT INTO service_receipts
+        (client_ref, company_id, source, receipt_no, receipt_date, is_advance,
+         receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
+         client_name, client_gstin, place_of_supply, taxable_paise, cgst_paise,
+         sgst_paise, igst_paise, received_paise, narration, actor_id, business_date)
+      VALUES (?, ?, ?, ${receiptNo}, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      client_ref, companyId, source, series, fy, series, fy, receiptDate,
+      receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
+      client_name, client_gstin, buyerState, split.taxable_paise, taxSplit.cgst,
+      taxSplit.sgst, taxSplit.igst, receivedActual, narration, actor_id, business_date,
+    ),
+    ...voucherStatements(
+      env.DB,
+      { type: 'service_receipt', ref: client_ref, narration: narration || 'Service advance receipt', date: receiptDate },
+      voucher.lines,
+    ),
+  ];
+
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? '')) {
+      const dup = await env.DB
+        .prepare('SELECT receipt_no, company_id FROM service_receipts WHERE client_ref = ?')
+        .bind(client_ref).first();
+      if (dup?.company_id === companyId)
+        return json({ ok: true, duplicate: true, receipt_no: dup.receipt_no }, 200);
+      return json({ error: 'receipt numbering conflict; retry' }, 409);
+    }
+    throw error;
+  }
+
+  const created = await env.DB
+    .prepare('SELECT receipt_no FROM service_receipts WHERE client_ref = ?')
+    .bind(client_ref).first();
+  return json({
+    ok: true, receipt_no: created.receipt_no,
+    taxable_paise: split.taxable_paise, tax_paise: split.tax_paise,
+    received_paise: receivedActual,
   }, 201);
 }
 

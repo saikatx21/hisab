@@ -233,7 +233,11 @@ All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
    release. **Gate:** CA Q2 costing basis + overhead allocation rule.
 3. **Advances + GST on receipt + receipt voucher** (3.4) — new receipt document
    and series; advance adjustment on invoice. **Gate:** CA Q3 tax-inclusive
-   confirmation.
+   confirmation. **DELIVERED 2026-10-13** (migration `0014`;
+   `POST /service-receipts` posts Dr Cash/Bank / Cr Advance from Customer / Cr
+   Output GST via `advanceReceiptVoucherLines`; INCLUSIVE/EXCLUSIVE basis; gated
+   on framework-confirmed; 379/379 tests. The advance-adjustment-on-invoice leg
+   remains for a later step.)
 4. **TDS-adjusted receipt + 26AS reconciliation** (3.5) — reuses `resolveTds`;
    staging via `TDS Mismatch`. **Gate:** `[verify]` TDS rows confirmed.
 5. **Over-time accrual + milestone invoice** (3.2, 3.3) — the Ind AS 115 engine;

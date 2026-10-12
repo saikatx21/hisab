@@ -15,17 +15,38 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — Slices A–D.1 delivered, and the
-**first POSTING step (Step 1: point-in-time service invoice) is now delivered and
-verified**. The CA final determinations are encoded; service revenue now posts
-through a hard double gate. **Branch:** `feat/p3-service-foundation`.
-**Next action (requires owner approval + CA sign-offs):** billing design Steps
-2–6 (WIP, advances+GST, TDS receipt, over-time/milestone, deferred/AMC) in
-`docs/phase3-service-billing-design.md`. Live posting for an engagement type
-still requires the owner to (a) set `accounting_framework` +
-`accounting_framework_confirmed=1` from real entity facts, and (b)
-`POST /service-engagement-types/:code/approve` with the real management + CA
-signature names — the server never fabricates either.
+**Active phase:** Phase 3 service module — Slices A–D.1 delivered, and billing
+**Steps 1 (point-in-time service invoice) and 3 (advance receipt, GST on
+receipt) are now delivered and verified**. Service revenue/advances post through
+a hard gate. **Branch:** `feat/p3-service-foundation`.
+**Next action (requires owner approval + CA sign-offs):** remaining billing
+design steps — **2** (WIP at cost), **4** (TDS-adjusted receipt + 26AS), **5**
+(over-time/milestone), **6** (deferred/AMC) in
+`docs/phase3-service-billing-design.md`. Live posting still requires the owner to
+(a) set `accounting_framework` + `accounting_framework_confirmed=1` from real
+entity facts, and (b) `POST /service-engagement-types/:code/approve` with real
+management + CA signature names — the server never fabricates either.
+
+#### Step 3 — service advance receipt (GST on receipt) — 2026-10-13
+
+- Migration `0014_service_receipts.sql` (additive): `service_receipts`
+  (`is_advance`, `receipt_mode` cash|bank, `advance_tax_basis`
+  INCLUSIVE/EXCLUSIVE, taxable/GST split, `place_of_supply`, idempotency
+  `client_ref`) + a receipt-voucher series (`RV`). No posting in the migration.
+- `ledger.js`: `advanceReceiptVoucherLines` — **Dr Cash/Bank / Cr Advance from
+  Customer / Cr Output CGST/SGST/IGST**, `buildVoucher`-balanced, rejects any
+  mode other than cash/bank (an advance is real money in, not a credit).
+- `index.js`: `POST /service-receipts` (`sales.create`). GST is payable on
+  receipt (CA Q3): `advanceTaxSplit` (INCLUSIVE back-calc / EXCLUSIVE add-on) +
+  `splitByPlace`; `RV` FY numbering; idempotent on `client_ref`; one D1 batch.
+  **GATE:** `accounting_framework_confirmed = '1'`. (Advances need no APPROVED
+  engagement because no revenue is recognised — Service Income does not move.)
+- Tests: `advance-receipt-ledger.test.js` (5), `service-receipt-http.test.js`
+  (8) — GST-on-receipt-not-revenue, inclusive re-sum, inter-state IGST, cash
+  mode, EXCLUSIVE basis, idempotent, `RV` numbering, trial balance net 0, gate.
+- **Verified:** `npm run test:unit` = **379/379** (was 366; +13, zero
+  regressions). `node --check` clean. Full chain `0001-0014` applied. Migration
+  `0006` untouched; no production/deploy/sale.
 
 #### Step 1 — point-in-time service invoice posting — 2026-10-13
 

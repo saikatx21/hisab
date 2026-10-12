@@ -203,6 +203,37 @@ export function purchaseVoucherLines({ taxable, cgst, sgst, igst, total, payment
 }
 
 /**
+ * Journal entry for a SERVICE ADVANCE RECEIPT (Phase 3 Step 3, CA answer Q3).
+ *
+ * GST is payable when the advance is received (s.13(2) CGST Act), the advance
+ * itself is a liability (not revenue), and the money lands in cash or bank:
+ *
+ *   Dr Cash/Bank              received
+ *      Cr Advance from Customer  taxable value
+ *      Cr Output CGST/SGST/IGST  tax on the advance
+ *
+ * receiptMode is restricted to cash or bank: an advance is real money in, so a
+ * 'credit' mode (which would debit Debtors) is meaningless here and rejected.
+ * buildVoucher drops zero tax lines, so a nil-rate advance is just Dr Cash / Cr
+ * Advance, and it throws unless debits equal credits — i.e. unless
+ * taxable + cgst + sgst + igst == received.
+ */
+export function advanceReceiptVoucherLines({
+  receivedPaise, taxablePaise, cgst, sgst, igst, receiptMode,
+}) {
+  if (receiptMode !== 'cash' && receiptMode !== 'bank') {
+    throw new Error(`advance receipt mode must be cash or bank, got: ${receiptMode}`);
+  }
+  return buildVoucher([
+    dr(settlementAccount(receiptMode), receivedPaise),
+    cr(ACC.ADVANCE_FROM_CUSTOMER, taxablePaise),
+    cr(ACC.OUTPUT_CGST, cgst),
+    cr(ACC.OUTPUT_SGST, sgst),
+    cr(ACC.OUTPUT_IGST, igst),
+  ]);
+}
+
+/**
  * Journal entry for a linked supplier return / debit note.
  *
  * The vendor balance is reduced; no cash or bank account moves until a later
