@@ -62,8 +62,9 @@ credential unlock; device model/version were not supplied.
 - Android workflow run `38285004395` passed
   `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` and uploaded
   stable-signed artifact `hisab-ui-debug-37`.
-- Physical-device visual and accessibility checks remain pending for this
-  slice; no device result has been claimed.
+- The owner confirmed the Books device acceptance pass: the boundary rows,
+  secure-sign-in dialogs, scrolling and displayed access states work as
+  expected. No posting or report-data success was claimed.
 
 ### Android purchase-return access-state slice — 2026-10-12
 

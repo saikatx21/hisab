@@ -32,6 +32,8 @@ Last updated: 2026-10-12.
 - Android cloud run `38285004395` passed:
   `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
 - Stable-signed Android artifact: `hisab-ui-debug-37`.
+- Owner confirmed device acceptance for the Books boundary section and its
+  secure-sign-in dialogs; no posting or report-data success was fabricated.
 
 ## Continue from here
 

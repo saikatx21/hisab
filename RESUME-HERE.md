@@ -7,6 +7,8 @@ Read the top **Current resume card** and **Current resume prompt** in
 - Latest frontend checkpoint: `edb16e1`; Books now explains the current till
   access boundary. Android run `38285004395` passed with artifact
   `hisab-ui-debug-37`.
+- Owner confirmed the Books device acceptance pass, including the boundary rows
+  and secure-sign-in dialogs.
 - Split payments, rejected-sale recovery, supplier-linked debit-note backend
   foundations, the Phase 2 Android shell and the Books access-boundary slice
   are implemented and verified. Worker unit tests currently pass **267/267**.
