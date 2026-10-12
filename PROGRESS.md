@@ -13,6 +13,44 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ## Current resume card — read this first
 
+### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
+
+**Active phase:** Phase 3 service module — **scope recorded, implementation NOT
+started**. **Branch:** `feat/p3-service-foundation` (not yet on origin).
+**Next action (requires owner approval before coding):** start **Slice A** —
+service master + date-effective rate card, additive migration `0009`, read/
+master API only, **no posting**. Do not write any migration or posting code
+until that approval is given.
+
+- Recorded the approved Phase 3 service-foundation scope in
+  `docs/phase3-service-foundation-scope.md`. It splits the Large service module
+  into Medium slices: **A** service master + effective rate card (schema +
+  read/master API, no posting), **B** projects + timesheets (capture only, **no
+  ledger posting**, migration `0010`), **C** Android service workspace against
+  the reviewed contract.
+- OUT of scope until separately approved: all service billing/invoice posting,
+  WIP / unbilled-revenue / deferred-revenue (Ind AS 115) entries,
+  advance-as-liability, TDS 194J/194C receipts, service credit notes, and any
+  new chart-of-accounts codes. Phase 4+ features remain out of phase.
+- Reused seams verified in the checkout: `ACC.SERVICE_INCOME` `4100` and
+  `buildVoucher`/`voucherStatements` in `worker/src/ledger.js`;
+  `products.kind='service'` + SAC `tax_code` + `gst_rate_bps` from
+  `0002_foundation.sql`; `actor_id`/`business_date` Phase-3 seam columns from
+  `0005_actor_identity.sql`; additive-migration + integer-`_paise` conventions.
+  Latest migration is `0008_supplier_returns`; first service migration will be
+  `0009`. Migration `0006` remains untouched and unapplied.
+- 5 open CA/compliance questions recorded (Ind AS 115 recognition trigger, WIP
+  valuation basis, GST time-of-supply on advances, TDS 194J/194C mapping,
+  deferred revenue for retainers). None block Slices A/B (which post nothing).
+- Verified at this checkpoint: restored an accidental one-character edit to the
+  protected spec via `git checkout`; `node --check` on
+  `src/index.js`/`src/ledger.js`/`src/fifo.js` clean; `npm run test:unit` =
+  **267/267 pass** (docs-only change, no regression from the recorded
+  baseline). Working tree holds only the expected local-only untracked
+  artifacts; no `git add .`, no production/migration/deploy actions.
+
+### Phase 2 prior checkpoint — 2026-10-12
+
 **Active phase:** Phase 2 completion and stabilization. **Branch:**
 `feat/p2-books-boundary`. **Cloud-verified code:** `edb16e1` (`feat: clarify
 Books access boundary`); cloud run `38285004395` passed Android tests, debug
