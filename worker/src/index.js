@@ -37,6 +37,10 @@ import {
   purchaseDebitNoteVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
+import {
+  validateBillingBasis, validateRateCard, resolveRate,
+  Invalid as InvalidService,
+} from './services.js';
 import { putItemImage, getImage } from './images.js';
 import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
@@ -148,6 +152,13 @@ export default {
         route('/items', 'POST', 'inventory.write', () => createItem(request, env)) ??
         routeId('/items/:id', 'PATCH', 'inventory.write', p => updateItem(p.id, request, env)) ??
         routeId('/items/:id', 'DELETE', 'inventory.write', p => deactivateItem(p.id, env)) ??
+        route('/services', 'GET', 'inventory.read', () => listServiceItems(env, {
+          includeInactive: adminOnly && url.searchParams.get('all') === '1',
+        })) ??
+        route('/service-rate-cards', 'GET', 'inventory.read', () => listRateCards(url, env)) ??
+        route('/service-rate-cards', 'POST', 'inventory.write', () => createRateCard(request, env)) ??
+        route('/service-rate-cards/resolve', 'GET', 'inventory.read', () => resolveServiceRate(url, env)) ??
+        routeId('/service-rate-cards/:id', 'DELETE', 'inventory.write', p => deactivateRateCard(p.id, env)) ??
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
@@ -400,6 +411,7 @@ async function listItems(env, { includeInactive = false } = {}) {
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.name, p.price AS price_paise, p.kind, p.tax_code,
             p.gst_rate_bps, p.unit, p.price_mode, p.barcode, p.code,
+            p.billing_basis,
             p.image_key, p.category, p.is_active,
             COALESCE(SUM(l.qty_remaining), 0) AS stock,
             COALESCE(SUM(l.cost_remaining_paise), 0) AS stock_value_paise
@@ -460,15 +472,29 @@ async function createItem(request, env) {
     return invalidToResponse(err) ?? json({ error: 'internal error' }, 500);
   }
 
+  // Phase 3: a service may declare how it is billed. NULL for goods and for a
+  // service that has not been classified. A basis on a good is meaningless, so
+  // it is only accepted on kind = 'service'.
+  let billingBasis;
+  try {
+    billingBasis = validateBillingBasis(body.billing_basis);
+  } catch (err) {
+    return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+  if (billingBasis !== null && item.kind !== 'service') {
+    return json({ error: 'billing_basis applies only to a service item' }, 400);
+  }
+
   try {
     await env.DB.prepare(
       `INSERT INTO products
          (id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit,
-          price_mode, barcode, code, is_active)
-       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+          price_mode, barcode, code, billing_basis, is_active)
+       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
     ).bind(
       item.id, item.name, item.price, item.category, item.kind, item.tax_code,
       item.gst_rate_bps, item.unit, item.price_mode, item.barcode, item.code,
+      billingBasis,
     ).run();
   } catch (err) {
     const conflict = uniqueConflict(err);
@@ -502,14 +528,26 @@ async function updateItem(id, request, env) {
     .prepare('SELECT id, kind FROM products WHERE id = ?').bind(id).first();
   if (!existing) return json({ error: 'unknown item' }, 404);
 
+  // Phase 3: billing_basis is validated here, not by validateItem, so that a
+  // patch touching only billing_basis is allowed. Pulled out of the body before
+  // item validation so it is not seen as an unknown field.
+  const { billing_basis: billingBasisRaw, ...itemBody } = body ?? {};
+  const patchesBillingBasis = billingBasisRaw !== undefined;
+
   let patch;
   try {
-    patch = validateItem(body, {
+    patch = validateItem(itemBody, {
       registration: (await loadSettings(env)).gst_registration ?? 'regular',
       partial: true,
     });
   } catch (err) {
-    return invalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+    // "no fields to update" is fine when the patch is a billing_basis-only one;
+    // any other validation failure is still a 400.
+    if (patchesBillingBasis && err instanceof Invalid && /no fields to update/.test(err.message)) {
+      patch = {};
+    } else {
+      return invalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+    }
   }
 
   // The id is the primary key and is referenced by sale_lines, stock_lots and
@@ -523,6 +561,21 @@ async function updateItem(id, request, env) {
     return json({ error: 'kind cannot be changed after creation' }, 400);
   }
   delete patch.kind;
+
+  // Phase 3: billing_basis is patchable, but only on a service. Setting it on a
+  // good is meaningless; the existing row's kind is authoritative.
+  if (patchesBillingBasis) {
+    let billingBasis;
+    try {
+      billingBasis = validateBillingBasis(billingBasisRaw);
+    } catch (err) {
+      return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+    }
+    if (billingBasis !== null && existing.kind !== 'service') {
+      return json({ error: 'billing_basis applies only to a service item' }, 400);
+    }
+    patch.billing_basis = billingBasis;
+  }
 
   const cols = Object.keys(patch);
   if (!cols.length) return json({ error: 'no fields to update' }, 400);
@@ -570,6 +623,159 @@ async function deactivateItem(id, env) {
 
   await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ?').bind(id).run();
   return json({ ok: true, id, deactivated: true });
+}
+
+// ===========================================================================
+// Service master + date-effective rate card (Phase 3, no posting)
+// ===========================================================================
+
+/** Turn a services.js validation failure into a 400 that names the field. */
+const serviceInvalidToResponse = err => {
+  if (err instanceof InvalidService) return json({ error: err.message }, 400);
+  return null;
+};
+
+/**
+ * The service catalog: the subset of products that are services. A service is
+ * not a good with zero stock — it has a billing basis and a SAC rather than a
+ * lot and an HSN — so it gets its own listing rather than being filtered on the
+ * client. No stock columns: a service never has any.
+ */
+async function listServiceItems(env, { includeInactive = false } = {}) {
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, price AS price_paise, tax_code, gst_rate_bps, unit,
+            billing_basis, category, is_active
+       FROM products
+      WHERE kind = 'service'
+      ${includeInactive ? '' : 'AND is_active = 1'}
+      ORDER BY name`
+  ).all();
+  return json(results);
+}
+
+/**
+ * List rate cards, newest window first. Scoped to the server-side company
+ * boundary; the client never supplies company_id. Optionally filtered to one
+ * service via ?product_id=.
+ */
+async function listRateCards(url, env) {
+  const companyId = companyIdFor(env);
+  const productId = url.searchParams.get('product_id');
+  const where = ['company_id = ?'];
+  const binds = [companyId];
+  if (productId !== null) { where.push('product_id = ?'); binds.push(productId); }
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, product_id, client_tier, rate_paise, rate_unit,
+            effective_from, effective_to, is_active, created_at
+       FROM service_rate_cards
+      WHERE ${where.join(' AND ')}
+      ORDER BY product_id, COALESCE(client_tier, ''), effective_from DESC`
+  ).bind(...binds).all();
+  return json(results);
+}
+
+/**
+ * Create a rate card. Master data — this creates NO journal entry. The service
+ * it references must exist and be a service item; a rate card against a good or
+ * an unknown id is a mistake, not a tier.
+ */
+async function createRateCard(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  let card;
+  try {
+    card = validateRateCard(body);
+  } catch (err) {
+    return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+
+  const product = await env.DB
+    .prepare('SELECT id, kind FROM products WHERE id = ?').bind(card.product_id).first();
+  if (!product) return json({ error: 'unknown service item' }, 404);
+  if (product.kind !== 'service') {
+    return json({ error: 'rate cards apply only to a service item' }, 400);
+  }
+
+  const companyId = companyIdFor(env);
+  try {
+    await env.DB.prepare(
+      `INSERT INTO service_rate_cards
+         (company_id, product_id, client_tier, rate_paise, rate_unit,
+          effective_from, effective_to, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)`
+    ).bind(
+      companyId, card.product_id, card.client_tier, card.rate_paise,
+      card.rate_unit, card.effective_from, card.effective_to,
+    ).run();
+  } catch (err) {
+    // The partial unique indexes forbid two active open-ended windows for the
+    // same (company, product, tier): close the old one first.
+    if (/UNIQUE constraint failed/i.test(err.message ?? '')) {
+      return json({
+        error: 'an open-ended rate already exists for this service and tier; set an effective_to on it first',
+      }, 409);
+    }
+    throw err;
+  }
+
+  return json({ ok: true }, 201);
+}
+
+/**
+ * Resolve the rate applicable to a service on a given date (and optional tier).
+ * Read-only; this is how a future billing slice will price a line, exposed now
+ * so the resolution rule can be verified against real rows.
+ */
+async function resolveServiceRate(url, env) {
+  const productId = url.searchParams.get('product_id');
+  const date = url.searchParams.get('date');
+  const clientTier = url.searchParams.get('client_tier');
+  if (!productId) return json({ error: 'product_id is required' }, 400);
+  if (!date) return json({ error: 'date is required' }, 400);
+
+  const companyId = companyIdFor(env);
+  const { results } = await env.DB.prepare(
+    `SELECT product_id, client_tier, rate_paise, rate_unit,
+            effective_from, effective_to, is_active
+       FROM service_rate_cards
+      WHERE company_id = ? AND product_id = ?`
+  ).bind(companyId, productId).all();
+
+  let match;
+  try {
+    match = resolveRate(results, { product_id: productId, date, client_tier: clientTier });
+  } catch (err) {
+    return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+  if (!match) return json({ error: 'no rate in effect for that date' }, 404);
+  return json(match);
+}
+
+/**
+ * Deactivate a rate card. Soft delete only: a card may already have priced
+ * historical documents, so the row stays as evidence and is simply excluded
+ * from future resolution.
+ */
+async function deactivateRateCard(id, env) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    return json({ error: 'rate card id must be a positive integer' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const row = await env.DB
+    .prepare('SELECT id FROM service_rate_cards WHERE id = ? AND company_id = ?')
+    .bind(numeric, companyId).first();
+  if (!row) return json({ error: 'unknown rate card' }, 404);
+
+  await env.DB.prepare('UPDATE service_rate_cards SET is_active = 0 WHERE id = ? AND company_id = ?')
+    .bind(numeric, companyId).run();
+  return json({ ok: true, id: numeric, deactivated: true });
 }
 
 /**

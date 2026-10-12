@@ -15,12 +15,44 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — **scope recorded, implementation NOT
-started**. **Branch:** `feat/p3-service-foundation` (not yet on origin).
-**Next action (requires owner approval before coding):** start **Slice A** —
-service master + date-effective rate card, additive migration `0009`, read/
-master API only, **no posting**. Do not write any migration or posting code
-until that approval is given.
+**Active phase:** Phase 3 service module — **Slice A delivered** (service master
++ date-effective rate card, no posting). **Branch:**
+`feat/p3-service-foundation` (not yet on origin).
+**Next action (requires owner approval before coding):** **Slice B** — projects
++ timesheets (capture only, migration `0010`, **no ledger posting**). Do not
+write posting code until the Ind AS 115 / TDS CA questions are resolved.
+
+#### Slice A — service master + rate card — 2026-10-13
+
+- Migration `0009_service_rate_cards.sql` (additive): `products.billing_basis`
+  nullable CHECK column (`fixed`/`hourly`/`milestone`/`retainer`), and the
+  `service_rate_cards` table (company_id, product_id FK, nullable client_tier,
+  rate_paise, rate_unit CHECK, inclusive `effective_from`/nullable
+  `effective_to` window with a `>=` CHECK, is_active). One lookup index and two
+  partial unique indexes guarantee at most one active open-ended window per
+  (company, product, tier) and per default tier. Seeds `delivery=fixed`,
+  `catering=milestone`. No posting, no new chart-of-accounts codes.
+- `worker/src/services.js` (pure, no DB, no posting): `validateBillingBasis`,
+  `validateRateCard` (partial-aware; `isIsoDate` round-trips to reject overflow
+  like `2026-04-31`), and `resolveRate` — date-effective resolution with tier
+  precedence (named over default), inclusive window, latest `effective_from`
+  wins, null before any window, ignores inactive cards.
+- Routes in `index.js` (admin/inventory-permission, read + master-data only):
+  `GET /services`, `GET|POST /service-rate-cards`,
+  `GET /service-rate-cards/resolve`, `DELETE /service-rate-cards/:id`.
+  `billing_basis` integrated into `createItem`/`updateItem` (service-only; a
+  `billing_basis`-only PATCH is allowed). `/items` now returns `billing_basis`.
+- Tests: `test/services.test.js` (19) and `test/service-rate-cards-http.test.js`
+  (12, in-memory sqlite harness, migrations exclude `0006`), registered in the
+  `test`/`test:unit` scripts. Added `0009` to the migration lists in
+  `api-recovery`, `debit-note-http`, `split-payment-live` tests (needed once
+  `/items` selects `billing_basis`).
+- **Verified:** `npm run test:unit` = **298/298** (was 267; +31 new, zero
+  regressions). `node --check` on `src/index.js` and `src/services.js` clean.
+  Full migration chain `0001-0005,0007,0008,0009` applied to a disposable
+  in-memory sqlite: new column/table/3 indexes present, seeds applied, and the
+  open-window partial-unique guard fires on a second open-ended default-tier
+  insert. Migration `0006` untouched; no production/deploy/sale performed.
 
 - Recorded the approved Phase 3 service-foundation scope in
   `docs/phase3-service-foundation-scope.md`. It splits the Large service module

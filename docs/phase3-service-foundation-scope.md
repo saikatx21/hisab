@@ -1,10 +1,13 @@
 # Phase 3 Service Foundation — Approved Scope
 
-**Status:** scope recorded, implementation NOT started.
+**Status:** scope recorded; **Slice A implemented and verified** (migration
+`0009`, `services.js`, read/master routes, tests). Slices B/C NOT started.
 **Phase:** 3 (service module). **Spec sections:** 4 (service module), 5 (hybrid
 invoice), 6 (TDS-adjusted receipt), 8 (ledger-first, decimal, numbering, audit).
 **Branch:** `feat/p3-service-foundation`.
 **Baseline at recording:** `cd worker && npm run test:unit` = **267/267 pass**.
+**After Slice A:** `npm run test:unit` = **298/298 pass** (+19 services, +12
+service-http; zero regressions). No posting introduced.
 
 This document is the reviewable scope artifact for the Phase 3 service
 foundation. It defines what the next bounded slices build, what they
@@ -61,21 +64,32 @@ remains untouched and unapplied per standing rule.
 **Goal:** model a service catalog richer than a bare `products` row, with a
 date-effective rate card, without any posting.
 
-Planned schema (migration `0009`, additive):
+**Design decision (refined at implementation):** the service master IS the
+existing `products` rows with `kind='service'`. They already carry `name`,
+SAC `tax_code`, `gst_rate_bps`, and `unit='NA'`, are already validated by
+`validateItem`, and `saleVoucherLines` already routes their revenue to
+`4100 Service Income`. Introducing a parallel `service_items` table would fork
+the catalog, duplicate the service concept, and break the single-catalog hybrid
+invoice (goods + service lines on one bill). So Slice A does **not** add a
+`service_items` table. It adds only the genuinely new, non-posting pieces:
 
-- `service_items` — extends the service concept with `code`, `name`, `sac_code`,
-  `gst_rate_bps`, `billing_basis` (`fixed` | `hourly` | `milestone` |
-  `retainer`), `is_active`. Carries a nullable `company_id` seam column for
-  future multi-tenant (Phase 5/6) without implementing tenancy now.
-- `service_rate_cards` — `service_item_id`, `client_tier` (nullable), optional
-  effective window (`effective_from`, `effective_to`), `rate_paise`,
-  `rate_unit` (`per_hour` | `per_project` | `per_period`). **Date-effective**:
-  a document uses the rate valid on its own date (spec 8, AGENTS.md 5.1).
+- `products.billing_basis` — new nullable column (`fixed` | `hourly` |
+  `milestone` | `retainer`). NULL for goods and for legacy service rows; set per
+  service item. Additive, backward compatible.
+- `service_rate_cards` — date-effective standard rates keyed to a service
+  product. Columns: `product_id` (FK to the service item), `client_tier`
+  (nullable; NULL = default tier), `rate_paise` (integer), `rate_unit`
+  (`per_hour` | `per_project` | `per_period`), `effective_from` (date, required),
+  `effective_to` (date, nullable = open-ended), `company_id` tenant seam,
+  `is_active`. **Date-effective:** a document uses the rate whose window covers
+  the document date (spec 8, AGENTS.md 5.1), never today's rate.
 
-API: create/list/deactivate service items and rate cards (read + master-data
-writes only — these create no journal entries).
+API: list service items (filtered from the catalog), create/list/deactivate
+rate cards, resolve the applicable rate for a (service, tier, date). These
+create no journal entries.
 
-**Out of scope for Slice A:** any invoice, any posting, any TDS, any WIP.
+**Out of scope for Slice A:** any invoice, any posting, any TDS, any WIP,
+any project/timesheet (that is Slice B).
 
 ### Slice B — Project + timesheet foundation (schema + capture only, NO posting)
 
