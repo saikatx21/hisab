@@ -39,6 +39,7 @@ import {
 import { validateItem, Invalid } from './items.js';
 import {
   validateBillingBasis, validateRateCard, resolveRate,
+  engagementPostingAllowed,
   Invalid as InvalidService,
 } from './services.js';
 import {
@@ -168,6 +169,9 @@ export default {
         routeId('/projects/:id', 'PATCH', 'inventory.write', p => updateProject(p.id, request, env)) ??
         route('/timesheets', 'GET', 'inventory.read', () => listTimesheets(url, env)) ??
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
+        route('/service-engagement-types', 'GET', 'inventory.read', () => listEngagementTypes(env)) ??
+        routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
+        route('/service-invoices', 'POST', 'sales.create', () => recordServiceInvoice(request, env)) ??
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
@@ -233,6 +237,14 @@ const WRITABLE_SETTINGS = new Set([
   'fy_start', 'invoice_series', 'composition_rate_bps', 'round_off_enabled',
   // Phase 2: what the bill looks like and what it says.
   'bill_format', 'bill_footer', 'address', 'phone',
+  // Phase 3: entity accounting framework + the facts it is derived from, and
+  // the service invoice series. accounting_framework_confirmed gates service
+  // revenue posting, so it is owner-set here from real entity facts, never
+  // defaulted true in a migration.
+  'accounting_framework', 'accounting_framework_confirmed',
+  'entity_listed', 'entity_net_worth_paise', 'entity_in_ind_as_group',
+  'entity_ind_as_voluntary', 'accounting_framework_basis',
+  'service_invoice_series',
 ]);
 
 /**
@@ -983,6 +995,263 @@ async function createTimesheet(request, env) {
 
   const id = result?.meta?.last_row_id ?? result?.lastInsertRowid ?? undefined;
   return json({ ok: true, id }, 201);
+}
+
+// ===========================================================================
+// Service billing — Step 1: point-in-time service invoice (gated posting)
+// ===========================================================================
+
+/** List this company's engagement types and their sign-off status. */
+async function listEngagementTypes(env) {
+  const companyId = companyIdFor(env);
+  const { results } = await env.DB.prepare(
+    `SELECT code, description, recognition_method, measure_of_progress, tax_method,
+            advance_tax_basis, tds_section_code, status,
+            approved_by_management, approved_by_ca, approved_on
+       FROM service_engagement_type
+      WHERE company_id = ?
+      ORDER BY code`
+  ).bind(companyId).all();
+  return json(results);
+}
+
+/**
+ * Approve an engagement type (CA final determination 5). Admin-only. BOTH the
+ * management and CA signature names must be supplied by the caller — the server
+ * never invents them. The DB CHECK also refuses APPROVED without both, so this
+ * is enforced in two places.
+ */
+async function approveEngagementType(code, request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const mgmt = typeof body.approved_by_management === 'string' ? body.approved_by_management.trim() : '';
+  const ca = typeof body.approved_by_ca === 'string' ? body.approved_by_ca.trim() : '';
+  if (!mgmt || !ca) {
+    return json({ error: 'approved_by_management and approved_by_ca are both required' }, 400);
+  }
+
+  const companyId = companyIdFor(env);
+  const row = await env.DB
+    .prepare('SELECT id FROM service_engagement_type WHERE company_id = ? AND code = ?')
+    .bind(companyId, code).first();
+  if (!row) return json({ error: 'unknown engagement type' }, 404);
+
+  await env.DB.prepare(
+    `UPDATE service_engagement_type
+        SET approved_by_management = ?, approved_by_ca = ?,
+            approved_on = COALESCE(?, date('now')), status = 'APPROVED'
+      WHERE company_id = ? AND code = ?`
+  ).bind(mgmt, ca, body.approved_on ?? null, companyId, code).run();
+
+  return json({ ok: true, code, status: 'APPROVED' });
+}
+
+const SAC_RE = /^\d{6}$/;
+
+/**
+ * Record a POINT-IN-TIME service invoice and its journal entry in one D1 batch.
+ *
+ * The entry is identical in shape to a service-only credit sale and is built by
+ * the already-tested saleVoucherLines (serviceTaxable -> Service Income, GST,
+ * round off, Debtors), so no new posting primitive is introduced:
+ *   Dr Sundry Debtors / Cr Service Income / Cr Output GST / +/- Round Off.
+ *
+ * GATE: refuses unless the engagement type is APPROVED and the entity's
+ * accounting framework is confirmed. GST is per line. Idempotent on client_ref.
+ */
+async function recordServiceInvoice(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  const {
+    client_ref, engagement_type_code, lines, place_of_supply,
+    client_name = '', client_gstin = null, invoice_date, source = 'web',
+    actor_id = null, business_date = null, narration = '',
+  } = body ?? {};
+
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  if (typeof engagement_type_code !== 'string' || !engagement_type_code)
+    return json({ error: 'engagement_type_code is required' }, 400);
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > 200)
+    return json({ error: 'lines must be a non-empty array (max 200)' }, 400);
+  if (source !== 'web' && source !== 'android')
+    return json({ error: 'source must be web or android' }, 400);
+
+  const companyId = companyIdFor(env);
+
+  // Idempotent retry: same key => report the existing invoice, no second post.
+  const existing = await env.DB
+    .prepare('SELECT invoice_no, company_id FROM service_invoices WHERE client_ref = ?')
+    .bind(client_ref).first();
+  if (existing) {
+    if (existing.company_id !== companyId)
+      return json({ error: 'client_ref belongs to another company' }, 409);
+    return json({ ok: true, duplicate: true, invoice_no: existing.invoice_no }, 200);
+  }
+
+  const settings = await getSettingsForTransaction(env.DB);
+
+  // GATE 1: the entity's accounting framework must be confirmed (CA item 1).
+  if (settings.accounting_framework_confirmed !== '1') {
+    return json({
+      error: 'accounting framework is not confirmed; set accounting_framework and accounting_framework_confirmed first',
+    }, 409);
+  }
+
+  // GATE 2: the engagement type must exist, belong to this company, be
+  // POINT_IN_TIME (this step), and be APPROVED (CA item 5).
+  const eng = await env.DB.prepare(
+    `SELECT recognition_method, status FROM service_engagement_type
+      WHERE company_id = ? AND code = ?`
+  ).bind(companyId, engagement_type_code).first();
+  if (!eng) return json({ error: 'unknown engagement_type_code' }, 404);
+  if (!engagementPostingAllowed(eng.status)) {
+    return json({
+      error: 'engagement type is not APPROVED; management and CA sign-off is required before posting',
+    }, 409);
+  }
+  if (eng.recognition_method !== 'POINT_IN_TIME') {
+    return json({
+      error: `only POINT_IN_TIME engagements can be invoiced in this step (got ${eng.recognition_method})`,
+    }, 409);
+  }
+
+  const sellerState = normalizeStateCode(settings.state_code) ?? '';
+  const buyerState = normalizeStateCode(place_of_supply) ?? sellerState;
+
+  // Validate and price each line. GST is computed PER LINE (a service invoice
+  // may mix SACs and rates), then split by place of supply.
+  let taxable = 0, cgst = 0, sgst = 0, igst = 0;
+  const lineRows = [];
+  for (const l of lines) {
+    if (typeof l?.product_id !== 'string' || !l.product_id)
+      return json({ error: 'each line needs a product_id' }, 400);
+    if (!Number.isInteger(l?.qty) || l.qty <= 0)
+      return json({ error: `line ${l.product_id}: qty must be a positive integer` }, 400);
+    if (!Number.isInteger(l?.rate_paise) || l.rate_paise < 0)
+      return json({ error: `line ${l.product_id}: rate_paise must be a non-negative integer` }, 400);
+
+    const product = await env.DB
+      .prepare('SELECT id, name, kind, tax_code, gst_rate_bps FROM products WHERE id = ?')
+      .bind(l.product_id).first();
+    if (!product) return json({ error: `unknown service item ${l.product_id}` }, 404);
+    if (product.kind !== 'service')
+      return json({ error: `line ${l.product_id} is not a service item` }, 400);
+    if (product.tax_code && !SAC_RE.test(product.tax_code))
+      return json({ error: `line ${l.product_id} has an invalid SAC` }, 400);
+
+    const lineTaxable = l.qty * l.rate_paise;
+    const tax = divRound(lineTaxable * product.gst_rate_bps, 10000);
+    const split = splitByPlace(tax, sellerState, buyerState);
+    taxable += lineTaxable;
+    cgst += split.cgst; sgst += split.sgst; igst += split.igst;
+
+    lineRows.push({
+      product_id: product.id, name: product.name, sac_code: product.tax_code ?? '',
+      qty: l.qty, rate_paise: l.rate_paise, gst_rate_bps: product.gst_rate_bps,
+      taxable_paise: lineTaxable, cgst: split.cgst, sgst: split.sgst, igst: split.igst,
+      tds_section_code: l.tds_section_code ?? null,
+    });
+  }
+
+  // Round the whole-invoice total if enabled, exactly like a sale.
+  const beforeRound = taxable + cgst + sgst + igst;
+  const rounded = roundOff(beforeRound, settings.round_off_enabled !== '0');
+  const roundOffPaise = rounded.total - beforeRound;
+
+  // Build the point-in-time entry with the tested helper (service-only, credit).
+  let voucher;
+  try {
+    voucher = saleVoucherLines({
+      total: rounded.total,
+      goodsTaxable: 0,
+      serviceTaxable: taxable,
+      cgst, sgst, igst,
+      roundOff: roundOffPaise,
+      cogs: 0,
+      paymentMode: 'credit',   // raised on credit: Dr Sundry Debtors
+    });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher)
+      return json({ error: 'service invoice figures do not balance' }, 400);
+    throw error;
+  }
+
+  const issued = refundDate(invoice_date);
+  if (!issued) return json({ error: 'invoice_date must be a valid date' }, 400);
+  const invoiceDate = dbDate(issued);
+  const series = settings.service_invoice_series ?? 'SV';
+  if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
+    return json({ error: 'service_invoice_series would produce a document number longer than 16 characters' }, 500);
+  const fy = fyLabel(issued, settings.fy_start ?? '04-01');
+
+  const invoiceNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
+    FROM invoice_series WHERE series = ? AND fy = ?)`;
+
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
+       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy),
+    env.DB.prepare(`
+      INSERT INTO service_invoices
+        (client_ref, company_id, source, invoice_no, invoice_date,
+         engagement_type_code, recognition_method, client_name, client_gstin,
+         place_of_supply, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+         round_off_paise, total_paise, narration, actor_id, business_date)
+      VALUES (?, ?, ?, ${invoiceNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      client_ref, companyId, source, series, fy, series, fy, invoiceDate,
+      engagement_type_code, eng.recognition_method, client_name, client_gstin,
+      buyerState, taxable, cgst, sgst, igst, roundOffPaise, rounded.total,
+      narration, actor_id, business_date,
+    ),
+    ...lineRows.map(r => env.DB.prepare(`
+      INSERT INTO service_invoice_lines
+        (invoice_ref, product_id, name, sac_code, qty, rate_paise, gst_rate_bps,
+         taxable_paise, cgst_paise, sgst_paise, igst_paise, tds_section_code)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      client_ref, r.product_id, r.name, r.sac_code, r.qty, r.rate_paise,
+      r.gst_rate_bps, r.taxable_paise, r.cgst, r.sgst, r.igst, r.tds_section_code,
+    )),
+    ...voucherStatements(
+      env.DB,
+      { type: 'service_invoice', ref: client_ref, narration: narration || `Service invoice ${engagement_type_code}`, date: invoiceDate },
+      voucher.lines,
+    ),
+  ];
+
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? '')) {
+      const dup = await env.DB
+        .prepare('SELECT invoice_no, company_id FROM service_invoices WHERE client_ref = ?')
+        .bind(client_ref).first();
+      if (dup?.company_id === companyId)
+        return json({ ok: true, duplicate: true, invoice_no: dup.invoice_no }, 200);
+      return json({ error: 'service invoice numbering conflict; retry' }, 409);
+    }
+    throw error;
+  }
+
+  const created = await env.DB
+    .prepare('SELECT invoice_no FROM service_invoices WHERE client_ref = ?')
+    .bind(client_ref).first();
+  return json({
+    ok: true, invoice_no: created.invoice_no,
+    taxable_paise: taxable, total_paise: rounded.total,
+  }, 201);
 }
 
 /**

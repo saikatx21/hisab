@@ -15,18 +15,49 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — **Slices A, B, C, D, D.1 delivered and
-verified** (service master + rate card; projects + timesheets; Android workspace;
-posting FOUNDATION; billing GATING + TDS refinement — all no posting). The
-superseding CA opinion (`docs/answer.md`, "Final determinations") is now encoded:
-TDS payment codes, `advance_tax_basis`, `tax_method`/s.57, and the
-`service_engagement_type` table whose non-`APPROVED` status **blocks posting**.
-**Branch:** `feat/p3-service-foundation`.
-**Next action (requires owner approval before coding):** the service
-**billing / WIP / revenue-recognition / TDS-receipt posting** slice (Large; split
-in `docs/phase3-service-billing-design.md`). Two inputs the software cannot supply
-still gate live posting: the **entity framework facts** (set `accounting_framework*`)
-and the **management + CA signatures** on each `service_engagement_type` row.
+**Active phase:** Phase 3 service module — Slices A–D.1 delivered, and the
+**first POSTING step (Step 1: point-in-time service invoice) is now delivered and
+verified**. The CA final determinations are encoded; service revenue now posts
+through a hard double gate. **Branch:** `feat/p3-service-foundation`.
+**Next action (requires owner approval + CA sign-offs):** billing design Steps
+2–6 (WIP, advances+GST, TDS receipt, over-time/milestone, deferred/AMC) in
+`docs/phase3-service-billing-design.md`. Live posting for an engagement type
+still requires the owner to (a) set `accounting_framework` +
+`accounting_framework_confirmed=1` from real entity facts, and (b)
+`POST /service-engagement-types/:code/approve` with the real management + CA
+signature names — the server never fabricates either.
+
+#### Step 1 — point-in-time service invoice posting — 2026-10-13
+
+- Migration `0013_service_invoices.sql` (additive): `service_invoices` +
+  `service_invoice_lines` (per-line SAC + GST split, `engagement_type_code`,
+  `place_of_supply`, idempotency `client_ref`, actor/business-date) and a
+  `service_invoice_series` (`SV`). No standalone posting in the migration.
+- `index.js`:
+  - `WRITABLE_SETTINGS` extended so the owner can set `accounting_framework`,
+    `accounting_framework_confirmed`, the entity facts, and `service_invoice_series`
+    via `PUT /settings` — the server never defaults the confirmation true.
+  - `GET /service-engagement-types`; `POST /service-engagement-types/:code/approve`
+    (admin-only) which **requires both** `approved_by_management` and
+    `approved_by_ca` (owner-supplied) and flips status to `APPROVED`.
+  - `POST /service-invoices` (`sales.create`): posts the point-in-time entry
+    **Dr Sundry Debtors / Cr Service Income / Cr Output GST / ± Round Off** by
+    reusing the already-tested `saleVoucherLines` (service-only, credit). GST is
+    per line via `splitByPlace`; FY-scoped `SV` numbering; idempotent on
+    `client_ref`; one D1 batch.
+  - **DOUBLE GATE (refuses 409):** unless `accounting_framework_confirmed = '1'`
+    AND the engagement type is `APPROVED` AND its `recognition_method` is
+    `POINT_IN_TIME`.
+- Tests: `test/service-invoice-http.test.js` (8) — framework-unconfirmed refusal,
+  not-APPROVED refusal, approval needs both signatures, non-POINT_IN_TIME refusal,
+  correct intra-state entry (Dr Debtors 1,18,000 / Cr Service Income 1,00,000 /
+  Cr CGST 9,000 / Cr SGST 9,000), inter-state IGST 18,000, trial balance net 0,
+  idempotent retry, till-token approval denied.
+- **Verified:** `npm run test:unit` = **366/366** (was 358; +8, zero
+  regressions). `node --check` clean. Full chain `0001-0013` applies; a
+  standalone run showed 409 while unconfirmed, then 201 `SV/26-27/0001` once
+  framework-confirmed + engagement approved. Migration `0006` untouched; no
+  production/deploy/sale.
 
 #### Slice D.1 — service billing GATING + TDS refinement (CA final answers) — 2026-10-13
 

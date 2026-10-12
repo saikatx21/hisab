@@ -226,6 +226,9 @@ All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
 1. **Point-in-time service invoice** (3.1) — closest to the existing service-only
    sale; lowest risk; no accrual. Delivers `service_engagement_type` +
    `service_invoices` + posting via `buildVoucher`. **Gate:** framework confirmed.
+   **DELIVERED 2026-10-13** (migration `0013`; `POST /service-invoices` posts via
+   the tested `saleVoucherLines`; double gate on framework-confirmed +
+   engagement APPROVED; 366/366 tests).
 2. **Point-in-time WIP at cost** (3.6) — costing-rate capture + WIP accrual and
    release. **Gate:** CA Q2 costing basis + overhead allocation rule.
 3. **Advances + GST on receipt + receipt voucher** (3.4) — new receipt document
