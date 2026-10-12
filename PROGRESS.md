@@ -7,7 +7,7 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `ff8ec7b` (`docs: add static showcase website`), pushed to `origin/feat/p2-client-foundation`. The latest Android product checkpoint remains `ef830e4`, verified by cloud run `38087742285`; stable debug signing remained active.
+**Implementation checkpoint:** `e1a3ec7` (`fix: escape Android queue status text`), pushed to `origin/feat/p2-client-foundation` and verified by cloud run `38239865537`; artifact `hisab-ui-debug-35` was uploaded with stable debug signing.
 
 **Remote:** `origin/feat/p2-client-foundation`; previous work remains on `origin/fix/refund-reversal-foundation`.
 
@@ -66,6 +66,10 @@ credential unlock; device model/version were not supplied.
 - Android cloud verification is required after synchronization because the WSL
   checkout has no local Gradle/Kotlin toolchain. The push-triggered workflow
   must pass `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+- The first push-triggered Android run `38239138776` caught an Android resource
+  compiler error in the new queue-status string. Commit `e1a3ec7` removed the
+  problematic apostrophe wording; corrective run `38239865537` passed Android
+  unit tests, debug assembly and lint and uploaded `hisab-ui-debug-35`.
 
 ### Split-payment editor improvement — 2026-10-10
 
