@@ -1,15 +1,27 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-12
+**Last Updated:** 2026-10-13
 
-**Branch:** `feat/p2-books-boundary` (focused frontend branch from `feat/p2-client-foundation`)
+**Branch:** `feat/p3-service-foundation` (pushed to `origin`, in sync)
 
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `edb16e1` (`feat: clarify Books access boundary`), pushed to `origin/feat/p2-books-boundary`; Android verification run `38285004395` passed with artifact `hisab-ui-debug-37` and stable debug signing.
+**Implementation checkpoint:** `c41fa4d` (`feat: service advance receipt with GST
+on receipt, gated on framework (Step 3)`), pushed to
+`origin/feat/p3-service-foundation`.
 
-**Remote:** `origin/feat/p2-books-boundary`; the reviewed base remains on `origin/feat/p2-client-foundation`.
+**This session (2026-10-13) in one line:** Phase 3 service module advanced from
+"designed, not built" through Slices A→B→C (master/rate card, projects/
+timesheets, Android workspace — all no posting), obtained and encoded a CA
+opinion (Slices D + D.1: accounts, date-effective TDS config, and an
+APPROVED-gated engagement table), wrote the billing design, and delivered the
+first two POSTING steps — **Step 1 point-in-time service invoice** and **Step 3
+advance receipt (GST on receipt)**. Worker tests grew 267 → **379**, zero
+regressions. Android cloud run `38299391819` passed. See the dated checkpoints
+below for each slice. Full session narrative is in `HANDOFF.md`.
+
+**Remote:** `origin/feat/p3-service-foundation`.
 
 ## Current resume card — read this first
 

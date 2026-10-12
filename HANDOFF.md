@@ -4,44 +4,102 @@ Last updated: 2026-10-13.
 
 ## Current checkpoint
 
-- Branch: `feat/p3-service-foundation`
-- Phase 3 service foundation: **Slice A** (service master + date-effective rate
-  card) and **Slice B** (projects + timesheets, capture only) are implemented
-  and verified. **Neither slice posts to the ledger.**
-- Latest commits (local): `fa6f910` (Slice B capture foundation), `3e84bd3`
-  (migration `0010`), on top of Slice A `dff660e` / `a35b316`.
-- `main` remains protected and was not modified. Migration `0006` is untouched
-  and unapplied.
+- Branch: `feat/p3-service-foundation` (pushed to origin; in sync).
+- Phase 3 service module: **Slices A, B, C, D, D.1** and billing posting
+  **Steps 1 and 3** are implemented and verified.
+- Latest commit: `c41fa4d` (Step 3 advance receipt). Migrations `0009`–`0014`
+  are additive; `0006` is untouched and unapplied; `main` is protected.
+- Worker serverless suite: `npm run test:unit` — **379/379 passed**.
 
-## Completed Phase 3 service-foundation work
+## What was done this session (chronological)
 
-- **Slice A — service master + rate card (migration `0009`, no posting):**
-  `products.billing_basis` column and the `service_rate_cards` date-effective
-  table; pure `services.js` validation and `resolveRate`; admin read/master
-  routes (`/services`, `/service-rate-cards`, `/service-rate-cards/resolve`).
-- **Slice B — projects + timesheets (migration `0010`, capture only, no
-  posting):** `projects` and `timesheets` tables; pure `projects.js`
-  validation (`validateProject`, `validateTimesheet`); admin capture/read
-  routes (`GET|POST /projects`, `PATCH /projects/:id`, `GET|POST /timesheets`).
-  Integer minutes, snapshot rate, unique project code per company, no ledger
-  voucher is written.
-- Out of scope until separately approved (open CA questions in
-  `docs/phase3-service-foundation-scope.md` Section 5): all service billing /
-  invoice posting, WIP / unbilled-revenue / deferred-revenue (Ind AS 115),
-  advance-as-liability, TDS 194J/194C receipts, service credit notes, new
-  chart-of-accounts codes, and Slice C (Android service workspace).
+1. **Slice A — service master + date-effective rate card** (migration `0009`,
+   no posting). `products.billing_basis`; `service_rate_cards` table;
+   `services.js` `validateBillingBasis`/`validateRateCard`/`resolveRate`;
+   routes `GET /services`, `GET|POST /service-rate-cards`,
+   `GET /service-rate-cards/resolve`, `DELETE /service-rate-cards/:id`.
+2. **Slice B — projects + timesheets** (migration `0010`, capture only, no
+   posting). `projects` + `timesheets`; `projects.js`
+   `validateProject`/`validateTimesheet`; routes `GET|POST /projects`,
+   `PATCH /projects/:id`, `GET|POST /timesheets`. Integer minutes.
+   *(Reconciled from a concurrent parallel-agent implementation on disk; adopted
+   its integer-PK + human-code design.)*
+3. **Slice C — Android service workspace** (read-only, no posting UI).
+   `ServiceWorkspacePolicy` + JVM test, `ServicesFragment` access boundary from
+   More, `strings_services.xml`. Added `feat/p3-service-foundation` to the
+   Android workflow push triggers. **Cloud run `38299391819` passed**
+   (`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`, artifact
+   `hisab-ui-debug-38`); on-device acceptance of manual item 13 still pending.
+4. **CA brief + answers.** Wrote `docs/phase3-ca-brief.md` (the five Ind AS 115 /
+   WIP / GST-advance / TDS / deferred-revenue questions). The CA's final
+   determinations were returned and canonicalised into `docs/answer.md`.
+5. **Slice D — posting FOUNDATION** (migration `0011`, no posting). 8 new
+   chart-of-accounts codes (`1110` Unbilled Revenue, `1210` WIP Services, `1330`
+   TDS Receivable, `1340` TDS Mismatch, `2010` Advance from Customer, `2020`
+   Deferred Revenue, `2030` Refund Liability, `5110` Cost of Services);
+   `accounting_framework` flag; date-effective `tds_section_master` /
+   `service_tds_map` / `client_tds_override`; `resolveTds` helper.
+6. **Slice D.1 — billing GATING + TDS refinement** (migration `0012`, no
+   posting). TDS payment codes (`1023`/`1024`/`1006`/`1035`/`1026`/`1027`),
+   `[verify]` flags cleared, 194-O confirmed at 0.1%; entity-fact settings;
+   `service_engagement_type` table seeded PROPOSED with a DB CHECK that
+   `APPROVED` requires both management and CA signatures; `engagementPostingAllowed`
+   and `advanceTaxSplit` helpers.
+7. **Service billing design** — `docs/phase3-service-billing-design.md`: exact
+   journal entries per scenario, schema deltas `0012`–`0016`, a 6-step split and
+   a per-step CA gate table.
+8. **Step 1 — point-in-time service invoice POSTING** (migration `0013`).
+   `POST /service-invoices` posts **Dr Sundry Debtors / Cr Service Income /
+   Cr Output GST / ± Round Off** via the tested `saleVoucherLines`; GST per line;
+   `SV` numbering; idempotent. `POST /service-engagement-types/:code/approve`
+   (needs both signatures) and `PUT /settings` framework keys.
+   **Double gate:** refuses unless framework confirmed AND engagement APPROVED
+   AND `recognition_method = POINT_IN_TIME`.
+9. **Step 3 — service advance receipt, GST on receipt** (migration `0014`).
+   `POST /service-receipts` posts **Dr Cash/Bank / Cr Advance from Customer /
+   Cr Output GST** via new `advanceReceiptVoucherLines`; INCLUSIVE/EXCLUSIVE
+   basis; `RV` numbering; idempotent. Gated on framework confirmed. Advances are
+   a liability — Service Income does not move.
+
+## What still requires the entity / CA (not the software)
+
+Live service revenue posting is deliberately gated on two inputs the server
+never fabricates:
+
+1. **Accounting framework.** `PUT /settings` with `accounting_framework`
+   (`as` or `ind_as`) and `accounting_framework_confirmed = '1'`, derived from
+   the entity facts (listing / net worth ≥ ₹250 cr / group position).
+2. **Engagement approval.** `POST /service-engagement-types/:code/approve` with
+   the real `approved_by_management` and `approved_by_ca` names (a DB CHECK also
+   enforces both).
+
+Until both are done, `POST /service-invoices` returns 409. `POST /service-receipts`
+needs only the framework (it recognises no revenue).
+
+## Remaining Phase 3 billing steps (design doc)
+
+- **Step 2** — point-in-time WIP at cost (needs a costing-rate input + the CA
+  Q2 overhead-allocation rule).
+- **Step 4** — TDS-adjusted receipt + 26AS reconciliation (reuses `resolveTds`;
+  `TDS Receivable`/`TDS Mismatch` accounts exist).
+- **Step 5** — over-time accrual + milestone invoice (Ind AS 115; needs an
+  APPROVED over-time engagement).
+- **Step 6** — deferred / AMC schedule + month-end recognition job.
+- Also pending: the advance-adjustment-on-invoice leg (apply a booked advance
+  against a later service invoice without double GST).
 
 ## Phase 3 verification evidence
 
-- Worker serverless suite: `npm run test:unit` — **328/328 passed** (298 before
-  Slice B; +30 projects/timesheet tests, zero regressions).
-- `node --check` on `src/index.js`, `src/services.js`, `src/projects.js` — clean.
-- Full migration chain `0001-0005,0007,0008,0009,0010` applied to a disposable
-  in-memory sqlite: `projects` + `timesheets` tables and their 4 indexes
-  present; duplicate `(company_id, code)` blocked and reusable across companies;
-  zero-minute and reversed-window CHECKs fire; and `COUNT(*) FROM vouchers = 0`
-  after capture confirms no posting. Migration `0006` untouched; no
-  production/deploy/sale performed.
+- Worker serverless suite: `npm run test:unit` — **379/379 passed** (grew from
+  267 at session start: +31 Slice A, +30 Slice B, +31 Slice D, +14 Slice D.1,
+  +8 Step 1, +13 Step 3; zero regressions at every step).
+- `node --check` clean on `src/index.js`, `src/services.js`, `src/projects.js`,
+  `src/ledger.js` at each step.
+- Full migration chain `0001-0005,0007-0014` applied to disposable in-memory
+  sqlite; every posting test asserts the exact per-document entry, trial balance
+  net 0, idempotent retry, and intra- vs inter-state GST.
+- Android cloud run `38299391819` passed; artifact `hisab-ui-debug-38`.
+- Migration `0006` untouched; no production migration, deploy or sale performed.
 
 ## Prior Phase 2 checkpoint (retained)
 
@@ -78,18 +136,18 @@ Last updated: 2026-10-13.
 
 ## Continue from here
 
-1. Work on `feat/p3-service-foundation`. Read `AGENTS.md`, the top Current
-   resume card in `PROGRESS.md`, `docs/phase3-service-foundation-scope.md`, and
-   this file.
-2. Slices A and B of the Phase 3 service foundation are done and verified (no
-   posting). The next action requires explicit owner approval: either **Slice
-   C** (Android service/project/timesheet workspace against the reviewed
-   contract) or a separately bounded **service billing / posting** slice.
-3. Do not write any service billing / posting code until the Ind AS 115 / TDS
-   CA questions in the scope doc Section 5 are resolved.
+1. Work on `feat/p3-service-foundation`. Read `AGENTS.md`, the top resume card
+   in `PROGRESS.md`, `docs/phase3-service-billing-design.md`, `docs/answer.md`,
+   and this file.
+2. The next natural step is **Step 4 (TDS-adjusted receipt)** — largely
+   self-contained (reuses `resolveTds`; `TDS Receivable`/`TDS Mismatch` exist).
+   Steps 5/6 are the Ind AS 115 engine and need an APPROVED over-time engagement.
+3. Re-run `npm run test:unit` (expect **379/379**) before building further.
 4. Keep `main`, migration `0006`, production actions, and admin credentials
-   protected. The branch is local; push only on explicit approval.
-5. Re-run `npm run test:unit` (expect **328/328**) before building further.
+   protected. Push only on explicit approval.
+5. The file-insert tooling repeatedly nested a new handler inside the preceding
+   function (missing-brace boundary); after inserting a handler, verify it is
+   module-scoped (standalone fetch smoke test) before trusting it.
 
 ## Prior Phase 2 continuation (retained)
 
