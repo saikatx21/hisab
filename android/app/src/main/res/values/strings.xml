@@ -19,7 +19,7 @@
     <string name="sync_queue_retry_unavailable">A configured till connection is required before rejected sales can be retried. This review has not changed their status.</string>
     <string name="sync_queue_retry">Retry rejected</string>
     <string name="sync_queue_retry_started">Rejected sales returned to the sync queue</string>
-    <string name="sync_queue_scope">Device-local queue status. Retry uses the server's existing sale reference for idempotency.</string>
+    <string name="sync_queue_scope">Device-local queue status. Retry reuses the server sale reference for idempotency.</string>
 
     <string name="nav_home">Home</string>
     <string name="nav_sell">Sell</string>
