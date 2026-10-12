@@ -1,8 +1,49 @@
 # Hisab — current status and handoff
 
-Last updated: 2026-10-12.
+Last updated: 2026-10-13.
 
 ## Current checkpoint
+
+- Branch: `feat/p3-service-foundation`
+- Phase 3 service foundation: **Slice A** (service master + date-effective rate
+  card) and **Slice B** (projects + timesheets, capture only) are implemented
+  and verified. **Neither slice posts to the ledger.**
+- Latest commits (local): `fa6f910` (Slice B capture foundation), `3e84bd3`
+  (migration `0010`), on top of Slice A `dff660e` / `a35b316`.
+- `main` remains protected and was not modified. Migration `0006` is untouched
+  and unapplied.
+
+## Completed Phase 3 service-foundation work
+
+- **Slice A — service master + rate card (migration `0009`, no posting):**
+  `products.billing_basis` column and the `service_rate_cards` date-effective
+  table; pure `services.js` validation and `resolveRate`; admin read/master
+  routes (`/services`, `/service-rate-cards`, `/service-rate-cards/resolve`).
+- **Slice B — projects + timesheets (migration `0010`, capture only, no
+  posting):** `projects` and `timesheets` tables; pure `projects.js`
+  validation (`validateProject`, `validateTimesheet`); admin capture/read
+  routes (`GET|POST /projects`, `PATCH /projects/:id`, `GET|POST /timesheets`).
+  Integer minutes, snapshot rate, unique project code per company, no ledger
+  voucher is written.
+- Out of scope until separately approved (open CA questions in
+  `docs/phase3-service-foundation-scope.md` Section 5): all service billing /
+  invoice posting, WIP / unbilled-revenue / deferred-revenue (Ind AS 115),
+  advance-as-liability, TDS 194J/194C receipts, service credit notes, new
+  chart-of-accounts codes, and Slice C (Android service workspace).
+
+## Phase 3 verification evidence
+
+- Worker serverless suite: `npm run test:unit` — **328/328 passed** (298 before
+  Slice B; +30 projects/timesheet tests, zero regressions).
+- `node --check` on `src/index.js`, `src/services.js`, `src/projects.js` — clean.
+- Full migration chain `0001-0005,0007,0008,0009,0010` applied to a disposable
+  in-memory sqlite: `projects` + `timesheets` tables and their 4 indexes
+  present; duplicate `(company_id, code)` blocked and reusable across companies;
+  zero-minute and reversed-window CHECKs fire; and `COUNT(*) FROM vouchers = 0`
+  after capture confirms no posting. Migration `0006` untouched; no
+  production/deploy/sale performed.
+
+## Prior Phase 2 checkpoint (retained)
 
 - Branch: `feat/p2-books-boundary`
 - Latest frontend commit: `edb16e1` (`feat: clarify Books access boundary`)
@@ -36,6 +77,21 @@ Last updated: 2026-10-12.
   secure-sign-in dialogs; no posting or report-data success was fabricated.
 
 ## Continue from here
+
+1. Work on `feat/p3-service-foundation`. Read `AGENTS.md`, the top Current
+   resume card in `PROGRESS.md`, `docs/phase3-service-foundation-scope.md`, and
+   this file.
+2. Slices A and B of the Phase 3 service foundation are done and verified (no
+   posting). The next action requires explicit owner approval: either **Slice
+   C** (Android service/project/timesheet workspace against the reviewed
+   contract) or a separately bounded **service billing / posting** slice.
+3. Do not write any service billing / posting code until the Ind AS 115 / TDS
+   CA questions in the scope doc Section 5 are resolved.
+4. Keep `main`, migration `0006`, production actions, and admin credentials
+   protected. The branch is local; push only on explicit approval.
+5. Re-run `npm run test:unit` (expect **328/328**) before building further.
+
+## Prior Phase 2 continuation (retained)
 
 1. Open Codespaces on `feat/p2-books-boundary` to inspect the verified
    frontend slice, or use `feat/p2-client-foundation` as the base for an
