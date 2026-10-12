@@ -361,7 +361,7 @@ would match no rows and silently commit a sale that never moved stock.
 
 ---
 
-## Next steps, in order
+## Historical next steps from 2026-09-23
 
 ~~1. Review the Android code.~~ **Done 2026-09-23** — see the review section
 above. Five defects fixed, three of them crash-or-wrong-money bugs.
@@ -383,22 +383,21 @@ in advance.
    ten real bugs including three that silently lost data, so this is not
    optional.
 
-3. **Commit.** Nothing is committed yet. Suggested split: one commit for the
-   worker (migrations, engines, routes, tests), one for the web client, one for
-   Android.
+3. **Commit.** This was the historical pre-commit plan. The current work is
+   committed on `feat/p2-client-foundation`; see the current checkpoint above.
 
 4. **Consider `room.schemaLocation`.** The build warns that Room cannot export its
    schema. Exporting it to a checked-in JSON file is what lets a future migration
    be tested against the real previous schema rather than a remembered one — worth
    doing before the app is on a device holding unsynced sales.
 
-Then phase 3: reports UI, GSTR-1/3B export, and refunds/credit notes. Refunds
+The historical plan then proposed phase 3: reports UI, GSTR-1/3B export, and refunds/credit notes. Refunds
 need to return stock to the lot it came from and reverse a voucher — its own
 design problem, deliberately deferred.
 
 ---
 
-## Repo map
+## Historical repo map — 2026-09-23
 
 ```
 worker/
