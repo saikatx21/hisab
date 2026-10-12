@@ -15,11 +15,12 @@ session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — **Slices A, B, C delivered** (service
-master + rate card; projects + timesheets capture; Android service workspace —
-all no posting). Slice C's **cloud Android verification is pending** (push to
-`feat/p3-service-foundation` now triggers the Android workflow). **Branch:**
-`feat/p3-service-foundation`.
+**Active phase:** Phase 3 service module — **Slices A, B, C delivered and
+verified** (service master + rate card; projects + timesheets capture; Android
+service workspace — all no posting). Slice C's cloud Android run `38299391819`
+**passed** (`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`, artifact
+`hisab-ui-debug-38`); on-device acceptance of item 13 still pending a real
+device. **Branch:** `feat/p3-service-foundation`.
 **Next action (requires owner approval before coding):** a separately bounded
 **service billing / WIP / posting** slice. Do not write any posting code until
 the Ind AS 115 / TDS CA questions in
@@ -44,8 +45,9 @@ the Ind AS 115 / TDS CA questions in
 - Android build/test/lint cannot run in WSL (no local Kotlin/Gradle toolchain),
   so Slice C's `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` runs in
   the cloud. `feat/p3-service-foundation` was added to the Android workflow push
-  triggers so the push verifies this slice; **the run result is not yet
-  recorded** and device acceptance still requires a real device.
+  triggers; the push triggered run `38299391819`, which **passed** all three
+  tasks and uploaded artifact `hisab-ui-debug-38`. On-device acceptance of
+  manual check item 13 still requires a real device and is not claimed.
 - Static checks done locally: test imports resolve exactly to the policy's
   declarations; every referenced `R.string.services_*`/`more_section_services` is
   defined; same-package symbol references need no imports.

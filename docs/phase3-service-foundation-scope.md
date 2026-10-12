@@ -3,9 +3,11 @@
 **Status:** scope recorded; **Slice A implemented and verified** (migration
 `0009`, `services.js`, read/master routes, tests); **Slice B implemented and
 verified** (migration `0010`, `projects.js`, project/timesheet capture routes,
-tests — no posting); **Slice C implemented** (Android service workspace:
-`ServiceWorkspacePolicy` + JVM test, `ServicesFragment` access boundary, strings
-— read-only, no posting UI; **cloud Android verification pending**).
+tests — no posting); **Slice C implemented and cloud-verified** (Android service
+workspace: `ServiceWorkspacePolicy` + JVM test, `ServicesFragment` access
+boundary, strings — read-only, no posting UI; Android run `38299391819` passed
+`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`, artifact
+`hisab-ui-debug-38`; on-device acceptance still pending).
 **Phase:** 3 (service module). **Spec sections:** 4 (service module), 5 (hybrid
 invoice), 6 (TDS-adjusted receipt), 8 (ledger-first, decimal, numbering, audit).
 **Branch:** `feat/p3-service-foundation`.
