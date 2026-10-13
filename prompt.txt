@@ -2,8 +2,8 @@ Continue the Hisab Indian bookkeeping project in GitHub Codespaces.
 
 Repository: https://github.com/saikatx21/hisab
 Current base branch: feat/p3-service-foundation
-Latest Phase 3 checkpoint: `118f241` (`feat: add TDS-adjusted service
-receipts`) on `feat/p3-service-foundation`; Step 4 is verified.
+Latest Phase 3 checkpoint: `f24c92e` (`feat: add point-in-time service WIP`)
+on `feat/p3-service-foundation`; Steps 2 and 4 are verified.
 
 Read these files first:
 1. AGENTS.md
@@ -35,9 +35,11 @@ Already completed:
   the device-local sales queue.
 - Supplier-linked debit-note backend foundation and tests.
 - Phase 3 service master/rate cards, projects/timesheets capture, Android service
-  workspace, CA gating, point-in-time service invoices and advance receipts.
+  workspace, CA gating, point-in-time service invoices, WIP at cost and advance
+  receipts.
 - Step 4 TDS-adjusted receipts and admin-only 26AS reconciliation are implemented
-  and verified in the current worktree; Worker suite is 391/391.
+  and verified; Step 2 WIP accrual/release is also implemented. Worker suite is
+  401/401.
 
 Frontend boundaries:
 - Never place admin credentials in Android.

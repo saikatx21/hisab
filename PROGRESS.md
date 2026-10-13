@@ -7,17 +7,17 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `118f241` (`feat: add TDS-adjusted service
-receipts`), pushed after verification to `origin/feat/p3-service-foundation`.
+**Implementation checkpoint:** `f24c92e` (`feat: add point-in-time service WIP`),
+verified locally and ready to push with the documentation checkpoint.
 
 **This session (2026-10-13) in one line:** Phase 3 service module advanced from
 "designed, not built" through Slices A→B→C (master/rate card, projects/
 timesheets, Android workspace — all no posting), obtained and encoded a CA
 opinion (Slices D + D.1: accounts, date-effective TDS config, and an
 APPROVED-gated engagement table), wrote the billing design, and delivered the
-first two POSTING steps — **Step 1 point-in-time service invoice** and **Step 3
-advance receipt (GST on receipt)** — followed by **Step 4 TDS-adjusted receipt
-and reviewed 26AS reconciliation**. Worker tests grew 267 → **391**, zero
+posting steps — **Step 1 point-in-time service invoice**, **Step 2 WIP at cost**,
+**Step 3 advance receipt (GST on receipt)** and **Step 4 TDS-adjusted receipt
+and reviewed 26AS reconciliation**. Worker tests grew 267 → **401**, zero
 regressions. Android cloud run `38299391819` passed. See the dated checkpoints
 below for each slice. Full session narrative is in `HANDOFF.md`.
 
@@ -28,16 +28,36 @@ below for each slice. Full session narrative is in `HANDOFF.md`.
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
 **Active phase:** Phase 3 service module — Slices A–D.1 delivered, and billing
-**Steps 1, 3 and 4 are delivered and verified**. Service revenue, advances and
-TDS-adjusted receipts post through hard gates. **Branch:**
+**Steps 1, 2, 3 and 4 are delivered and verified**. Service revenue, WIP,
+advances and TDS-adjusted receipts post through hard gates. **Branch:**
 `feat/p3-service-foundation`.
 **Next action:** obtain owner/CA approval for the remaining accounting steps —
-**2** (WIP at cost), **5** (over-time/milestone), and **6** (deferred/AMC) in
+**5** (over-time/milestone) and **6** (deferred/AMC) in
 `docs/phase3-service-billing-design.md`. The advance-adjustment-on-invoice leg
 also remains separate. Live posting still requires the owner to set
 `accounting_framework` + `accounting_framework_confirmed=1` from real entity
 facts and approve engagement types with real management + CA names; the server
 never fabricates either.
+
+#### Step 2 — point-in-time WIP at cost — 2026-10-13
+
+- Migration `0016_service_wip.sql` (additive): `service_wip_entries`,
+  one-time `service_wip_timesheets` allocation guards, and release records.
+  The migration creates no vouchers.
+- `ledger.js`: `serviceWipAccrualVoucherLines` posts **Dr WIP Services / Cr
+  Cost of Services**; `serviceWipReleaseVoucherLines` reverses the exact cost.
+- `index.js`: admin-only `POST /service-wip/accrual` requires a confirmed
+  framework, an APPROVED `POINT_IN_TIME` engagement, a company-scoped project,
+  unbilled billable timesheets, an explicit CTC-based hourly costing rate and a
+  documented explicit overhead amount when overhead is present. It never uses a
+  billing rate to value WIP. `POST /service-wip/:ref/release` requires a posted
+  service invoice, releases the exact WIP balance atomically, and marks the
+  allocated timesheets billed.
+- Tests: `service-wip-ledger.test.js` and `service-wip-http.test.js` — **10/10
+  focused tests passed**. Full Worker suite is **401/401 passed** (was 391;
+  +10, zero regressions); `node --check` and targeted diff checks passed.
+- Migration `0006` remains untouched; no production migration, deployment or
+  production sale was run.
 
 #### Step 3 — service advance receipt (GST on receipt) — 2026-10-13
 

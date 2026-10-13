@@ -4,10 +4,13 @@ Current checkpoint: **2026-10-13**, branch **`feat/p3-service-foundation`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
-- Phase 3 service Slices A–D.1, point-in-time invoices, advance receipts and
-  TDS-adjusted receipts with reviewed 26AS reconciliation are implemented on
-  `feat/p3-service-foundation` at commit `118f241`. Worker unit tests currently
-  pass **391/391**.
+- Phase 3 service Slices A–D.1, point-in-time invoices, WIP at cost, advance
+  receipts and TDS-adjusted receipts with reviewed 26AS reconciliation are
+  implemented on `feat/p3-service-foundation` at commit `f24c92e`. Worker unit
+  tests currently pass **401/401**.
+- Step 2 WIP uses explicit CTC-based costing and documented overhead inputs;
+  it never derives WIP from a billing rate. WIP release requires a posted
+  service invoice.
 - The latest Step 4 implementation uses the CA-confirmed direct entry: Dr Bank
   + Dr TDS Receivable / Cr Sundry Debtors. Actual client-declared TDS is stored;
   exact 26AS matching does not edit the original voucher.

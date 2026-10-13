@@ -6,10 +6,11 @@ Last updated: 2026-10-13.
 
 - Branch: `feat/p3-service-foundation` (pushed to origin; in sync).
 - Phase 3 service module: **Slices A, B, C, D, D.1** and billing posting
-  **Steps 1, 3 and 4** are implemented and verified.
-- Latest commit: `118f241` (`feat: add TDS-adjusted service receipts`). Migration
-  `0015` is additive; `0006` is untouched and unapplied; `main` is protected.
-- Worker serverless suite: `npm run test:unit` — **391/391 passed**.
+  **Steps 1, 2, 3 and 4** are implemented and verified.
+- Step 2 WIP implementation is committed as `f24c92e` (`feat: add point-in-time
+  service WIP`). Migrations `0015` and `0016` are additive; `0006` is untouched
+  and unapplied; `main` is protected.
+- Worker serverless suite: `npm run test:unit` — **401/401 passed**.
 
 ## What was done this session (chronological)
 
@@ -67,6 +68,12 @@ Last updated: 2026-10-13.
     payment-code and certificate evidence is snapshotted. Admin-only
     `/service-receipts/:ref/26as-reconcile` records exact or partial reviewed
     matches without mutating the original voucher.
+11. **Step 2 — point-in-time WIP at cost** (migration `0016`). Admin-only
+    `POST /service-wip/accrual` values unbilled billable timesheets using an
+    explicit CTC-based hourly costing rate plus explicitly documented overhead;
+    it posts **Dr WIP Services / Cr Cost of Services**. Admin-only
+    `POST /service-wip/:ref/release` requires a posted service invoice, reverses
+    the exact WIP balance, and marks the allocated timesheets billed.
 
 ## What still requires the entity / CA (not the software)
 
@@ -85,8 +92,9 @@ needs only the framework (it recognises no revenue).
 
 ## Remaining Phase 3 billing steps (design doc)
 
-- **Step 2** — point-in-time WIP at cost (needs a costing-rate input + the CA
-  Q2 overhead-allocation rule).
+- **Step 2** — point-in-time WIP at cost: **DELIVERED** in migration `0016` with
+  explicit costing and documented-overhead inputs; no automatic overhead formula
+  is invented.
 - **Step 4** — TDS-adjusted receipt + 26AS reconciliation: **DELIVERED** in
   migration `0015` using the canonical direct TDS Receivable treatment.
 - **Step 5** — over-time accrual + milestone invoice (Ind AS 115; needs an
@@ -97,9 +105,12 @@ needs only the framework (it recognises no revenue).
 
 ## Phase 3 verification evidence
 
-- Worker serverless suite: `npm run test:unit` — **391/391 passed** (grew from
+- Worker serverless suite: `npm run test:unit` — **401/401 passed** (grew from
   267 at session start: +31 Slice A, +30 Slice B, +31 Slice D, +14 Slice D.1,
-  +8 Step 1, +13 Step 3, +12 Step 4; zero regressions at every step).
+  +8 Step 1, +10 Step 2, +13 Step 3, +12 Step 4; zero regressions at every
+  step).
+- Focused Step 2 tests: `node --test test/service-wip-ledger.test.js
+  test/service-wip-http.test.js` — **10/10 passed**.
 - Focused Step 4 tests: `node --test test/tds-receipt-ledger.test.js
   test/service-tds-receipt-http.test.js` — **12/12 passed**.
 - `node --check` clean on `src/index.js`, `src/services.js`, `src/projects.js`,

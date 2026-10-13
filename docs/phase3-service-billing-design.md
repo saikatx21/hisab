@@ -1,6 +1,6 @@
 # Phase 3 Service Billing / Posting — Design (for review)
 
-**Status:** Steps 1, 3 and 4 are implemented and verified; Steps 2, 5 and 6
+**Status:** Steps 1, 2, 3 and 4 are implemented and verified; Steps 5 and 6
 remain design-gated. This document remains the reviewable plan for the service
 billing / WIP / revenue-recognition / TDS-receipt posting slice. Implemented
 steps still require the entity framework and engagement sign-offs before live
@@ -192,6 +192,15 @@ Released to `Cost of Services (5110)` at recognition (Section 3.1). Costing rate
 is the employee CTC-based rate, **not** the billing rate (CA Q2) — needs a
 `costing_rate_paise` input (Step 2 schema).
 
+**Implementation status (Step 2):** `POST /service-wip/accrual` accepts a set of
+unbilled billable timesheets for an APPROVED `POINT_IN_TIME` engagement. It uses
+an explicit CTC-based `costing_rate_paise` and an explicit `overhead_paise` only
+when an `overhead_basis` is supplied; it never derives cost from a billing rate
+or invents an overhead allocation formula. It posts `Dr WIP Services / Cr Cost
+of Services`. Admin-only `POST /service-wip/:ref/release` requires a posted
+service invoice, reverses the exact WIP cost, and marks the allocated timesheets
+as billed in the same transaction.
+
 ### 3.7 Deferred revenue for retainer / AMC billed up front (CA Q5)
 
 On the up-front invoice:
@@ -224,7 +233,8 @@ balance and issues a GST credit note (s.34, within the s.34 time limit).
 | `0013` | `service_invoices` + `service_invoice_lines` (SAC, taxable, gst split, section, link to project/milestone), their own FY-scoped number series | Steps 1,3 |
 | `0014` | `service_receipts` (advance + against-invoice; `is_advance`, GST-on-receipt split) + receipt/refund voucher series | Step 3 |
 | `0015` | TDS-adjusted `service_receipts` fields, `tds_receipt_allocations` and append-only 26AS reconciliation events | Step 4 |
-| `0016` | `deferred_revenue_schedule` (line, start, end, total ex-GST, recognised_to_date, status, method) + month-end idempotency key `(schedule_id, period)` | Step 6 |
+| `0016` | `service_wip_entries`, timesheet allocation evidence and WIP release records | Step 2 |
+| `0017` | `deferred_revenue_schedule` (line, start, end, total ex-GST, recognised_to_date, status, method) + month-end idempotency key `(schedule_id, period)` | Step 6 |
 
 All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
 `company_id`, `actor_id`, `business_date`, `client_ref` like existing documents.
@@ -239,8 +249,10 @@ All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
    **DELIVERED 2026-10-13** (migration `0013`; `POST /service-invoices` posts via
    the tested `saleVoucherLines`; double gate on framework-confirmed +
    engagement APPROVED; 366/366 tests).
-2. **Point-in-time WIP at cost** (3.6) — costing-rate capture + WIP accrual and
-   release. **Gate:** CA Q2 costing basis + overhead allocation rule.
+2. **Point-in-time WIP at cost** (3.6) — **DELIVERED 2026-10-13** in migration
+   `0016`; explicit costing-rate and documented-overhead inputs, exact accrual
+   and release vouchers, and timesheet allocation guards. No billing-rate or
+   automatic overhead calculation is performed.
 3. **Advances + GST on receipt + receipt voucher** (3.4) — new receipt document
    and series; advance adjustment on invoice. **Gate:** CA Q3 tax-inclusive
    confirmation. **DELIVERED 2026-10-13** (migration `0014`;
