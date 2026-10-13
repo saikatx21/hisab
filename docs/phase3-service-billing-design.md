@@ -1,9 +1,10 @@
 # Phase 3 Service Billing / Posting — Design (for review)
 
-**Status:** DESIGN ONLY. No posting code is written. This document is the
-reviewable plan for the service billing / WIP / revenue-recognition / TDS-receipt
-posting slice. Nothing here changes behaviour until each step below is separately
-approved and the CA residual items (Section 7) are signed off.
+**Status:** Steps 1, 3 and 4 are implemented and verified; Steps 2, 5 and 6
+remain design-gated. This document remains the reviewable plan for the service
+billing / WIP / revenue-recognition / TDS-receipt posting slice. Implemented
+steps still require the entity framework and engagement sign-offs before live
+posting, and the remaining steps require their own CA/owner approval.
 
 **Phase:** 3. **Spec:** §4.3 (billing cycle), §4.5 (recurring), §5 (hybrid), §6
 (advances, TDS receipt), §8 (ledger-first, decimal, numbering, audit).
@@ -169,6 +170,15 @@ Until the deduction appears in 26AS/AIS, the TDS debit may be staged in
 (Step 4). If the client wrongly deducts on the GST-inclusive amount, the excess
 is a recoverable, raised with the client — **Output GST is never reduced**.
 
+**Implementation status (Step 4):** the canonical CA direct-booking treatment is
+implemented. `POST /service-receipts` with `is_advance = false` posts Bank Dr
+plus TDS Receivable Dr against Sundry Debtors Cr, preserves the actual client-
+declared deduction, and snapshots the date-effective section/payment code and
+any certificate. Admin-only 26AS reconciliation records append-only reviewed
+matches and updates reconciliation status without editing the original voucher.
+The TDS Mismatch / Recoverable account remains available for a separately
+reviewed correction flow; exact matching does not create a second voucher.
+
 ### 3.6 Point-in-time WIP accrual (CA Q2, at cost)
 
 For POINT_IN_TIME engagements only, carry cost as WIP until delivery:
@@ -213,8 +223,8 @@ balance and issues a GST credit note (s.34, within the s.34 time limit).
 | `0012` | `service_engagement_type` (project-level: `recognition_method`, `costing_rate_paise`, `tds_section_code` default, PO-assessment note ref) | Steps 1-2 switch |
 | `0013` | `service_invoices` + `service_invoice_lines` (SAC, taxable, gst split, section, link to project/milestone), their own FY-scoped number series | Steps 1,3 |
 | `0014` | `service_receipts` (advance + against-invoice; `is_advance`, GST-on-receipt split) + receipt/refund voucher series | Step 3 |
-| `0015` | `deferred_revenue_schedule` (line, start, end, total ex-GST, recognised_to_date, status, method) + month-end idempotency key `(schedule_id, period)` | Step 5 |
-| `0016` | `tds_receipt_allocations` + 26AS reconciliation status | Step 4 |
+| `0015` | TDS-adjusted `service_receipts` fields, `tds_receipt_allocations` and append-only 26AS reconciliation events | Step 4 |
+| `0016` | `deferred_revenue_schedule` (line, start, end, total ex-GST, recognised_to_date, status, method) + month-end idempotency key `(schedule_id, period)` | Step 6 |
 
 All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
 `company_id`, `actor_id`, `business_date`, `client_ref` like existing documents.
@@ -235,11 +245,13 @@ All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
    and series; advance adjustment on invoice. **Gate:** CA Q3 tax-inclusive
    confirmation. **DELIVERED 2026-10-13** (migration `0014`;
    `POST /service-receipts` posts Dr Cash/Bank / Cr Advance from Customer / Cr
-   Output GST via `advanceReceiptVoucherLines`; INCLUSIVE/EXCLUSIVE basis; gated
-   on framework-confirmed; 379/379 tests. The advance-adjustment-on-invoice leg
-   remains for a later step.)
-4. **TDS-adjusted receipt + 26AS reconciliation** (3.5) — reuses `resolveTds`;
-   staging via `TDS Mismatch`. **Gate:** `[verify]` TDS rows confirmed.
+    Output GST via `advanceReceiptVoucherLines`; INCLUSIVE/EXCLUSIVE basis; gated
+    on framework-confirmed; 379/379 tests. The advance-adjustment-on-invoice leg
+    remains for a later step.)
+4. **TDS-adjusted receipt + 26AS reconciliation** (3.5) — **DELIVERED
+   2026-10-13** in migration `0015`, using the canonical direct `TDS Receivable`
+   treatment. `[verify]` rows are checked at runtime and the actual deduction is
+   never recomputed.
 5. **Over-time accrual + milestone invoice** (3.2, 3.3) — the Ind AS 115 engine;
    highest judgement. **Gate:** per-engagement PO assessment signed off.
 6. **Deferred revenue / AMC schedule + month-end job** (3.7) — recurring

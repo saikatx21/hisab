@@ -6,10 +6,10 @@ Last updated: 2026-10-13.
 
 - Branch: `feat/p3-service-foundation` (pushed to origin; in sync).
 - Phase 3 service module: **Slices A, B, C, D, D.1** and billing posting
-  **Steps 1 and 3** are implemented and verified.
-- Latest commit: `c41fa4d` (Step 3 advance receipt). Migrations `0009`–`0014`
-  are additive; `0006` is untouched and unapplied; `main` is protected.
-- Worker serverless suite: `npm run test:unit` — **379/379 passed**.
+  **Steps 1, 3 and 4** are implemented and verified.
+- Latest commit: `118f241` (`feat: add TDS-adjusted service receipts`). Migration
+  `0015` is additive; `0006` is untouched and unapplied; `main` is protected.
+- Worker serverless suite: `npm run test:unit` — **391/391 passed**.
 
 ## What was done this session (chronological)
 
@@ -58,8 +58,15 @@ Last updated: 2026-10-13.
 9. **Step 3 — service advance receipt, GST on receipt** (migration `0014`).
    `POST /service-receipts` posts **Dr Cash/Bank / Cr Advance from Customer /
    Cr Output GST** via new `advanceReceiptVoucherLines`; INCLUSIVE/EXCLUSIVE
-   basis; `RV` numbering; idempotent. Gated on framework confirmed. Advances are
-   a liability — Service Income does not move.
+    basis; `RV` numbering; idempotent. Gated on framework confirmed. Advances are
+    a liability — Service Income does not move.
+10. **Step 4 — TDS-adjusted receipt + reviewed 26AS reconciliation** (migration
+    `0015`). `POST /service-receipts` with `is_advance: false` settles a posted
+    service invoice using **Dr Bank + Dr TDS Receivable / Cr Sundry Debtors**.
+    Actual client-declared TDS is preserved, and date-effective section,
+    payment-code and certificate evidence is snapshotted. Admin-only
+    `/service-receipts/:ref/26as-reconcile` records exact or partial reviewed
+    matches without mutating the original voucher.
 
 ## What still requires the entity / CA (not the software)
 
@@ -80,8 +87,8 @@ needs only the framework (it recognises no revenue).
 
 - **Step 2** — point-in-time WIP at cost (needs a costing-rate input + the CA
   Q2 overhead-allocation rule).
-- **Step 4** — TDS-adjusted receipt + 26AS reconciliation (reuses `resolveTds`;
-  `TDS Receivable`/`TDS Mismatch` accounts exist).
+- **Step 4** — TDS-adjusted receipt + 26AS reconciliation: **DELIVERED** in
+  migration `0015` using the canonical direct TDS Receivable treatment.
 - **Step 5** — over-time accrual + milestone invoice (Ind AS 115; needs an
   APPROVED over-time engagement).
 - **Step 6** — deferred / AMC schedule + month-end recognition job.
@@ -90,12 +97,14 @@ needs only the framework (it recognises no revenue).
 
 ## Phase 3 verification evidence
 
-- Worker serverless suite: `npm run test:unit` — **379/379 passed** (grew from
+- Worker serverless suite: `npm run test:unit` — **391/391 passed** (grew from
   267 at session start: +31 Slice A, +30 Slice B, +31 Slice D, +14 Slice D.1,
-  +8 Step 1, +13 Step 3; zero regressions at every step).
+  +8 Step 1, +13 Step 3, +12 Step 4; zero regressions at every step).
+- Focused Step 4 tests: `node --test test/tds-receipt-ledger.test.js
+  test/service-tds-receipt-http.test.js` — **12/12 passed**.
 - `node --check` clean on `src/index.js`, `src/services.js`, `src/projects.js`,
   `src/ledger.js` at each step.
-- Full migration chain `0001-0005,0007-0014` applied to disposable in-memory
+- Full migration chain `0001-0005,0007-0015` applied to disposable in-memory
   sqlite; every posting test asserts the exact per-document entry, trial balance
   net 0, idempotent retry, and intra- vs inter-state GST.
 - Android cloud run `38299391819` passed; artifact `hisab-ui-debug-38`.
@@ -139,10 +148,10 @@ needs only the framework (it recognises no revenue).
 1. Work on `feat/p3-service-foundation`. Read `AGENTS.md`, the top resume card
    in `PROGRESS.md`, `docs/phase3-service-billing-design.md`, `docs/answer.md`,
    and this file.
-2. The next natural step is **Step 4 (TDS-adjusted receipt)** — largely
-   self-contained (reuses `resolveTds`; `TDS Receivable`/`TDS Mismatch` exist).
-   Steps 5/6 are the Ind AS 115 engine and need an APPROVED over-time engagement.
-3. Re-run `npm run test:unit` (expect **379/379**) before building further.
+2. The next natural steps are **Step 2 (point-in-time WIP at cost)** or **Step 5
+   (over-time accrual + milestone invoice)**. Both need their specific CA/owner
+   sign-offs; Step 6 deferred/AMC recognition needs the same discipline.
+3. Re-run `npm run test:unit` (expect **391/391**) before building further.
 4. Keep `main`, migration `0006`, production actions, and admin credentials
    protected. Push only on explicit approval.
 5. The file-insert tooling repeatedly nested a new handler inside the preceding

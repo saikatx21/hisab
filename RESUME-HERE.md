@@ -1,17 +1,16 @@
 # Resume here
 
-Current checkpoint: **2026-10-12**, branch **`feat/p2-books-boundary`**.
+Current checkpoint: **2026-10-13**, branch **`feat/p3-service-foundation`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
-- Latest frontend checkpoint: `edb16e1`; Books now explains the current till
-  access boundary. Android run `38285004395` passed with artifact
-  `hisab-ui-debug-37`.
-- Owner confirmed the Books device acceptance pass, including the boundary rows
-  and secure-sign-in dialogs.
-- Split payments, rejected-sale recovery, supplier-linked debit-note backend
-  foundations, the Phase 2 Android shell and the Books access-boundary slice
-  are implemented and verified. Worker unit tests currently pass **267/267**.
+- Phase 3 service Slices A–D.1, point-in-time invoices, advance receipts and
+  TDS-adjusted receipts with reviewed 26AS reconciliation are implemented on
+  `feat/p3-service-foundation` at commit `118f241`. Worker unit tests currently
+  pass **391/391**.
+- The latest Step 4 implementation uses the CA-confirmed direct entry: Dr Bank
+  + Dr TDS Receivable / Cr Sundry Debtors. Actual client-declared TDS is stored;
+  exact 26AS matching does not edit the original voucher.
 - The update endpoint is not deployed/configured in production. A controlled
   HTTPS download URL, production approval and device-flow verification remain.
 - Use stable Codemagic signing, preserve offline sales and inherited changes,

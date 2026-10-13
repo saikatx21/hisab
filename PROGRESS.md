@@ -7,9 +7,8 @@
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `c41fa4d` (`feat: service advance receipt with GST
-on receipt, gated on framework (Step 3)`), pushed to
-`origin/feat/p3-service-foundation`.
+**Implementation checkpoint:** `118f241` (`feat: add TDS-adjusted service
+receipts`), pushed after verification to `origin/feat/p3-service-foundation`.
 
 **This session (2026-10-13) in one line:** Phase 3 service module advanced from
 "designed, not built" through Slices A→B→C (master/rate card, projects/
@@ -17,7 +16,8 @@ timesheets, Android workspace — all no posting), obtained and encoded a CA
 opinion (Slices D + D.1: accounts, date-effective TDS config, and an
 APPROVED-gated engagement table), wrote the billing design, and delivered the
 first two POSTING steps — **Step 1 point-in-time service invoice** and **Step 3
-advance receipt (GST on receipt)**. Worker tests grew 267 → **379**, zero
+advance receipt (GST on receipt)** — followed by **Step 4 TDS-adjusted receipt
+and reviewed 26AS reconciliation**. Worker tests grew 267 → **391**, zero
 regressions. Android cloud run `38299391819` passed. See the dated checkpoints
 below for each slice. Full session narrative is in `HANDOFF.md`.
 
@@ -28,16 +28,16 @@ below for each slice. Full session narrative is in `HANDOFF.md`.
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
 **Active phase:** Phase 3 service module — Slices A–D.1 delivered, and billing
-**Steps 1 (point-in-time service invoice) and 3 (advance receipt, GST on
-receipt) are now delivered and verified**. Service revenue/advances post through
-a hard gate. **Branch:** `feat/p3-service-foundation`.
-**Next action (requires owner approval + CA sign-offs):** remaining billing
-design steps — **2** (WIP at cost), **4** (TDS-adjusted receipt + 26AS), **5**
-(over-time/milestone), **6** (deferred/AMC) in
-`docs/phase3-service-billing-design.md`. Live posting still requires the owner to
-(a) set `accounting_framework` + `accounting_framework_confirmed=1` from real
-entity facts, and (b) `POST /service-engagement-types/:code/approve` with real
-management + CA signature names — the server never fabricates either.
+**Steps 1, 3 and 4 are delivered and verified**. Service revenue, advances and
+TDS-adjusted receipts post through hard gates. **Branch:**
+`feat/p3-service-foundation`.
+**Next action:** obtain owner/CA approval for the remaining accounting steps —
+**2** (WIP at cost), **5** (over-time/milestone), and **6** (deferred/AMC) in
+`docs/phase3-service-billing-design.md`. The advance-adjustment-on-invoice leg
+also remains separate. Live posting still requires the owner to set
+`accounting_framework` + `accounting_framework_confirmed=1` from real entity
+facts and approve engagement types with real management + CA names; the server
+never fabricates either.
 
 #### Step 3 — service advance receipt (GST on receipt) — 2026-10-13
 
@@ -59,6 +59,35 @@ management + CA signature names — the server never fabricates either.
 - **Verified:** `npm run test:unit` = **379/379** (was 366; +13, zero
   regressions). `node --check` clean. Full chain `0001-0014` applied. Migration
   `0006` untouched; no production/deploy/sale.
+
+#### Step 4 — TDS-adjusted receipt + reviewed 26AS reconciliation — 2026-10-13
+
+- Migration `0015_tds_receipts_26as.sql` (additive): extends
+  `service_receipts` with invoice settlement/TDS snapshots and idempotency
+  fingerprint; adds `tds_receipt_allocations` with date-effective section,
+  payment-code and certificate snapshots; and append-only 26AS reconciliation
+  event/header lines. Existing advance rows remain valid and are marked with
+  their gross received amount.
+- `ledger.js`: `tdsReceiptVoucherLines` posts the CA-confirmed direct treatment:
+  **Dr Bank + Dr TDS Receivable / Cr Sundry Debtors**. It rejects inconsistent
+  integer-paise totals and emits no GST or Service Income lines.
+- `index.js`: `POST /service-receipts` now accepts explicit
+  `is_advance: false` against a posted service invoice. It requires bank mode,
+  framework confirmation, date-effective confirmed TDS configuration, exact
+  allocation totals, invoice outstanding limits and stable idempotency. It
+  records actual client-declared TDS without recomputing statutory deductions.
+  Admin-only `POST /service-receipts/:ref/26as-reconcile` records reviewed
+  partial/exact matches without editing the original receipt or voucher.
+- Tests: `tds-receipt-ledger.test.js` and
+  `service-tds-receipt-http.test.js`; existing advance receipt tests now apply
+  migration `0015`. Worker suite is **391/391 passed** (was 379; +12, zero
+  regressions); focused Step 4 tests are **12/12**; `node --check` is clean.
+- Accounting choice is explicit: the canonical CA answer's direct
+  `TDS Receivable` treatment is implemented. The existing `TDS Mismatch /
+  Recoverable` account remains available for future reviewed correction flows;
+  exact 26AS matching is recorded as an audit event with no second voucher.
+- Migration `0006` remains untouched; no production migration, deployment or
+  production sale was run.
 
 #### Step 1 — point-in-time service invoice posting — 2026-10-13
 
