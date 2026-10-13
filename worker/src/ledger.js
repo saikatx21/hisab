@@ -269,6 +269,35 @@ export function tdsReceiptVoucherLines({ receivedPaise, tdsPaise, grossPaise }) 
 }
 
 /**
+ * Capitalise explicit point-in-time service cost into WIP. The caller has
+ * already applied the CA-approved CTC and overhead policy; this helper only
+ * enforces the balanced ledger shape.
+ *
+ *   Dr Work-in-Progress (Services)  cost
+ *      Cr Cost of Services          cost absorbed
+ */
+export function serviceWipAccrualVoucherLines({ totalPaise }) {
+  if (!Number.isSafeInteger(totalPaise) || totalPaise <= 0) {
+    throw new UnbalancedVoucher('service WIP cost must be a positive safe integer');
+  }
+  return buildVoucher([
+    dr(ACC.WIP_SERVICES, totalPaise),
+    cr(ACC.COST_OF_SERVICES, totalPaise),
+  ]);
+}
+
+/** Release the exact previously accrued WIP cost at point-in-time recognition. */
+export function serviceWipReleaseVoucherLines({ totalPaise }) {
+  if (!Number.isSafeInteger(totalPaise) || totalPaise <= 0) {
+    throw new UnbalancedVoucher('service WIP release must be a positive safe integer');
+  }
+  return buildVoucher([
+    dr(ACC.COST_OF_SERVICES, totalPaise),
+    cr(ACC.WIP_SERVICES, totalPaise),
+  ]);
+}
+
+/**
  * Journal entry for a linked supplier return / debit note.
  *
  * The vendor balance is reduced; no cash or bank account moves until a later

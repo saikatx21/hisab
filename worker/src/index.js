@@ -35,6 +35,7 @@ import {
   saleVoucherLines, purchaseVoucherLines, voucherStatements,
   buildVoucher, UnbalancedVoucher, ACC, PAYMENT_MODES, creditNoteVoucherLines,
   purchaseDebitNoteVoucherLines, advanceReceiptVoucherLines, tdsReceiptVoucherLines,
+  serviceWipAccrualVoucherLines, serviceWipReleaseVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
 import {
@@ -171,6 +172,8 @@ export default {
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
         route('/service-engagement-types', 'GET', 'inventory.read', () => listEngagementTypes(env)) ??
         routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
+        route('/service-wip/accrual', 'POST', 'admin.all', () => recordServiceWipAccrual(request, env)) ??
+        routeId('/service-wip/:ref/release', 'POST', 'admin.all', p => releaseServiceWip(p.ref, request, env)) ??
         route('/service-invoices', 'POST', 'sales.create', () => recordServiceInvoice(request, env)) ??
         route('/service-receipts', 'POST', 'sales.create', () => recordServiceReceipt(request, env)) ??
         routeId('/service-receipts/:ref/26as-reconcile', 'POST', 'admin.all', p => reconcileTdsReceipt(p.ref, request, env)) ??
@@ -1053,6 +1056,264 @@ async function approveEngagementType(code, request, env) {
 }
 
 const SAC_RE = /^\d{6}$/;
+
+async function serviceWipFingerprint(body, timesheetIds) {
+  const canonical = JSON.stringify({
+    project_id: body.project_id,
+    engagement_type_code: body.engagement_type_code,
+    period_end: body.period_end,
+    timesheet_ids: [...timesheetIds].sort((a, b) => a - b),
+    costing_rate_paise: body.costing_rate_paise,
+    overhead_paise: body.overhead_paise ?? 0,
+    costing_basis: body.costing_basis,
+    overhead_basis: body.overhead_basis ?? '',
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Accrue point-in-time service WIP at cost for a set of unconsumed billable
+ * timesheets. Costing is explicit: minutes × CTC-based hourly rate plus an
+ * explicitly documented attributable-overhead amount. No billing rate is used.
+ */
+async function recordServiceWipAccrual(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const {
+    client_ref, project_id, engagement_type_code, period_end,
+    timesheet_ids, costing_rate_paise, overhead_paise = 0,
+    costing_basis, overhead_basis = '', actor_id = null,
+    business_date = null, narration = '',
+  } = body ?? {};
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  if (!Number.isSafeInteger(project_id) || project_id <= 0)
+    return json({ error: 'project_id must be a positive safe integer' }, 400);
+  if (typeof engagement_type_code !== 'string' || !engagement_type_code)
+    return json({ error: 'engagement_type_code is required' }, 400);
+  const periodDate = refundDate(period_end);
+  if (!periodDate) return json({ error: 'period_end must be a valid date' }, 400);
+  if (!Array.isArray(timesheet_ids) || timesheet_ids.length === 0 || timesheet_ids.length > 200)
+    return json({ error: 'timesheet_ids must be a non-empty array (max 200)' }, 400);
+  const ids = [];
+  const seen = new Set();
+  for (const id of timesheet_ids) {
+    if (!Number.isSafeInteger(id) || id <= 0)
+      return json({ error: 'timesheet_ids must contain positive safe integers' }, 400);
+    if (seen.has(id)) return json({ error: `timesheet ${id} appears more than once` }, 400);
+    seen.add(id); ids.push(id);
+  }
+  if (!Number.isSafeInteger(costing_rate_paise) || costing_rate_paise < 0)
+    return json({ error: 'costing_rate_paise must be a non-negative safe integer' }, 400);
+  if (!Number.isSafeInteger(overhead_paise) || overhead_paise < 0)
+    return json({ error: 'overhead_paise must be a non-negative safe integer' }, 400);
+  if (typeof costing_basis !== 'string' || !costing_basis.trim() || costing_basis.length > 255)
+    return json({ error: 'costing_basis is required (max 255 chars)' }, 400);
+  if (typeof overhead_basis !== 'string' || overhead_basis.length > 255 ||
+      (overhead_paise > 0 && !overhead_basis.trim()))
+    return json({ error: 'overhead_basis is required when overhead_paise is positive (max 255 chars)' }, 400);
+  if (typeof narration !== 'string' || narration.length > 500)
+    return json({ error: 'narration must be at most 500 chars' }, 400);
+
+  const companyId = companyIdFor(env);
+  const fingerprint = await serviceWipFingerprint(body, ids);
+  const existing = await env.DB.prepare(
+    'SELECT company_id, request_fingerprint, status, total_paise FROM service_wip_entries WHERE client_ref = ?'
+  ).bind(client_ref).first();
+  if (existing) {
+    if (existing.company_id !== companyId)
+      return json({ error: 'client_ref belongs to another company' }, 409);
+    if (existing.request_fingerprint !== fingerprint)
+      return json({ error: 'client_ref was already used for a different WIP accrual' }, 409);
+    return json({ ok: true, duplicate: true, status: existing.status, total_paise: existing.total_paise }, 200);
+  }
+
+  const settings = await getSettingsForTransaction(env.DB);
+  if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
+      settings.accounting_framework_confirmed !== '1') {
+    return json({ error: 'accounting framework is not confirmed' }, 409);
+  }
+  const project = await env.DB.prepare(
+    'SELECT id, status FROM projects WHERE id = ? AND company_id = ?'
+  ).bind(project_id, companyId).first();
+  if (!project) return json({ error: 'project does not exist' }, 404);
+  if (project.status === 'cancelled') return json({ error: 'cancelled project cannot receive WIP' }, 409);
+
+  const engagement = await env.DB.prepare(`
+    SELECT recognition_method, status
+      FROM service_engagement_type
+     WHERE company_id = ? AND code = ?
+  `).bind(companyId, engagement_type_code).first();
+  if (!engagement) return json({ error: 'unknown engagement_type_code' }, 404);
+  if (!engagementPostingAllowed(engagement.status))
+    return json({ error: 'engagement type is not APPROVED' }, 409);
+  if (engagement.recognition_method !== 'POINT_IN_TIME')
+    return json({ error: 'WIP is only permitted for POINT_IN_TIME engagements' }, 409);
+
+  const { results: timesheets } = await env.DB.prepare(`
+    SELECT id, work_date, minutes, billable, billed
+      FROM timesheets
+     WHERE company_id = ? AND project_id = ? AND id IN (${ids.map(() => '?').join(',')})
+  `).bind(companyId, project_id, ...ids).all();
+  if (timesheets.length !== ids.length)
+    return json({ error: 'one or more timesheets do not belong to the project' }, 404);
+  if (timesheets.some(row => row.billable !== 1 || row.billed !== 0))
+    return json({ error: 'WIP requires unbilled billable timesheets' }, 409);
+  if (timesheets.some(row => istDateKey(refundDate(row.work_date)) > istDateKey(periodDate)))
+    return json({ error: 'period_end cannot precede a timesheet work date' }, 400);
+
+  const allocated = await env.DB.prepare(`
+    SELECT timesheet_id FROM service_wip_timesheets
+     WHERE company_id = ? AND timesheet_id IN (${ids.map(() => '?').join(',')})
+  `).bind(companyId, ...ids).all();
+  if (allocated.results.length > 0)
+    return json({ error: `timesheet ${allocated.results[0].timesheet_id} is already allocated to WIP` }, 409);
+
+  const minutes = timesheets.reduce((sum, row) => {
+    if (!Number.isSafeInteger(row.minutes) || sum > Number.MAX_SAFE_INTEGER - row.minutes) return Number.MAX_SAFE_INTEGER;
+    return sum + row.minutes;
+  }, 0);
+  if (!Number.isSafeInteger(minutes) || minutes <= 0)
+    return json({ error: 'timesheet minutes exceed safe integer range' }, 409);
+  if (costing_rate_paise > 0 && minutes > Math.floor(Number.MAX_SAFE_INTEGER / costing_rate_paise))
+    return json({ error: 'costing calculation exceeds safe integer range' }, 400);
+  const directCost = divRound(minutes * costing_rate_paise, 60);
+  const total = safeAdd(directCost, overhead_paise, 'service WIP total exceeds safe integer range');
+  if (total <= 0) return json({ error: 'service WIP total must be positive' }, 400);
+
+  let voucher;
+  try {
+    voucher = serviceWipAccrualVoucherLines({ totalPaise: total });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+  const periodDbDate = dbDate(periodDate);
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO service_wip_entries
+        (client_ref, company_id, project_id, engagement_type_code, period_end,
+         minutes, costing_rate_paise, direct_cost_paise, overhead_paise, total_paise,
+         costing_basis, overhead_basis, actor_id, business_date, narration,
+         request_fingerprint)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      client_ref, companyId, project_id, engagement_type_code, periodDbDate,
+      minutes, costing_rate_paise, directCost, overhead_paise, total,
+      costing_basis.trim(), overhead_basis.trim(), actor_id, business_date,
+      narration, fingerprint,
+    ),
+    ...ids.map(id => env.DB.prepare(
+      'INSERT INTO service_wip_timesheets (wip_ref, company_id, timesheet_id) VALUES (?, ?, ?)'
+    ).bind(client_ref, companyId, id)),
+    ...voucherStatements(
+      env.DB,
+      { type: 'service_wip_accrual', ref: client_ref, narration: narration || `Service WIP accrual ${project_id}`, date: periodDbDate },
+      voucher.lines,
+    ),
+  ];
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? ''))
+      return json({ error: 'WIP idempotency or timesheet-allocation conflict; retry' }, 409);
+    throw error;
+  }
+  return json({
+    ok: true, client_ref, project_id, minutes,
+    direct_cost_paise: directCost, overhead_paise, total_paise: total,
+    status: 'OPEN',
+  }, 201);
+}
+
+/** Release one exact WIP balance when its point-in-time service invoice posts. */
+async function releaseServiceWip(wipRef, request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const { release_ref, invoice_ref, release_date, actor_id = null, business_date = null } = body ?? {};
+  if (typeof release_ref !== 'string' || release_ref.length < 1 || release_ref.length > 255)
+    return json({ error: 'release_ref must be a string (1-255 chars)' }, 400);
+  if (typeof invoice_ref !== 'string' || invoice_ref.length < 1 || invoice_ref.length > 255)
+    return json({ error: 'invoice_ref must be a string (1-255 chars)' }, 400);
+  const released = refundDate(release_date ?? business_date);
+  if (!released) return json({ error: 'release_date must be a valid date' }, 400);
+  const companyId = companyIdFor(env);
+  const settings = await getSettingsForTransaction(env.DB);
+  if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
+      settings.accounting_framework_confirmed !== '1')
+    return json({ error: 'accounting framework is not confirmed' }, 409);
+
+  const priorRelease = await env.DB.prepare(
+    'SELECT company_id, wip_ref FROM service_wip_releases WHERE release_ref = ?'
+  ).bind(release_ref).first();
+  if (priorRelease) {
+    if (priorRelease.company_id !== companyId)
+      return json({ error: 'release_ref belongs to another company' }, 409);
+    return json({ ok: true, duplicate: true, release_ref, wip_ref: priorRelease.wip_ref }, 200);
+  }
+  const entry = await env.DB.prepare(`
+    SELECT client_ref, company_id, total_paise, status, engagement_type_code
+      FROM service_wip_entries WHERE client_ref = ? AND company_id = ?
+  `).bind(wipRef, companyId).first();
+  if (!entry) return json({ error: 'service WIP entry does not exist' }, 404);
+  if (entry.status !== 'OPEN') return json({ error: 'service WIP entry is already released' }, 409);
+  const invoice = await env.DB.prepare(
+    'SELECT client_ref FROM service_invoices WHERE client_ref = ? AND company_id = ?'
+  ).bind(invoice_ref, companyId).first();
+  if (!invoice) return json({ error: 'service invoice does not exist' }, 404);
+  const posted = await env.DB.prepare(
+    "SELECT id FROM vouchers WHERE type = 'service_invoice' AND ref = ?"
+  ).bind(invoice_ref).first();
+  if (!posted) return json({ error: 'service invoice is not posted' }, 409);
+
+  let voucher;
+  try {
+    voucher = serviceWipReleaseVoucherLines({ totalPaise: entry.total_paise });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+  const releaseDbDate = dbDate(released);
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO service_wip_releases
+        (release_ref, company_id, wip_ref, invoice_ref, release_date, actor_id, business_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(release_ref, companyId, wipRef, invoice_ref, releaseDbDate, actor_id, business_date),
+    env.DB.prepare(`
+      UPDATE service_wip_entries
+         SET status = 'RELEASED', invoice_ref = ?, release_ref = ?, released_at = ?
+       WHERE client_ref = ? AND company_id = ? AND status = 'OPEN'
+    `).bind(invoice_ref, release_ref, releaseDbDate, wipRef, companyId),
+    env.DB.prepare(`
+      UPDATE timesheets SET billed = 1
+       WHERE id IN (SELECT timesheet_id FROM service_wip_timesheets WHERE wip_ref = ? AND company_id = ?)
+         AND company_id = ?
+    `).bind(wipRef, companyId, companyId),
+    ...voucherStatements(
+      env.DB,
+      { type: 'service_wip_release', ref: release_ref, narration: `Service WIP release ${wipRef}`, date: releaseDbDate },
+      voucher.lines,
+    ),
+  ];
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? ''))
+      return json({ error: 'WIP release conflict; refresh and retry' }, 409);
+    throw error;
+  }
+  return json({ ok: true, release_ref, wip_ref: wipRef, invoice_ref, released_paise: entry.total_paise }, 201);
+}
 
 /**
  * Record a POINT-IN-TIME service invoice and its journal entry in one D1 batch.
