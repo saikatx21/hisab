@@ -2,6 +2,7 @@ Continue the Hisab Indian bookkeeping project in GitHub Codespaces.
 
 Repository: https://github.com/saikatx21/hisab
 Current base branch: feat/p3-service-foundation
+Current feature branch: feat/p3-over-time-billing
 Latest Phase 3 checkpoint: `f24c92e` (`feat: add point-in-time service WIP`)
 on `feat/p3-service-foundation`; Steps 2 and 4 are verified.
 
@@ -38,19 +39,22 @@ Already completed:
   workspace, CA gating, point-in-time service invoices, WIP at cost and advance
   receipts.
 - Step 4 TDS-adjusted receipts and admin-only 26AS reconciliation are implemented
-  and verified; Step 2 WIP accrual/release is also implemented. Worker suite is
-  401/401.
+  and verified; Step 2 WIP accrual/release and the bounded Step 5 TM/hourly
+  over-time accrual + milestone invoice path are also implemented. Worker suite
+  is 423/423.
 
 Frontend boundaries:
 - Never place admin credentials in Android.
 - Books, reports, purchases, refunds, and debit notes remain secure-admin areas.
 - Do not fabricate login, report data, balances, posting success, or permissions.
 - Do not add ledger, tax, numbering, schema, or public API behavior without an
-  approved bounded plan.
+  approved bounded plan. Step 5 approval covers only TM/hourly right-to-invoice;
+  generic input/output progress, AMC schedules, advance adjustment and GSTR-1
+  service output remain out of scope.
 - Money uses integer paise and all money-moving features remain ledger-first.
 - Do not start Phase 4 TDS automation, Phase 5 RBAC, or Phase 6 party/WhatsApp
-  work. Remaining Phase 3 WIP/over-time/deferred-revenue posting requires its
-  own CA/owner approval.
+  work. Remaining Phase 3 deferred/AMC posting and any generic over-time method
+  requires its own CA/owner approval.
 
 Work process:
 1. Read the current Phase 3 checkpoint in PROGRESS.md and HANDOFF.md, then choose

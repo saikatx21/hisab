@@ -22,6 +22,7 @@ export const PROJECT_STATUSES = ['active', 'on_hold', 'completed', 'cancelled'];
 /** Project code / service-item id shape — same family as items.js ids. */
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_\-\/]{0,39}$/;
 const ID_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+const ENGAGEMENT_CODE_RE = /^[A-Z0-9][A-Z0-9_\-]{0,63}$/;
 
 /** Paise ceiling shared with the rate card: 10 lakh rupees per unit of value. */
 const MAX_PAISE = 100_000_000;
@@ -65,6 +66,16 @@ export function validateProject(body, { partial = false } = {}) {
     out.client_ref = ref || null;
   } else if (!partial) {
     out.client_ref = null;
+  }
+
+  if (has('engagement_type_code')) {
+    if (typeof body.engagement_type_code !== 'string' ||
+        !ENGAGEMENT_CODE_RE.test(body.engagement_type_code)) {
+      bad('engagement_type_code must be a valid service engagement code');
+    }
+    out.engagement_type_code = body.engagement_type_code;
+  } else if (!partial) {
+    out.engagement_type_code = null;
   }
 
   if (has('budget_paise')) {

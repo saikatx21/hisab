@@ -11,6 +11,8 @@
  * break posting logic.
  */
 
+import { divRound } from './gst.js';
+
 export const ACC = {
   CASH: '1000',
   BANK: '1010',
@@ -294,6 +296,131 @@ export function serviceWipReleaseVoucherLines({ totalPaise }) {
   return buildVoucher([
     dr(ACC.COST_OF_SERVICES, totalPaise),
     cr(ACC.WIP_SERVICES, totalPaise),
+  ]);
+}
+
+/**
+ * Value one billable hourly timesheet at its frozen rate.
+ *
+ * The rate is captured on the timesheet, so a later rate-card change cannot
+ * reprice work already performed. Rounding is deliberately per timesheet,
+ * rather than after summing minutes: each timesheet is an independent evidence
+ * row and the posted accrual must be reproducible from that row alone.
+ */
+export function serviceOverTimeHourlyAccrualPaise({ minutes, rate_paise } = {}) {
+  if (!Number.isSafeInteger(minutes) || minutes <= 0) {
+    throw new UnbalancedVoucher('timesheet minutes must be a positive safe integer');
+  }
+  if (!Number.isSafeInteger(rate_paise) || rate_paise <= 0) {
+    throw new UnbalancedVoucher('timesheet rate must be a positive safe integer in paise');
+  }
+  const product = minutes * rate_paise;
+  // divRound adds half the denominator before division. Keep that intermediate
+  // integer safe too; a safe product alone is not sufficient at the boundary.
+  if (
+    minutes > Math.floor(Number.MAX_SAFE_INTEGER / rate_paise) ||
+    product > Number.MAX_SAFE_INTEGER - 30
+  ) {
+    throw new UnbalancedVoucher('timesheet value exceeds the safe integer range');
+  }
+  return divRound(product, 60);
+}
+
+/**
+ * Recognise over-time revenue when the invoice was raised first.
+ *
+ * The deferred amount is the part of the earned value already billed. The
+ * remainder is a new contract asset. Both are released against Service Income;
+ * GST belongs to the invoice and is intentionally absent here.
+ *
+ *   Dr Deferred Revenue       already billed and now earned
+ *   Dr Unbilled Revenue       earned but not yet billed
+ *      Cr Service Income      total earned
+ */
+export function serviceOverTimeAccrualVoucherLines({
+  totalEarnedPaise,
+  deferredRevenuePaise = 0,
+} = {}) {
+  if (!Number.isSafeInteger(totalEarnedPaise) || totalEarnedPaise <= 0) {
+    throw new UnbalancedVoucher('earned revenue must be a positive safe integer');
+  }
+  if (!Number.isSafeInteger(deferredRevenuePaise) || deferredRevenuePaise < 0) {
+    throw new UnbalancedVoucher('deferred revenue must be a non-negative safe integer');
+  }
+  if (deferredRevenuePaise > totalEarnedPaise) {
+    throw new UnbalancedVoucher('deferred revenue release cannot exceed earned revenue');
+  }
+
+  return buildVoucher([
+    dr(ACC.DEFERRED_REVENUE, deferredRevenuePaise),
+    dr(ACC.UNBILLED_REVENUE, totalEarnedPaise - deferredRevenuePaise),
+    cr(ACC.SERVICE_INCOME, totalEarnedPaise),
+  ]);
+}
+
+/**
+ * Raise an over-time milestone invoice without recognising Service Income.
+ *
+ * The invoice's taxable value is first applied to the existing contract asset;
+ * any remainder is billed ahead of performance and therefore becomes Deferred
+ * Revenue. GST is raised on the invoice, and roundOffPaise follows the same
+ * signed convention as saleVoucherLines.
+ *
+ *   Dr Debtors                 gross invoice
+ *      Cr Unbilled Revenue     contract asset applied
+ *      Cr Deferred Revenue     taxable value billed ahead of earning
+ *      Cr Output GST           invoice tax
+ *      Cr/Dr Round Off         signed invoice rounding adjustment
+ */
+export function serviceOverTimeMilestoneInvoiceVoucherLines({
+  grossPaise,
+  taxablePaise,
+  unbilledRevenuePaise,
+  cgstPaise = 0,
+  sgstPaise = 0,
+  igstPaise = 0,
+  roundOffPaise = 0,
+} = {}) {
+  if (!Number.isSafeInteger(grossPaise) || grossPaise <= 0) {
+    throw new UnbalancedVoucher('milestone invoice gross must be a positive safe integer');
+  }
+  if (!Number.isSafeInteger(taxablePaise) || taxablePaise <= 0) {
+    throw new UnbalancedVoucher('milestone invoice taxable value must be a positive safe integer');
+  }
+  if (!Number.isSafeInteger(unbilledRevenuePaise) || unbilledRevenuePaise < 0) {
+    throw new UnbalancedVoucher('applied unbilled revenue must be a non-negative safe integer');
+  }
+  if (unbilledRevenuePaise > taxablePaise) {
+    throw new UnbalancedVoucher('applied unbilled revenue cannot exceed taxable value');
+  }
+  for (const [name, amount] of [
+    ['CGST', cgstPaise], ['SGST', sgstPaise], ['IGST', igstPaise],
+  ]) {
+    if (!Number.isSafeInteger(amount) || amount < 0) {
+      throw new UnbalancedVoucher(`${name} must be a non-negative safe integer`);
+    }
+  }
+  if (!Number.isSafeInteger(roundOffPaise)) {
+    throw new UnbalancedVoucher('round-off must be a signed safe integer');
+  }
+
+  const taxableAndGst = taxablePaise + cgstPaise + sgstPaise + igstPaise;
+  if (!Number.isSafeInteger(taxableAndGst)) {
+    throw new UnbalancedVoucher('milestone invoice total exceeds the safe integer range');
+  }
+  const expectedGross = taxableAndGst + roundOffPaise;
+  if (!Number.isSafeInteger(expectedGross) || expectedGross !== grossPaise) {
+    throw new UnbalancedVoucher('milestone invoice amounts do not reconcile');
+  }
+
+  return buildVoucher([
+    dr(ACC.DEBTORS, grossPaise),
+    cr(ACC.UNBILLED_REVENUE, unbilledRevenuePaise),
+    cr(ACC.DEFERRED_REVENUE, taxablePaise - unbilledRevenuePaise),
+    cr(ACC.OUTPUT_CGST, cgstPaise),
+    cr(ACC.OUTPUT_SGST, sgstPaise),
+    cr(ACC.OUTPUT_IGST, igstPaise),
+    roundOffPaise >= 0 ? cr(ACC.ROUND_OFF, roundOffPaise) : dr(ACC.ROUND_OFF, -roundOffPaise),
   ]);
 }
 

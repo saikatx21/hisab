@@ -25,6 +25,7 @@
 
 import {
   lineTax, invoiceTotals, splitExclusive, splitByPlace, normalizeStateCode,
+  chargesTax,
   divRound, roundOff,
 } from './gst.js';
 import {
@@ -36,6 +37,8 @@ import {
   buildVoucher, UnbalancedVoucher, ACC, PAYMENT_MODES, creditNoteVoucherLines,
   purchaseDebitNoteVoucherLines, advanceReceiptVoucherLines, tdsReceiptVoucherLines,
   serviceWipAccrualVoucherLines, serviceWipReleaseVoucherLines,
+  serviceOverTimeHourlyAccrualPaise, serviceOverTimeAccrualVoucherLines,
+  serviceOverTimeMilestoneInvoiceVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
 import {
@@ -174,6 +177,8 @@ export default {
         routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
         route('/service-wip/accrual', 'POST', 'admin.all', () => recordServiceWipAccrual(request, env)) ??
         routeId('/service-wip/:ref/release', 'POST', 'admin.all', p => releaseServiceWip(p.ref, request, env)) ??
+        route('/service-revenue/accrual', 'POST', 'admin.all', () => recordServiceRevenueAccrual(request, env)) ??
+        route('/service-milestone-invoices', 'POST', 'admin.all', () => recordServiceMilestoneInvoice(request, env)) ??
         route('/service-invoices', 'POST', 'sales.create', () => recordServiceInvoice(request, env)) ??
         route('/service-receipts', 'POST', 'sales.create', () => recordServiceReceipt(request, env)) ??
         routeId('/service-receipts/:ref/26as-reconcile', 'POST', 'admin.all', p => reconcileTdsReceipt(p.ref, request, env)) ??
@@ -826,8 +831,9 @@ async function listProjects(url, env) {
   if (status !== null) { where.push('status = ?'); binds.push(status); }
 
   const { results } = await env.DB.prepare(
-    `SELECT id, code, name, client_ref, budget_paise, start_date, end_date,
-            status, cost_center, actor_id, business_date, created_at
+    `SELECT id, code, name, client_ref, engagement_type_code, budget_paise,
+            start_date, end_date, status, cost_center, actor_id, business_date,
+            created_at
        FROM projects
       WHERE ${where.join(' AND ')}
       ORDER BY created_at DESC, id DESC`
@@ -855,17 +861,23 @@ async function createProject(request, env) {
   }
 
   const companyId = companyIdFor(env);
+  if (project.engagement_type_code) {
+    const engagement = await env.DB.prepare(
+      'SELECT code FROM service_engagement_type WHERE company_id = ? AND code = ?'
+    ).bind(companyId, project.engagement_type_code).first();
+    if (!engagement) return json({ error: 'unknown service engagement type' }, 404);
+  }
   let result;
   try {
     result = await env.DB.prepare(
       `INSERT INTO projects
-         (company_id, code, name, client_ref, budget_paise, start_date,
-          end_date, status, cost_center, actor_id, business_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (company_id, code, name, client_ref, engagement_type_code, budget_paise,
+          start_date, end_date, status, cost_center, actor_id, business_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       companyId, project.code, project.name, project.client_ref,
-      project.budget_paise, project.start_date, project.end_date,
-      project.status, project.cost_center, project.actor_id,
+      project.engagement_type_code, project.budget_paise, project.start_date,
+      project.end_date, project.status, project.cost_center, project.actor_id,
       project.business_date,
     ).run();
   } catch (err) {
@@ -909,6 +921,23 @@ async function updateProject(id, request, env) {
     .prepare('SELECT id FROM projects WHERE id = ? AND company_id = ?')
     .bind(numeric, companyId).first();
   if (!existing) return json({ error: 'unknown project' }, 404);
+
+  if (patch.engagement_type_code) {
+    const engagement = await env.DB.prepare(
+      'SELECT code FROM service_engagement_type WHERE company_id = ? AND code = ?'
+    ).bind(companyId, patch.engagement_type_code).first();
+    if (!engagement) return json({ error: 'unknown service engagement type' }, 404);
+
+    const posted = await env.DB.prepare(`
+      SELECT 1 FROM service_revenue_accruals WHERE company_id = ? AND project_id = ?
+      UNION ALL
+      SELECT 1 FROM service_wip_entries WHERE company_id = ? AND project_id = ?
+      UNION ALL
+      SELECT 1 FROM service_invoices WHERE company_id = ? AND project_id = ?
+      LIMIT 1`
+    ).bind(companyId, numeric, companyId, numeric, companyId, numeric).first();
+    if (posted) return json({ error: 'engagement binding cannot change after service posting evidence exists' }, 409);
+  }
 
   const sets = [];
   const binds = [];
@@ -1139,10 +1168,13 @@ async function recordServiceWipAccrual(request, env) {
     return json({ error: 'accounting framework is not confirmed' }, 409);
   }
   const project = await env.DB.prepare(
-    'SELECT id, status FROM projects WHERE id = ? AND company_id = ?'
+    'SELECT id, status, engagement_type_code FROM projects WHERE id = ? AND company_id = ?'
   ).bind(project_id, companyId).first();
   if (!project) return json({ error: 'project does not exist' }, 404);
   if (project.status === 'cancelled') return json({ error: 'cancelled project cannot receive WIP' }, 409);
+  if (project.engagement_type_code && project.engagement_type_code !== engagement_type_code) {
+    return json({ error: 'project engagement does not match the WIP engagement type' }, 409);
+  }
 
   const engagement = await env.DB.prepare(`
     SELECT recognition_method, status
@@ -1313,6 +1345,581 @@ async function releaseServiceWip(wipRef, request, env) {
     throw error;
   }
   return json({ ok: true, release_ref, wip_ref: wipRef, invoice_ref, released_paise: entry.total_paise }, 201);
+}
+
+// ===========================================================================
+// Service billing — Step 5: hourly over-time revenue and milestone invoices
+// ===========================================================================
+
+const STEP5_ENGAGEMENT_CODE = 'TM_HOURLY';
+
+async function serviceOverTimeFingerprint(body, timesheetIds = []) {
+  const canonical = JSON.stringify({
+    project_id: body.project_id,
+    period_end: body.period_end,
+    timesheet_ids: [...timesheetIds].sort((a, b) => a - b),
+    actor_id: body.actor_id ?? null,
+    business_date: body.business_date ?? null,
+    narration: body.narration ?? '',
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+
+async function serviceMilestoneFingerprint(body) {
+  const canonical = JSON.stringify({
+    project_id: body.project_id,
+    milestone_ref: body.milestone_ref,
+    invoice_date: body.invoice_date,
+    place_of_supply: body.place_of_supply ?? null,
+    client_name: body.client_name ?? '',
+    client_gstin: body.client_gstin ?? null,
+    source: body.source ?? 'web',
+    actor_id: body.actor_id ?? null,
+    business_date: body.business_date ?? null,
+    narration: body.narration ?? '',
+    lines: (body.lines ?? []).map(line => ({
+      product_id: line?.product_id ?? null,
+      qty: line?.qty ?? null,
+      rate_paise: line?.rate_paise ?? null,
+    })),
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+
+function safeOverTimeAdd(a, b, message) {
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) ||
+      b > 0 && a > Number.MAX_SAFE_INTEGER - b) {
+    throw new UnbalancedVoucher(message);
+  }
+  return a + b;
+}
+
+function safeOverTimeMultiply(a, b, message) {
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b) || a < 0 || b < 0 ||
+      a > Math.floor(Number.MAX_SAFE_INTEGER / Math.max(1, b))) {
+    throw new UnbalancedVoucher(message);
+  }
+  return a * b;
+}
+
+async function approvedHourlyProject(projectId, env) {
+  const companyId = companyIdFor(env);
+  const project = await env.DB.prepare(
+    `SELECT id, status, engagement_type_code
+       FROM projects
+      WHERE id = ? AND company_id = ?`
+  ).bind(projectId, companyId).first();
+  if (!project) return { error: json({ error: 'project does not exist' }, 404) };
+  if (project.status === 'cancelled') {
+    return { error: json({ error: 'cancelled project cannot receive service revenue' }, 409) };
+  }
+  if (project.engagement_type_code !== STEP5_ENGAGEMENT_CODE) {
+    return { error: json({ error: 'project is not bound to the TM_HOURLY Step 5 engagement' }, 409) };
+  }
+
+  const engagement = await env.DB.prepare(
+    `SELECT code, recognition_method, status
+       FROM service_engagement_type
+      WHERE company_id = ? AND code = ?`
+  ).bind(companyId, project.engagement_type_code).first();
+  if (!engagement) return { error: json({ error: 'unknown service engagement type' }, 404) };
+  if (!engagementPostingAllowed(engagement.status)) {
+    return { error: json({ error: 'engagement type is not APPROVED' }, 409) };
+  }
+  if (engagement.recognition_method !== 'OVER_TIME_RIGHT_TO_INVOICE') {
+    return { error: json({ error: 'Step 5 requires OVER_TIME_RIGHT_TO_INVOICE' }, 409) };
+  }
+  return { project, engagement, companyId };
+}
+
+/**
+ * Recognise hourly over-time revenue for selected, frozen-rate timesheets.
+ *
+ * The route never re-resolves a rate card. It snapshots the selected timesheet
+ * amounts in the accrual evidence table and uses a unique company/timesheet
+ * guard so the same work cannot be recognised twice. If an earlier milestone
+ * invoice created Deferred Revenue, the oldest eligible deferred balances are
+ * released first; only the remainder becomes Unbilled Revenue.
+ */
+async function recordServiceRevenueAccrual(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  const {
+    client_ref, project_id, period_end, timesheet_ids,
+    actor_id = null, business_date = null, narration = '',
+  } = body ?? {};
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  if (!Number.isSafeInteger(project_id) || project_id <= 0)
+    return json({ error: 'project_id must be a positive safe integer' }, 400);
+  if (typeof period_end !== 'string') return json({ error: 'period_end is required' }, 400);
+  const periodDate = refundDate(period_end);
+  if (!periodDate) return json({ error: 'period_end must be a valid date' }, 400);
+  if (!Array.isArray(timesheet_ids) || timesheet_ids.length === 0 || timesheet_ids.length > 200)
+    return json({ error: 'timesheet_ids must be a non-empty array (max 200)' }, 400);
+  if (typeof narration !== 'string' || narration.length > 500)
+    return json({ error: 'narration must be at most 500 chars' }, 400);
+
+  const ids = [];
+  const seen = new Set();
+  for (const id of timesheet_ids) {
+    if (!Number.isSafeInteger(id) || id <= 0)
+      return json({ error: 'timesheet_ids must contain positive safe integers' }, 400);
+    if (seen.has(id)) return json({ error: `timesheet ${id} appears more than once` }, 400);
+    seen.add(id); ids.push(id);
+  }
+
+  const companyId = companyIdFor(env);
+  const fingerprint = await serviceOverTimeFingerprint(body, ids);
+  const existing = await env.DB.prepare(
+    `SELECT company_id, request_fingerprint, earned_paise,
+            deferred_released_paise, contract_asset_created_paise
+       FROM service_revenue_accruals
+      WHERE accrual_ref = ?`
+  ).bind(client_ref).first();
+  if (existing) {
+    if (existing.company_id !== companyId)
+      return json({ error: 'client_ref belongs to another company' }, 409);
+    if (existing.request_fingerprint !== fingerprint)
+      return json({ error: 'client_ref was already used for a different service accrual' }, 409);
+    return json({
+      ok: true, duplicate: true, accrual_ref: client_ref,
+      earned_paise: existing.earned_paise,
+      deferred_released_paise: existing.deferred_released_paise,
+      contract_asset_created_paise: existing.contract_asset_created_paise,
+    }, 200);
+  }
+
+  const settings = await getSettingsForTransaction(env.DB);
+  if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
+      settings.accounting_framework_confirmed !== '1') {
+    return json({ error: 'accounting framework is not confirmed' }, 409);
+  }
+
+  const resolved = await approvedHourlyProject(project_id, env);
+  if (resolved.error) return resolved.error;
+
+  const { results: timesheets } = await env.DB.prepare(
+    `SELECT id, work_date, minutes, billable, billed, rate_paise
+       FROM timesheets
+      WHERE company_id = ? AND project_id = ?
+        AND id IN (${ids.map(() => '?').join(',')})`
+  ).bind(companyId, project_id, ...ids).all();
+  if (timesheets.length !== ids.length)
+    return json({ error: 'one or more timesheets do not belong to the project' }, 404);
+  if (timesheets.some(row => row.billable !== 1))
+    return json({ error: 'service revenue requires billable timesheets' }, 409);
+  if (timesheets.some(row => row.billed !== 0))
+    return json({ error: 'service revenue requires unbilled timesheets' }, 409);
+  if (timesheets.some(row => !Number.isSafeInteger(row.rate_paise) || row.rate_paise <= 0))
+    return json({ error: 'every billable timesheet needs a positive frozen rate_paise' }, 409);
+  if (timesheets.some(row => {
+    const workDate = refundDate(row.work_date);
+    return !workDate || istDateKey(workDate) > istDateKey(periodDate);
+  })) {
+    return json({ error: 'period_end cannot precede a timesheet work date' }, 400);
+  }
+
+  const earnedRows = [];
+  let totalEarned = 0;
+  let totalMinutes = 0;
+  try {
+    for (const row of timesheets) {
+      const earned = serviceOverTimeHourlyAccrualPaise({
+        minutes: row.minutes, rate_paise: row.rate_paise,
+      });
+      if (earned <= 0) return json({ error: 'each timesheet must accrue at least one paisa' }, 400);
+      totalEarned = safeOverTimeAdd(totalEarned, earned, 'earned revenue exceeds safe integer range');
+      totalMinutes = safeOverTimeAdd(totalMinutes, row.minutes, 'timesheet minutes exceed safe integer range');
+      earnedRows.push({ ...row, earned });
+    }
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+
+  const alreadyAllocated = await env.DB.prepare(
+    `SELECT timesheet_id
+       FROM service_revenue_accrual_timesheets
+      WHERE company_id = ? AND timesheet_id IN (${ids.map(() => '?').join(',')})`
+  ).bind(companyId, ...ids).all();
+  if (alreadyAllocated.results.length > 0) {
+    return json({ error: `timesheet ${alreadyAllocated.results[0].timesheet_id} is already accrued` }, 409);
+  }
+
+  const periodKey = istDateKey(periodDate);
+  const { results: deferredRows } = await env.DB.prepare(
+    `SELECT i.client_ref, i.deferred_revenue_paise, i.invoice_date,
+            COALESCE(SUM(r.amount_paise), 0) AS released_paise
+       FROM service_invoices i
+       LEFT JOIN service_deferred_revenue_releases r
+         ON r.company_id = i.company_id AND r.source_invoice_ref = i.client_ref
+      WHERE i.company_id = ? AND i.project_id = ?
+        AND i.recognition_method = 'OVER_TIME_RIGHT_TO_INVOICE'
+        AND i.deferred_revenue_paise > 0
+      GROUP BY i.client_ref, i.deferred_revenue_paise, i.invoice_date
+      HAVING i.deferred_revenue_paise > COALESCE(SUM(r.amount_paise), 0)
+      ORDER BY i.invoice_date, i.client_ref`
+  ).bind(companyId, project_id).all();
+
+  let remainingEarned = totalEarned;
+  const releases = [];
+  for (const row of deferredRows.filter(row => {
+    const invoiceDate = refundDate(row.invoice_date);
+    return invoiceDate && istDateKey(invoiceDate) <= periodKey;
+  })) {
+    const outstanding = row.deferred_revenue_paise - row.released_paise;
+    const amount = Math.min(remainingEarned, outstanding);
+    if (amount <= 0) break;
+    releases.push({ source_invoice_ref: row.client_ref, amount });
+    remainingEarned -= amount;
+    if (remainingEarned === 0) break;
+  }
+  const deferredReleased = totalEarned - remainingEarned;
+
+  let voucher;
+  try {
+    voucher = serviceOverTimeAccrualVoucherLines({
+      totalEarnedPaise: totalEarned,
+      deferredRevenuePaise: deferredReleased,
+    });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+
+  const periodDbDate = dbDate(periodDate);
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO service_revenue_accruals
+        (accrual_ref, company_id, project_id, engagement_type_code,
+         recognition_method, period_end, minutes, earned_paise,
+         deferred_released_paise, contract_asset_created_paise,
+         request_fingerprint, actor_id, business_date, narration)
+      VALUES (?, ?, ?, ?, 'OVER_TIME_RIGHT_TO_INVOICE', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      client_ref, companyId, project_id, resolved.project.engagement_type_code,
+      periodKey, totalMinutes, totalEarned, deferredReleased, remainingEarned,
+      fingerprint, actor_id, business_date, narration,
+    ),
+    ...earnedRows.map(row => env.DB.prepare(`
+      INSERT INTO service_revenue_accrual_timesheets
+        (accrual_ref, company_id, timesheet_id, minutes, rate_paise, earned_paise)
+      VALUES (?, ?, ?, ?, ?, ?)`
+    ).bind(client_ref, companyId, row.id, row.minutes, row.rate_paise, row.earned)),
+    ...releases.map(release => env.DB.prepare(`
+      INSERT INTO service_deferred_revenue_releases
+        (release_ref, company_id, project_id, accrual_ref, source_invoice_ref, amount_paise)
+      VALUES (?, ?, ?, ?, ?, ?)`
+    ).bind(
+      `${client_ref}#${release.source_invoice_ref}`,
+      companyId, project_id, client_ref, release.source_invoice_ref, release.amount,
+    )),
+    ...voucherStatements(
+      env.DB,
+      { type: 'service_revenue_accrual', ref: client_ref,
+        narration: narration || `Service revenue accrual ${project_id}`, date: periodDbDate },
+      voucher.lines,
+    ),
+  ];
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|contract asset|deferred revenue/i.test(error.message ?? '')) {
+      return json({ error: 'service accrual conflict; refresh and retry' }, 409);
+    }
+    throw error;
+  }
+  return json({
+    ok: true, accrual_ref: client_ref, project_id, minutes: totalMinutes,
+    earned_paise: totalEarned, deferred_released_paise: deferredReleased,
+    contract_asset_created_paise: remainingEarned,
+  }, 201);
+}
+
+/**
+ * Raise a milestone invoice for the hourly over-time path. The project decides
+ * the recognition method; the caller cannot select a different engagement.
+ * Previously earned contract asset is consumed oldest-first. Any taxable value
+ * not yet earned is Deferred Revenue. The invoice carries GST, but never Cr
+ * Service Income — income is recognised by the accrual route.
+ */
+async function recordServiceMilestoneInvoice(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  const {
+    client_ref, project_id, milestone_ref, lines, place_of_supply,
+    client_name = '', client_gstin = null, invoice_date, source = 'web',
+    actor_id = null, business_date = null, narration = '',
+  } = body ?? {};
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  if (!Number.isSafeInteger(project_id) || project_id <= 0)
+    return json({ error: 'project_id must be a positive safe integer' }, 400);
+  if (typeof milestone_ref !== 'string' || !milestone_ref.trim() || milestone_ref.length > 128)
+    return json({ error: 'milestone_ref is required (max 128 chars)' }, 400);
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > 200)
+    return json({ error: 'lines must be a non-empty array (max 200)' }, 400);
+  if (source !== 'web' && source !== 'android')
+    return json({ error: 'source must be web or android' }, 400);
+  if (typeof client_name !== 'string' || client_name.length > 200)
+    return json({ error: 'client_name must be at most 200 chars' }, 400);
+  if (client_gstin !== null && (typeof client_gstin !== 'string' || client_gstin.length > 32))
+    return json({ error: 'client_gstin must be at most 32 chars' }, 400);
+  if (typeof narration !== 'string' || narration.length > 500)
+    return json({ error: 'narration must be at most 500 chars' }, 400);
+  if (body.advance_ref !== undefined || body.advance_receipt_ref !== undefined ||
+      body.advance_paise !== undefined) {
+    return json({ error: 'advance adjustment is not supported in Step 5; use the separate advance-adjustment flow' }, 409);
+  }
+
+  if (typeof invoice_date !== 'string') return json({ error: 'invoice_date is required' }, 400);
+  const issued = refundDate(invoice_date);
+  if (!issued) return json({ error: 'invoice_date must be a valid date' }, 400);
+  const invoiceDateKey = istDateKey(issued);
+  const fingerprint = await serviceMilestoneFingerprint(body);
+  const companyId = companyIdFor(env);
+  const existing = await env.DB.prepare(
+    `SELECT invoice_no, company_id, request_fingerprint, recognition_method
+       FROM service_invoices WHERE client_ref = ?`
+  ).bind(client_ref).first();
+  if (existing) {
+    if (existing.company_id !== companyId)
+      return json({ error: 'client_ref belongs to another company' }, 409);
+    if (existing.request_fingerprint === fingerprint &&
+        existing.recognition_method === 'OVER_TIME_RIGHT_TO_INVOICE') {
+      return json({ ok: true, duplicate: true, invoice_no: existing.invoice_no }, 200);
+    }
+    return json({ error: 'client_ref was already used for a different service invoice' }, 409);
+  }
+
+  const settings = await getSettingsForTransaction(env.DB);
+  if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
+      settings.accounting_framework_confirmed !== '1') {
+    return json({ error: 'accounting framework is not confirmed' }, 409);
+  }
+
+  const resolved = await approvedHourlyProject(project_id, env);
+  if (resolved.error) return resolved.error;
+
+  const sellerState = normalizeStateCode(settings.state_code);
+  if (!sellerState) return json({ error: 'seller state_code is not configured' }, 409);
+  const buyerState = place_of_supply === undefined || place_of_supply === null
+    ? sellerState : normalizeStateCode(place_of_supply);
+  if (!buyerState) return json({ error: 'place_of_supply must be a valid GST state code' }, 400);
+
+  let taxable = 0, cgst = 0, sgst = 0, igst = 0;
+  const lineRows = [];
+  try {
+    for (const l of lines) {
+      if (typeof l?.product_id !== 'string' || !l.product_id)
+        return json({ error: 'each line needs a product_id' }, 400);
+      if (!Number.isSafeInteger(l?.qty) || l.qty <= 0)
+        return json({ error: `line ${l.product_id}: qty must be a positive safe integer` }, 400);
+      if (!Number.isSafeInteger(l?.rate_paise) || l.rate_paise < 0)
+        return json({ error: `line ${l.product_id}: rate_paise must be a non-negative safe integer` }, 400);
+
+      const product = await env.DB
+        .prepare('SELECT id, name, kind, tax_code, gst_rate_bps FROM products WHERE id = ?')
+        .bind(l.product_id).first();
+      if (!product) return json({ error: `unknown service item ${l.product_id}` }, 404);
+      if (product.kind !== 'service')
+        return json({ error: `line ${l.product_id} is not a service item` }, 400);
+      if (product.tax_code && !SAC_RE.test(product.tax_code))
+        return json({ error: `line ${l.product_id} has an invalid SAC` }, 400);
+
+      const gstRate = await env.DB.prepare(
+        `SELECT gst_rate_bps
+           FROM service_gst_rate_history
+          WHERE company_id = ? AND product_id = ? AND is_active = 1
+            AND effective_from <= ?
+            AND (effective_to IS NULL OR effective_to >= ?)
+          ORDER BY effective_from DESC, id DESC LIMIT 1`
+      ).bind(companyId, product.id, invoiceDateKey, invoiceDateKey).first();
+      if (!gstRate || !Number.isSafeInteger(gstRate.gst_rate_bps) || gstRate.gst_rate_bps < 0) {
+        return json({ error: `no date-effective GST rate is configured for ${l.product_id} on ${invoiceDateKey}` }, 409);
+      }
+      const appliedGstRate = chargesTax(settings.gst_registration) ? gstRate.gst_rate_bps : 0;
+
+      const lineTaxable = safeOverTimeMultiply(
+        l.qty, l.rate_paise, 'milestone taxable value exceeds safe integer range',
+      );
+      const taxNumerator = safeOverTimeMultiply(
+        lineTaxable, appliedGstRate, 'milestone GST calculation exceeds safe integer range',
+      );
+      if (taxNumerator > Number.MAX_SAFE_INTEGER - 5000)
+        return json({ error: 'milestone GST rounding exceeds safe integer range' }, 400);
+      const tax = divRound(taxNumerator, 10000);
+      const split = splitByPlace(tax, sellerState, buyerState);
+      taxable = safeOverTimeAdd(taxable, lineTaxable, 'milestone taxable total exceeds safe integer range');
+      cgst = safeOverTimeAdd(cgst, split.cgst, 'milestone CGST total exceeds safe integer range');
+      sgst = safeOverTimeAdd(sgst, split.sgst, 'milestone SGST total exceeds safe integer range');
+      igst = safeOverTimeAdd(igst, split.igst, 'milestone IGST total exceeds safe integer range');
+      lineRows.push({
+        product_id: product.id, name: product.name, sac_code: product.tax_code ?? '',
+        qty: l.qty, rate_paise: l.rate_paise, gst_rate_bps: appliedGstRate,
+        taxable_paise: lineTaxable, cgst: split.cgst, sgst: split.sgst, igst: split.igst,
+      });
+    }
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+  if (taxable <= 0) return json({ error: 'milestone invoice taxable value must be positive' }, 400);
+
+  const beforeRound = safeOverTimeAdd(
+    safeOverTimeAdd(taxable, cgst, 'milestone invoice total exceeds safe integer range'),
+    safeOverTimeAdd(sgst, igst, 'milestone invoice total exceeds safe integer range'),
+    'milestone invoice total exceeds safe integer range',
+  );
+  const rounded = roundOff(beforeRound, settings.round_off_enabled !== '0');
+  const roundOffPaise = rounded.total - beforeRound;
+  const invoiceDate = dbDate(issued);
+  if (settings.round_off_enabled !== '0' && beforeRound > Number.MAX_SAFE_INTEGER - 50)
+    return json({ error: 'milestone round-off exceeds safe integer range' }, 400);
+
+  const futureAccrual = await env.DB.prepare(
+    `SELECT accrual_ref, period_end
+       FROM service_revenue_accruals
+      WHERE company_id = ? AND project_id = ? AND period_end > ?
+      ORDER BY period_end, accrual_ref LIMIT 1`
+  ).bind(companyId, project_id, invoiceDateKey).first();
+  if (futureAccrual) {
+    return json({
+      error: 'invoice_date precedes an existing service revenue accrual; use a reviewed backdated correction flow',
+    }, 409);
+  }
+
+  // Only accruals earned by the invoice date can be applied. This makes an
+  // invoice raised before period-close work create Deferred Revenue rather than
+  // consuming a future contract asset.
+  const { results: assetRows } = await env.DB.prepare(
+    `SELECT a.accrual_ref, a.period_end, a.contract_asset_created_paise,
+            COALESCE(SUM(x.amount_paise), 0) AS allocated_paise
+       FROM service_revenue_accruals a
+       LEFT JOIN service_invoice_contract_asset_allocations x
+         ON x.company_id = a.company_id AND x.accrual_ref = a.accrual_ref
+      WHERE a.company_id = ? AND a.project_id = ?
+        AND a.recognition_method = 'OVER_TIME_RIGHT_TO_INVOICE'
+        AND a.period_end <= ?
+      GROUP BY a.accrual_ref, a.period_end, a.contract_asset_created_paise
+      ORDER BY a.period_end, a.accrual_ref`
+  ).bind(companyId, project_id, invoiceDateKey).all();
+
+  let assetAvailable = 0;
+  for (const row of assetRows) {
+    const available = row.contract_asset_created_paise - row.allocated_paise;
+    if (available > 0) assetAvailable = safeOverTimeAdd(
+      assetAvailable, available, 'available contract asset exceeds safe integer range',
+    );
+  }
+  const assetToApply = Math.min(taxable, assetAvailable);
+  let remainingAssetToApply = assetToApply;
+  const allocations = [];
+  for (const row of assetRows) {
+    if (remainingAssetToApply === 0) break;
+    const available = row.contract_asset_created_paise - row.allocated_paise;
+    if (available <= 0) continue;
+    const amount = Math.min(remainingAssetToApply, available);
+    allocations.push({ accrual_ref: row.accrual_ref, amount });
+    remainingAssetToApply -= amount;
+  }
+  const assetApplied = assetToApply - remainingAssetToApply;
+  const deferredRevenue = taxable - assetApplied;
+
+  let voucher;
+  try {
+    voucher = serviceOverTimeMilestoneInvoiceVoucherLines({
+      grossPaise: rounded.total, taxablePaise: taxable,
+      unbilledRevenuePaise: assetApplied,
+      cgstPaise: cgst, sgstPaise: sgst, igstPaise: igst,
+      roundOffPaise,
+    });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+
+  const series = settings.service_invoice_series ?? 'SV';
+  if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
+    return json({ error: 'service_invoice_series would produce a document number longer than 16 characters' }, 500);
+  const fy = fyLabel(issued, settings.fy_start ?? '04-01');
+  const invoiceNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
+    FROM invoice_series WHERE series = ? AND fy = ?)`;
+
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
+       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy),
+    env.DB.prepare(`
+      INSERT INTO service_invoices
+        (client_ref, company_id, source, invoice_no, invoice_date,
+         engagement_type_code, recognition_method, client_name, client_gstin,
+         place_of_supply, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+         round_off_paise, total_paise, narration, actor_id, business_date,
+         project_id, milestone_ref, contract_asset_applied_paise,
+         deferred_revenue_paise, request_fingerprint)
+      VALUES (?, ?, ?, ${invoiceNo}, ?, ?, 'OVER_TIME_RIGHT_TO_INVOICE', ?, ?, ?,
+              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      client_ref, companyId, source, series, fy, series, fy, invoiceDate,
+      resolved.project.engagement_type_code, client_name, client_gstin, buyerState,
+      taxable, cgst, sgst, igst, roundOffPaise, rounded.total, narration,
+      actor_id, business_date, project_id, milestone_ref.trim(), assetApplied,
+      deferredRevenue, fingerprint,
+    ),
+    ...lineRows.map(row => env.DB.prepare(`
+      INSERT INTO service_invoice_lines
+        (invoice_ref, product_id, name, sac_code, qty, rate_paise, gst_rate_bps,
+         taxable_paise, cgst_paise, sgst_paise, igst_paise)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      client_ref, row.product_id, row.name, row.sac_code, row.qty, row.rate_paise,
+      row.gst_rate_bps, row.taxable_paise, row.cgst, row.sgst, row.igst,
+    )),
+    ...allocations.map(allocation => env.DB.prepare(`
+      INSERT INTO service_invoice_contract_asset_allocations
+        (invoice_ref, company_id, project_id, accrual_ref, amount_paise)
+      VALUES (?, ?, ?, ?, ?)`
+    ).bind(client_ref, companyId, project_id, allocation.accrual_ref, allocation.amount)),
+    ...voucherStatements(
+      env.DB,
+      { type: 'service_milestone_invoice', ref: client_ref,
+        narration: narration || `Service milestone invoice ${milestone_ref}`, date: invoiceDate },
+      voucher.lines,
+    ),
+  ];
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|contract asset allocation exceeds/i.test(error.message ?? '')) {
+      return json({ error: 'milestone invoice conflict; refresh and retry' }, 409);
+    }
+    throw error;
+  }
+
+  const created = await env.DB.prepare(
+    'SELECT invoice_no FROM service_invoices WHERE client_ref = ? AND company_id = ?'
+  ).bind(client_ref, companyId).first();
+  return json({
+    ok: true, invoice_no: created.invoice_no,
+    taxable_paise: taxable, total_paise: rounded.total,
+    contract_asset_applied_paise: assetApplied,
+    deferred_revenue_paise: deferredRevenue,
+  }, 201);
 }
 
 /**

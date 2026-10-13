@@ -1,13 +1,19 @@
 # Resume here
 
-Current checkpoint: **2026-10-13**, branch **`feat/p3-service-foundation`**.
+Current checkpoint: **2026-10-13**, branch **`feat/p3-over-time-billing`**.
 Read the top **Current resume card** and **Current resume prompt** in
 [`PROGRESS.md`](PROGRESS.md) before choosing work.
 
 - Phase 3 service Slices A–D.1, point-in-time invoices, WIP at cost, advance
-  receipts and TDS-adjusted receipts with reviewed 26AS reconciliation are
-  implemented on `feat/p3-service-foundation` at commit `f24c92e`. Worker unit
-  tests currently pass **401/401**.
+  receipts, TDS-adjusted receipts with reviewed 26AS reconciliation, and the
+  bounded TM/hourly over-time accrual + milestone invoice path are implemented
+  locally on `feat/p3-over-time-billing`. Worker unit tests currently pass
+  **423/423**.
+- Step 5 uses per-timesheet frozen-rate rounding, `Dr 1110 / Cr 4100` accruals,
+  oldest-first contract-asset application, Deferred Revenue for billed-ahead
+  value, and invoice-first deferred release. It is admin-only and refuses
+  advance adjustment; generic input/output progress and GSTR-1 service output
+  remain separate.
 - Step 2 WIP uses explicit CTC-based costing and documented overhead inputs;
   it never derives WIP from a billing rate. WIP release requires a posted
   service invoice.

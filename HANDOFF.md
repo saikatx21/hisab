@@ -4,13 +4,14 @@ Last updated: 2026-10-13.
 
 ## Current checkpoint
 
-- Branch: `feat/p3-service-foundation` (pushed to origin; in sync).
+- Branch: `feat/p3-over-time-billing` (local, based on
+  `feat/p3-service-foundation`; not pushed).
 - Phase 3 service module: **Slices A, B, C, D, D.1** and billing posting
-  **Steps 1, 2, 3 and 4** are implemented and verified.
+  **Steps 1, 2, 3, 4 and bounded Step 5** are implemented and verified.
 - Step 2 WIP implementation is committed as `f24c92e` (`feat: add point-in-time
   service WIP`). Migrations `0015` and `0016` are additive; `0006` is untouched
   and unapplied; `main` is protected.
-- Worker serverless suite: `npm run test:unit` — **401/401 passed**.
+- Worker serverless suite: `npm run test:unit` — **423/423 passed**.
 
 ## What was done this session (chronological)
 
@@ -47,7 +48,7 @@ Last updated: 2026-10-13.
    `APPROVED` requires both management and CA signatures; `engagementPostingAllowed`
    and `advanceTaxSplit` helpers.
 7. **Service billing design** — `docs/phase3-service-billing-design.md`: exact
-   journal entries per scenario, schema deltas `0012`–`0016`, a 6-step split and
+   journal entries per scenario, schema deltas `0012`–`0017`, a 6-step split and
    a per-step CA gate table.
 8. **Step 1 — point-in-time service invoice POSTING** (migration `0013`).
    `POST /service-invoices` posts **Dr Sundry Debtors / Cr Service Income /
@@ -72,8 +73,17 @@ Last updated: 2026-10-13.
     `POST /service-wip/accrual` values unbilled billable timesheets using an
     explicit CTC-based hourly costing rate plus explicitly documented overhead;
     it posts **Dr WIP Services / Cr Cost of Services**. Admin-only
-    `POST /service-wip/:ref/release` requires a posted service invoice, reverses
-    the exact WIP balance, and marks the allocated timesheets billed.
+     `POST /service-wip/:ref/release` requires a posted service invoice, reverses
+     the exact WIP balance, and marks the allocated timesheets billed.
+12. **Step 5 — bounded hourly over-time accrual + milestone invoice** (migration
+    `0017`). Projects can bind to an engagement type. The approved `TM_HOURLY`
+    path uses frozen timesheet rates and per-timesheet integer rounding.
+    `POST /service-revenue/accrual` posts **Dr Unbilled Revenue / Cr Service
+    Income**, releasing eligible invoice-first Deferred Revenue first.
+    `POST /service-milestone-invoices` applies earned contract asset oldest-first,
+    puts billed-above-earned taxable value into Deferred Revenue, and posts GST
+    only on the invoice. Advance adjustment and GSTR-1 service output are out of
+    scope for this bounded slice.
 
 ## What still requires the entity / CA (not the software)
 
@@ -97,27 +107,32 @@ needs only the framework (it recognises no revenue).
   is invented.
 - **Step 4** — TDS-adjusted receipt + 26AS reconciliation: **DELIVERED** in
   migration `0015` using the canonical direct TDS Receivable treatment.
-- **Step 5** — over-time accrual + milestone invoice (Ind AS 115; needs an
-  APPROVED over-time engagement).
+- **Step 5** — bounded TM/hourly over-time accrual + milestone invoice:
+  **DELIVERED locally** in migration `0017` for an APPROVED
+  `OVER_TIME_RIGHT_TO_INVOICE` engagement. Generic input/output progress remains
+  pending separate approval.
 - **Step 6** — deferred / AMC schedule + month-end recognition job.
 - Also pending: the advance-adjustment-on-invoice leg (apply a booked advance
   against a later service invoice without double GST).
 
 ## Phase 3 verification evidence
 
-- Worker serverless suite: `npm run test:unit` — **401/401 passed** (grew from
+- Worker serverless suite: `npm run test:unit` — **423/423 passed** (grew from
   267 at session start: +31 Slice A, +30 Slice B, +31 Slice D, +14 Slice D.1,
-  +8 Step 1, +10 Step 2, +13 Step 3, +12 Step 4; zero regressions at every
-  step).
+  +8 Step 1, +10 Step 2, +13 Step 3, +12 Step 4, +22 Step 5; zero regressions
+  at every verified step).
 - Focused Step 2 tests: `node --test test/service-wip-ledger.test.js
   test/service-wip-http.test.js` — **10/10 passed**.
 - Focused Step 4 tests: `node --test test/tds-receipt-ledger.test.js
   test/service-tds-receipt-http.test.js` — **12/12 passed**.
+- Focused Step 5 tests: `node --test test/service-over-time-ledger.test.js
+  test/service-over-time-http.test.js` — **22/22 passed**.
 - `node --check` clean on `src/index.js`, `src/services.js`, `src/projects.js`,
   `src/ledger.js` at each step.
-- Full migration chain `0001-0005,0007-0015` applied to disposable in-memory
-  sqlite; every posting test asserts the exact per-document entry, trial balance
-  net 0, idempotent retry, and intra- vs inter-state GST.
+- Full migration chain `0001-0005,0007-0017` applied to disposable in-memory
+  sqlite; every Step 5 posting test asserts the exact per-document entry, trial
+  balance net 0, frozen-rate evidence, idempotent retry and automatic
+  asset/deferred allocation.
 - Android cloud run `38299391819` passed; artifact `hisab-ui-debug-38`.
 - Migration `0006` untouched; no production migration, deploy or sale performed.
 

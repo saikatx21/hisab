@@ -2,13 +2,14 @@
 
 **Last Updated:** 2026-10-13
 
-**Branch:** `feat/p3-service-foundation` (pushed to `origin`, in sync)
+**Branch:** `feat/p3-over-time-billing` (local feature branch; not pushed)
 
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
 
-**Implementation checkpoint:** `f24c92e` (`feat: add point-in-time service WIP`),
-verified locally and ready to push with the documentation checkpoint.
+**Implementation checkpoint:** Step 5 implementation is locally verified but not
+committed. The branch is based on `f24c92e` (`feat: add point-in-time service
+WIP`) from `feat/p3-service-foundation`.
 
 **This session (2026-10-13) in one line:** Phase 3 service module advanced from
 "designed, not built" through Slices A→B→C (master/rate card, projects/
@@ -16,28 +17,58 @@ timesheets, Android workspace — all no posting), obtained and encoded a CA
 opinion (Slices D + D.1: accounts, date-effective TDS config, and an
 APPROVED-gated engagement table), wrote the billing design, and delivered the
 posting steps — **Step 1 point-in-time service invoice**, **Step 2 WIP at cost**,
-**Step 3 advance receipt (GST on receipt)** and **Step 4 TDS-adjusted receipt
-and reviewed 26AS reconciliation**. Worker tests grew 267 → **401**, zero
+**Step 3 advance receipt (GST on receipt)**, **Step 4 TDS-adjusted receipt and
+reviewed 26AS reconciliation**, and the bounded **Step 5 TM/hourly over-time
+accrual + milestone invoice**. Worker tests grew 267 → **423**, zero
 regressions. Android cloud run `38299391819` passed. See the dated checkpoints
 below for each slice. Full session narrative is in `HANDOFF.md`.
 
-**Remote:** `origin/feat/p3-service-foundation`.
+**Remote base:** `origin/feat/p3-service-foundation`. The Step 5 branch has not
+been pushed.
 
 ## Current resume card — read this first
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
-**Active phase:** Phase 3 service module — Slices A–D.1 delivered, and billing
-**Steps 1, 2, 3 and 4 are delivered and verified**. Service revenue, WIP,
-advances and TDS-adjusted receipts post through hard gates. **Branch:**
-`feat/p3-service-foundation`.
-**Next action:** obtain owner/CA approval for the remaining accounting steps —
-**5** (over-time/milestone) and **6** (deferred/AMC) in
-`docs/phase3-service-billing-design.md`. The advance-adjustment-on-invoice leg
-also remains separate. Live posting still requires the owner to set
-`accounting_framework` + `accounting_framework_confirmed=1` from real entity
-facts and approve engagement types with real management + CA names; the server
-never fabricates either.
+**Active phase:** Phase 3 service module — Slices A–D.1 delivered, billing
+**Steps 1, 2, 3, 4 and bounded Step 5 are delivered and verified**. Step 5 is
+limited to an approved `TM_HOURLY` / `OVER_TIME_RIGHT_TO_INVOICE` project.
+**Branch:** `feat/p3-over-time-billing`.
+**Next action:** review the Step 5 diff and decide whether to commit/push it.
+Step 6 (deferred/AMC), generic input/output progress, advance adjustment and
+service GSTR-1 reporting remain separate. Live posting still requires the owner to set
+  `accounting_framework` + `accounting_framework_confirmed=1` from real entity
+  facts and approve engagement types with real management + CA names; the server
+  never fabricates either.
+
+#### Step 5 — hourly over-time accrual + milestone invoice — 2026-10-13
+
+- Migration `0017_service_over_time.sql` is additive. It binds projects to an
+  engagement type, stores immutable accrual/timesheet evidence, records
+  contract-asset allocations and deferred-revenue releases, and adds database
+  limits for over-allocation. It creates no vouchers.
+- Admin-only `POST /service-revenue/accrual` uses the frozen per-timesheet
+  `rate_paise` and shared integer `divRound(minutes × rate_paise, 60)`. It posts
+  **Dr Unbilled Revenue (1110) / Cr Service Income (4100)**, or releases
+  **Deferred Revenue (2020)** first when an invoice was posted ahead of earning.
+- Admin-only `POST /service-milestone-invoices` applies available earned asset
+  oldest-first, sends billed-above-earned taxable value to Deferred Revenue, and
+  posts **Dr Debtors / Cr Unbilled Revenue / Cr Deferred Revenue / Cr Output GST
+  / ± Round Off**. It never credits Service Income. Advance adjustment is
+  rejected and GSTR-1 service reporting is deferred.
+- Focused Step 5 tests: **22/22 passed**. Full Worker unit suite: **423/423
+  passed**. `node --check` and targeted migration-chain fixtures passed.
+- No production migration, deployment, database change, sale, commit or push was
+  performed.
+
+**Step 5 open compliance/product questions:** the invoice route now requires a
+CA-reviewed, date-effective `service_gst_rate_history` row for the SAC on the
+invoice date; production onboarding must seed and maintain those rows. The route
+only applies accruals whose period-end work is not after the invoice date and
+rejects an invoice that would bypass an existing later accrual; a CA should
+confirm the closed-period/backdated correction policy.
+Milestone references are required for audit but partial/repeated milestone
+semantics are not yet enabled as a separate contract policy.
 
 #### Step 2 — point-in-time WIP at cost — 2026-10-13
 

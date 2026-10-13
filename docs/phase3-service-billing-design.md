@@ -1,21 +1,21 @@
 # Phase 3 Service Billing / Posting — Design (for review)
 
-**Status:** Steps 1, 2, 3 and 4 are implemented and verified; Steps 5 and 6
-remain design-gated. This document remains the reviewable plan for the service
-billing / WIP / revenue-recognition / TDS-receipt posting slice. Implemented
-steps still require the entity framework and engagement sign-offs before live
-posting, and the remaining steps require their own CA/owner approval.
+**Status:** Steps 1, 2, 3, 4 and the bounded Step 5 hourly path are implemented
+and verified; Step 6 remains design-gated. Step 5 currently supports only the
+approved `TM_HOURLY` / `OVER_TIME_RIGHT_TO_INVOICE` engagement. Input/output
+progress methods, AMC schedules, advance adjustment and GSTR-1 service output
+remain separate work. All posting still requires the entity framework and
+engagement sign-offs before live use.
 
 **Phase:** 3. **Spec:** §4.3 (billing cycle), §4.5 (recurring), §5 (hybrid), §6
 (advances, TDS receipt), §8 (ledger-first, decimal, numbering, audit).
-**Branch:** `feat/p3-service-foundation` (posting steps would get their own
-`feat/p3-service-billing-*` branches).
+**Branch:** `feat/p3-over-time-billing` (based on `feat/p3-service-foundation`).
 **Sources:** `docs/answer.md` (CA opinion), `docs/phase3-service-foundation-scope.md`,
 migration `0011` (accounts + TDS config already seeded), `worker/src/ledger.js`
 (`ACC`, `buildVoucher`, `voucherStatements`), `worker/src/services.js`
 (`resolveRate`, `resolveTds`).
 
-**Baseline:** `cd worker && npm run test:unit` = **344/344**.
+**Baseline before Step 5:** `cd worker && npm run test:unit` = **401/401**.
 
 ---
 
@@ -112,10 +112,14 @@ and raise GST:
 ```
 Dr Sundry Debtors (1100)        [gross invoiced]
    Cr Unbilled Revenue (1110)   [portion previously accrued, ex-GST]
-   Cr Service Income (4100)     [any excess billed over accrued, ex-GST]  (0 if fully accrued)
+   Cr Deferred Revenue (2020)   [taxable value billed ahead of accrual]
    Cr Output GST                [gst on the invoiced taxable value]
    Cr/Dr Round Off (5900)
 ```
+
+The invoice does not credit Service Income. Revenue is recognised by the
+period-close accrual; any later invoice-first accrual releases Deferred Revenue
+before creating a new Unbilled Revenue balance.
 
 If billing runs **ahead** of accrual (invoice > earned-to-date), the excess is a
 contract **liability**, not income:
@@ -126,6 +130,24 @@ Dr Sundry Debtors (1100)        [gross]
    Cr Deferred Revenue (2020)   [billed in advance of performance]
    Cr Output GST
 ```
+
+**Implementation status (Step 5 bounded slice):** `POST /service-revenue/accrual`
+recognises approved `TM_HOURLY` work from the frozen `timesheets.rate_paise`
+snapshot, using per-timesheet integer `divRound(minutes × rate_paise, 60)`.
+It posts `Dr Unbilled Revenue / Cr Service Income` with no GST. If an earlier
+eligible milestone invoice created Deferred Revenue, the accrual releases that
+liability first and creates a contract asset only for the remainder.
+
+`POST /service-milestone-invoices` derives the project engagement, applies
+available contract asset oldest-first, places any billed-above-earned taxable
+value in Deferred Revenue, and posts GST on the invoice only. The invoice entry
+is `Dr Sundry Debtors / Cr Unbilled Revenue / Cr Deferred Revenue / Cr Output
+GST / ± Round Off`; it never credits Service Income. Both routes are admin-only,
+idempotent and batch their evidence and voucher writes. Advance adjustment is
+rejected in this slice; GSTR-1 service reporting is deferred to a separate
+reporting step. GST is resolved from a required date-effective
+`service_gst_rate_history` row; non-regular registrations use the existing
+no-output-tax policy.
 
 ### 3.4 Advance / retainer received before supply (CA Q3)
 
@@ -234,7 +256,8 @@ balance and issues a GST credit note (s.34, within the s.34 time limit).
 | `0014` | `service_receipts` (advance + against-invoice; `is_advance`, GST-on-receipt split) + receipt/refund voucher series | Step 3 |
 | `0015` | TDS-adjusted `service_receipts` fields, `tds_receipt_allocations` and append-only 26AS reconciliation events | Step 4 |
 | `0016` | `service_wip_entries`, timesheet allocation evidence and WIP release records | Step 2 |
-| `0017` | `deferred_revenue_schedule` (line, start, end, total ex-GST, recognised_to_date, status, method) + month-end idempotency key `(schedule_id, period)` | Step 6 |
+| `0017` | Project engagement binding; date-effective service GST history; over-time accrual evidence and timesheet guards; service-invoice contract-asset/deferred snapshots; oldest-first asset allocations; deferred-release evidence and database limits | Step 5 |
+| `0018` | `deferred_revenue_schedule` (line, start, end, total ex-GST, recognised_to_date, status, method) + month-end idempotency key `(schedule_id, period)` | Step 6 (future) |
 
 All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
 `company_id`, `actor_id`, `business_date`, `client_ref` like existing documents.
@@ -264,14 +287,19 @@ All money columns are `_paise` integers with `CHECK >= 0`; all documents carry
    2026-10-13** in migration `0015`, using the canonical direct `TDS Receivable`
    treatment. `[verify]` rows are checked at runtime and the actual deduction is
    never recomputed.
-5. **Over-time accrual + milestone invoice** (3.2, 3.3) — the Ind AS 115 engine;
-   highest judgement. **Gate:** per-engagement PO assessment signed off.
+5. **Over-time accrual + milestone invoice** (3.2, 3.3) — **BOUNDED SLICE
+   DELIVERED 2026-10-13** for approved TM/hourly right-to-invoice work. The
+   route uses frozen timesheet rates, automatic asset/deferred allocation and
+   invoice-first deferred release. Input/output methods remain out of scope.
+   **Gate:** per-engagement PO assessment signed off.
 6. **Deferred revenue / AMC schedule + month-end job** (3.7) — recurring
    recognition; pause/cancel/modify. **Gate:** CA Q5 schedule rules.
 
 Order rationale: value early and risk-low first (1), then the independent
 receipt/TDS mechanics (3,4), then the judgement-heavy recognition engine (5,6).
-Steps 1-4 can proceed as each gate clears; 5-6 wait on the PO assessment.
+Step 5 is delivered only for the explicitly approved TM/hourly classification;
+input/output classifications and Step 6 still wait on their own reviewed
+assessment and schedule rules.
 
 ---
 
@@ -302,10 +330,12 @@ Steps 1-4 can proceed as each gate clears; 5-6 wait on the PO assessment.
 | `[verify]` TDS rows (194C/194H/194-O) | 4 | Confirm section serials, rates, thresholds under IT Act 2025 |
 | Advances tax-inclusive for GST | 3 | Confirm inclusive treatment and GSTR-1 Table 11 handling |
 | Book-tax approach (s.43CB / ICDS-IV) | 1-6 (reporting) | Confirm for the tax module (out of this slice's posting) |
-| Per-engagement PO assessment table | 5,6 | Management + CA sign-off of over-time vs point-in-time by type |
+| Per-engagement PO assessment table | 5,6 | Management + CA sign-off of over-time vs point-in-time by type; Step 5 currently only enables signed TM/hourly |
 
 No posting step starts until its row is cleared. Steps 1-4 are independently
-unblockable; 5-6 are the Ind AS 115 core and wait on the PO assessment.
+unblockable; the delivered Step 5 route refuses any engagement other than the
+signed TM/hourly right-to-invoice type, and Step 6 remains blocked pending its
+own CA/owner approval.
 
 ---
 
@@ -315,4 +345,6 @@ unblockable; 5-6 are the Ind AS 115 core and wait on the PO assessment.
 - No e-invoice / IRN / e-way bill (Phase 4).
 - No automatic TDS computation (the client computes; we record and reconcile).
 - No new chart-of-accounts codes beyond those already seeded in `0011`.
-- No posting code in this document — this is the plan only.
+- No input/output progress measurement, AMC schedule, advance adjustment,
+  service GSTR-1 output, service credit note, or production migration application
+  is included in the bounded Step 5 implementation.

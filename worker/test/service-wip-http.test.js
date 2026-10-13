@@ -15,7 +15,7 @@ const migrations = [
   '0010_projects_timesheets.sql', '0011_service_posting_foundation.sql',
   '0012_service_billing_gating.sql', '0013_service_invoices.sql',
   '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
-  '0016_service_wip.sql',
+  '0016_service_wip.sql', '0017_service_over_time.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
