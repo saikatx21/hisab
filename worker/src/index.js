@@ -34,12 +34,12 @@ import {
 import {
   saleVoucherLines, purchaseVoucherLines, voucherStatements,
   buildVoucher, UnbalancedVoucher, ACC, PAYMENT_MODES, creditNoteVoucherLines,
-  purchaseDebitNoteVoucherLines, advanceReceiptVoucherLines,
+  purchaseDebitNoteVoucherLines, advanceReceiptVoucherLines, tdsReceiptVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
 import {
   validateBillingBasis, validateRateCard, resolveRate,
-  engagementPostingAllowed, advanceTaxSplit,
+  resolveTds, engagementPostingAllowed, advanceTaxSplit,
   Invalid as InvalidService,
 } from './services.js';
 import {
@@ -173,6 +173,7 @@ export default {
         routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
         route('/service-invoices', 'POST', 'sales.create', () => recordServiceInvoice(request, env)) ??
         route('/service-receipts', 'POST', 'sales.create', () => recordServiceReceipt(request, env)) ??
+        routeId('/service-receipts/:ref/26as-reconcile', 'POST', 'admin.all', p => reconcileTdsReceipt(p.ref, request, env)) ??
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
@@ -1277,6 +1278,11 @@ async function recordServiceReceipt(request, env) {
     return json({ error: 'malformed json' }, 400);
   }
 
+  // Step 4 uses the same document family but a separate, explicit shape. Keep
+  // the already-verified advance path below unchanged; an omitted flag and
+  // `is_advance: true` both retain the Step 3 behaviour.
+  if (body?.is_advance === false) return recordTdsReceipt(body, env);
+
   const {
     client_ref, received_paise, gst_rate_bps, receipt_mode = 'bank',
     advance_tax_basis = 'INCLUSIVE', place_of_supply,
@@ -1369,13 +1375,15 @@ async function recordServiceReceipt(request, env) {
         (client_ref, company_id, source, receipt_no, receipt_date, is_advance,
          receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
          client_name, client_gstin, place_of_supply, taxable_paise, cgst_paise,
-         sgst_paise, igst_paise, received_paise, narration, actor_id, business_date)
-      VALUES (?, ?, ?, ${receiptNo}, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         sgst_paise, igst_paise, received_paise, gross_settled_paise,
+         narration, actor_id, business_date)
+       VALUES (?, ?, ?, ${receiptNo}, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       client_ref, companyId, source, series, fy, series, fy, receiptDate,
       receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
-      client_name, client_gstin, buyerState, split.taxable_paise, taxSplit.cgst,
-      taxSplit.sgst, taxSplit.igst, receivedActual, narration, actor_id, business_date,
+       client_name, client_gstin, buyerState, split.taxable_paise, taxSplit.cgst,
+       taxSplit.sgst, taxSplit.igst, receivedActual, receivedActual,
+       narration, actor_id, business_date,
     ),
     ...voucherStatements(
       env.DB,
@@ -1406,6 +1414,433 @@ async function recordServiceReceipt(request, env) {
     taxable_paise: split.taxable_paise, tax_paise: split.tax_paise,
     received_paise: receivedActual,
   }, 201);
+}
+
+async function tdsReceiptFingerprint(body, allocations) {
+  const canonical = JSON.stringify({
+    invoice_ref: body.invoice_ref,
+    receipt_date: body.receipt_date,
+    receipt_mode: body.receipt_mode,
+    received_paise: body.received_paise,
+    gross_settled_paise: body.gross_settled_paise,
+    tds_deducted_paise: body.tds_deducted_paise,
+    deductor_ref: body.deductor_ref ?? null,
+    allocations: allocations
+      .map(a => ({
+        invoice_line_id: a?.invoice_line_id ?? null,
+        tds_section_code: a?.tds_section_code ?? null,
+        payee_type: a?.payee_type ?? 'any',
+        tds_base_paise: a?.tds_base_paise ?? null,
+        tds_deducted_paise: a?.tds_deducted_paise ?? null,
+        gross_allocated_paise: a?.gross_allocated_paise ?? null,
+        deduction_basis: a?.deduction_basis ?? 'GST_EXCLUSIVE',
+      }))
+      .sort((a, b) => (a.invoice_line_id ?? 0) - (b.invoice_line_id ?? 0)),
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * Record a receipt against a posted service invoice when the customer remits
+ * net of client-declared TDS. This is the direct CA-approved treatment:
+ *
+ *   Dr Bank + Dr TDS Receivable / Cr Sundry Debtors
+ *
+ * The configured section/rate/payment code is date-effective evidence, not a
+ * formula for the actual deduction. GST and Service Income are untouched.
+ */
+async function recordTdsReceipt(body, env) {
+  const {
+    client_ref, invoice_ref, receipt_date, receipt_mode = 'bank',
+    received_paise, gross_settled_paise, tds_deducted_paise = 0,
+    deductor_ref = null, tds_allocations = [], source = 'web',
+    actor_id = null, business_date = null, narration = '',
+  } = body ?? {};
+
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  if (typeof invoice_ref !== 'string' || invoice_ref.length < 1 || invoice_ref.length > 255)
+    return json({ error: 'invoice_ref must be a string (1-255 chars)' }, 400);
+  if (!Number.isSafeInteger(received_paise) || received_paise <= 0)
+    return json({ error: 'received_paise must be a positive safe integer' }, 400);
+  if (!Number.isSafeInteger(tds_deducted_paise) || tds_deducted_paise < 0)
+    return json({ error: 'tds_deducted_paise must be a non-negative safe integer' }, 400);
+  if (!Number.isSafeInteger(gross_settled_paise) || gross_settled_paise <= 0)
+    return json({ error: 'gross_settled_paise must be a positive safe integer' }, 400);
+  if (received_paise > Number.MAX_SAFE_INTEGER - tds_deducted_paise ||
+      received_paise + tds_deducted_paise !== gross_settled_paise) {
+    return json({ error: 'gross_settled_paise must equal received_paise plus tds_deducted_paise' }, 400);
+  }
+  if (receipt_mode !== 'bank')
+    return json({ error: 'TDS-adjusted receipts must use bank mode' }, 400);
+  if (!Array.isArray(tds_allocations) || tds_allocations.length > 200)
+    return json({ error: 'tds_allocations must be an array (max 200)' }, 400);
+  if (source !== 'web' && source !== 'android')
+    return json({ error: 'source must be web or android' }, 400);
+
+  const issued = refundDate(receipt_date);
+  if (!issued) return json({ error: 'receipt_date must be a valid date' }, 400);
+  if (tds_deducted_paise > 0 &&
+      (typeof deductor_ref !== 'string' || !deductor_ref.trim() || deductor_ref.length > 128)) {
+    return json({ error: 'deductor_ref is required for a TDS deduction (max 128 chars)' }, 400);
+  }
+
+  const companyId = companyIdFor(env);
+  const fingerprint = await tdsReceiptFingerprint(body, tds_allocations);
+  const existing = await env.DB.prepare(
+    `SELECT receipt_no, company_id, is_advance, request_fingerprint
+       FROM service_receipts WHERE client_ref = ?`
+  ).bind(client_ref).first();
+  if (existing) {
+    if (existing.company_id !== companyId)
+      return json({ error: 'client_ref belongs to another company' }, 409);
+    if (existing.is_advance === 1 || existing.request_fingerprint !== fingerprint)
+      return json({ error: 'client_ref was already used for a different receipt' }, 409);
+    return json({ ok: true, duplicate: true, receipt_no: existing.receipt_no }, 200);
+  }
+
+  const settings = await getSettingsForTransaction(env.DB);
+  if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
+      settings.accounting_framework_confirmed !== '1') {
+    return json({
+      error: 'accounting framework is not confirmed; set accounting_framework and accounting_framework_confirmed first',
+    }, 409);
+  }
+
+  const invoice = await env.DB.prepare(`
+    SELECT client_ref, company_id, invoice_date, total_paise,
+           engagement_type_code, place_of_supply
+      FROM service_invoices
+     WHERE client_ref = ? AND company_id = ?
+  `).bind(invoice_ref, companyId).first();
+  if (!invoice) return json({ error: 'service invoice does not exist' }, 404);
+
+  const posted = await env.DB.prepare(
+    `SELECT id FROM vouchers WHERE type = 'service_invoice' AND ref = ?`
+  ).bind(invoice_ref).first();
+  if (!posted) return json({ error: 'service invoice is not posted' }, 409);
+
+  const invoiceDate = refundDate(invoice.invoice_date);
+  if (!invoiceDate) return json({ error: 'service invoice has an invalid invoice date' }, 500);
+  const invoiceDay = istDateKey(invoiceDate);
+  const receiptDay = istDateKey(issued);
+  const tdsEventDate = invoiceDay <= receiptDay ? invoiceDay : receiptDay;
+  const prior = await env.DB.prepare(`
+    SELECT COALESCE(SUM(gross_settled_paise), 0) AS settled
+      FROM service_receipts
+     WHERE company_id = ? AND invoice_ref = ? AND is_advance = 0
+  `).bind(companyId, invoice_ref).first();
+  if (!Number.isSafeInteger(prior.settled) || prior.settled > invoice.total_paise ||
+      gross_settled_paise > invoice.total_paise - prior.settled) {
+    return json({ error: 'receipt exceeds the service invoice outstanding amount' }, 409);
+  }
+
+  if (tds_deducted_paise === 0 && tds_allocations.length > 0)
+    return json({ error: 'TDS allocations require a positive tds_deducted_paise' }, 400);
+  if (tds_deducted_paise > 0 && tds_allocations.length === 0)
+    return json({ error: 'TDS allocations are required when TDS is deducted' }, 400);
+
+  const { results: invoiceLines } = await env.DB.prepare(`
+    SELECT id, product_id, taxable_paise, cgst_paise, sgst_paise, igst_paise,
+           tds_section_code
+      FROM service_invoice_lines WHERE invoice_ref = ?
+  `).bind(invoice_ref).all();
+  const linesById = new Map(invoiceLines.map(line => [line.id, line]));
+  const seenLines = new Set();
+  const allocationRows = [];
+  let allocationGross = 0;
+  let allocationTds = 0;
+  const sectionRows = (await env.DB.prepare(
+    'SELECT section_code, payee_type, rate_bps, payment_code, verify, effective_from, effective_to FROM tds_section_master'
+  ).all()).results;
+
+  for (const allocation of tds_allocations) {
+    if (!Number.isSafeInteger(allocation?.invoice_line_id) || allocation.invoice_line_id <= 0)
+      return json({ error: 'each TDS allocation needs a positive invoice_line_id' }, 400);
+    if (seenLines.has(allocation.invoice_line_id))
+      return json({ error: `invoice line ${allocation.invoice_line_id} appears more than once` }, 400);
+    seenLines.add(allocation.invoice_line_id);
+    const line = linesById.get(allocation.invoice_line_id);
+    if (!line) return json({ error: `invoice line ${allocation.invoice_line_id} does not belong to the invoice` }, 404);
+
+    const gross = allocation.gross_allocated_paise;
+    const tdsBase = allocation.tds_base_paise;
+    const tds = allocation.tds_deducted_paise;
+    if (!Number.isSafeInteger(gross) || gross <= 0 ||
+        !Number.isSafeInteger(tdsBase) || tdsBase < 0 ||
+        !Number.isSafeInteger(tds) || tds < 0 || tds > gross || tdsBase > gross) {
+      return json({ error: `invalid TDS amounts for invoice line ${allocation.invoice_line_id}` }, 400);
+    }
+    const basis = allocation.deduction_basis ?? 'GST_EXCLUSIVE';
+    if (!['GST_EXCLUSIVE', 'GST_INCLUSIVE', 'NOT_APPLICABLE'].includes(basis))
+      return json({ error: 'deduction_basis must be GST_EXCLUSIVE, GST_INCLUSIVE, or NOT_APPLICABLE' }, 400);
+
+    let sectionCode = allocation.tds_section_code ?? line.tds_section_code;
+    if (!sectionCode) {
+      const mapped = await env.DB.prepare(`
+        SELECT section_code FROM service_tds_map
+         WHERE company_id = ? AND product_id = ?
+           AND effective_from <= ?
+           AND (effective_to IS NULL OR effective_to >= ?)
+         ORDER BY effective_from DESC LIMIT 1
+      `).bind(companyId, line.product_id, tdsEventDate, tdsEventDate).first();
+      sectionCode = mapped?.section_code ?? null;
+    }
+    if (!sectionCode) {
+      const engagement = await env.DB.prepare(
+        'SELECT tds_section_code FROM service_engagement_type WHERE company_id = ? AND code = ?'
+      ).bind(companyId, invoice.engagement_type_code).first();
+      sectionCode = engagement?.tds_section_code ?? null;
+    }
+    const payeeType = allocation.payee_type ?? 'any';
+    let override = null;
+    if (deductor_ref && sectionCode) {
+      override = await env.DB.prepare(`
+        SELECT section_code, certificate_no, override_rate_bps,
+               valid_from, valid_to
+          FROM client_tds_override
+         WHERE company_id = ? AND client_ref = ? AND section_code = ?
+           AND valid_from <= ? AND valid_to >= ?
+         ORDER BY valid_from DESC LIMIT 1
+      `).bind(companyId, deductor_ref.trim(), sectionCode, tdsEventDate, tdsEventDate).first();
+    }
+    let resolved;
+    try {
+      resolved = sectionCode
+        ? resolveTds(sectionRows, { section_code: sectionCode, date: tdsEventDate, payee_type: payeeType }, override)
+        : null;
+    } catch (error) {
+      return serviceInvalidToResponse(error) ?? json({ error: 'invalid TDS event date' }, 400);
+    }
+    if (!resolved || resolved.verify !== 0 || !resolved.payment_code)
+      return json({ error: `no confirmed TDS section is effective for invoice line ${allocation.invoice_line_id}` }, 409);
+
+    if (allocationGross > Number.MAX_SAFE_INTEGER - gross || allocationTds > Number.MAX_SAFE_INTEGER - tds)
+      return json({ error: 'TDS allocation total is too large' }, 400);
+    allocationGross += gross;
+    allocationTds += tds;
+    allocationRows.push({
+      invoice_line_id: line.id,
+      payee_type: payeeType,
+      tds_section_code: resolved.section_code,
+      payment_code: resolved.payment_code,
+      tds_rate_bps: resolved.rate_bps,
+      certificate_no: override?.certificate_no ?? null,
+      tds_event_date: tdsEventDate,
+      tds_base_paise: tdsBase,
+      tds_deducted_paise: tds,
+      gross_allocated_paise: gross,
+      deduction_basis: basis,
+    });
+  }
+
+  if (tds_deducted_paise > 0 &&
+      (allocationGross !== gross_settled_paise || allocationTds !== tds_deducted_paise)) {
+    return json({ error: 'TDS allocations must sum to the receipt gross and deduction totals' }, 400);
+  }
+
+  let voucher;
+  try {
+    voucher = tdsReceiptVoucherLines({
+      receivedPaise: received_paise,
+      tdsPaise: tds_deducted_paise,
+      grossPaise: gross_settled_paise,
+    });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+
+  const receiptDate = dbDate(issued);
+  const series = settings.receipt_voucher_series ?? 'RV';
+  if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
+    return json({ error: 'receipt_voucher_series would produce a number longer than 16 characters' }, 500);
+  const fy = fyLabel(issued, settings.fy_start ?? '04-01');
+  const receiptNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
+    FROM invoice_series WHERE series = ? AND fy = ?)`;
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
+       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy),
+    env.DB.prepare(`
+      INSERT INTO service_receipts
+        (client_ref, company_id, source, receipt_no, receipt_date, is_advance,
+         receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
+         client_name, client_gstin, place_of_supply, taxable_paise, cgst_paise,
+         sgst_paise, igst_paise, received_paise, invoice_ref, gross_settled_paise,
+         tds_deducted_paise, deductor_ref, tds_event_date,
+         tds_reconciliation_status, request_fingerprint, narration, actor_id, business_date)
+      SELECT ?, ?, ?, ${receiptNo}, ?, 0, 'bank', 'INCLUSIVE', 0,
+             engagement_type_code, '', NULL, place_of_supply, 0, 0, 0, 0,
+             ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        FROM service_invoices WHERE client_ref = ? AND company_id = ?
+    `).bind(
+      client_ref, companyId, source, series, fy, series, fy, receiptDate,
+      received_paise, invoice_ref, gross_settled_paise, tds_deducted_paise,
+      deductor_ref?.trim() ?? null, tds_deducted_paise > 0 ? tdsEventDate : null,
+      tds_deducted_paise > 0 ? 'PENDING' : 'NOT_APPLICABLE', fingerprint,
+      narration, actor_id, business_date, invoice_ref, companyId,
+    ),
+    ...allocationRows.map(row => env.DB.prepare(`
+      INSERT INTO tds_receipt_allocations
+        (company_id, receipt_ref, invoice_ref, invoice_line_id, deductor_ref,
+         payee_type, tds_section_code, payment_code, tds_rate_bps, certificate_no,
+         tds_event_date, tds_base_paise, tds_deducted_paise, gross_allocated_paise,
+         deduction_basis)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      companyId, client_ref, invoice_ref, row.invoice_line_id, deductor_ref.trim(),
+      row.payee_type, row.tds_section_code, row.payment_code, row.tds_rate_bps,
+      row.certificate_no, row.tds_event_date, row.tds_base_paise,
+      row.tds_deducted_paise, row.gross_allocated_paise, row.deduction_basis,
+    )),
+    ...voucherStatements(
+      env.DB,
+      { type: 'service_receipt', ref: client_ref, narration: narration || 'TDS-adjusted service receipt', date: receiptDate },
+      voucher.lines,
+    ),
+  ];
+
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? '')) {
+      const dup = await env.DB.prepare(
+        'SELECT receipt_no, company_id, request_fingerprint FROM service_receipts WHERE client_ref = ?'
+      ).bind(client_ref).first();
+      if (dup?.company_id === companyId && dup.request_fingerprint === fingerprint)
+        return json({ ok: true, duplicate: true, receipt_no: dup.receipt_no }, 200);
+      return json({ error: 'receipt numbering or idempotency conflict; retry' }, 409);
+    }
+    throw error;
+  }
+
+  const created = await env.DB.prepare(
+    'SELECT receipt_no FROM service_receipts WHERE client_ref = ?'
+  ).bind(client_ref).first();
+  return json({
+    ok: true, receipt_no: created.receipt_no, invoice_ref,
+    received_paise: received_paise, gross_settled_paise, tds_deducted_paise,
+    tds_event_date: tds_deducted_paise > 0 ? tdsEventDate : null,
+  }, 201);
+}
+
+/** Record a reviewed 26AS/AIS match without editing the original receipt. */
+async function reconcileTdsReceipt(receiptRef, request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const {
+    reconciliation_ref, matches, financial_year, quarter, deductor_tan,
+    statement_ref, statement_date, actor_id = null, business_date = null,
+  } = body ?? {};
+  if (typeof reconciliation_ref !== 'string' || reconciliation_ref.length < 1 || reconciliation_ref.length > 255)
+    return json({ error: 'reconciliation_ref must be a string (1-255 chars)' }, 400);
+  if (!Array.isArray(matches) || matches.length === 0 || matches.length > 200)
+    return json({ error: 'matches must be a non-empty array (max 200)' }, 400);
+  if (!/^\d{2}-\d{2}$/.test(financial_year ?? '') || !/^Q[1-4]$/.test(quarter ?? ''))
+    return json({ error: 'financial_year must be NN-NN and quarter must be Q1, Q2, Q3, or Q4' }, 400);
+  if (typeof deductor_tan !== 'string' || !deductor_tan.trim() || deductor_tan.length > 32 ||
+      typeof statement_ref !== 'string' || !statement_ref.trim() || statement_ref.length > 255)
+    return json({ error: 'deductor_tan and statement_ref are required' }, 400);
+  const statementDate = refundDate(statement_date);
+  if (!statementDate) return json({ error: 'statement_date must be a valid date' }, 400);
+
+  const companyId = companyIdFor(env);
+  const existingEvent = await env.DB.prepare(
+    'SELECT company_id FROM tds_reconciliation_events WHERE reconciliation_ref = ?'
+  ).bind(reconciliation_ref).first();
+  if (existingEvent) {
+    if (existingEvent.company_id !== companyId)
+      return json({ error: 'reconciliation_ref belongs to another company' }, 409);
+    return json({ ok: true, duplicate: true, reconciliation_ref }, 200);
+  }
+
+  const receipt = await env.DB.prepare(`
+    SELECT client_ref, tds_deducted_paise, is_advance, company_id
+      FROM service_receipts
+     WHERE client_ref = ? AND company_id = ? AND is_advance = 0
+  `).bind(receiptRef, companyId).first();
+  if (!receipt) return json({ error: 'TDS-adjusted service receipt does not exist' }, 404);
+  if (!Number.isSafeInteger(receipt.tds_deducted_paise) || receipt.tds_deducted_paise <= 0)
+    return json({ error: 'receipt has no TDS allocation to reconcile' }, 409);
+
+  const ids = [];
+  const seen = new Set();
+  for (const match of matches) {
+    if (!Number.isSafeInteger(match?.allocation_id) || match.allocation_id <= 0 ||
+        !Number.isSafeInteger(match?.matched_paise) || match.matched_paise <= 0)
+      return json({ error: 'each match needs a positive allocation_id and matched_paise' }, 400);
+    if (seen.has(match.allocation_id))
+      return json({ error: `allocation ${match.allocation_id} appears more than once` }, 400);
+    seen.add(match.allocation_id); ids.push(match.allocation_id);
+  }
+  const { results: allocations } = await env.DB.prepare(`
+    SELECT id, tds_deducted_paise, matched_paise
+      FROM tds_receipt_allocations
+     WHERE company_id = ? AND receipt_ref = ? AND id IN (${ids.map(() => '?').join(',')})
+  `).bind(companyId, receiptRef, ...ids).all();
+  if (allocations.length !== ids.length)
+    return json({ error: 'one or more TDS allocations do not belong to the receipt' }, 404);
+  const byId = new Map(allocations.map(row => [row.id, row]));
+  let eventTotal = 0;
+  for (const match of matches) {
+    const allocation = byId.get(match.allocation_id);
+    if (match.matched_paise > allocation.tds_deducted_paise - allocation.matched_paise)
+      return json({ error: `match exceeds the TDS deduction on allocation ${match.allocation_id}` }, 409);
+    if (eventTotal > Number.MAX_SAFE_INTEGER - match.matched_paise)
+      return json({ error: 'reconciliation total is too large' }, 400);
+    eventTotal += match.matched_paise;
+  }
+  const allAllocationRows = (await env.DB.prepare(
+    'SELECT tds_deducted_paise, matched_paise FROM tds_receipt_allocations WHERE company_id = ? AND receipt_ref = ?'
+  ).bind(companyId, receiptRef).all()).results;
+  const totalAfter = allAllocationRows.reduce((sum, row) => sum + row.matched_paise, 0) + eventTotal;
+  if (totalAfter > receipt.tds_deducted_paise)
+    return json({ error: 'reconciliation exceeds the receipt TDS total' }, 409);
+  const status = totalAfter === receipt.tds_deducted_paise ? 'MATCHED' : 'PARTIAL';
+  const statements = [
+    env.DB.prepare(`
+      INSERT INTO tds_reconciliation_events
+        (reconciliation_ref, company_id, receipt_ref, financial_year, quarter,
+         deductor_tan, statement_ref, statement_date, actor_id, business_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      reconciliation_ref, companyId, receiptRef, financial_year, quarter,
+      deductor_tan.trim(), statement_ref.trim(), dbDate(statementDate), actor_id, business_date,
+    ),
+    ...matches.flatMap(match => [
+      env.DB.prepare(`
+        INSERT INTO tds_reconciliation_event_lines (event_ref, allocation_id, matched_paise)
+        VALUES (?, ?, ?)
+      `).bind(reconciliation_ref, match.allocation_id, match.matched_paise),
+      env.DB.prepare(`
+        UPDATE tds_receipt_allocations
+           SET matched_paise = matched_paise + ?,
+               reconciliation_status = CASE
+                 WHEN matched_paise + ? = tds_deducted_paise THEN 'MATCHED'
+                 ELSE 'PARTIAL'
+               END
+         WHERE id = ? AND company_id = ? AND receipt_ref = ?
+      `).bind(match.matched_paise, match.matched_paise, match.allocation_id, companyId, receiptRef),
+    ]),
+    env.DB.prepare(
+      'UPDATE service_receipts SET tds_reconciliation_status = ? WHERE client_ref = ? AND company_id = ?'
+    ).bind(status, receiptRef, companyId),
+  ];
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? ''))
+      return json({ error: 'reconciliation_ref or statement_ref was already used' }, 409);
+    throw error;
+  }
+  return json({ ok: true, reconciliation_ref, matched_paise: eventTotal, status }, 201);
 }
 
 /**

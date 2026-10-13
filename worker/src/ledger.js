@@ -234,6 +234,41 @@ export function advanceReceiptVoucherLines({
 }
 
 /**
+ * Journal entry for a TDS-adjusted service receipt (Phase 3 Step 4).
+ *
+ * The client remits the net amount and declares the TDS withheld. The full
+ * invoice settlement closes Sundry Debtors; TDS is a separate receivable and
+ * never reduces output GST or service income:
+ *
+ *   Dr Bank                 net received
+ *   Dr TDS Receivable       client-declared deduction
+ *      Cr Sundry Debtors    gross settlement
+ *
+ * The receipt route deliberately accepts the actual deduction instead of
+ * recomputing it from the configured statutory rate. That rate is snapshotted
+ * for audit and reconciliation context, while the remittance advice controls
+ * the amount posted.
+ */
+export function tdsReceiptVoucherLines({ receivedPaise, tdsPaise, grossPaise }) {
+  if (!Number.isSafeInteger(receivedPaise) || receivedPaise <= 0) {
+    throw new UnbalancedVoucher('TDS receipt net amount must be positive');
+  }
+  if (!Number.isSafeInteger(tdsPaise) || tdsPaise < 0) {
+    throw new UnbalancedVoucher('TDS receipt deduction must be a non-negative integer');
+  }
+  if (!Number.isSafeInteger(grossPaise) || grossPaise <= 0 ||
+      receivedPaise > Number.MAX_SAFE_INTEGER - tdsPaise ||
+      receivedPaise + tdsPaise !== grossPaise) {
+    throw new UnbalancedVoucher('TDS receipt amounts do not reconcile');
+  }
+  return buildVoucher([
+    dr(ACC.BANK, receivedPaise),
+    dr(ACC.TDS_RECEIVABLE, tdsPaise),
+    cr(ACC.DEBTORS, grossPaise),
+  ]);
+}
+
+/**
  * Journal entry for a linked supplier return / debit note.
  *
  * The vendor balance is reduced; no cash or bank account moves until a later
