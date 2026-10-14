@@ -28,7 +28,48 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Phase 6 party master — 2026-10-14 (CURRENT)
+### Sales / UPI QR collection — 2026-10-14 (CURRENT)
+
+**Beta Slice 3 delivered — merchant UPI VPA settings + UPI payment-URI builder,
+verified.** Branch: `feat/p5-auth-foundation`. Non-posting: this builds the
+standard BHIM/UPI deep link for a counter QR; it creates and settles NO sale.
+
+- `worker/src/upi.js` (new, pure, no DB, no posting): `buildUpiUri({ vpa,
+  payeeName, amountPaise, note, txnRef })` → canonical
+  `upi://pay?pa=&pn=&am=&cu=INR&tn=&tr=`. The `am` field is EXACT rupees.paise
+  assembled from integer paise (no float divide). All params URL-encoded so a
+  name/note with spaces/`&`/`#` cannot corrupt the URI. `validateUpiVpa`
+  shape-checks `name@handle` (address ≥2, handle ≥2) and lower-cases.
+- `worker/src/index.js`: `merchant_upi_vpa` + `merchant_upi_name` added to
+  `WRITABLE_SETTINGS`; `putSettings` shape-validates the VPA (rejects malformed
+  → 400) and `settingValue` stores it lower-cased (mirrors `state_code`);
+  `GET /shop` surfaces both; new route `GET /upi/payment-uri?amount_paise=&note=&ref=`
+  gated `sales.create` (so a till/sales session at the counter can call it).
+  Handler reads the amount, loads the merchant VPA/name (payee falls back
+  legal_name → "Merchant"), returns `{ uri, amount_paise, vpa, payee_name }`
+  plus an explicit note that a QR is NOT a payment confirmation; 409 when no VPA
+  is configured, 400 on a non-positive/non-integer amount.
+- Tests (tests-first): `upi.test.js` (9 pure — canonical URI, exact amount
+  formatting incl. 0.01 and large, note/ref encoding, zero/negative/float/
+  non-integer rejection, VPA validation/normalisation) and `upi-http.test.js`
+  (7 — settings round-trip + lower-case in `/shop`, malformed VPA 400,
+  exact-URI build, payee fallback, no-VPA 409, bad-amount 400, till token may
+  generate a URI but creates no sale/voucher). Registered in BOTH `test` and
+  `test:unit`.
+- **Verified:** `npm run test:unit` = **503/503 pass, 0 fail** (was 487; +16,
+  zero regressions). `node --check` clean on `index.js`, `upi.js`.
+  `git diff --ignore-all-space` shows only the intended ~73 index.js lines; no
+  posting/tax/numbering/ledger logic changed. Nothing posts.
+- **Next action (RESUME HERE):** The next beta slice is **party ledger /
+  debit-credit** — a running per-party ledger over the posted vouchers (reads
+  the party master from Slice 2; the opening-balance voucher already feeds it),
+  with aging buckets. Confirm with the owner whether any new posting (e.g.
+  receipts/payments against a party) is in scope before writing posting code;
+  a pure read/report over existing vouchers posts nothing. Re-confirm the
+  503/503 baseline first. Later: stock add/remove, bulk XLS import, geofencing
+  (Phase 7, DPDP opt-in LAST), Android/POS-layout + API-connect + APK.
+
+### Phase 6 party master — 2026-10-14 (SUPERSEDED AS CURRENT)
 
 **Beta Slice 2 delivered — party master with opening-balance ledger posting,
 verified.** Branch: `feat/p5-auth-foundation` (continuing the beta track). The

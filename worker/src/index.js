@@ -55,6 +55,10 @@ import {
   validateParty,
   Invalid as InvalidParty,
 } from './parties.js';
+import {
+  buildUpiUri, validateUpiVpa,
+  Invalid as InvalidUpi,
+} from './upi.js';
 import { putItemImage, getImage } from './images.js';
 import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
@@ -161,6 +165,7 @@ export default {
         })) ??
         route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
+        route('/upi/payment-uri', 'GET', 'sales.create', () => upiPaymentUri(url, env)) ??
         route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env)) ??
         route('/debit-notes', 'POST', 'purchases.return', () => recordDebitNoteAtomic(request, env)) ??
         route('/reports/stock', 'GET', 'reports.view', () => reportStock(url, env)) ??
@@ -264,6 +269,52 @@ async function getShop(env) {
     price_mode: s.price_mode ?? 'inclusive',
     round_off_enabled: s.round_off_enabled !== '0',
     bill_format: s.bill_format ?? '58mm',
+    merchant_upi_vpa: s.merchant_upi_vpa ?? '',
+    merchant_upi_name: s.merchant_upi_name ?? '',
+  });
+}
+
+/**
+ * Build a UPI payment URI for the given amount, so the counter can show a QR for
+ * one-tap collection. Reads the merchant VPA/name from settings; it does NOT
+ * create or confirm a sale — receiving the money still happens through the
+ * normal `payment_mode: upi` path at POST /sales. Gated at sales.create so a
+ * till/sales session at the counter can call it.
+ *
+ * Query: amount_paise (required, positive integer), note (optional), ref
+ * (optional merchant transaction reference, e.g. the invoice number).
+ */
+async function upiPaymentUri(url, env) {
+  const raw = url.searchParams.get('amount_paise');
+  const amountPaise = Number(raw);
+  if (raw === null || !Number.isInteger(amountPaise) || amountPaise <= 0) {
+    return json({ error: 'amount_paise must be a positive integer' }, 400);
+  }
+
+  const s = await loadSettings(env);
+  const vpa = (s.merchant_upi_vpa ?? '').trim();
+  if (!vpa) {
+    return json({ error: 'no merchant UPI VPA configured; set merchant_upi_vpa in settings' }, 409);
+  }
+  const payeeName = (s.merchant_upi_name ?? '').trim() || (s.legal_name ?? '').trim() || 'Merchant';
+  const note = url.searchParams.get('note') ?? undefined;
+  const txnRef = url.searchParams.get('ref') ?? undefined;
+
+  let uri;
+  try {
+    uri = buildUpiUri({ vpa, payeeName, amountPaise, note, txnRef });
+  } catch (err) {
+    if (err instanceof InvalidUpi) return json({ error: err.message }, 400);
+    throw err;
+  }
+  return json({
+    uri,
+    amount_paise: amountPaise,
+    vpa,
+    payee_name: payeeName,
+    // A QR is a request for payment, not a receipt. The client must not treat
+    // generating this as money received.
+    note: 'generating a payment QR does not confirm payment',
   });
 }
 
@@ -390,6 +441,10 @@ const WRITABLE_SETTINGS = new Set([
   'entity_listed', 'entity_net_worth_paise', 'entity_in_ind_as_group',
   'entity_ind_as_voluntary', 'accounting_framework_basis',
   'service_invoice_series', 'receipt_voucher_series',
+  // Phase 6 beta: merchant UPI collection. The VPA (name@handle) and the payee
+  // name shown in the payer's app, used to build a UPI QR for counter
+  // collection. Storing them never confirms or captures a payment.
+  'merchant_upi_vpa', 'merchant_upi_name',
 ]);
 
 /**
@@ -403,6 +458,9 @@ const settingValue = (key, v) => {
   // Store the canonical form, so "7" becomes "07" and a stray space is gone
   // before it can ever be string-compared against a place of supply.
   if (key === 'state_code') return normalizeStateCode(v) ?? String(v);
+  // Store the VPA in its canonical lower-case form (UPI is case-insensitive);
+  // putSettings has already validated the shape.
+  if (key === 'merchant_upi_vpa') return String(v).trim().toLowerCase();
   return String(v);
 };
 
@@ -433,6 +491,21 @@ async function putSettings(request, env) {
   }
   if (body.state_code !== undefined && !normalizeStateCode(body.state_code)) {
     return json({ error: 'state_code must be a GST state code: 01-38, 97 or 99' }, 400);
+  }
+
+  // Merchant UPI VPA: shape-check before storing, so a malformed VPA never
+  // reaches the QR builder. settingValue stores the canonical lower-case form.
+  // The payee name is free text.
+  if (body.merchant_upi_vpa !== undefined && String(body.merchant_upi_vpa).trim() !== '') {
+    try {
+      validateUpiVpa(body.merchant_upi_vpa);
+    } catch (err) {
+      if (err instanceof InvalidUpi) return json({ error: err.message }, 400);
+      throw err;
+    }
+  }
+  if (body.merchant_upi_name !== undefined && String(body.merchant_upi_name).length > 100) {
+    return json({ error: 'merchant_upi_name must be at most 100 chars' }, 400);
   }
 
   // fy_start is parsed by fyLabel with split('-').map(Number), so "2026-04-01"
