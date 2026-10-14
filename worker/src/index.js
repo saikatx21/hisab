@@ -60,6 +60,7 @@ import {
   buildUpiUri, validateUpiVpa,
   Invalid as InvalidUpi,
 } from './upi.js';
+import { parseCsv, planPartyImport, planStockImport } from './bulkimport.js';
 import { putItemImage, getImage } from './images.js';
 import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
@@ -208,6 +209,7 @@ export default {
         route('/parties', 'GET', 'admin.all', () => listParties(url, env)) ??
         routeId('/parties/:id', 'GET', 'admin.all', p => getParty(p.id, env)) ??
         route('/parties', 'POST', 'admin.all', () => createParty(request, env)) ??
+        route('/parties/import', 'POST', 'admin.all', () => importParties(request, env)) ??
         routeId('/parties/:id', 'PATCH', 'admin.all', p => updateParty(p.id, request, env)) ??
         routeId('/parties/:id/ledger', 'GET', 'admin.all', p => partyLedger(p.id, url, env)) ??
         routeId('/parties/:id/receipts', 'POST', 'admin.all', p => recordPartyReceipt(p.id, request, env)) ??
@@ -225,6 +227,7 @@ export default {
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         route('/stock-adjustments', 'GET', 'inventory.read', () => listStockAdjustments(url, env)) ??
         route('/stock-adjustments', 'POST', 'inventory.write', () => recordStockAdjustment(request, env)) ??
+        route('/stock/import', 'POST', 'inventory.write', () => importStock(request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
           ? getImage(env, `items/${p.id}`, cors)
           : json({ error: 'image storage not configured' }, 503)) ??
@@ -1306,6 +1309,87 @@ async function createParty(request, env) {
     `SELECT ${PARTY_COLUMNS} FROM parties WHERE company_id = ? AND code = ?`
   ).bind(companyId, party.code).first();
   return json({ ok: true, id: row?.id, code: party.code, party: row }, 201);
+}
+
+/**
+ * Bulk-import parties from a CSV body (Content-Type text/csv or a JSON
+ * { csv: "..." }). Each valid row is inserted; a row that fails validation or
+ * duplicates an existing code is reported, not fatal. Parties with an opening
+ * balance post the balanced opening-balance voucher through the ledger, exactly
+ * like a single create. Returns a per-row report.
+ */
+async function importParties(request, env) {
+  const csv = await readCsvBody(request);
+  if (csv.error) return json({ error: csv.error }, 400);
+
+  let rows;
+  try {
+    rows = parseCsv(csv.text);
+  } catch {
+    return json({ error: 'could not parse CSV' }, 400);
+  }
+  const plan = planPartyImport(rows);
+  const companyId = companyIdFor(env);
+  const created = [];
+  const errors = [...plan.errors];
+
+  for (let idx = 0; idx < plan.valid.length; idx += 1) {
+    const party = plan.valid[idx];
+    const statements = [
+      env.DB.prepare(
+        `INSERT INTO parties
+           (company_id, code, name, party_type, gstin, phone, email, billing_address,
+            state_code, credit_limit_paise, credit_days, opening_balance_paise,
+            opening_balance_dir, opening_balance_as_on, actor_id, business_date)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        companyId, party.code, party.name, party.party_type, party.gstin,
+        party.phone, party.email, party.billing_address, party.state_code,
+        party.credit_limit_paise, party.credit_days, party.opening_balance_paise,
+        party.opening_balance_dir, party.opening_balance_as_on, party.actor_id,
+        party.business_date,
+      ),
+    ];
+    if (party.opening_balance_dir !== 'none') {
+      let voucher;
+      try {
+        voucher = partyOpeningBalanceVoucherLines({
+          partyType: party.party_type, dir: party.opening_balance_dir,
+          amountPaise: party.opening_balance_paise,
+        });
+      } catch (err) {
+        errors.push({ code: party.code, error: err.message });
+        continue;
+      }
+      statements.push(...voucherStatements(
+        env.DB,
+        {
+          type: 'party_opening_balance', ref: `OB-${party.code}`,
+          narration: `Opening balance ${party.party_type} ${party.code}`,
+          date: dbDate(refundDate(party.opening_balance_as_on)),
+        },
+        voucher.lines,
+      ));
+    }
+    try {
+      await env.DB.batch(statements);
+      created.push(party.code);
+    } catch (err) {
+      if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? '')) {
+        errors.push({ code: party.code, error: 'a party with that code already exists' });
+      } else {
+        throw err;
+      }
+    }
+  }
+
+  return json({
+    ok: true,
+    total_rows: rows.length,
+    created: created.length,
+    created_codes: created,
+    errors,
+  }, errors.length && created.length === 0 ? 400 : 201);
 }
 
 /**
@@ -3629,6 +3713,80 @@ async function listStockAdjustments(url, env) {
       ORDER BY txn_date DESC, id DESC`
   ).bind(...binds).all();
   return json(results);
+}
+
+/**
+ * Read a CSV import body. Accepts a raw text/csv body or a JSON object
+ * { "csv": "..." }. Returns { text } or { error }.
+ */
+async function readCsvBody(request) {
+  const ct = (request.headers.get('Content-Type') || '').toLowerCase();
+  try {
+    if (ct.includes('application/json')) {
+      const body = await request.json();
+      if (!body || typeof body.csv !== 'string') return { error: 'JSON body must have a string "csv" field' };
+      return { text: body.csv };
+    }
+    const text = await request.text();
+    if (!text || !text.trim()) return { error: 'empty CSV body' };
+    return { text };
+  } catch {
+    return { error: 'could not read request body' };
+  }
+}
+
+/**
+ * Bulk-import opening stock from a CSV body (product_id,qty,cost_paise). Each
+ * valid row for an existing good adds a FIFO lot and posts
+ * Dr Stock / Cr Stock Adjustment (3100) — the same entry as a single opening
+ * stock add. A bad row (shape, unknown item, or a service) is reported, not
+ * fatal. Returns a per-row report.
+ */
+async function importStock(request, env) {
+  const csv = await readCsvBody(request);
+  if (csv.error) return json({ error: csv.error }, 400);
+
+  let rows;
+  try {
+    rows = parseCsv(csv.text);
+  } catch {
+    return json({ error: 'could not parse CSV' }, 400);
+  }
+  const plan = planStockImport(rows);
+  const errors = [...plan.errors];
+  const added = [];
+
+  for (const r of plan.valid) {
+    const item = await env.DB.prepare('SELECT id, kind FROM products WHERE id = ?').bind(r.product_id).first();
+    if (!item) { errors.push({ product_id: r.product_id, error: 'unknown item' }); continue; }
+    if (item.kind === 'service') { errors.push({ product_id: r.product_id, error: 'a service cannot hold stock' }); continue; }
+
+    const voucher = buildVoucher([
+      { account: ACC.STOCK, debit: r.cost_paise, credit: 0 },
+      { account: '3100', debit: 0, credit: r.cost_paise },
+    ]);
+    try {
+      await env.DB.batch([
+        lotInsert(env.DB, { productId: r.product_id, qty: r.qty, costPaise: r.cost_paise }),
+        ...voucherStatements(
+          env.DB,
+          { type: 'journal', ref: `import:${r.product_id}:${Date.now()}:${added.length}`, narration: `Bulk opening stock ${r.product_id}` },
+          voucher.lines,
+        ),
+      ]);
+      added.push({ product_id: r.product_id, qty: r.qty, cost_paise: r.cost_paise });
+    } catch (err) {
+      errors.push({ product_id: r.product_id, error: 'could not add stock' });
+    }
+  }
+
+  return json({
+    ok: true,
+    total_rows: rows.length,
+    added: added.length,
+    added_items: added,
+    errors,
+  }, errors.length && added.length === 0 ? 400 : 201);
 }
 
 

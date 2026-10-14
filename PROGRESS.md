@@ -28,7 +28,43 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Stock add/remove adjustments — 2026-10-15 (CURRENT)
+### Bulk CSV import (parties + stock) — 2026-10-15 (CURRENT)
+
+**Beta Slice 6 delivered — dependency-free bulk CSV import, verified.** Branch:
+`feat/p5-auth-foundation`.
+
+- `worker/src/bulkimport.js` (new, pure, no DB): `parseCsv` (RFC4180-style —
+  quoted fields with commas/newlines/escaped quotes, CRLF, header-keyed rows),
+  `planPartyImport` (reuses `validateParty`), `planStockImport`. Each builder
+  returns `{ valid, errors:[{line,error}] }` so a bad row is reported by line,
+  not fatal.
+- **CSV, not XLSX, on purpose:** a real `.xlsx` is a binary ZIP+XML format that
+  needs a library (a new dependency requiring approval). CSV is the common bulk
+  export and parses correctly with zero dependency; an XLSX→rows adapter can be
+  added later without touching the planners or routes.
+- `worker/src/index.js`: `POST /parties/import` (`admin.all`) and
+  `POST /stock/import` (`inventory.write`). `readCsvBody` accepts a raw
+  `text/csv` body or JSON `{ csv }`. Party import inserts each valid party and,
+  when an opening balance is set, posts the balanced opening-balance voucher —
+  per row, in its own batch — and reports validation failures and duplicate
+  codes without aborting the file (all-bad → 400). Stock import adds a FIFO lot
+  and posts **Dr Stock / Cr Stock Adjustment (3100)** for each valid existing
+  good; unknown items and services are reported.
+- Tests: `bulkimport.test.js` (9 pure — CSV edge cases, party/stock planning),
+  `bulk-import-http.test.js` (8 — create+report, duplicate reported not fatal,
+  JSON body, till denied, stock lots + trial net 0, service rejected, all-bad
+  400, empty body 400). Registered in both scripts.
+- **Verified:** `npm run test:unit` = **549/549 pass, 0 fail** (was 532; +17,
+  zero regressions). `node --check` clean. `git diff --ignore-all-space` shows
+  only the intended index.js lines. No production migration/deploy.
+- **Next action (RESUME HERE):** remaining beta backend item is **party groups**
+  (optional grouping for parties); after that the beta is **Android-side only** —
+  faster POS layout, API connection, and the beta APK (built via Codemagic/
+  GitHub Actions, not locally) — and finally **geofencing** (Phase 7, DPDP
+  opt-in, LAST). Re-confirm the 549/549 baseline first. Production deploy of
+  migrations 0018-0022 is a separate owner-approved step.
+
+### Stock add/remove adjustments — 2026-10-15 (SUPERSEDED AS CURRENT)
 
 **Beta Slice 5 delivered — stock add/remove adjustments, verified.** Branch:
 `feat/p5-auth-foundation`.

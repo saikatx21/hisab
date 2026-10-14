@@ -1,0 +1,161 @@
+/**
+ * Bulk CSV import routes (Phase 6): POST /parties/import and POST /stock/import.
+ *
+ * Proves: valid rows are created and bad rows are reported (not fatal); a party
+ * opening balance posts its voucher; a duplicate code is reported; stock import
+ * adds FIFO lots and posts Dr Stock / Cr 3100; unknown items/services are
+ * reported; the till token is denied party import.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/index.js';
+
+const TOKEN = 'test-token';
+const ADMIN = 'admin-token-x';
+const migrations = [
+  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
+  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
+  '0008_supplier_returns.sql', '0009_service_rate_cards.sql',
+  '0010_projects_timesheets.sql', '0011_service_posting_foundation.sql',
+  '0012_service_billing_gating.sql', '0013_service_invoices.sql',
+  '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
+  '0016_service_wip.sql', '0017_service_over_time.sql',
+  '0018_auth_users_sessions.sql', '0019_parties.sql', '0020_party_transactions.sql',
+  '0021_party_invoices.sql', '0022_stock_adjustments.sql',
+].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+
+function fixture(t) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const sql of migrations) sqlite.exec(sql);
+  t.after(() => sqlite.close());
+
+  function statement(sql, params = []) {
+    return {
+      bind: (...values) => statement(sql, values),
+      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+      async run() { return sqlite.prepare(sql).run(...params); },
+    };
+  }
+  const DB = {
+    prepare: sql => statement(sql),
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const s of statements) results.push(await s.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    },
+  };
+  const env = { DB, COMPANY_ID: 'shop-a', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const call = (path, { token = ADMIN, method = 'GET', csv, body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    let payload;
+    if (csv !== undefined) { headers.set('Content-Type', 'text/csv'); payload = csv; }
+    else if (body !== undefined) { headers.set('Content-Type', 'application/json'); payload = JSON.stringify(body); }
+    return worker.fetch(new Request(`https://worker.test${path}`, { method, headers, body: payload }), env);
+  };
+  return { sqlite, env, call };
+}
+
+// --- party import -----------------------------------------------------------
+
+test('party import creates valid rows and reports bad ones', async t => {
+  const f = fixture(t);
+  const csv = [
+    'code,name,party_type,opening_balance_paise,opening_balance_dir,opening_balance_as_on',
+    'C1,Alice,customer,,,',
+    'C2,Bob,customer,100000,dr,2026-04-01',
+    'C3,Bad,vendor,,,',
+  ].join('\n');
+  const res = await f.call('/parties/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 2);
+  assert.equal(body.errors.length, 1);
+  assert.match(body.errors[0].error, /party_type/);
+  // both parties exist
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM parties").get().n, 2);
+  // C2's opening balance posted a voucher Dr Debtors / Cr 3200
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 1);
+  const net = f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) d FROM voucher_lines').get().d;
+  assert.equal(net, 0, 'trial balance nets to zero');
+});
+
+test('party import reports a duplicate code without aborting the batch', async t => {
+  const f = fixture(t);
+  await f.call('/parties/import', { method: 'POST', csv: 'code,name,party_type\nC1,Alice,customer' });
+  const res = await f.call('/parties/import', { method: 'POST', csv: 'code,name,party_type\nC1,Dup,customer\nC9,New,customer' });
+  const body = await res.json();
+  assert.equal(body.created, 1, 'the new one is created');
+  assert.equal(body.created_codes[0], 'C9');
+  assert.ok(body.errors.some(e => e.code === 'C1'), 'the duplicate is reported');
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM parties").get().n, 2);
+});
+
+test('party import accepts a JSON { csv } body too', async t => {
+  const f = fixture(t);
+  const res = await f.call('/parties/import', { method: 'POST', body: { csv: 'code,name,party_type\nJ1,Json,customer' } });
+  const body = await res.json();
+  assert.equal(body.created, 1);
+});
+
+test('the till token cannot bulk-import parties', async t => {
+  const f = fixture(t);
+  const res = await f.call('/parties/import', { token: TOKEN, method: 'POST', csv: 'code,name,party_type\nC1,Alice,customer' });
+  assert.equal(res.status, 401);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM parties').get().n, 0);
+});
+
+// --- stock import -----------------------------------------------------------
+
+test('stock import adds lots for valid rows and reports bad ones', async t => {
+  const f = fixture(t);
+  // seed a clean good so quantities are not offset by the catalog seed
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind) VALUES ('wid','Widget',1000,0,'misc','good')").run();
+  const csv = [
+    'product_id,qty,cost_paise',
+    'wid,10,5000',
+    'nope,5,100',       // unknown item
+    'wid,0,100',        // bad qty
+  ].join('\n');
+  const res = await f.call('/stock/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.added, 1);
+  assert.equal(body.errors.length, 2);
+  const stock = f.sqlite.prepare("SELECT COALESCE(SUM(qty_remaining),0) q, COALESCE(SUM(cost_remaining_paise),0) v FROM stock_lots WHERE product_id='wid'").get();
+  assert.equal(stock.q, 10);
+  assert.equal(stock.v, 5000);
+  // Dr Stock / Cr 3100 posted and balances
+  assert.equal(f.sqlite.prepare("SELECT COALESCE(SUM(debit_paise),0) d FROM voucher_lines WHERE account_code='1200'").get().d, 5000);
+  const net = f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) d FROM voucher_lines').get().d;
+  assert.equal(net, 0);
+});
+
+test('stock import rejects a service row', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind) VALUES ('svc','Svc',0,0,'svc','service')").run();
+  const res = await f.call('/stock/import', { method: 'POST', csv: 'product_id,qty,cost_paise\nsvc,1,100' });
+  const body = await res.json();
+  assert.equal(body.added, 0);
+  assert.equal(res.status, 400, 'all rows failed');
+  assert.match(body.errors[0].error, /service/);
+});
+
+test('an all-bad party import returns 400', async t => {
+  const f = fixture(t);
+  const res = await f.call('/parties/import', { method: 'POST', csv: 'code,name,party_type\n,NoCode,customer' });
+  assert.equal(res.status, 400);
+});
+
+test('an empty CSV body is a 400', async t => {
+  const f = fixture(t);
+  const res = await f.call('/parties/import', { method: 'POST', csv: '   ' });
+  assert.equal(res.status, 400);
+});
