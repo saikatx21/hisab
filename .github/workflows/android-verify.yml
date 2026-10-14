@@ -42,10 +42,23 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
+      - name: Cache Android SDK packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms
+            /usr/local/lib/android/sdk/build-tools
+          key: android-sdk-${{ runner.os }}-platform34-bt34.0.0
+          restore-keys: |
+            android-sdk-${{ runner.os }}-
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+          # Persist the Gradle build cache + dependencies across runs. Write the
+          # cache only from the branch builds (not PRs) so forks cannot poison it.
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Install required Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
@@ -82,7 +95,8 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon \
+          gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug \
+            --build-cache --stacktrace \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
 
