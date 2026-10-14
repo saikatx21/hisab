@@ -51,6 +51,18 @@ been pushed.
      `POST /auth/login` returns a token; `GET /auth/me` with it works.
   Nothing has been deployed yet; this is the plan, not a performed action.
 
+**Android session-auth client slice (code written; cloud build REQUIRED):**
+- `android/.../auth/SessionAuthPolicy.kt` (new, pure, JVM-testable): login/
+  register JSON body, client-side username/password validation, login-response
+  parsing into a Session, role→admin map. `SessionAuthPolicyTest` (6 JVM tests).
+- `android/.../net/PosApi.kt`: `login()` → Session (token held IN MEMORY only —
+  a credential is not written to plaintext prefs; encrypted persistence needs
+  androidx.security.crypto, a separately approved dependency), `logout()`
+  revokes server-side + clears, `signedIn` flag. This unlocks the device
+  reaching admin-gated party/stock endpoints once a login UI is wired.
+- Still NOT built: the login SCREEN and party/stock device screens, and the full
+  POS-layout redesign (UI slices only the cloud build can verify).
+
 **Android UPI-QR client slice (code written; cloud build REQUIRED to verify):**
 - `android/.../payment/UpiQrPolicy.kt` (new, pure, JVM-testable): builds the
   `/upi/payment-uri?amount_paise=&note=&ref=` request path, validates a positive

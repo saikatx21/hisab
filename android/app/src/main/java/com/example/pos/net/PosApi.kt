@@ -37,6 +37,49 @@ object PosApi {
 
     private fun Request.Builder.auth() = header("Authorization", "Bearer $TOKEN")
 
+    // --- session auth (Phase 5) ---------------------------------------------
+    // A real login session token, held in memory for the app session only. It
+    // is a credential, so it is NOT persisted to plaintext SharedPreferences;
+    // encrypted persistence would need androidx.security.crypto (a separately
+    // approved dependency). On process death the user signs in again.
+    @Volatile private var sessionToken: String? = null
+
+    val signedIn: Boolean get() = sessionToken != null
+
+    /**
+     * Log in with a username/password. Returns the Session on success (and
+     * stores its token in memory for subsequent session-authed calls), or null
+     * on bad credentials / failure.
+     */
+    fun login(username: String, password: String): com.example.pos.auth.SessionAuthPolicy.Session? {
+        if (!configured) return null
+        val body = com.example.pos.auth.SessionAuthPolicy.credentialsBody(username, password)
+        val req = Request.Builder()
+            .url("$BASE/auth/login")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val session = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
+            if (session != null) sessionToken = session.token
+            session
+        }
+    }
+
+    /** Revoke the current session server-side and clear it locally. */
+    fun logout(): Boolean {
+        val t = sessionToken ?: return true
+        val req = Request.Builder()
+            .url("$BASE/auth/logout")
+            .header("Authorization", "Bearer $t")
+            .post("".toRequestBody(JSON))
+            .build()
+        val ok = runCatching { http.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
+        sessionToken = null
+        return ok
+    }
+
     /**
      * Pull the catalog for local caching. Throws on network/HTTP failure.
      *
