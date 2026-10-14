@@ -14,7 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   buildVoucher, voucherStatements, saleVoucherLines, purchaseVoucherLines,
-  UnbalancedVoucher, ACC,
+  partyOpeningBalanceVoucherLines, UnbalancedVoucher, ACC,
 } from '../src/ledger.js';
 
 /**
@@ -58,7 +58,7 @@ function realDb() {
     ['2120', 'Output IGST', 'liability'], ['3000', 'Capital Account', 'equity'],
     ['3100', 'Opening Stock Adjustment', 'equity'], ['4000', 'Sales', 'income'],
     ['4100', 'Service Income', 'income'], ['5000', 'Cost of Goods Sold', 'expense'],
-    ['5900', 'Round Off', 'expense'],
+    ['5900', 'Round Off', 'expense'], ['3200', 'Opening Balance Equity', 'equity'],
   ]) {
     db.prepare('INSERT INTO accounts (code, name, type) VALUES (?, ?, ?)').run(code, name, type);
   }
@@ -346,4 +346,69 @@ test('round off posts on the correct side', () => {
       `SELECT SUM(${col}) v FROM voucher_lines WHERE account_code = ?`, ACC.ROUND_OFF);
     assert.equal(r.v, Math.abs(adj), `round off ${adj} should be a ${col}`);
   }
+});
+
+
+// --- party opening balance (Phase 6 party master) ----------------------------
+
+test('a customer who owes us debits Debtors and credits Opening Balance Equity', () => {
+  const db = realDb();
+  const v = partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'dr', amountPaise: 118000 });
+  db.batch(voucherStatements(db, { type: 'party_opening_balance', ref: 'OB-ACME', narration: 'opening' }, v.lines));
+
+  const debtors = db.get('SELECT SUM(debit_paise) dr FROM voucher_lines WHERE account_code = ?', ACC.DEBTORS);
+  const equity = db.get('SELECT SUM(credit_paise) cr FROM voucher_lines WHERE account_code = ?', ACC.OPENING_BALANCE_EQUITY);
+  assert.equal(debtors.dr, 118000, 'a customer receivable sits in Sundry Debtors');
+  assert.equal(equity.cr, 118000, 'contra is Opening Balance Equity');
+});
+
+test('a customer with a credit balance reverses the sides', () => {
+  const db = realDb();
+  const v = partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'cr', amountPaise: 5000 });
+  db.batch(voucherStatements(db, { type: 'party_opening_balance', ref: 'OB-ADV', narration: 'advance' }, v.lines));
+
+  const debtors = db.get('SELECT SUM(credit_paise) cr FROM voucher_lines WHERE account_code = ?', ACC.DEBTORS);
+  const equity = db.get('SELECT SUM(debit_paise) dr FROM voucher_lines WHERE account_code = ?', ACC.OPENING_BALANCE_EQUITY);
+  assert.equal(debtors.cr, 5000, 'a customer advance credits Debtors');
+  assert.equal(equity.dr, 5000);
+});
+
+test('a supplier we owe credits Creditors and debits Opening Balance Equity', () => {
+  const db = realDb();
+  const v = partyOpeningBalanceVoucherLines({ partyType: 'supplier', dir: 'cr', amountPaise: 250000 });
+  db.batch(voucherStatements(db, { type: 'party_opening_balance', ref: 'OB-SUP', narration: 'payable' }, v.lines));
+
+  const creditors = db.get('SELECT SUM(credit_paise) cr FROM voucher_lines WHERE account_code = ?', ACC.CREDITORS);
+  const equity = db.get('SELECT SUM(debit_paise) dr FROM voucher_lines WHERE account_code = ?', ACC.OPENING_BALANCE_EQUITY);
+  assert.equal(creditors.cr, 250000, 'a supplier payable sits in Sundry Creditors');
+  assert.equal(equity.dr, 250000);
+});
+
+test('a supplier with a debit balance (advance paid) reverses the sides', () => {
+  const db = realDb();
+  const v = partyOpeningBalanceVoucherLines({ partyType: 'supplier', dir: 'dr', amountPaise: 7700 });
+  db.batch(voucherStatements(db, { type: 'party_opening_balance', ref: 'OB-SUPADV', narration: 'advance paid' }, v.lines));
+
+  const creditors = db.get('SELECT SUM(debit_paise) dr FROM voucher_lines WHERE account_code = ?', ACC.CREDITORS);
+  const equity = db.get('SELECT SUM(credit_paise) cr FROM voucher_lines WHERE account_code = ?', ACC.OPENING_BALANCE_EQUITY);
+  assert.equal(creditors.dr, 7700);
+  assert.equal(equity.cr, 7700);
+});
+
+test('every opening-balance voucher balances (Dr = Cr)', () => {
+  for (const [partyType, dir] of [['customer', 'dr'], ['customer', 'cr'], ['supplier', 'dr'], ['supplier', 'cr']]) {
+    const v = partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise: 9999 });
+    const dr = v.lines.reduce((s, l) => s + l.debit, 0);
+    const cr = v.lines.reduce((s, l) => s + l.credit, 0);
+    assert.equal(dr, cr, `${partyType}/${dir} must balance`);
+    assert.equal(dr, 9999);
+  }
+});
+
+test('opening-balance builder rejects bad input', () => {
+  assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'dr', amountPaise: 0 }), UnbalancedVoucher);
+  assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'dr', amountPaise: -1 }), UnbalancedVoucher);
+  assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'dr', amountPaise: 1.5 }), UnbalancedVoucher);
+  assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'none', amountPaise: 100 }), UnbalancedVoucher);
+  assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'employee', dir: 'dr', amountPaise: 100 }), UnbalancedVoucher);
 });

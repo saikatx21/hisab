@@ -41,6 +41,10 @@ export const ACC = {
   DEFERRED_REVENUE: '2020',     // retainer/AMC billed up front, contract liability
   REFUND_LIABILITY: '2030',     // owed back on cancellation/overbilling
   COST_OF_SERVICES: '5110',     // direct cost of services at point-in-time delivery
+  // Phase 6 party master (migration 0019). The equity suspense that party
+  // opening balances post against; it nets against Capital once all opening
+  // balances are entered.
+  OPENING_BALANCE_EQUITY: '3200',
 };
 
 /** Where the money lands (or is owed from) for a given payment mode. */
@@ -443,6 +447,47 @@ export function purchaseDebitNoteVoucherLines({ stockCost, cgst, sgst, igst, tot
     cr(ACC.INPUT_SGST, sgst),
     cr(ACC.INPUT_IGST, igst),
   ]);
+}
+
+/**
+ * Journal entry for a party's opening balance (Phase 6 party master).
+ *
+ * An opening balance states what a party already owed us, or we already owed
+ * them, on the day the books open. The control account is Sundry Debtors for a
+ * customer and Sundry Creditors for a supplier; the contra is the Opening
+ * Balance Equity suspense (which nets against Capital once every party's
+ * opening balance is entered).
+ *
+ * The direction is explicit (dr | cr) rather than a signed amount, so a sign
+ * error cannot silently turn a receivable into a payable:
+ *
+ *   customer, dr (owes us):       Dr Sundry Debtors        / Cr Opening Balance Equity
+ *   customer, cr (we owe/advance):Dr Opening Balance Equity / Cr Sundry Debtors
+ *   supplier, cr (we owe):        Dr Opening Balance Equity / Cr Sundry Creditors
+ *   supplier, dr (advance paid):  Dr Sundry Creditors       / Cr Opening Balance Equity
+ *
+ * @param partyType - 'customer' | 'supplier'
+ * @param dir       - 'dr' | 'cr' (the party's balance direction)
+ * @param amountPaise - positive integer magnitude
+ */
+export function partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise }) {
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('opening balance amount must be a positive integer in paise');
+  }
+  if (dir !== 'dr' && dir !== 'cr') {
+    throw new UnbalancedVoucher(`unknown opening balance direction: ${dir}`);
+  }
+  let control;
+  if (partyType === 'customer') control = ACC.DEBTORS;
+  else if (partyType === 'supplier') control = ACC.CREDITORS;
+  else throw new UnbalancedVoucher(`unknown party type: ${partyType}`);
+
+  const equity = ACC.OPENING_BALANCE_EQUITY;
+  // 'dr' means the party's control account carries a debit balance.
+  const lines = dir === 'dr'
+    ? [dr(control, amountPaise), cr(equity, amountPaise)]
+    : [dr(equity, amountPaise), cr(control, amountPaise)];
+  return buildVoucher(lines);
 }
 
 /**

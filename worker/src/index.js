@@ -39,6 +39,7 @@ import {
   serviceWipAccrualVoucherLines, serviceWipReleaseVoucherLines,
   serviceOverTimeHourlyAccrualPaise, serviceOverTimeAccrualVoucherLines,
   serviceOverTimeMilestoneInvoiceVoucherLines,
+  partyOpeningBalanceVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
 import {
@@ -50,6 +51,10 @@ import {
   validateProject, validateTimesheet,
   Invalid as InvalidProject,
 } from './projects.js';
+import {
+  validateParty,
+  Invalid as InvalidParty,
+} from './parties.js';
 import { putItemImage, getImage } from './images.js';
 import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
@@ -194,6 +199,10 @@ export default {
         routeId('/projects/:id', 'PATCH', 'inventory.write', p => updateProject(p.id, request, env)) ??
         route('/timesheets', 'GET', 'inventory.read', () => listTimesheets(url, env)) ??
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
+        route('/parties', 'GET', 'admin.all', () => listParties(url, env)) ??
+        routeId('/parties/:id', 'GET', 'admin.all', p => getParty(p.id, env)) ??
+        route('/parties', 'POST', 'admin.all', () => createParty(request, env)) ??
+        routeId('/parties/:id', 'PATCH', 'admin.all', p => updateParty(p.id, request, env)) ??
         route('/service-engagement-types', 'GET', 'inventory.read', () => listEngagementTypes(env)) ??
         routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
         route('/service-wip/accrual', 'POST', 'admin.all', () => recordServiceWipAccrual(request, env)) ??
@@ -1086,10 +1095,194 @@ async function updateProject(id, request, env) {
   return json({ ok: true, id: numeric });
 }
 
+// ===========================================================================
+// Party master (Phase 6)
+// ===========================================================================
+
+const partyInvalidToResponse = err => {
+  if (err instanceof InvalidParty) return json({ error: err.message }, 400);
+  return null;
+};
+
+const PARTY_COLUMNS = `id, company_id, code, name, party_type, gstin, phone, email,
+  billing_address, state_code, credit_limit_paise, credit_days,
+  opening_balance_paise, opening_balance_dir, opening_balance_as_on,
+  is_active, actor_id, business_date, created_at`;
+
 /**
- * List timesheet entries, filtered by project (and optional billable flag).
- * Capture-side read; no WIP, no revenue recognition, no posting.
+ * List parties for this company, newest first, optionally filtered by type and
+ * active flag. Read-side; nothing is posted.
  */
+async function listParties(url, env) {
+  const companyId = companyIdFor(env);
+  const where = ['company_id = ?'];
+  const binds = [companyId];
+  const type = url.searchParams.get('party_type');
+  if (type !== null) { where.push('party_type = ?'); binds.push(type); }
+  const active = url.searchParams.get('active');
+  if (active === '0' || active === '1') { where.push('is_active = ?'); binds.push(Number(active)); }
+
+  const { results } = await env.DB.prepare(
+    `SELECT ${PARTY_COLUMNS} FROM parties
+      WHERE ${where.join(' AND ')}
+      ORDER BY created_at DESC, id DESC`
+  ).bind(...binds).all();
+  return json(results);
+}
+
+/** Read one party by id, scoped to this company. */
+async function getParty(id, env) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    return json({ error: 'party id must be a positive integer' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const row = await env.DB.prepare(
+    `SELECT ${PARTY_COLUMNS} FROM parties WHERE id = ? AND company_id = ?`
+  ).bind(numeric, companyId).first();
+  if (!row) return json({ error: 'unknown party' }, 404);
+  return json(row);
+}
+
+/**
+ * Create a party. The party row and, when an opening balance is set, the
+ * balanced opening-balance voucher are written in ONE atomic D1 batch, so a
+ * party never exists without its opening entry (or vice versa).
+ *
+ * The opening balance posts through the ledger service
+ * (partyOpeningBalanceVoucherLines) — nothing writes to voucher_lines directly.
+ * The voucher ref is `OB-<code>`, which also makes the posting idempotent: a
+ * retried create collides on the party code's UNIQUE index first, and the
+ * voucher's own (type, ref) unique index guards the voucher.
+ */
+async function createParty(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  let party;
+  try {
+    party = validateParty(body);
+  } catch (err) {
+    return partyInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+
+  const companyId = companyIdFor(env);
+
+  const insert = env.DB.prepare(
+    `INSERT INTO parties
+       (company_id, code, name, party_type, gstin, phone, email, billing_address,
+        state_code, credit_limit_paise, credit_days, opening_balance_paise,
+        opening_balance_dir, opening_balance_as_on, actor_id, business_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(
+    companyId, party.code, party.name, party.party_type, party.gstin,
+    party.phone, party.email, party.billing_address, party.state_code,
+    party.credit_limit_paise, party.credit_days, party.opening_balance_paise,
+    party.opening_balance_dir, party.opening_balance_as_on, party.actor_id,
+    party.business_date,
+  );
+
+  const statements = [insert];
+
+  // Opening balance posts a balanced voucher through the ledger service, in the
+  // same batch as the party row. Only when there is a dr/cr balance to post.
+  if (party.opening_balance_dir !== 'none') {
+    let voucher;
+    try {
+      voucher = partyOpeningBalanceVoucherLines({
+        partyType: party.party_type,
+        dir: party.opening_balance_dir,
+        amountPaise: party.opening_balance_paise,
+      });
+    } catch (err) {
+      if (err instanceof UnbalancedVoucher) return json({ error: err.message }, 400);
+      throw err;
+    }
+    statements.push(...voucherStatements(
+      env.DB,
+      {
+        type: 'party_opening_balance',
+        ref: `OB-${party.code}`,
+        narration: `Opening balance ${party.party_type} ${party.code}`,
+        date: dbDate(refundDate(party.opening_balance_as_on)),
+      },
+      voucher.lines,
+    ));
+  }
+
+  try {
+    await env.DB.batch(statements);
+  } catch (err) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? '')) {
+      return json({ error: 'a party with that code already exists' }, 409);
+    }
+    throw err;
+  }
+
+  const row = await env.DB.prepare(
+    `SELECT ${PARTY_COLUMNS} FROM parties WHERE company_id = ? AND code = ?`
+  ).bind(companyId, party.code).first();
+  return json({ ok: true, id: row?.id, code: party.code, party: row }, 201);
+}
+
+/**
+ * Patch a party's mutable master-data fields. The opening balance is NOT
+ * patchable — it is a posted ledger entry, and validateParty rejects any
+ * opening-balance field on a partial. A correction is a separate later voucher,
+ * not an edit of a posted entry.
+ */
+async function updateParty(id, request, env) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    return json({ error: 'party id must be a positive integer' }, 400);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  let patch;
+  try {
+    patch = validateParty(body, { partial: true });
+  } catch (err) {
+    return partyInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+
+  const companyId = companyIdFor(env);
+  const existing = await env.DB
+    .prepare('SELECT id FROM parties WHERE id = ? AND company_id = ?')
+    .bind(numeric, companyId).first();
+  if (!existing) return json({ error: 'unknown party' }, 404);
+
+  const sets = ['updated_at = CURRENT_TIMESTAMP'];
+  const binds = [];
+  for (const [k, v] of Object.entries(patch)) {
+    sets.push(`${k} = ?`);
+    binds.push(v);
+  }
+  binds.push(numeric, companyId);
+
+  try {
+    await env.DB.prepare(
+      `UPDATE parties SET ${sets.join(', ')} WHERE id = ? AND company_id = ?`
+    ).bind(...binds).run();
+  } catch (err) {
+    if (/UNIQUE constraint failed/i.test(err.message ?? '')) {
+      return json({ error: 'a party with that code already exists' }, 409);
+    }
+    throw err;
+  }
+  return json({ ok: true, id: numeric });
+}
+
+
 async function listTimesheets(url, env) {
   const companyId = companyIdFor(env);
   const projectId = url.searchParams.get('project_id');

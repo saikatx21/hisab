@@ -28,7 +28,70 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Phase 5 login/session foundation — 2026-10-14 (CURRENT)
+### Phase 6 party master — 2026-10-14 (CURRENT)
+
+**Beta Slice 2 delivered — party master with opening-balance ledger posting,
+verified.** Branch: `feat/p5-auth-foundation` (continuing the beta track). The
+owner has standing approval for the multi-phase beta (see the Slice-1 owner
+decision below) and confirmed the opening-balance journal before posting code
+was written.
+
+- Migration `0019_parties.sql` (additive, posts NOTHING by itself): `parties`
+  table — per-company unique `code`, `party_type` CHECK customer|supplier,
+  `gstin`, contact/address, `credit_limit_paise`/`credit_days`, and an opening
+  balance held as a NON-NEGATIVE `opening_balance_paise` + `opening_balance_dir`
+  CHECK dr|cr|none + `opening_balance_as_on` date (never a signed float). A
+  table-level CHECK enforces none⇔zero and dr/cr⇔positive. Indexes
+  `idx_parties_company_code` (unique) and `idx_parties_company_type`. Seeds one
+  new equity account `3200 Opening Balance Equity`. Does NOT touch the forbidden
+  draft `0006`.
+- `worker/src/parties.js` (new, pure, no DB, no posting): `validateParty`
+  (partial-aware). Opening-balance fields are creation-only — a PATCH that
+  mentions any of them is rejected, because the balance is a posted, immutable
+  ledger entry. GSTIN is shape-checked only (no checksum/registry call).
+- `worker/src/ledger.js`: added `ACC.OPENING_BALANCE_EQUITY = '3200'` and the
+  pure `partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise })`
+  builder. Posts to the control accounts against the equity suspense, direction
+  explicit so a sign error cannot flip a receivable into a payable:
+    - customer dr (owes us):        Dr 1100 Debtors   / Cr 3200 Opening Bal Equity
+    - customer cr (advance/we owe): Dr 3200           / Cr 1100 Debtors
+    - supplier cr (we owe):         Dr 3200           / Cr 2000 Creditors
+    - supplier dr (advance paid):   Dr 2000 Creditors / Cr 3200
+  Every entry is `buildVoucher`-balanced; the builder rejects non-positive/float
+  amounts, unknown direction and unknown party type.
+- `worker/src/index.js`: routes `GET /parties`, `GET /parties/:id`,
+  `POST /parties`, `PATCH /parties/:id`, ALL gated `admin.all`. Party master is
+  back-office data; the legacy till token carries `inventory.read` (to read the
+  catalog), so gating at `admin.all` keeps the public till OUT of party data
+  (GSTINs, credit terms, balances). A later slice can add a dedicated
+  `parties.read` for sales-role sessions when the party-ledger UI needs it.
+  `POST /parties` writes the party row and, when a dr/cr opening balance is set,
+  the balanced opening-balance voucher in ONE atomic `env.DB.batch` via
+  `voucherStatements` (ref `OB-<code>`, date = the as-on date). Idempotent: a
+  duplicate code collides on the UNIQUE index → 409 and posts no second voucher.
+  PATCH refuses opening-balance edits (immutability).
+- Tests (tests-first): `parties.test.js` (16 pure validation),
+  `parties-http.test.js` (13 — create with/without balance, exact Dr/Cr for
+  customer & supplier, trial balance net 0, idempotent-duplicate→409-one-voucher,
+  invalid-balance writes nothing, till-token denied, PATCH immutability,
+  per-company isolation, 0019 schema + indexes + 3200 account, zero-posting
+  invariant, DB CHECK). Registered in BOTH `test` and `test:unit`. 6 new ledger
+  builder tests added to `ledger.test.js`.
+- **Verified:** `npm run test:unit` = **487/487 pass, 0 fail** (was 452
+  baseline; +35, zero regressions). `node --check` clean on `index.js`,
+  `ledger.js`, `parties.js`. `git diff --ignore-all-space` shows only the ~45
+  intended ledger lines and ~197 index.js lines (the raw diff is inflated by
+  repo CRLF/LF churn; no posting/tax/numbering logic changed). Migration `0019`
+  additive; no production migration, deployment or sale performed.
+- **Next action (RESUME HERE):** The next beta slice in the owner's order is
+  **sales enhancements + UPI QR**, then **party ledger / debit-credit** (which
+  reads the party master built here), then stock add/remove, bulk XLS import,
+  geofencing (Phase 7, DPDP opt-in LAST), then Android/POS-layout + API-connect
+  + APK. Re-confirm the 487/487 baseline first. A later slice may add a
+  `parties.read` permission so sales-role sessions can view parties without
+  `admin.all`. Applying `0019` to production is a separate owner-approved step.
+
+### Phase 5 login/session foundation — 2026-10-14 (SUPERSEDED AS CURRENT)
 
 **Owner decision on record:** the owner explicitly approved an out-of-phase jump
 from Phase 3 to build a multi-phase **beta**, "starting with the Phase 5
