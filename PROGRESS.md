@@ -28,7 +28,47 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Android version auto-progression fix — 2026-10-15 (CURRENT)
+### Android login screen + version fix — 2026-10-15 (CURRENT)
+
+Two Android changes pushed for the cloud debug build you will install & verify.
+
+**1. Version auto-progression (your reported bug — every APK was v1):**
+`app/build.gradle.kts` now sets `versionCode = baseVersionCode (version.json) +
+buildIncrement()`, where `buildIncrement()` is monotonic: GitHub Actions
+`GITHUB_RUN_NUMBER`, else Codemagic `BUILD_NUMBER`/`PROJECT_BUILD_NUMBER`, else
+local git commit count. Debug adds `versionNameSuffix "-debug.<increment>"`.
+Each cloud build now gets a higher versionCode, so updates supersede by version.
+The More/About screen already shows `BuildConfig.VERSION_NAME (VERSION_CODE)`.
+
+**2. Login screen (session auth on the device):**
+- `res/layout/dialog_login.xml` (new): username/password Material text fields +
+  status line.
+- `strings_party.xml`: added `login_*` strings + an Account section; updated the
+  Parties copy to say sign-in is now available (not "not connected").
+- `MoreFragment.kt`: a new **Account** row shows signed-in state and opens a
+  login dialog (or sign-out). Login validates client-side (`SessionAuthPolicy`),
+  calls `PosApi.login` on `Dispatchers.IO`, keeps the dialog open on error,
+  stores the session in memory, and re-renders. Sign-out calls `PosApi.logout`.
+  Follows the existing `Sections`/`BindingFragment`/`lifecycleScope` patterns.
+
+- **NOT verifiable locally** (no Kotlin/Gradle/SDK). The GitHub Actions `android`
+  workflow (now triggered on this branch) must pass `:app:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug`. The 11 JVM policy tests (UpiQrPolicy ×5,
+  SessionAuthPolicy ×6) run there; the login UI + version are verified by the
+  build succeeding and by installing the APK.
+- Session token is IN MEMORY only (re-login after process death). Encrypted
+  persistence needs `androidx.security.crypto` (owner-approved dependency).
+- Still deferred: full POS-layout redesign; on-device party/stock CRUD screens
+  (the API client + login now exist to back them); geofencing (Phase 7, last).
+
+**Owner workflow from here:** (1) check the GitHub Actions Android run for the
+latest commit — if green, install the debug APK (version now progresses) and
+verify login/UPI against the deployed Worker; (2) run the backend deploy
+(migrations 0008-0023 via the 0006-excluding allowlist, then `wrangler deploy` —
+steps recorded in earlier card below); (3) when happy, promote to the stable
+signed release via Codemagic `android-fast-verify` (release key `hisab-upload-key`).
+
+### Android version auto-progression fix — 2026-10-15 (SUPERSEDED)
 
 **Fixed: every APK was version 1 (no progression).** `android/version.json` was
 hardcoded `versionCode: 1` and `app/build.gradle.kts` read it straight through,
