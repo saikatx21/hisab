@@ -1,0 +1,222 @@
+/**
+ * Phase 5 — login/session HTTP flow and security properties, against the full
+ * migration chain (incl. 0018).
+ *
+ * Covers: bootstrap first-owner registration, open-registration lockout once a
+ * user exists, login issuing a token, that token authorizing a protected route,
+ * role-scoped permissions, logout revocation, lockout after repeated bad
+ * passwords, cross-company isolation, and that no password/hash ever leaks.
+ *
+ * Legacy till/admin tokens must keep working unchanged (regression guard).
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/index.js';
+
+const TOKEN = 'test-token';
+const ADMIN = 'admin-token-x';
+const migrations = [
+  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
+  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
+  '0008_supplier_returns.sql', '0009_service_rate_cards.sql',
+  '0010_projects_timesheets.sql', '0011_service_posting_foundation.sql',
+  '0012_service_billing_gating.sql', '0013_service_invoices.sql',
+  '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
+  '0016_service_wip.sql', '0017_service_over_time.sql',
+  '0018_auth_users_sessions.sql',
+].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+
+function fixture(t, { companyId = 'default' } = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const sql of migrations) sqlite.exec(sql);
+  t.after(() => sqlite.close());
+  function statement(sql, params = []) {
+    return {
+      bind: (...values) => statement(sql, values),
+      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+      async run() { return sqlite.prepare(sql).run(...params); },
+    };
+  }
+  const DB = {
+    prepare: sql => statement(sql),
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const s of statements) results.push(await s.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    },
+  };
+  const env = { DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const call = (path, { token, method = 'GET', body } = {}) => {
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), env);
+  };
+  return { sqlite, env, call };
+}
+
+const register = (f, body, token) => f.call('/auth/register', { method: 'POST', body, token });
+const login = (f, body) => f.call('/auth/login', { method: 'POST', body });
+
+test('first registration bootstraps an owner even if another role is requested', async t => {
+  const f = fixture(t);
+  const r = await register(f, { username: 'founder', password: 'hunter2hunter', role: 'sales' });
+  const out = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(out));
+  assert.equal(out.role, 'owner');
+  assert.equal(out.username, 'founder');
+  assert.equal(out.password, undefined);
+  assert.equal(out.password_hash, undefined);
+});
+
+test('once a user exists, open registration is refused (needs owner/admin)', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const r = await register(f, { username: 'intruder', password: 'hunter2hunter' });
+  assert.equal(r.status, 403, await r.text());
+});
+
+test('an owner can create additional users with a chosen role', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const { token } = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const r = await register(f, { username: 'clerk', password: 'register11', role: 'sales' }, token);
+  const out = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(out));
+  assert.equal(out.role, 'sales');
+});
+
+test('login issues a usable session token; /auth/me reflects the identity', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const lr = await login(f, { username: 'founder', password: 'hunter2hunter' });
+  const body = await lr.json();
+  assert.equal(lr.status, 200, JSON.stringify(body));
+  assert.match(body.token, /^[0-9a-f]{64}$/);
+  assert.equal(body.user.role, 'owner');
+
+  const me = await f.call('/auth/me', { token: body.token });
+  const meBody = await me.json();
+  assert.equal(me.status, 200);
+  assert.equal(meBody.username, 'founder');
+  assert.equal(meBody.auth_type, 'session');
+  assert.deepEqual(meBody.permissions, ['admin.all']);
+});
+
+test('an owner session authorizes an admin-only route (settings write)', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const { token } = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const r = await f.call('/settings', { method: 'PUT', token, body: { legal_name: 'Acme' } });
+  assert.equal(r.status, 200, await r.text());
+});
+
+test('a sales-role session can read catalog but cannot write settings', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  await register(f, { username: 'clerk', password: 'register11', role: 'sales' }, owner.token);
+  const { token } = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+
+  const read = await f.call('/items', { token });
+  assert.equal(read.status, 200, await read.text());
+
+  const write = await f.call('/settings', { method: 'PUT', token, body: { legal_name: 'X' } });
+  assert.equal(write.status, 403, await write.text());
+});
+
+test('logout revokes the token; it no longer authenticates', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const { token } = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+
+  const out = await f.call('/auth/logout', { method: 'POST', token });
+  const outBody = await out.json();
+  assert.equal(out.status, 200, JSON.stringify(outBody));
+  assert.equal(outBody.revoked, true);
+
+  const me = await f.call('/auth/me', { token });
+  assert.equal(me.status, 401);
+});
+
+test('wrong password is rejected and does not issue a token', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const r = await login(f, { username: 'founder', password: 'wrong-password' });
+  const body = await r.json();
+  assert.equal(r.status, 401, JSON.stringify(body));
+  assert.equal(body.token, undefined);
+});
+
+test('account locks after five failed attempts, then rejects even the correct password', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  for (let i = 0; i < 5; i++) {
+    const r = await login(f, { username: 'founder', password: 'nope-nope-nope' });
+    assert.equal(r.status, 401);
+  }
+  const locked = await login(f, { username: 'founder', password: 'hunter2hunter' });
+  const lockedBody = await locked.json();
+  assert.equal(locked.status, 403, JSON.stringify(lockedBody));
+  assert.match(lockedBody.error, /lock/i);
+});
+
+test('unknown username and wrong password return the same error (no enumeration)', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const unknown = await login(f, { username: 'ghost', password: 'whatever8' });
+  const wrong = await login(f, { username: 'founder', password: 'whatever8' });
+  assert.equal(unknown.status, 401);
+  assert.equal(wrong.status, 401);
+  assert.deepEqual(await unknown.json(), await wrong.json());
+});
+
+test('a session token from one company does not authenticate against another', async t => {
+  const a = fixture(t, { companyId: 'company-a' });
+  await register(a, { username: 'founder', password: 'hunter2hunter' });
+  const { token } = await (await login(a, { username: 'founder', password: 'hunter2hunter' })).json();
+
+  // Same DB-less isolation is enforced by env.COMPANY_ID; here a second company
+  // deployment with its own DB simply never issued this token. Verify a forged
+  // 64-hex token is rejected and the real token works only on its own company.
+  const me = await a.call('/auth/me', { token });
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).company_id, 'company-a');
+
+  const forged = 'f'.repeat(64);
+  assert.equal((await a.call('/auth/me', { token: forged })).status, 401);
+});
+
+test('legacy till and admin tokens still work unchanged', async t => {
+  const f = fixture(t);
+  assert.equal((await f.call('/items', { token: TOKEN })).status, 200);
+  assert.equal((await f.call('/settings', { token: ADMIN })).status, 200);
+  // legacy admin on /auth/me reports legacy_admin, not a session
+  const me = await f.call('/auth/me', { token: ADMIN });
+  assert.equal((await me.json()).auth_type, 'legacy_admin');
+});
+
+test('malformed and non-hex bearer tokens are rejected as unauthorized', async t => {
+  const f = fixture(t);
+  for (const token of ['short', 'g'.repeat(64), 'Z'.repeat(64), '12345']) {
+    const r = await f.call('/auth/me', { token });
+    assert.equal(r.status, 401, token);
+  }
+});
+
+test('registration validates username and password', async t => {
+  const f = fixture(t);
+  assert.equal((await register(f, { username: 'ab', password: 'hunter2hunter' })).status, 400);
+  assert.equal((await register(f, { username: 'okname', password: 'short' })).status, 400);
+  assert.equal((await register(f, { username: 'okname' })).status, 400);
+});

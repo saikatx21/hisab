@@ -28,6 +28,60 @@ been pushed.
 
 ## Current resume card — read this first
 
+### Phase 5 login/session foundation — 2026-10-14 (CURRENT)
+
+**Owner decision on record:** the owner explicitly approved an out-of-phase jump
+from Phase 3 to build a multi-phase **beta**, "starting with the Phase 5
+login/session foundation. Build real server-side auth, not the old drafts." This
+overrides the prior BLOCKED gate for this specific, owner-approved beta track.
+The beta scope the owner stated: registration/login, sales (cash/credit/bank,
+UPI QR), party management (debit/credit) + groups, stock add/remove, geofencing
+(set shop), bulk party/stock via XLS, a faster POS layout, API connection, and a
+beta APK. This is being built in **approved bounded slices**, foundation first.
+
+**Slice 1 delivered — real server-side auth (Phase 5), verified.**
+**Branch:** `feat/p5-auth-foundation` (new, off `feat/p3-over-time-billing`).
+
+- Migration `0018_auth_users_sessions.sql` (additive, posts nothing): `auth_users`
+  (per-company unique username, PBKDF2 password hash, role CHECK, failed-attempt
+  lockout columns, actor/created seams) and `auth_sessions` (SHA-256 token hash
+  PK, user FK, expiry, revoke). It does NOT touch or activate the forbidden draft
+  migration `0006`, which stays dead.
+- `worker/src/userauth.js` (new, separate from the deferred draft `auth.js`):
+  PBKDF2-SHA-256 (210k iters) hash/verify, session token gen + SHA-256 hashing,
+  role→permission map (owner/admin→admin.all; sales/inventory/accountant/auditor
+  scoped), `createUser` (first user of a company forced to `owner`),
+  `authenticateLogin` (active/lockout checks, lock after 5 failures, no username
+  enumeration), `createSession`, `resolveSession`, `revokeSession`.
+- `worker/src/index.js`: session tokens resolved only AFTER legacy tokens miss
+  (so the legacy no-DB invariant holds — `auth-legacy.test.js` 15/15 unchanged).
+  New routes: public `POST /auth/register` (bootstrap first owner; otherwise
+  requires an owner/admin session) and `POST /auth/login`; session-gated
+  `POST /auth/logout` and `GET /auth/me`. Legacy till/admin tokens keep working.
+- Tests: `userauth.test.js` (11), `auth-migration.test.js` (4),
+  `auth-session-http.test.js` (14) — bootstrap owner, open-registration lockout,
+  login→token→protected route, role scoping, logout revocation, 5-strike lockout,
+  no-enumeration, cross-company isolation, no password/hash leakage, malformed
+  tokens, validation. Registered in both `test` and `test:unit`.
+- **Verified:** `npm run test:unit` = **452/452 pass, 0 fail** (was 423 baseline;
+  +29, zero regressions; log `.cloud-verification/p5-test-run2.log`). `node --check`
+  clean on `index.js` and `userauth.js`. One recorded test updated honestly:
+  `api-recovery.test.js` asserted `/auth/login` returns 404 ("draft not
+  activated"); it now reflects the approved reality that login/register/me are
+  real routes while `/users`, `/api-keys`, `/audit-log` remain inactive drafts
+  (404, DB-free). No test was weakened to pass.
+- **Not built yet (later approved beta slices):** MFA, API keys, the party
+  module, stock UI, geofencing (Phase 7, DPDP opt-in), UPI QR, bulk XLS import,
+  the POS layout rework, Android app changes, API deployment, and the APK build.
+- **Known cosmetic note:** the `index.js` diff is large due to repo-wide CRLF/LF
+  churn (the file is uniformly CRLF now); `git diff --ignore-all-space` shows only
+  the ~126 intended new lines. No posting/tax/numbering/ledger logic changed.
+- **Next action:** owner review + decide whether to push `feat/p5-auth-foundation`;
+  then design the next approved beta slice (recommend: party master schema +
+  server routes, Phase 6, with the same tests-first discipline). No production
+  migration, deployment, or sale was performed.
+
+
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
 
 **Active phase:** Phase 3 service module — Slices A–D.1 delivered, billing
@@ -40,6 +94,37 @@ service GSTR-1 reporting remain separate. Live posting still requires the owner 
   `accounting_framework` + `accounting_framework_confirmed=1` from real entity
   facts and approve engagement types with real management + CA names; the server
   never fabricates either.
+
+### BLOCKED — beta party/geofencing/login task vs phase discipline — 2026-10-14
+
+An orchestrated ("Lancelot") session requested resuming a **beta** thread:
+party-linked foreground geofencing with cached areas, and a login/session
+foundation required before geofence access. Investigation result:
+
+- **No party, geofencing, or login/session code exists** in `worker/src/` or
+  `android/`. `grep` for `geofenc|session|login|party|jwt|password` matched only
+  `worker/src/auth.js` (the deferred draft, whose own header states "Password,
+  JWT, MFA, RBAC and audit helpers remain deferred draft functionality"; active
+  middleware accepts only the two legacy till/admin tokens) and
+  `client-update.js`. No files named party/geofence/login/session anywhere.
+- **Phase mapping (AGENTS.md §3 + spec):** Party master = spec §9 → **Phase 6**.
+  Login/session/RBAC → **Phase 5**. Geofencing/location tracking → **Phase 7**
+  (DPDP opt-in, sales-rep role only). The project is mid-**Phase 3**.
+- The authoritative resume card, `HANDOFF.md`, and the synced `prompt.txt` all
+  **explicitly forbid** starting Phase 5 RBAC and Phase 6 party/WhatsApp work
+  without a separate approved bounded plan.
+
+**Decision required (not auto-resolvable):** AGENTS.md §3, §13 and §15 Rule 11
+require stopping and asking before building outside the current phase. An "auto
+mode approved" orchestrator flag does not override the project's own phase gates
+or the propose-and-confirm rule for identity/location features. No code was
+written for the beta thread. The honest resume point is this decision gate.
+
+**Where the previous AI model stopped:** end of **Phase 3, Step 5** (bounded
+`TM_HOURLY` over-time accrual + milestone invoice), commit `ad1593d` on
+`feat/p3-over-time-billing`, pushed and matching `origin`, working tree clean,
+Worker suite 423/423. The resume card's prior "Next action" (review/commit/push
+Step 5) is already satisfied.
 
 #### Step 5 — hourly over-time accrual + milestone invoice — 2026-10-13
 

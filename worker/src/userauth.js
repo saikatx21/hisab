@@ -1,0 +1,280 @@
+/**
+ * Phase 5 — real server-side user auth (login/session foundation).
+ *
+ * Deliberately SEPARATE from the deferred draft `auth.js`. That file holds the
+ * never-wired JWT/scrypt/API-key/RBAC draft and the legacy-token middleware.
+ * This file is the real, tested implementation that the active request path
+ * uses for named users and revocable sessions.
+ *
+ * Nothing here posts to the ledger or touches money.
+ *
+ * Password storage:  PBKDF2-SHA-256, 210k iterations, 16-byte salt, 32-byte key.
+ *   Format: pbkdf2$sha256$<iterations>$<saltB64>$<hashB64>
+ * Session tokens:     32 random bytes, hex. Only SHA-256(token) is stored.
+ */
+
+export class AuthError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.name = 'AuthError';
+    this.status = status;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Role -> permission mapping (server-side RBAC; never trust the client).
+// Permission names match the strings requireAuth()/hasPermission() already use.
+// ---------------------------------------------------------------------------
+export const ROLE_PERMISSIONS = {
+  owner: ['admin.all'],
+  admin: ['admin.all'],
+  accountant: [
+    'inventory.read', 'sales.read', 'sales.print', 'reports.view', 'reports.gstr',
+    'settings.read',
+  ],
+  sales: ['inventory.read', 'sales.create', 'sales.print'],
+  inventory: ['inventory.read', 'inventory.write'],
+  auditor: ['reports.view', 'reports.gstr', 'sales.read', 'inventory.read', 'settings.read'],
+};
+
+export const ROLES = Object.keys(ROLE_PERMISSIONS);
+
+export function permissionsForRole(role) {
+  return ROLE_PERMISSIONS[role] ? [...ROLE_PERMISSIONS[role]] : [];
+}
+
+// ---------------------------------------------------------------------------
+// Validation (pure)
+// ---------------------------------------------------------------------------
+
+/** Usernames: 3-32 chars, lowercase letters, digits, dot, underscore, hyphen. */
+export function validateUsername(username) {
+  if (typeof username !== 'string') throw new AuthError('username must be a string');
+  const u = username.trim();
+  if (u.length < 3 || u.length > 32) throw new AuthError('username must be 3-32 characters');
+  if (!/^[a-z0-9._-]+$/.test(u)) {
+    throw new AuthError('username may use only lowercase letters, digits, dot, underscore, hyphen');
+  }
+  return u;
+}
+
+/** Passwords: 8-200 chars. No composition rule beyond length; length wins. */
+export function validatePassword(password) {
+  if (typeof password !== 'string') throw new AuthError('password must be a string');
+  if (password.length < 8) throw new AuthError('password must be at least 8 characters');
+  if (password.length > 200) throw new AuthError('password must be at most 200 characters');
+  return password;
+}
+
+export function validateRole(role) {
+  if (role === undefined || role === null) return 'sales';
+  if (typeof role !== 'string' || !ROLES.includes(role)) {
+    throw new AuthError(`role must be one of: ${ROLES.join(', ')}`);
+  }
+  return role;
+}
+
+// ---------------------------------------------------------------------------
+// Password hashing (PBKDF2-SHA-256 via Web Crypto)
+// ---------------------------------------------------------------------------
+
+const PBKDF2_ITERATIONS = 210000;
+const PBKDF2_SALT_LEN = 16;
+const PBKDF2_KEY_LEN = 32;
+
+const b64 = bytes => btoa(String.fromCharCode(...bytes));
+const unb64 = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
+
+async function pbkdf2(password, salt, iterations) {
+  const key = await crypto.subtle.importKey(
+    'raw', new TextEncoder().encode(password), { name: 'PBKDF2' }, false, ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, key, PBKDF2_KEY_LEN * 8,
+  );
+  return new Uint8Array(bits);
+}
+
+export async function hashPassword(password) {
+  validatePassword(password);
+  const salt = crypto.getRandomValues(new Uint8Array(PBKDF2_SALT_LEN));
+  const hash = await pbkdf2(password, salt, PBKDF2_ITERATIONS);
+  return `pbkdf2$sha256$${PBKDF2_ITERATIONS}$${b64(salt)}$${b64(hash)}`;
+}
+
+/** Constant-time comparison of two equal-length byte arrays. */
+function timingSafeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+export async function verifyPassword(password, storedHash) {
+  if (typeof password !== 'string' || typeof storedHash !== 'string') return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 5 || parts[0] !== 'pbkdf2' || parts[1] !== 'sha256') return false;
+  const iterations = Number(parts[2]);
+  if (!Number.isInteger(iterations) || iterations <= 0) return false;
+  let salt, expected;
+  try {
+    salt = unb64(parts[3]);
+    expected = unb64(parts[4]);
+  } catch {
+    return false;
+  }
+  const actual = await pbkdf2(password, salt, iterations);
+  return timingSafeEqual(actual, expected);
+}
+
+// ---------------------------------------------------------------------------
+// Session tokens
+// ---------------------------------------------------------------------------
+
+export function generateSessionToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function hashSessionToken(token) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// ---------------------------------------------------------------------------
+// DB operations
+// ---------------------------------------------------------------------------
+
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCK_MINUTES = 15;
+const SESSION_TTL_HOURS = 12;
+
+/**
+ * Create a user. The FIRST user of a company is forced to 'owner' regardless of
+ * the requested role, so a fresh deployment can be bootstrapped. Every later
+ * user is created by an already-authenticated owner/admin (enforced by the
+ * route, not here).
+ *
+ * Returns the new user's public shape (never the hash).
+ */
+export async function createUser(db, { companyId = 'default', username, password, role, displayName = '', actorId = null }) {
+  const u = validateUsername(username);
+  validatePassword(password);
+
+  const existingCount = await db
+    .prepare('SELECT COUNT(*) AS n FROM auth_users WHERE company_id = ?')
+    .bind(companyId).first();
+  const isFirst = (existingCount?.n ?? 0) === 0;
+  const finalRole = isFirst ? 'owner' : validateRole(role);
+
+  const dup = await db
+    .prepare('SELECT id FROM auth_users WHERE company_id = ? AND username = ?')
+    .bind(companyId, u).first();
+  if (dup) throw new AuthError('username already exists', 409);
+
+  const passwordHash = await hashPassword(password);
+  const result = await db.prepare(
+    `INSERT INTO auth_users (company_id, username, password_hash, role, display_name, actor_id)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(companyId, u, passwordHash, finalRole, String(displayName ?? ''), actorId).run();
+
+  const id = Number(result?.lastInsertRowid ?? result?.meta?.last_row_id ?? 0);
+  return { id, companyId, username: u, role: finalRole, displayName: String(displayName ?? ''), isFirst };
+}
+
+/**
+ * Verify a username/password and, on success, return the user row public shape.
+ * Enforces active flag and lockout. Increments failed_attempts on a bad
+ * password and locks after MAX_FAILED_ATTEMPTS.
+ *
+ * Throws AuthError(401) on any failure (same message for unknown user and wrong
+ * password, to avoid username enumeration).
+ */
+export async function authenticateLogin(db, { companyId = 'default', username, password, nowMs = Date.now() }) {
+  const unauthorized = () => new AuthError('invalid username or password', 401);
+  if (typeof username !== 'string' || typeof password !== 'string') throw unauthorized();
+
+  const user = await db
+    .prepare('SELECT * FROM auth_users WHERE company_id = ? AND username = ?')
+    .bind(companyId, username.trim()).first();
+  if (!user) throw unauthorized();
+  if (user.is_active !== 1) throw new AuthError('account is disabled', 403);
+
+  if (user.locked_until && Date.parse(user.locked_until) > nowMs) {
+    throw new AuthError('account is temporarily locked', 403);
+  }
+
+  const ok = await verifyPassword(password, user.password_hash);
+  if (!ok) {
+    const attempts = (user.failed_attempts ?? 0) + 1;
+    const lockUntil = attempts >= MAX_FAILED_ATTEMPTS
+      ? new Date(nowMs + LOCK_MINUTES * 60 * 1000).toISOString()
+      : null;
+    await db.prepare(
+      'UPDATE auth_users SET failed_attempts = ?, locked_until = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+    ).bind(attempts, lockUntil, user.id).run();
+    throw unauthorized();
+  }
+
+  if ((user.failed_attempts ?? 0) !== 0 || user.locked_until) {
+    await db.prepare(
+      'UPDATE auth_users SET failed_attempts = 0, locked_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+    ).bind(user.id).run();
+  }
+
+  return {
+    id: user.id, companyId: user.company_id, username: user.username,
+    role: user.role, displayName: user.display_name ?? '',
+  };
+}
+
+/** Issue a session for a user. Returns the RAW token (shown once) + expiry. */
+export async function createSession(db, { userId, companyId = 'default', ipAddress = null, userAgent = null, nowMs = Date.now(), ttlHours = SESSION_TTL_HOURS }) {
+  const token = generateSessionToken();
+  const tokenHash = await hashSessionToken(token);
+  const expiresAt = new Date(nowMs + ttlHours * 3600 * 1000).toISOString();
+  await db.prepare(
+    `INSERT INTO auth_sessions (token_hash, user_id, company_id, expires_at, ip_address, user_agent)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(tokenHash, userId, companyId, expiresAt, ipAddress, userAgent).run();
+  return { token, expiresAt };
+}
+
+/**
+ * Resolve a raw bearer token to an auth context, or null if invalid/expired/
+ * revoked/disabled. Joins the user so role -> permissions is always current.
+ */
+export async function resolveSession(db, token, nowMs = Date.now()) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const tokenHash = await hashSessionToken(token);
+  const row = await db.prepare(
+    `SELECT s.token_hash, s.user_id, s.company_id, s.expires_at, s.revoked_at,
+            u.username, u.role, u.is_active
+       FROM auth_sessions s JOIN auth_users u ON s.user_id = u.id
+      WHERE s.token_hash = ?`,
+  ).bind(tokenHash).first();
+  if (!row) return null;
+  if (row.revoked_at) return null;
+  if (row.is_active !== 1) return null;
+  if (!row.expires_at || Date.parse(row.expires_at) <= nowMs) return null;
+
+  return {
+    userId: row.user_id,
+    username: row.username,
+    companyId: row.company_id,
+    role: row.role,
+    permissions: permissionsForRole(row.role),
+    authType: 'session',
+  };
+}
+
+/** Revoke a session by its raw token. Idempotent. */
+export async function revokeSession(db, token, nowMs = Date.now()) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return false;
+  const tokenHash = await hashSessionToken(token);
+  const result = await db.prepare(
+    'UPDATE auth_sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL',
+  ).bind(new Date(nowMs).toISOString(), tokenHash).run();
+  const changes = Number(result?.meta?.changes ?? result?.changes ?? 0);
+  return changes > 0;
+}

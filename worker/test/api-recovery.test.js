@@ -191,8 +191,11 @@ test('path matching precedes authorization and decoding follows authorization', 
 
 test('unfinished identity and API-key routes are not activated in the legacy API', async t => {
   const f = fixture(t);
+  // The Phase 5 login/session foundation activated /auth/login, /auth/register
+  // and /auth/me (real, tested routes with their own schema in migration 0018).
+  // The remaining DRAFT routes below are still not wired; they must stay 404 and
+  // must not touch the database.
   for (const [method, path] of [
-    ['POST', '/auth/login'], ['POST', '/auth/register'], ['GET', '/auth/me'],
     ['GET', '/users'], ['GET', '/users/1'], ['POST', '/api-keys'], ['GET', '/audit-log'],
   ]) {
     assert.equal((await f.call(path, { method, token: ADMIN })).status, 404, `${method} ${path}`);

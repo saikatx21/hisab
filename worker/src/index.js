@@ -59,6 +59,10 @@ import {
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
+import {
+  createUser, authenticateLogin, createSession, resolveSession, revokeSession,
+  AuthError,
+} from './userauth.js';
 import { planReturn, RefundRejection } from './refunds.js';
 import { clientUpdateManifest } from './client-update.js';
 
@@ -86,6 +90,14 @@ export default {
       // Only the established till/admin credentials are active. The draft
       // identity endpoints and their unapplied schema are deliberately deferred.
       let auth = await authenticateRequest(request, env, env.DB);
+      // Phase 5: real session tokens. Resolved only AFTER the legacy tokens miss,
+      // so the legacy credential path never touches the database. A session
+      // bearer token is 64 hex chars; resolveSession ignores anything else.
+      if (!auth) {
+        const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+        const session = await resolveSession(env.DB, bearer);
+        if (session) auth = session;
+      }
       const queryToken = pathname.startsWith('/images/') ? url.searchParams.get('t') : null;
       if (!auth && queryToken !== null) {
         const authorization = `Bearer ${queryToken}`;
@@ -109,6 +121,11 @@ export default {
         pathname === path && method === m
           ? requireAuth(auth, requiredPerm) ?? handler()
           : null;
+
+      // A route reachable without any credential. Used only by login and the
+      // bootstrap/owner-gated register handler, which enforce their own access.
+      const publicRoute = (path, m, handler) =>
+        pathname === path && method === m ? handler() : null;
 
       const routeId = (pattern, m, requiredPerm, handler) => {
         if (method !== m) return null;
@@ -158,6 +175,10 @@ export default {
         route('/settings', 'PUT', 'settings.write', () => putSettings(request, env)) ??
         route('/shop', 'GET', null, () => getShop(env)) ??
         route('/client-update', 'GET', null, () => json(clientUpdateManifest(env))) ??
+        publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??
+        publicRoute('/auth/login', 'POST', () => authLogin(request, env)) ??
+        route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
+        route('/auth/me', 'GET', null, () => authMe(auth)) ??
         route('/items', 'POST', 'inventory.write', () => createItem(request, env)) ??
         routeId('/items/:id', 'PATCH', 'inventory.write', p => updateItem(p.id, request, env)) ??
         routeId('/items/:id', 'DELETE', 'inventory.write', p => deactivateItem(p.id, env)) ??
@@ -234,6 +255,111 @@ async function getShop(env) {
     price_mode: s.price_mode ?? 'inclusive',
     round_off_enabled: s.round_off_enabled !== '0',
     bill_format: s.bill_format ?? '58mm',
+  });
+}
+
+// ===========================================================================
+// Phase 5 — user auth: register / login / logout / me
+//
+// Real server-side login with hashed passwords and revocable sessions, separate
+// from the two legacy shared tokens (which keep working). The company boundary
+// is the server-side env.COMPANY_ID, never a client-supplied value.
+// ===========================================================================
+
+const clientMeta = request => ({
+  ipAddress: request.headers.get('CF-Connecting-IP')
+    || request.headers.get('X-Forwarded-For')
+    || null,
+  userAgent: request.headers.get('User-Agent') || null,
+});
+
+async function readJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    throw new AuthError('invalid JSON body');
+  }
+}
+
+/**
+ * Register a user. Bootstrap rule: if the company has NO users yet, this is
+ * open and the first user becomes owner. Once any user exists, only an
+ * authenticated owner/admin (admin.all) may create more users — never trust a
+ * client-supplied role for privilege escalation.
+ */
+async function authRegister(request, env, auth) {
+  const companyId = env.COMPANY_ID || 'default';
+  try {
+    const existing = await env.DB
+      .prepare('SELECT COUNT(*) AS n FROM auth_users WHERE company_id = ?')
+      .bind(companyId).first();
+    const hasUsers = (existing?.n ?? 0) > 0;
+
+    if (hasUsers && !(auth && hasPermission(auth.permissions, 'admin.all'))) {
+      return json({ error: 'only an owner or admin may create users' }, 403);
+    }
+
+    const body = await readJson(request);
+    const user = await createUser(env.DB, {
+      companyId,
+      username: body?.username,
+      password: body?.password,
+      role: body?.role,
+      displayName: body?.display_name ?? '',
+      actorId: auth?.userId ?? null,
+    });
+    return json({
+      id: user.id, username: user.username, role: user.role,
+      display_name: user.displayName, company_id: companyId,
+    }, 201);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+/** Verify credentials and issue a session token (shown once). */
+async function authLogin(request, env) {
+  const companyId = env.COMPANY_ID || 'default';
+  try {
+    const body = await readJson(request);
+    const user = await authenticateLogin(env.DB, {
+      companyId, username: body?.username, password: body?.password,
+    });
+    const meta = clientMeta(request);
+    const session = await createSession(env.DB, {
+      userId: user.id, companyId, ipAddress: meta.ipAddress, userAgent: meta.userAgent,
+    });
+    return json({
+      token: session.token,
+      expires_at: session.expiresAt,
+      user: { id: user.id, username: user.username, role: user.role, display_name: user.displayName },
+    });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+/** Revoke the caller's own session token. Requires a session (not a legacy token). */
+async function authLogout(request, env, auth) {
+  if (!auth || auth.authType !== 'session') {
+    return json({ error: 'a session token is required to log out' }, 401);
+  }
+  const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const revoked = await revokeSession(env.DB, bearer);
+  return json({ revoked });
+}
+
+/** Return the authenticated identity. Works for session and legacy auth. */
+function authMe(auth) {
+  if (!auth) return json({ error: 'unauthorized' }, 401);
+  return json({
+    username: auth.username,
+    role: auth.role ?? null,
+    auth_type: auth.authType,
+    permissions: auth.permissions,
+    company_id: auth.companyId ?? null,
   });
 }
 
