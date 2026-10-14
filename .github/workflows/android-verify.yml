@@ -90,6 +90,26 @@ jobs:
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
 
+      - name: Verify the configured API token authenticates (prints only the HTTP code)
+        if: github.event_name != 'pull_request'
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+        run: |
+          if [ -z "$API_BASE" ] || [ -z "$API_TOKEN" ]; then
+            echo "API_BASE or API_TOKEN secret is EMPTY — the APK will say 'connect the API first'."
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${API_TOKEN}" "${API_BASE%/}/items")
+          echo "API /items auth check -> HTTP $code"
+          if [ "$code" = "200" ]; then
+            echo "OK: the configured token matches the deployed Worker; the APK will connect and authenticate."
+          elif [ "$code" = "401" ]; then
+            echo "MISMATCH: the GitHub API_TOKEN does not match Cloudflare POS_TOKEN (check for a trailing newline/space). The APK will connect but every request will 401."
+          else
+            echo "Unexpected status $code — check API_BASE and network."
+          fi
+
       - name: Upload manual-test APK and verification reports
         if: always()
         uses: actions/upload-artifact@v4
