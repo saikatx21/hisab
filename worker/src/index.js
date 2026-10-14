@@ -40,6 +40,7 @@ import {
   serviceOverTimeHourlyAccrualPaise, serviceOverTimeAccrualVoucherLines,
   serviceOverTimeMilestoneInvoiceVoucherLines,
   partyOpeningBalanceVoucherLines,
+  partyReceiptPaymentVoucherLines,
 } from './ledger.js';
 import { validateItem, Invalid } from './items.js';
 import {
@@ -208,6 +209,9 @@ export default {
         routeId('/parties/:id', 'GET', 'admin.all', p => getParty(p.id, env)) ??
         route('/parties', 'POST', 'admin.all', () => createParty(request, env)) ??
         routeId('/parties/:id', 'PATCH', 'admin.all', p => updateParty(p.id, request, env)) ??
+        routeId('/parties/:id/ledger', 'GET', 'admin.all', p => partyLedger(p.id, url, env)) ??
+        routeId('/parties/:id/receipts', 'POST', 'admin.all', p => recordPartyReceipt(p.id, request, env)) ??
+        routeId('/parties/:id/payments', 'POST', 'admin.all', p => recordPartyPayment(p.id, request, env)) ??
         route('/service-engagement-types', 'GET', 'inventory.read', () => listEngagementTypes(env)) ??
         routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
         route('/service-wip/accrual', 'POST', 'admin.all', () => recordServiceWipAccrual(request, env)) ??
@@ -1353,6 +1357,203 @@ async function updateParty(id, request, env) {
     throw err;
   }
   return json({ ok: true, id: numeric });
+}
+
+/**
+ * Record a party receipt (money IN from a customer) or payment (money OUT to a
+ * supplier). The party_transactions row and the balanced voucher are written in
+ * ONE atomic D1 batch; the voucher (type party_receipt / party_payment,
+ * ref = client_ref) is posted through the ledger service. Idempotent on
+ * client_ref per company.
+ *
+ * A receipt must target a customer and a payment a supplier — the control
+ * account (Debtors / Creditors) only makes sense for the matching party type.
+ */
+async function recordPartyTransaction(id, request, env, kind) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    return json({ error: 'party id must be a positive integer' }, 400);
+  }
+
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  const { mode, amount_paise, client_ref, narration = '', actor_id = null, business_date = null } = body ?? {};
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 128) {
+    return json({ error: 'client_ref must be a string (1-128 chars)' }, 400);
+  }
+  if (!Number.isInteger(amount_paise) || amount_paise <= 0) {
+    return json({ error: 'amount_paise must be a positive integer' }, 400);
+  }
+  const txnDate = refundDate(body?.txn_date ?? business_date);
+  if (!txnDate) return json({ error: 'txn_date must be a valid date' }, 400);
+  if (typeof narration !== 'string' || narration.length > 500) {
+    return json({ error: 'narration must be a string of at most 500 chars' }, 400);
+  }
+
+  const companyId = companyIdFor(env);
+
+  // Idempotency: a prior transaction with this client_ref short-circuits.
+  const prior = await env.DB.prepare(
+    'SELECT id, kind, party_id, amount_paise FROM party_transactions WHERE company_id = ? AND client_ref = ?'
+  ).bind(companyId, client_ref).first();
+  if (prior) {
+    if (prior.party_id !== numeric || prior.kind !== kind || prior.amount_paise !== amount_paise) {
+      return json({ error: 'client_ref already used for a different transaction' }, 409);
+    }
+    return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
+  }
+
+  const party = await env.DB.prepare(
+    'SELECT id, party_type, is_active FROM parties WHERE id = ? AND company_id = ?'
+  ).bind(numeric, companyId).first();
+  if (!party) return json({ error: 'unknown party' }, 404);
+  if (party.is_active !== 1) return json({ error: 'party is inactive' }, 409);
+
+  const requiredType = kind === 'receipt' ? 'customer' : 'supplier';
+  if (party.party_type !== requiredType) {
+    return json({ error: `a ${kind} requires a ${requiredType} party` }, 409);
+  }
+
+  let voucher;
+  try {
+    voucher = partyReceiptPaymentVoucherLines({ kind, mode, amountPaise: amount_paise });
+  } catch (err) {
+    if (err instanceof UnbalancedVoucher) return json({ error: err.message }, 400);
+    throw err;
+  }
+
+  const voucherType = kind === 'receipt' ? 'party_receipt' : 'party_payment';
+  const txnDbDate = dbDate(txnDate);
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO party_transactions
+         (company_id, party_id, kind, mode, amount_paise, txn_date, narration,
+          client_ref, voucher_ref, actor_id, business_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      companyId, numeric, kind, mode, amount_paise, txnDbDate, narration,
+      client_ref, client_ref, actor_id, business_date,
+    ),
+    ...voucherStatements(
+      env.DB,
+      { type: voucherType, ref: client_ref, narration: narration || `Party ${kind} ${numeric}`, date: txnDbDate },
+      voucher.lines,
+    ),
+  ];
+
+  try {
+    await env.DB.batch(statements);
+  } catch (err) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? '')) {
+      return json({ error: 'party transaction idempotency conflict; retry' }, 409);
+    }
+    throw err;
+  }
+  return json({
+    ok: true, kind, party_id: numeric, mode, amount_paise, client_ref,
+    txn_date: txnDbDate,
+  }, 201);
+}
+
+const recordPartyReceipt = (id, request, env) => recordPartyTransaction(id, request, env, 'receipt');
+const recordPartyPayment = (id, request, env) => recordPartyTransaction(id, request, env, 'payment');
+
+/**
+ * Party ledger / statement. Reads the party's opening balance and every
+ * receipt/payment, computes a running balance in the party's natural direction
+ * (a customer owes us → positive; a supplier is owed by us → positive), and
+ * reports simple aging buckets on the net outstanding as of the report date.
+ * Pure read — posts nothing.
+ */
+async function partyLedger(id, url, env) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) {
+    return json({ error: 'party id must be a positive integer' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const party = await env.DB.prepare(
+    `SELECT id, code, name, party_type, opening_balance_paise, opening_balance_dir,
+            opening_balance_as_on
+       FROM parties WHERE id = ? AND company_id = ?`
+  ).bind(numeric, companyId).first();
+  if (!party) return json({ error: 'unknown party' }, 404);
+
+  const { results: txns } = await env.DB.prepare(
+    `SELECT kind, mode, amount_paise, txn_date, narration, client_ref
+       FROM party_transactions
+      WHERE company_id = ? AND party_id = ?
+      ORDER BY txn_date ASC, id ASC`
+  ).bind(companyId, numeric).all();
+
+  // "Outstanding" is signed in the party's natural direction: for a customer it
+  // is what they owe us (debit balance); for a supplier it is what we owe them
+  // (credit balance). A receipt reduces a customer's outstanding; a payment
+  // reduces a supplier's outstanding.
+  const isCustomer = party.party_type === 'customer';
+  // Opening balance contribution to outstanding.
+  let balance = 0;
+  if (party.opening_balance_dir === 'dr') balance = isCustomer ? party.opening_balance_paise : -party.opening_balance_paise;
+  else if (party.opening_balance_dir === 'cr') balance = isCustomer ? -party.opening_balance_paise : party.opening_balance_paise;
+
+  const entries = [];
+  if (party.opening_balance_dir !== 'none') {
+    entries.push({
+      type: 'opening_balance',
+      date: party.opening_balance_as_on,
+      dir: party.opening_balance_dir,
+      amount_paise: party.opening_balance_paise,
+      balance_paise: balance,
+      narration: 'Opening balance',
+    });
+  }
+  for (const t of txns) {
+    // A receipt/payment is money settling the outstanding, so it reduces it.
+    balance -= t.amount_paise;
+    entries.push({
+      type: t.kind,
+      date: t.txn_date,
+      mode: t.mode,
+      amount_paise: t.amount_paise,
+      balance_paise: balance,
+      narration: t.narration,
+      client_ref: t.client_ref,
+    });
+  }
+
+  // Aging: bucket the net OUTSTANDING by the age of the oldest unsettled amount.
+  // Simple model: age the outstanding from the opening-balance date / earliest
+  // entry date to the report date (as_of, default today in IST calendar).
+  const asOf = refundDate(url.searchParams.get('as_of') ?? undefined) ?? new Date();
+  const buckets = { '0_30': 0, '31_60': 0, '61_90': 0, '90_plus': 0 };
+  if (balance > 0) {
+    const oldest = party.opening_balance_as_on
+      || (txns.length ? txns[0].txn_date : null);
+    const oldestDate = oldest ? refundDate(oldest) : null;
+    const ageDays = oldestDate
+      ? Math.max(0, Math.floor((asOf.getTime() - oldestDate.getTime()) / 86_400_000))
+      : 0;
+    if (ageDays <= 30) buckets['0_30'] = balance;
+    else if (ageDays <= 60) buckets['31_60'] = balance;
+    else if (ageDays <= 90) buckets['61_90'] = balance;
+    else buckets['90_plus'] = balance;
+  }
+
+  return json({
+    party: {
+      id: party.id, code: party.code, name: party.name, party_type: party.party_type,
+    },
+    opening_balance_paise: party.opening_balance_paise,
+    opening_balance_dir: party.opening_balance_dir,
+    outstanding_paise: balance,
+    entries,
+    aging: buckets,
+    as_of: dbDate(asOf).slice(0, 10),
+  });
 }
 
 

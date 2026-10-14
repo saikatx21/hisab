@@ -491,6 +491,42 @@ export function partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise })
 }
 
 /**
+ * Journal entry for a party receipt or payment (Phase 6 "debit/credit").
+ *
+ * A receipt is money IN from a customer, settling their receivable; a payment
+ * is money OUT to a supplier, settling their payable:
+ *
+ *   receipt (customer): Dr Cash/Bank      / Cr Sundry Debtors
+ *   payment (supplier): Dr Sundry Creditors / Cr Cash/Bank
+ *
+ * The mode must be a real money-movement account (cash/bank/upi/card → Cash or
+ * Bank). 'credit' is refused on purpose: it maps to Debtors, and a receipt or
+ * payment is cash actually moving, not another receivable/payable.
+ *
+ * @param kind        'receipt' | 'payment'
+ * @param mode        'cash' | 'bank' | 'upi' | 'card'
+ * @param amountPaise positive integer magnitude
+ */
+const PARTY_SETTLEMENT_MODES = new Set(['cash', 'bank', 'upi', 'card']);
+
+export function partyReceiptPaymentVoucherLines({ kind, mode, amountPaise }) {
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('receipt/payment amount must be a positive integer in paise');
+  }
+  if (!PARTY_SETTLEMENT_MODES.has(mode)) {
+    throw new UnbalancedVoucher(`unsupported party settlement mode: ${mode}`);
+  }
+  const settlement = settlementAccount(mode); // cash -> Cash; bank/upi/card -> Bank
+  if (kind === 'receipt') {
+    return buildVoucher([dr(settlement, amountPaise), cr(ACC.DEBTORS, amountPaise)]);
+  }
+  if (kind === 'payment') {
+    return buildVoucher([dr(ACC.CREDITORS, amountPaise), cr(settlement, amountPaise)]);
+  }
+  throw new UnbalancedVoucher(`unknown party transaction kind: ${kind}`);
+}
+
+/**
  * Journal entry for a credit note.
  *
  * Mirrors saleVoucherLines with sides swapped, then drops zero-value lines

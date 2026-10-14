@@ -14,7 +14,8 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   buildVoucher, voucherStatements, saleVoucherLines, purchaseVoucherLines,
-  partyOpeningBalanceVoucherLines, UnbalancedVoucher, ACC,
+  partyOpeningBalanceVoucherLines, partyReceiptPaymentVoucherLines,
+  UnbalancedVoucher, ACC,
 } from '../src/ledger.js';
 
 /**
@@ -411,4 +412,55 @@ test('opening-balance builder rejects bad input', () => {
   assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'dr', amountPaise: 1.5 }), UnbalancedVoucher);
   assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'customer', dir: 'none', amountPaise: 100 }), UnbalancedVoucher);
   assert.throws(() => partyOpeningBalanceVoucherLines({ partyType: 'employee', dir: 'dr', amountPaise: 100 }), UnbalancedVoucher);
+});
+
+
+// --- party receipts & payments (Phase 6 debit/credit) ------------------------
+
+test('a customer cash receipt debits Cash and credits Debtors', () => {
+  const db = realDb();
+  const v = partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cash', amountPaise: 50000 });
+  db.batch(voucherStatements(db, { type: 'party_receipt', ref: 'PR-1', narration: 'rcpt' }, v.lines));
+  assert.equal(db.get('SELECT SUM(debit_paise) d FROM voucher_lines WHERE account_code = ?', ACC.CASH).d, 50000);
+  assert.equal(db.get('SELECT SUM(credit_paise) c FROM voucher_lines WHERE account_code = ?', ACC.DEBTORS).c, 50000);
+});
+
+test('a customer bank/upi/card receipt lands in Bank', () => {
+  for (const mode of ['bank', 'upi', 'card']) {
+    const v = partyReceiptPaymentVoucherLines({ kind: 'receipt', mode, amountPaise: 1200 });
+    const bank = v.lines.find(l => l.account === ACC.BANK);
+    const debtors = v.lines.find(l => l.account === ACC.DEBTORS);
+    assert.equal(bank.debit, 1200, `${mode} debits Bank`);
+    assert.equal(debtors.credit, 1200, `${mode} credits Debtors`);
+  }
+});
+
+test('a supplier payment debits Creditors and credits the settlement account', () => {
+  const db = realDb();
+  const v = partyReceiptPaymentVoucherLines({ kind: 'payment', mode: 'bank', amountPaise: 90000 });
+  db.batch(voucherStatements(db, { type: 'party_payment', ref: 'PP-1', narration: 'pay' }, v.lines));
+  assert.equal(db.get('SELECT SUM(debit_paise) d FROM voucher_lines WHERE account_code = ?', ACC.CREDITORS).d, 90000);
+  assert.equal(db.get('SELECT SUM(credit_paise) c FROM voucher_lines WHERE account_code = ?', ACC.BANK).c, 90000);
+});
+
+test('every party receipt/payment voucher balances (Dr = Cr)', () => {
+  for (const kind of ['receipt', 'payment']) {
+    for (const mode of ['cash', 'bank', 'upi', 'card']) {
+      const v = partyReceiptPaymentVoucherLines({ kind, mode, amountPaise: 7777 });
+      const dr = v.lines.reduce((s, l) => s + l.debit, 0);
+      const cr = v.lines.reduce((s, l) => s + l.credit, 0);
+      assert.equal(dr, cr, `${kind}/${mode} must balance`);
+      assert.equal(dr, 7777);
+    }
+  }
+});
+
+test('party receipt/payment builder rejects bad input', () => {
+  assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cash', amountPaise: 0 }), UnbalancedVoucher);
+  assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cash', amountPaise: -1 }), UnbalancedVoucher);
+  assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cash', amountPaise: 1.5 }), UnbalancedVoucher);
+  // 'credit' is not a real money movement; it maps to Debtors and is refused.
+  assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'credit', amountPaise: 100 }), UnbalancedVoucher);
+  assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cheque', amountPaise: 100 }), UnbalancedVoucher);
+  assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'transfer', mode: 'cash', amountPaise: 100 }), UnbalancedVoucher);
 });

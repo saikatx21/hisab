@@ -28,7 +28,63 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Sales / UPI QR collection — 2026-10-14 (CURRENT)
+### Party ledger / debit-credit — 2026-10-15 (CURRENT)
+
+**Beta Slice 4 delivered — party receipts & payments (debit/credit) + party
+ledger/statement, verified.** Branch: `feat/p5-auth-foundation`. Owner chose
+Option B (schema + posting) and confirmed the four journals.
+
+- Migration `0020_party_transactions.sql` (additive, posts nothing by itself):
+  `party_transactions` — company-scoped, `party_id` FK to parties, `kind`
+  receipt|payment, `mode` cash|bank|upi|card, `amount_paise`>0, `txn_date`,
+  `client_ref` (unique per company, idempotency), `voucher_ref`, actor/
+  business-date. Does NOT touch draft `0006`.
+- `worker/src/ledger.js`: `partyReceiptPaymentVoucherLines({ kind, mode,
+  amountPaise })`. Confirmed journals:
+    - customer receipt, cash:        Dr 1000 Cash / Cr 1100 Debtors
+    - customer receipt, bank/upi/card:Dr 1010 Bank / Cr 1100 Debtors
+    - supplier payment, cash:        Dr 2000 Creditors / Cr 1000 Cash
+    - supplier payment, bank/upi/card:Dr 2000 Creditors / Cr 1010 Bank
+  Mode restricted to a real money-movement set (`credit`/`cheque` refused —
+  a receipt/payment is cash moving, not another receivable/payable). Rejects
+  non-positive/float amount and unknown kind via UnbalancedVoucher.
+- `worker/src/index.js` (all `admin.all`):
+    - `POST /parties/:id/receipts`, `POST /parties/:id/payments` — shared
+      `recordPartyTransaction`: validates client_ref/amount/txn_date/narration;
+      idempotent on client_ref (same party+kind+amount → 200 duplicate, else
+      409); party must exist + be active; a receipt requires a customer and a
+      payment a supplier (else 409); posts the voucher
+      (type party_receipt/party_payment, ref=client_ref) in ONE atomic D1 batch
+      with the party_transactions row.
+    - `GET /parties/:id/ledger` — pure read: opening balance + every receipt/
+      payment in date order, a running `balance_paise` in the party's natural
+      direction (customer owes us = positive; supplier owed by us = positive);
+      each receipt/payment reduces the outstanding; aging buckets
+      0_30/31_60/61_90/90_plus on the net outstanding; `as_of` query (default
+      today). Posts nothing.
+- Tests (tests-first): +5 ledger builder tests in `ledger.test.js` (now 25);
+  `party-ledger-http.test.js` (10 — exact Cash/Debtors & Creditors/Bank
+  journals + trial balance net 0, idempotent duplicate + changed-ref 409,
+  receipt-vs-supplier / payment-vs-customer 409, credit-mode 400, running
+  balance over opening + receipts, 90_plus aging, supplier ledger, till denied,
+  inactive-party 409). Registered in BOTH `test` and `test:unit`.
+- **Verified:** `npm run test:unit` = **518/518 pass, 0 fail** (was 503; +15,
+  zero regressions). `node --check` clean on `index.js`, `ledger.js`.
+  `git diff --ignore-all-space` shows only intended lines (index +201, ledger
+  +36); no existing posting/tax/numbering logic changed. Migration `0020`
+  additive; no production migration/deploy/sale.
+- **Known limitation (honest):** aging is a simplified single-bucket model — it
+  ages the whole net outstanding from the opening/earliest date to `as_of`, not
+  per-invoice FIFO aging, because sales/purchases are not yet party-linked.
+  Linking documents to parties (so true invoice-level aging and auto-settlement
+  work) is a later slice.
+- **Next action (RESUME HERE):** The next beta slice is **stock add/remove
+  flows** (inventory in/out beyond the current opening-stock path), then bulk
+  XLS import, geofencing (Phase 7, DPDP opt-in LAST), then Android/POS-layout +
+  API-connect + APK. Re-confirm the 518/518 baseline first. Applying `0019`/
+  `0020` to production is a separate owner-approved step.
+
+### Sales / UPI QR collection — 2026-10-14 (SUPERSEDED AS CURRENT)
 
 **Beta Slice 3 delivered — merchant UPI VPA settings + UPI payment-URI builder,
 verified.** Branch: `feat/p5-auth-foundation`. Non-posting: this builds the
