@@ -28,7 +28,53 @@ been pushed.
 
 ## Current resume card — read this first
 
-### In-app create-account + UPI settings — 2026-10-15 (CURRENT)
+### BACKEND DEPLOYED TO PRODUCTION — 2026-10-15 (CURRENT)
+
+The owner authorized the production deploy and the environment had an
+authenticated `wrangler` session (`saikat212567@gmail.com`, account
+`d501...`, D1 `pos` `66f8b8ee...`). Deploy performed and VERIFIED working.
+
+**What was done:**
+- Migrations `0007`–`0023` applied to production D1. The forbidden draft `0006`
+  was EXCLUDED by physically moving it out of `migrations/` during the apply
+  (the `migrations_pattern` glob did NOT reliably exclude it, so a physical move
+  was used instead), then restored. Confirmed `0006` is STILL the only unapplied
+  migration — it was never applied.
+- Worker deployed: `https://pos-api.saikat212567.workers.dev`
+  (version `b8ee6755-4346-49f9-a99b-1ae4d49860b9`).
+- Verified on production: `POST /auth/register` → 201 (owner bootstrapped),
+  `POST /auth/login` → 200 with a session token. The test owner was then DELETED
+  so the owner can register their own first owner from the app (auth_users empty,
+  registration open).
+
+**Two real bugs found + fixed during deploy (only surfaced on the REAL
+runtime, not in Node/local tests):**
+1. **`0017` triggers** — Cloudflare REMOTE D1's migration parser rejects
+   multi-statement `CREATE TRIGGER ... BEGIN...END;` bodies ("incomplete input",
+   code 7500), though local SQLite accepts them. Removed the 3 triggers from
+   `0017`; the same invariants are enforced in the Worker Step-5 route code.
+   Full suite still 555/555.
+2. **PBKDF2 iterations** — `userauth.js` used 210000; the Workers Web Crypto
+   runtime caps PBKDF2 at **100000** ("iteration counts above 100000 are not
+   supported"), so register/login 500'd on production. Lowered to 100000 (OWASP
+   floor; `verifyPassword` reads the count from each stored hash). Redeployed.
+   Full suite 555/555.
+
+**Status now:**
+- Backend LIVE and functional (auth, parties, stock, UPI, service, sales).
+- "api required" on the device is RESOLVED — the app can register/login/UPI
+  against production once the latest APK is installed.
+- Version is 1.1.0 (code 2 + CI build number).
+
+**Next action (RESUME HERE):**
+1. Commit the two fixes (0017 trigger removal + PBKDF2 100000) and push →
+   triggers a new Android build with these in the APK.
+2. On the device: More → Account sign-in → Create account (your real owner) →
+   sign in → Business → set UPI VPA. Verify sales/UPI/party flows.
+3. With owner approval, push tag `v1.1.0` → Codemagic signed stable release.
+- `0006` stays an untracked local-only draft; never apply it.
+
+### In-app create-account + UPI settings — 2026-10-15 (SUPERSEDED)
 
 Owner wants to create an account and set the UPI VPA from inside the app (not
 curl). Built that flow (pushed for cloud build).

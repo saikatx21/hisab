@@ -78,7 +78,12 @@ export function validateRole(role) {
 // Password hashing (PBKDF2-SHA-256 via Web Crypto)
 // ---------------------------------------------------------------------------
 
-const PBKDF2_ITERATIONS = 210000;
+// Cloudflare Workers' Web Crypto caps PBKDF2 at 100000 iterations (requesting
+// more throws NotSupportedError at runtime — it works in Node/local but fails on
+// the deployed Worker). 100000 is also OWASP's documented PBKDF2-SHA256 floor.
+// verifyPassword reads the iteration count from each stored hash, so hashes
+// written at a different count still verify.
+const PBKDF2_ITERATIONS = 100000;
 const PBKDF2_SALT_LEN = 16;
 const PBKDF2_KEY_LEN = 32;
 

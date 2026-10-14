@@ -48,14 +48,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS service_gst_rate_history_open_idx
   ON service_gst_rate_history (company_id, product_id)
   WHERE effective_to IS NULL AND is_active = 1;
 
-CREATE TRIGGER IF NOT EXISTS service_over_time_invoice_shape
-BEFORE INSERT ON service_invoices
-WHEN NEW.recognition_method = 'OVER_TIME_RIGHT_TO_INVOICE'
-BEGIN
-  SELECT CASE WHEN NEW.project_id IS NULL OR
-    NEW.contract_asset_applied_paise + NEW.deferred_revenue_paise <> NEW.taxable_paise
-  THEN RAISE(ABORT, 'over-time invoice allocation does not reconcile') END;
-END;
+-- NOTE: the over-time invoice reconciliation / contract-asset over-allocation /
+-- deferred-revenue over-release invariants were originally also enforced here as
+-- CREATE TRIGGER guards. Cloudflare's REMOTE D1 migration parser rejects
+-- multi-statement BEGIN...END trigger bodies ("incomplete input", code 7500),
+-- even though local SQLite accepts them. The triggers are therefore omitted from
+-- the migration; these invariants are enforced in the Worker Step 5 route code
+-- (recordServiceRevenueAccrual / recordServiceMilestoneInvoice), which rejects a
+-- non-reconciling allocation, an over-allocated contract asset and an
+-- over-released deferred balance before posting. See test/service-over-time-*.
 
 -- One accrual is an immutable period-close evidence record. The two amount
 -- columns reconcile the earned value to its destination at posting time:
@@ -116,22 +117,8 @@ CREATE TABLE IF NOT EXISTS service_invoice_contract_asset_allocations (
 CREATE INDEX IF NOT EXISTS service_invoice_asset_allocations_company_project_idx
   ON service_invoice_contract_asset_allocations (company_id, project_id);
 
-CREATE TRIGGER IF NOT EXISTS service_asset_allocation_limit
-BEFORE INSERT ON service_invoice_contract_asset_allocations
-BEGIN
-  SELECT CASE WHEN
-    (SELECT contract_asset_created_paise
-       FROM service_revenue_accruals
-      WHERE company_id = NEW.company_id AND accrual_ref = NEW.accrual_ref) IS NULL
-    OR (SELECT COALESCE(SUM(amount_paise), 0)
-       FROM service_invoice_contract_asset_allocations
-      WHERE company_id = NEW.company_id AND accrual_ref = NEW.accrual_ref)
-    + NEW.amount_paise >
-    (SELECT contract_asset_created_paise
-       FROM service_revenue_accruals
-      WHERE company_id = NEW.company_id AND accrual_ref = NEW.accrual_ref)
-  THEN RAISE(ABORT, 'contract asset allocation exceeds earned balance') END;
-END;
+-- (Trigger service_asset_allocation_limit omitted — see the note above; the
+-- over-allocation guard is enforced in the Worker milestone-invoice route.)
 
 -- Invoice-first ordering creates Deferred Revenue. Later period accruals release
 -- that liability, and this table prevents releasing any invoice twice or beyond
@@ -150,19 +137,5 @@ CREATE TABLE IF NOT EXISTS service_deferred_revenue_releases (
 CREATE INDEX IF NOT EXISTS service_deferred_releases_company_project_idx
   ON service_deferred_revenue_releases (company_id, project_id);
 
-CREATE TRIGGER IF NOT EXISTS service_deferred_release_limit
-BEFORE INSERT ON service_deferred_revenue_releases
-BEGIN
-  SELECT CASE WHEN
-    (SELECT deferred_revenue_paise
-       FROM service_invoices
-      WHERE company_id = NEW.company_id AND client_ref = NEW.source_invoice_ref) IS NULL
-    OR (SELECT COALESCE(SUM(amount_paise), 0)
-       FROM service_deferred_revenue_releases
-      WHERE company_id = NEW.company_id AND source_invoice_ref = NEW.source_invoice_ref)
-    + NEW.amount_paise >
-    (SELECT deferred_revenue_paise
-       FROM service_invoices
-      WHERE company_id = NEW.company_id AND client_ref = NEW.source_invoice_ref)
-  THEN RAISE(ABORT, 'deferred revenue release exceeds invoice balance') END;
-END;
+-- (Trigger service_deferred_release_limit omitted — see the note above; the
+-- over-release guard is enforced in the Worker accrual route.)
