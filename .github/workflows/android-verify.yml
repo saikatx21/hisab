@@ -6,6 +6,7 @@ on:
       - fix/refund-reversal-foundation
       - feat/p2-client-foundation
       - feat/p3-service-foundation
+      - feat/p5-auth-foundation
     paths:
       - "android/**"
       - ".github/workflows/android-verify.yml"

@@ -28,7 +28,56 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Party groups — 2026-10-15 (CURRENT) — BETA BACKEND COMPLETE
+### Backend deploy plan + Android UPI-QR client — 2026-10-15 (CURRENT)
+
+**Option C in progress: deploy backend, then wire Android.** Branch:
+`feat/p5-auth-foundation`.
+
+**Backend deploy readiness (VERIFIED, owner runs the deploy):**
+- The full migration chain `0001`–`0023` (EXCLUDING the forbidden `0006`)
+  applies cleanly to a disposable SQLite: 48 tables, 0 vouchers, all 7 beta
+  tables present. Unit suite 555/555.
+- Production currently has `0002`–`0005`,`0007` applied; `0006` must NEVER
+  apply; `0008`–`0023` are new/unapplied.
+- **Owner-run deploy steps (account/production — not auto-run):**
+  1. `cd worker && npx wrangler d1 migrations list pos --remote` (confirm state).
+  2. Temporarily add to `wrangler.jsonc`:
+     `"migrations_pattern": "migrations/00(0[2-57-9]|1[0-9]|2[0-3])_*.sql"`
+     (this allowlist EXCLUDES `0006`), run
+     `npx wrangler d1 migrations apply pos --remote`, confirm `0008`–`0023`
+     applied and `0006` still pending, then REMOVE the `migrations_pattern` line.
+  3. `npx wrangler deploy`.
+  4. Smoke: unauth `/items` → 401; `POST /auth/register` bootstraps first owner;
+     `POST /auth/login` returns a token; `GET /auth/me` with it works.
+  Nothing has been deployed yet; this is the plan, not a performed action.
+
+**Android UPI-QR client slice (code written; cloud build REQUIRED to verify):**
+- `android/.../payment/UpiQrPolicy.kt` (new, pure, JVM-testable): builds the
+  `/upi/payment-uri?amount_paise=&note=&ref=` request path, validates a positive
+  amount, URL-encodes note/ref, caps lengths.
+- `android/.../net/PosApi.kt`: `fetchUpiPaymentUri(amountPaise, note, ref)` →
+  `UpiPayment(uri, amountPaise, vpa, payeeName)`. Uses the existing till token
+  (the endpoint is `sales.create`-gated). Returns null on no-VPA/failure — a QR
+  is never a payment confirmation.
+- `android/app/src/test/.../UpiQrPolicyTest.kt` (5 JVM tests).
+- `.github/workflows/android-verify.yml`: added `feat/p5-auth-foundation` to the
+  push triggers so the cloud build runs on this push.
+- **CANNOT be verified locally** — the WSL checkout has no Kotlin/Gradle/Android
+  SDK. The GitHub Actions `android` workflow must run `:app:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug` and pass; the APK comes from that run (or
+  Codemagic `android-fast-verify` for a signed release). Do NOT claim the APK
+  works until the cloud run passes and a device install is confirmed.
+- **Not done:** full POS-layout redesign and a login screen / session-token
+  storage for the admin-gated party/stock features (those need a bigger Android
+  auth slice). This slice is the till-token-reachable UPI QR capability only.
+- **Next action (RESUME HERE):** (1) owner runs the backend deploy above and
+  reports the result; (2) check the GitHub Actions Android run for this push —
+  if it passes, download the APK artifact and install on a device to verify UPI
+  QR against the deployed Worker (needs `merchant_upi_vpa` set via
+  `PUT /settings`); (3) then, if wanted, the larger Android login + POS-layout
+  slice, and finally geofencing (Phase 7, last).
+
+### Party groups — 2026-10-15 (SUPERSEDED AS CURRENT) — BETA BACKEND COMPLETE
 
 **Beta Slice 7 delivered — party groups.** This completes the **backend** half
 of the owner-approved beta. Branch: `feat/p5-auth-foundation`.

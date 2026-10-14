@@ -247,4 +247,33 @@ object PosApi {
     }
 
     class PermanentRejection(message: String) : Exception(message)
+
+    /** The merchant's UPI payment link for an amount, plus the payee shown. */
+    data class UpiPayment(val uri: String, val amountPaise: Int, val vpa: String, val payeeName: String)
+
+    /**
+     * Ask the Worker for the canonical UPI payment URI for an amount, so the
+     * counter can render a scannable QR. The till token carries sales.create,
+     * which the endpoint requires. Returns null if no merchant VPA is configured
+     * (409) or on any failure — generating a QR is a convenience, never a
+     * payment confirmation, so a failure must simply hide the QR.
+     */
+    fun fetchUpiPaymentUri(amountPaise: Int, note: String? = null, ref: String? = null): UpiPayment? {
+        if (!configured) return null
+        val built = com.example.pos.payment.UpiQrPolicy.build(amountPaise, note, ref)
+        if (built !is com.example.pos.payment.UpiQrPolicy.Result.Ok) return null
+        val req = Request.Builder().url("$BASE${built.path}").auth().build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val o = JSONObject(res.body?.string().orEmpty())
+            val uri = o.optString("uri", "")
+            if (uri.isBlank()) return@use null
+            UpiPayment(
+                uri = uri,
+                amountPaise = o.optInt("amount_paise", amountPaise),
+                vpa = o.optString("vpa", ""),
+                payeeName = o.optString("payee_name", ""),
+            )
+        }
+    }
 }
