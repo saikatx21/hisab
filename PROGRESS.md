@@ -28,7 +28,48 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Party ledger — credit-sale invoices + per-entry FIFO aging — 2026-10-15 (CURRENT)
+### Stock add/remove adjustments — 2026-10-15 (CURRENT)
+
+**Beta Slice 5 delivered — stock add/remove adjustments, verified.** Branch:
+`feat/p5-auth-foundation`.
+
+- Migration `0022_stock_adjustments.sql` (additive, posts nothing by itself):
+  `stock_adjustments` (company_id, product_id FK, direction in|out, qty>0,
+  cost_paise, reason CHECK, txn_date, client_ref unique per company,
+  voucher_ref). Does NOT touch draft `0006`.
+- `worker/src/index.js`:
+    - `POST /stock-adjustments` (`inventory.write`): **in** posts
+      **Dr Stock(1200) / Cr Stock Adjustment(3100)** and adds a FIFO lot at
+      `cost_paise`; **out** consumes FIFO lots via `planConsume` and posts
+      **Dr Goods Written Off(5100) / Cr Stock(1200)** at the exact cost removed.
+      Reasons: in = found/recount_up/production_in, out = recount_down/shrinkage.
+      Idempotent on client_ref; one atomic D1 batch; insufficient stock → 409;
+      a concurrent CHECK failure rolls back → 409.
+    - `GET /stock-adjustments` (`inventory.read`): list + filter.
+- **COMPLIANCE GATE (AGENTS.md 5.2, spec 3.6):** damage / theft / free_sample /
+  expiry are **refused (409)** with a message that they are Section 17(5)(h)
+  events needing the separate CA-reviewed ITC-reversal workflow. This slice only
+  covers quantity corrections that do not themselves trigger an ITC reversal.
+- **Open CA question:** whether a recount_down/shrinkage of input-taxed goods
+  requires proportionate ITC reversal under 17(5)(h). Currently allowed and
+  flagged; if a CA says it needs reversal, stock-out must be gated too.
+- Tests: `stock-adjustments-http.test.js` (9 — in posts + sellable lot, out
+  posts exact FIFO cost + reduces lot, trial balance net 0, ITC reasons refused,
+  reason/direction mismatch 400, over-draw 409, idempotency, service refused,
+  list/filter). Used a fresh `widget` good because the seeded `espresso` ships
+  with 100 units in `stock_lots`.
+- **Verified:** `npm run test:unit` = **532/532 pass, 0 fail** (was 523; +9,
+  zero regressions). `node --check` clean. `git diff --ignore-all-space` shows
+  only the intended index.js lines. Migration `0022` additive; no production
+  migration/deploy/sale.
+- **Next action (RESUME HERE):** next beta slice is **bulk party/stock import
+  (XLS/CSV)**, then the Android side — faster POS layout, API connection, and
+  the beta APK — and finally geofencing (Phase 7, DPDP opt-in LAST). Re-confirm
+  the 532/532 baseline first. Backend beta items remaining: bulk import, party
+  groups; Android items: POS layout, API connect, APK. Production deploy of
+  migrations 0018-0022 is a separate owner-approved step.
+
+### Party ledger — credit-sale invoices + per-entry FIFO aging — 2026-10-15 (SUPERSEDED AS CURRENT)
 
 **Beta Slice 4b delivered — resolved the party-ledger limitation.** Branch:
 `feat/p5-auth-foundation`. Credit sales are now attributed to a customer and

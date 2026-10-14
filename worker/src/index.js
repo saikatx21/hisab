@@ -223,6 +223,8 @@ export default {
         routeId('/service-receipts/:ref/26as-reconcile', 'POST', 'admin.all', p => reconcileTdsReceipt(p.ref, request, env)) ??
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
+        route('/stock-adjustments', 'GET', 'inventory.read', () => listStockAdjustments(url, env)) ??
+        route('/stock-adjustments', 'POST', 'inventory.write', () => recordStockAdjustment(request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
           ? getImage(env, `items/${p.id}`, cors)
           : json({ error: 'image storage not configured' }, 503)) ??
@@ -3442,6 +3444,193 @@ async function addOpeningStock(id, request, env) {
 
   return json({ ok: true, id, qty, cost_paise }, 201);
 }
+
+// ===========================================================================
+// Stock add/remove adjustments (Phase 6)
+// ===========================================================================
+
+// Allowed reasons per direction. The ITC-reversal reasons (damage, theft,
+// free_sample, expiry) are deliberately NOT here: they are 17(5)(h) events that
+// require a separate CA-reviewed ITC-reversal workflow (AGENTS.md 5.2, spec
+// 3.6), so the route refuses them rather than silently writing off stock
+// without reversing the input tax.
+const STOCK_IN_REASONS = new Set(['found', 'recount_up', 'production_in']);
+const STOCK_OUT_REASONS = new Set(['recount_down', 'shrinkage']);
+const ITC_REVERSAL_REASONS = new Set(['damage', 'theft', 'free_sample', 'expiry']);
+
+/**
+ * Record a stock adjustment: a non-trade correction to stock on hand.
+ *
+ *   direction 'in'  → Dr Stock in Hand / Cr Opening/Stock Adjustment (3100);
+ *                     a FIFO lot is added at cost_paise.
+ *   direction 'out' → Dr Goods Written Off (5100) / Cr Stock in Hand; FIFO lots
+ *                     are consumed and the exact cost removed is posted.
+ *
+ * Damage/theft/free-sample/expiry are refused: they need the gated ITC-reversal
+ * workflow. The adjustment row and its balanced voucher are written in ONE
+ * atomic D1 batch; idempotent on client_ref.
+ */
+async function recordStockAdjustment(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  const { product_id, direction, qty, reason, client_ref, narration = '',
+          actor_id = null, business_date = null } = body ?? {};
+
+  if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 128) {
+    return json({ error: 'client_ref must be a string (1-128 chars)' }, 400);
+  }
+  if (typeof product_id !== 'string' || !product_id) {
+    return json({ error: 'product_id is required' }, 400);
+  }
+  if (direction !== 'in' && direction !== 'out') {
+    return json({ error: "direction must be 'in' or 'out'" }, 400);
+  }
+  if (!Number.isInteger(qty) || qty <= 0 || qty > MAX_LINE_QTY) {
+    return json({ error: `qty must be a positive integer up to ${MAX_LINE_QTY}` }, 400);
+  }
+  if (typeof reason !== 'string') {
+    return json({ error: 'reason is required' }, 400);
+  }
+  // Compliance gate first, with a clear message.
+  if (ITC_REVERSAL_REASONS.has(reason)) {
+    return json({
+      error: `reason '${reason}' is a Section 17(5)(h) event that requires an ITC-reversal workflow, which is a separate reviewed feature`,
+    }, 409);
+  }
+  const allowed = direction === 'in' ? STOCK_IN_REASONS : STOCK_OUT_REASONS;
+  if (!allowed.has(reason)) {
+    return json({
+      error: `reason for direction '${direction}' must be one of: ${[...allowed].join(', ')}`,
+    }, 400);
+  }
+  if (typeof narration !== 'string' || narration.length > 500) {
+    return json({ error: 'narration must be a string of at most 500 chars' }, 400);
+  }
+  const txnDate = refundDate(body?.txn_date ?? business_date);
+  if (!txnDate) return json({ error: 'txn_date must be a valid date' }, 400);
+
+  // A stock-in needs a total cost; a stock-out derives its cost from FIFO.
+  let costIn = null;
+  if (direction === 'in') {
+    costIn = body?.cost_paise;
+    if (!Number.isInteger(costIn) || costIn < 0) {
+      return json({ error: 'cost_paise must be a non-negative integer (total, not per unit)' }, 400);
+    }
+  }
+
+  const companyId = companyIdFor(env);
+
+  const prior = await env.DB.prepare(
+    'SELECT id, direction, product_id, qty FROM stock_adjustments WHERE company_id = ? AND client_ref = ?'
+  ).bind(companyId, client_ref).first();
+  if (prior) {
+    if (prior.direction !== direction || prior.product_id !== product_id || prior.qty !== qty) {
+      return json({ error: 'client_ref already used for a different adjustment' }, 409);
+    }
+    return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
+  }
+
+  const item = await env.DB.prepare('SELECT id, kind FROM products WHERE id = ?').bind(product_id).first();
+  if (!item) return json({ error: 'unknown item' }, 404);
+  if (item.kind === 'service') return json({ error: 'a service cannot hold stock' }, 400);
+
+  const txnDbDate = dbDate(txnDate);
+  const ref = client_ref;
+  let voucher;
+  let movementStatements = [];
+  let costPaise;
+
+  if (direction === 'in') {
+    costPaise = costIn;
+    voucher = buildVoucher([
+      { account: ACC.STOCK, debit: costPaise, credit: 0 },
+      { account: '3100', debit: 0, credit: costPaise },
+    ]);
+    movementStatements = [lotInsert(env.DB, { productId: product_id, qty, costPaise })];
+  } else {
+    // Consume FIFO lots; the cost removed is what the ledger credits to Stock.
+    let plan;
+    try {
+      plan = await planConsume(env.DB, item, qty);
+    } catch (err) {
+      if (err instanceof InsufficientStock) {
+        return json({ error: err.message, product: err.productId, available: err.available }, 409);
+      }
+      throw err;
+    }
+    costPaise = plan.cogsPaise;
+    if (costPaise <= 0) {
+      return json({ error: 'stock-out adjustment has zero cost; nothing to remove' }, 409);
+    }
+    voucher = buildVoucher([
+      { account: ACC.GOODS_WRITTEN_OFF, debit: costPaise, credit: 0 },
+      { account: ACC.STOCK, debit: 0, credit: costPaise },
+    ]);
+    movementStatements = plan.statements;
+  }
+
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO stock_adjustments
+         (company_id, product_id, direction, qty, cost_paise, reason, txn_date,
+          narration, client_ref, voucher_ref, actor_id, business_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(
+      companyId, product_id, direction, qty, costPaise, reason, txnDbDate,
+      narration, client_ref, ref, actor_id, business_date,
+    ),
+    ...movementStatements,
+    ...voucherStatements(
+      env.DB,
+      { type: 'stock_adjustment', ref, narration: narration || `Stock ${direction} ${product_id} (${reason})`, date: txnDbDate },
+      voucher.lines,
+    ),
+  ];
+
+  try {
+    await env.DB.batch(statements);
+  } catch (err) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? '')) {
+      return json({ error: 'stock adjustment idempotency conflict; retry' }, 409);
+    }
+    if (/CHECK constraint failed/i.test(err.message ?? '')) {
+      // A concurrent consumer drove a lot remainder negative — same safe
+      // rollback as a sale: nothing moved, report a conflict.
+      return json({ error: 'stock changed concurrently; retry' }, 409);
+    }
+    throw err;
+  }
+  return json({
+    ok: true, product_id, direction, qty, reason, cost_paise: costPaise, client_ref,
+    txn_date: txnDbDate,
+  }, 201);
+}
+
+/** List stock adjustments for this company, newest first, optional filters. */
+async function listStockAdjustments(url, env) {
+  const companyId = companyIdFor(env);
+  const where = ['company_id = ?'];
+  const binds = [companyId];
+  const product = url.searchParams.get('product_id');
+  if (product !== null) { where.push('product_id = ?'); binds.push(product); }
+  const direction = url.searchParams.get('direction');
+  if (direction === 'in' || direction === 'out') { where.push('direction = ?'); binds.push(direction); }
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, product_id, direction, qty, cost_paise, reason, txn_date,
+            narration, client_ref, created_at
+       FROM stock_adjustments
+      WHERE ${where.join(' AND ')}
+      ORDER BY txn_date DESC, id DESC`
+  ).bind(...binds).all();
+  return json(results);
+}
+
 
 /**
  * One sale with its lines, for printing or reprinting a bill.
