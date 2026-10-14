@@ -25,6 +25,7 @@ const migrations = [
   '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
   '0016_service_wip.sql', '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql', '0019_parties.sql', '0020_party_transactions.sql',
+  '0021_party_invoices.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -235,4 +236,96 @@ test('a receipt against an inactive party is a 409', async t => {
     method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'I1', txn_date: '2026-04-10' },
   });
   assert.equal(res.status, 409, await res.text());
+});
+
+// --- credit-sale invoice attribution + per-entry aging ----------------------
+
+const creditSale = (f, id, extra = {}) => f.call('/sales', {
+  method: 'POST',
+  body: {
+    client_ref: `SALE-${Math.random().toString(36).slice(2, 12)}`,
+    items: [{ id: 'espresso', qty: 1 }],
+    payment_mode: 'credit',
+    party_id: id,
+    total: 1,            // client-claimed total; server recomputes and records its own
+    ...extra,
+  },
+});
+
+test('a credit sale attributed to a customer shows as an invoice in their ledger', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const sale = await creditSale(f, id, { client_ref: 'SALE-ABC12345', business_date: '2026-04-10' });
+  assert.equal(sale.status, 201, await sale.text());
+
+  // one party_invoices row was written for the credit sale
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_invoices').get().n, 1);
+
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-04-20`)).json();
+  const invoiceEntry = led.entries.find(e => e.type === 'invoice');
+  assert.ok(invoiceEntry, 'invoice appears in the ledger');
+  assert.equal(invoiceEntry.sale_ref, 'SALE-ABC12345');
+  // the invoice raises the customer's outstanding by the server-computed total
+  assert.equal(led.outstanding_paise, invoiceEntry.amount_paise);
+  assert.ok(invoiceEntry.amount_paise > 0);
+  // the stored receivable equals the sale's recorded total
+  const saleTotal = f.sqlite.prepare('SELECT total_paise FROM sales WHERE client_ref = ?').get('SALE-ABC12345').total_paise;
+  assert.equal(invoiceEntry.amount_paise, saleTotal);
+});
+
+test('a cash sale with a party is NOT attributed as an invoice (no receivable)', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const sale = await f.call('/sales', {
+    method: 'POST',
+    body: { client_ref: 'SALE-CASH0001', items: [{ id: 'espresso', qty: 1 }], payment_mode: 'cash', party_id: id, total: 1 },
+  });
+  assert.equal(sale.status, 201, await sale.text());
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_invoices').get().n, 0, 'a paid sale creates no receivable');
+  const led = await (await f.call(`/parties/${id}/ledger`)).json();
+  assert.equal(led.entries.filter(e => e.type === 'invoice').length, 0);
+});
+
+test('a sale attributed to a supplier party is a 409', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const id = partyId(f, 'SUP');
+  const sale = await creditSale(f, id);
+  assert.equal(sale.status, 409, await sale.text());
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_invoices').get().n, 0);
+});
+
+test('a receipt settles the oldest invoice first and aging reflects each date', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  // two equal credit sales on different dates
+  await creditSale(f, id, { client_ref: 'SALE-OLD00001', business_date: '2026-01-01' });
+  await creditSale(f, id, { client_ref: 'SALE-NEW00001', business_date: '2026-05-20' });
+  const unit = f.sqlite.prepare('SELECT total_paise FROM sales WHERE client_ref = ?').get('SALE-OLD00001').total_paise;
+  // a receipt equal to one invoice settles the OLDEST invoice first (FIFO)
+  await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: unit, client_ref: 'RC-1', txn_date: '2026-05-25' },
+  });
+
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-06-01`)).json();
+  // net outstanding = unit + unit - unit = unit (the newer invoice remains)
+  assert.equal(led.outstanding_paise, unit);
+  // the remaining amount is the 2026-05-20 invoice (~12 days old => 0_30);
+  // the Jan invoice was fully settled, so nothing sits in 90_plus.
+  assert.equal(led.aging['0_30'], unit);
+  assert.equal(led.aging['90_plus'], 0);
+});
+
+test('an unpaid old invoice ages into 90_plus', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  await creditSale(f, id, { client_ref: 'SALE-STALE001', business_date: '2026-01-01' });
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-06-01`)).json();
+  assert.equal(led.aging['90_plus'], led.outstanding_paise);
+  assert.ok(led.outstanding_paise > 0);
+  assert.equal(led.aging['0_30'], 0);
 });

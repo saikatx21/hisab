@@ -28,7 +28,49 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Party ledger / debit-credit — 2026-10-15 (CURRENT)
+### Party ledger — credit-sale invoices + per-entry FIFO aging — 2026-10-15 (CURRENT)
+
+**Beta Slice 4b delivered — resolved the party-ledger limitation.** Branch:
+`feat/p5-auth-foundation`. Credit sales are now attributed to a customer and
+appear in their ledger; aging ages real document dates.
+
+- Migration `0021_party_invoices.sql` (additive, posts nothing, no sale journal
+  change): `party_invoices` (company_id, party_id FK, `sale_ref`, amount_paise,
+  invoice_date) + unique `(company_id, sale_ref)` + date index. Deliberately NO
+  `sales.party_id` column — attribution is by `sale_ref`, which avoids coupling
+  every existing sale test to the party module. Does NOT touch draft `0006`.
+- `worker/src/index.js` `recordSale`: accepts an optional `party_id`. When
+  present it must be an active **customer** (404/409 otherwise), and when the
+  sale is on **credit** (so it raised Sundry Debtors) a `party_invoices` row is
+  written in the SAME batch as the sale. A paid (cash/bank) sale creates no
+  receivable, so no attribution. **No journal amount or account changed** — the
+  credit sale already posted Dr Debtors; this only attributes it.
+- `worker/src/index.js` `partyLedger` rewritten: merges opening balance +
+  credit-sale invoices (debits that raise a customer's outstanding) + receipts/
+  payments (reduce it) into one chronological statement with a signed running
+  balance, and does **per-entry FIFO aging** — reductions are applied
+  oldest-first against the outstanding debits, and whatever remains of each
+  debit is aged by its OWN date into 0_30/31_60/61_90/90_plus. This replaces the
+  earlier single-bucket model.
+- Tests: `party-ledger-http.test.js` +5 (invoice shows in ledger = the sale's
+  recorded total; a cash sale with a party creates no receivable; a sale to a
+  supplier party is 409; a receipt settles the oldest invoice first and aging
+  reflects each date; an unpaid old invoice ages into 90_plus). 15/15 in-file.
+- **Verified:** `npm run test:unit` = **523/523 pass, 0 fail** (was 518; +5,
+  zero regressions — the recordSale change broke nothing because there is no new
+  `sales` column). `node --check` clean. `git diff --ignore-all-space` shows
+  only intended lines (index +137/-29, test +93). Migration `0021` additive; no
+  production migration/deploy/sale.
+- **Remaining (documented) follow-up:** supplier **bills** (a credit purchase
+  attributed to a supplier, the mirror of a customer invoice) are NOT yet in the
+  ledger — purchases lack a clean idempotency key, so doing them correctly is a
+  separate bounded slice. The party ledger currently covers: opening balance,
+  credit-sale invoices (customers), and manual receipts/payments.
+- **Next action (RESUME HERE):** the next beta slice is **stock add/remove
+  flows** (inventory in/out beyond the opening-stock path). Optional earlier:
+  the supplier-bill mirror of this slice. Re-confirm the 523/523 baseline first.
+
+### Party ledger / debit-credit — 2026-10-15 (SUPERSEDED AS CURRENT)
 
 **Beta Slice 4 delivered — party receipts & payments (debit/credit) + party
 ledger/statement, verified.** Branch: `feat/p5-auth-foundation`. Owner chose

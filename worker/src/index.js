@@ -1490,57 +1490,106 @@ async function partyLedger(id, url, env) {
       ORDER BY txn_date ASC, id ASC`
   ).bind(companyId, numeric).all();
 
-  // "Outstanding" is signed in the party's natural direction: for a customer it
-  // is what they owe us (debit balance); for a supplier it is what we owe them
-  // (credit balance). A receipt reduces a customer's outstanding; a payment
-  // reduces a supplier's outstanding.
-  const isCustomer = party.party_type === 'customer';
-  // Opening balance contribution to outstanding.
-  let balance = 0;
-  if (party.opening_balance_dir === 'dr') balance = isCustomer ? party.opening_balance_paise : -party.opening_balance_paise;
-  else if (party.opening_balance_dir === 'cr') balance = isCustomer ? -party.opening_balance_paise : party.opening_balance_paise;
+  // Credit sales attributed to this customer (increase the receivable). Only
+  // customers have invoices; a supplier's party_invoices set is empty.
+  const { results: invoices } = await env.DB.prepare(
+    `SELECT amount_paise, invoice_date, sale_ref
+       FROM party_invoices
+      WHERE company_id = ? AND party_id = ?
+      ORDER BY invoice_date ASC, id ASC`
+  ).bind(companyId, numeric).all();
 
-  const entries = [];
+  const isCustomer = party.party_type === 'customer';
+
+  // Build one chronological list of movements. "+amount" increases the party's
+  // natural outstanding (customer owes us / we owe a supplier); "-amount"
+  // reduces it. Each movement carries a date so aging can use it.
+  const movements = [];
   if (party.opening_balance_dir !== 'none') {
-    entries.push({
+    // An opening debit raises a customer's receivable; an opening credit raises
+    // a supplier's payable. The other combinations reduce the natural balance.
+    const openingSign =
+      (isCustomer && party.opening_balance_dir === 'dr') ||
+      (!isCustomer && party.opening_balance_dir === 'cr') ? 1 : -1;
+    movements.push({
       type: 'opening_balance',
       date: party.opening_balance_as_on,
-      dir: party.opening_balance_dir,
       amount_paise: party.opening_balance_paise,
-      balance_paise: balance,
+      delta: openingSign * party.opening_balance_paise,
       narration: 'Opening balance',
     });
   }
+  // Invoices increase a customer's outstanding.
+  for (const inv of invoices) {
+    movements.push({
+      type: 'invoice',
+      date: inv.invoice_date,
+      amount_paise: inv.amount_paise,
+      delta: inv.amount_paise,
+      sale_ref: inv.sale_ref,
+      narration: `Credit sale ${inv.sale_ref}`,
+    });
+  }
+  // Receipts (from a customer) and payments (to a supplier) reduce outstanding.
   for (const t of txns) {
-    // A receipt/payment is money settling the outstanding, so it reduces it.
-    balance -= t.amount_paise;
-    entries.push({
+    movements.push({
       type: t.kind,
       date: t.txn_date,
       mode: t.mode,
       amount_paise: t.amount_paise,
-      balance_paise: balance,
+      delta: -t.amount_paise,
       narration: t.narration,
       client_ref: t.client_ref,
     });
   }
 
-  // Aging: bucket the net OUTSTANDING by the age of the oldest unsettled amount.
-  // Simple model: age the outstanding from the opening-balance date / earliest
-  // entry date to the report date (as_of, default today in IST calendar).
+  // Chronological order; a stable tie-break keeps debits before credits on the
+  // same date so a same-day settlement reduces that day's charge.
+  const typeRank = m => (m.delta >= 0 ? 0 : 1);
+  movements.sort((a, b) => {
+    const da = a.date ?? '', db = b.date ?? '';
+    if (da !== db) return da < db ? -1 : 1;
+    return typeRank(a) - typeRank(b);
+  });
+
+  let balance = 0;
+  const entries = movements.map(m => {
+    balance += m.delta;
+    const e = {
+      type: m.type, date: m.date, amount_paise: m.amount_paise,
+      balance_paise: balance, narration: m.narration,
+    };
+    if (m.mode) e.mode = m.mode;
+    if (m.sale_ref) e.sale_ref = m.sale_ref;
+    if (m.client_ref) e.client_ref = m.client_ref;
+    return e;
+  });
+
+  // --- aging (per-entry FIFO) ----------------------------------------------
+  // Apply each reduction oldest-first against the outstanding debits, then age
+  // whatever remains of each debit by its OWN date. This replaces the earlier
+  // single-bucket model and ages real document dates.
   const asOf = refundDate(url.searchParams.get('as_of') ?? undefined) ?? new Date();
+  const debits = movements.filter(m => m.delta > 0).map(m => ({ date: m.date, remaining: m.delta }));
+  let credit = movements.filter(m => m.delta < 0).reduce((s, m) => s - m.delta, 0);
+  for (const d of debits) {
+    if (credit <= 0) break;
+    const applied = Math.min(credit, d.remaining);
+    d.remaining -= applied;
+    credit -= applied;
+  }
+
   const buckets = { '0_30': 0, '31_60': 0, '61_90': 0, '90_plus': 0 };
-  if (balance > 0) {
-    const oldest = party.opening_balance_as_on
-      || (txns.length ? txns[0].txn_date : null);
-    const oldestDate = oldest ? refundDate(oldest) : null;
-    const ageDays = oldestDate
-      ? Math.max(0, Math.floor((asOf.getTime() - oldestDate.getTime()) / 86_400_000))
+  for (const d of debits) {
+    if (d.remaining <= 0) continue;
+    const dDate = d.date ? refundDate(d.date) : null;
+    const ageDays = dDate
+      ? Math.max(0, Math.floor((asOf.getTime() - dDate.getTime()) / 86_400_000))
       : 0;
-    if (ageDays <= 30) buckets['0_30'] = balance;
-    else if (ageDays <= 60) buckets['31_60'] = balance;
-    else if (ageDays <= 90) buckets['61_90'] = balance;
-    else buckets['90_plus'] = balance;
+    if (ageDays <= 30) buckets['0_30'] += d.remaining;
+    else if (ageDays <= 60) buckets['31_60'] += d.remaining;
+    else if (ageDays <= 90) buckets['61_90'] += d.remaining;
+    else buckets['90_plus'] += d.remaining;
   }
 
   return json({
@@ -3733,6 +3782,31 @@ async function recordSale(request, env) {
     ).bind(client_ref, productId, a.lotId, a.qty, a.costPaise, a.qty, a.costPaise))
   );
 
+  // --- optional party attribution ------------------------------------------
+  // A sale may be attributed to a customer party. When it is, and the sale is on
+  // CREDIT (so it increases Sundry Debtors), a party_invoices row records the
+  // receivable against that party so it shows in their ledger and ages by its
+  // own date. This does NOT change any journal amount or account — the sale
+  // already posts Dr Debtors for a credit sale.
+  let partyId = null;
+  if (body.party_id !== undefined && body.party_id !== null) {
+    partyId = Number(body.party_id);
+    if (!Number.isInteger(partyId) || partyId <= 0) {
+      return json({ error: 'party_id must be a positive integer' }, 400);
+    }
+    const companyId = companyIdFor(env);
+    const party = await env.DB.prepare(
+      'SELECT id, party_type, is_active FROM parties WHERE id = ? AND company_id = ?'
+    ).bind(partyId, companyId).first();
+    if (!party) return json({ error: 'unknown party' }, 404);
+    if (party.is_active !== 1) return json({ error: 'party is inactive' }, 409);
+    if (party.party_type !== 'customer') {
+      return json({ error: 'a sale can only be attributed to a customer party' }, 409);
+    }
+  }
+  const invoiceDate = dbDate(refundDate(body.business_date ?? undefined) ?? new Date());
+  const attributeInvoice = partyId !== null && paymentMode === 'credit';
+
   const statements = [
     // Bump the series first so the sale row can read the new number. Rolled
     // back with everything else if the sale turns out to be a duplicate, which
@@ -3758,6 +3832,11 @@ async function recordSale(request, env) {
       ctx.buyerState, body.customer_gstin ?? null, paymentMode,
       body.actor_id ?? null, body.business_date ?? null,
     ),
+
+    ...(attributeInvoice ? [env.DB.prepare(
+      `INSERT INTO party_invoices (company_id, party_id, sale_ref, amount_paise, invoice_date)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(companyIdFor(env), partyId, client_ref, totals.total, invoiceDate)] : []),
 
     ...(payments ?? []).map(payment => env.DB.prepare(
       `INSERT INTO sale_payments (sale_ref, payment_mode, amount_paise)
