@@ -76,10 +76,29 @@ beta APK. This is being built in **approved bounded slices**, foundation first.
 - **Known cosmetic note:** the `index.js` diff is large due to repo-wide CRLF/LF
   churn (the file is uniformly CRLF now); `git diff --ignore-all-space` shows only
   the ~126 intended new lines. No posting/tax/numbering/ledger logic changed.
-- **Next action:** owner review + decide whether to push `feat/p5-auth-foundation`;
-  then design the next approved beta slice (recommend: party master schema +
-  server routes, Phase 6, with the same tests-first discipline). No production
-  migration, deployment, or sale was performed.
+- **Next action (RESUME HERE — do this when the owner says "resume"):**
+  The owner has standing approval for the multi-phase **beta** (see the owner
+  decision at the top of this card). Branch `feat/p5-auth-foundation` is pushed
+  to `origin` (`github.com/saikatx21/hisab`) and in sync; Slice 1 is complete.
+  **On resume, start the NEXT beta slice: the party master (Phase 6).** Do not
+  re-ask whether the beta is approved — it is. Follow the normal loop:
+    1. `cd worker && npm install` (Codespaces), then `npm run test:unit`
+       to re-confirm the **452/452** baseline before changing anything.
+    2. Write a short plan for the party master (schema `0019_parties.sql`:
+       parties with per-company id, type customer/supplier, GSTIN, address,
+       credit terms, opening balance Dr/Cr with as-on date; server routes
+       GET/POST/PATCH `/parties`; opening-balance journal via the ledger
+       service — Dr Debtors / Cr Opening Balance Equity for a customer, mirror
+       for a supplier). Confirm the opening-balance posting with the owner
+       before writing posting code (it touches the ledger).
+    3. Tests first (migration-chain + HTTP), implement, verify full suite,
+       self-review, commit on this branch, update this card.
+  Later beta slices in order: sales enhancements + UPI QR, party ledger/
+  debit-credit, stock add/remove flows, bulk XLS import, geofencing (Phase 7,
+  DPDP opt-in LAST), then the Android/POS-layout + API-connect + APK slices.
+  No production migration, deployment, or sale has been performed. Applying
+  `0018` to production and building the beta APK are separate owner-approved
+  steps, not part of a code slice.
 
 
 ### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
