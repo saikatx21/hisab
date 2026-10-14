@@ -28,7 +28,56 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Bulk CSV import (parties + stock) — 2026-10-15 (CURRENT)
+### Party groups — 2026-10-15 (CURRENT) — BETA BACKEND COMPLETE
+
+**Beta Slice 7 delivered — party groups.** This completes the **backend** half
+of the owner-approved beta. Branch: `feat/p5-auth-foundation`.
+
+- Migration `0023_party_groups.sql` (additive, posts nothing): `party_groups`
+  (company_id, unique name per company, label, description) + nullable
+  `parties.group_id` FK + index. Does NOT touch draft `0006`.
+- `worker/src/parties.js`: `validateParty` accepts `group_id` on a PATCH
+  (positive int or null to clear); it is rejected at creation.
+- `worker/src/index.js`: `GET/POST /party-groups` (`admin.all`); `group_id`
+  added to `PARTY_COLUMNS`; `GET /parties?group_id=` filter; `updateParty`
+  validates the group exists (404). `createParty`'s INSERT is unchanged — a
+  group is assigned by PATCH, which avoids coupling the create path to the new
+  column.
+- Tests: 6 new party-group tests in `parties-http.test.js` (create+list,
+  duplicate 409, assign-via-PATCH + filter, unknown group 404 + clear with null,
+  group_id refused at creation, till denied). The parties index assertion was
+  updated to include the new `idx_parties_company_group`. `0023` added to the
+  parties/party-ledger/bulk-import test chains.
+- **Verified:** `npm run test:unit` = **555/555 pass, 0 fail** (was 549; +6,
+  zero regressions). `node --check` clean. No production migration/deploy.
+
+**Beta BACKEND status — all server slices delivered on `feat/p5-auth-foundation`
+(pushed):**
+  1. Real server auth (0018) — login/session/roles.
+  2. Party master (0019) + opening-balance posting.
+  3. UPI QR payment-URI builder + merchant VPA settings.
+  4. Party receipts/payments (debit-credit) + ledger (0020).
+  5. Credit-sale → party invoice attribution + per-entry FIFO aging (0021).
+  6. Stock add/remove adjustments (0022, ITC-reversal gate held).
+  7. Bulk CSV import (parties + stock).
+  8. Party groups (0023).
+
+**Remaining beta = ANDROID + ops only (no more Worker feature slices):**
+  - Faster POS layout (Android UI).
+  - API connection (wire the Android client to the new auth/party/stock/UPI
+    endpoints at the deployed Worker URL).
+  - Beta APK (built in the cloud — Codemagic `android-fast-verify` or GitHub
+    Actions; not locally).
+  - Geofencing (Phase 7, DPDP opt-in) — LAST, separate consent/location review.
+  - Production deploy of migrations `0018`–`0023` + Worker deploy — a separate
+    owner-approved operation (nothing has been deployed).
+
+- **Next action (RESUME HERE):** start the **Android POS-layout + API-connect**
+  work, or request the production deploy of the backend. Re-confirm 555/555
+  first. The WSL/local checkout has no Android toolchain, so Android build/test
+  runs in the cloud (Codemagic/GitHub Actions) per AGENTS.md.
+
+### Bulk CSV import (parties + stock) — 2026-10-15 (SUPERSEDED AS CURRENT)
 
 **Beta Slice 6 delivered — dependency-free bulk CSV import, verified.** Branch:
 `feat/p5-auth-foundation`.

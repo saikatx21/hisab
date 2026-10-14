@@ -25,7 +25,7 @@ const migrations = [
   '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
   '0016_service_wip.sql', '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql', '0019_parties.sql', '0020_party_transactions.sql',
-  '0021_party_invoices.sql',
+  '0021_party_invoices.sql', '0022_stock_adjustments.sql', '0023_party_groups.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -329,3 +329,4 @@ test('an unpaid old invoice ages into 90_plus', async t => {
   assert.ok(led.outstanding_paise > 0);
   assert.equal(led.aging['0_30'], 0);
 });
+

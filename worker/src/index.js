@@ -207,6 +207,8 @@ export default {
         route('/timesheets', 'GET', 'inventory.read', () => listTimesheets(url, env)) ??
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
         route('/parties', 'GET', 'admin.all', () => listParties(url, env)) ??
+        route('/party-groups', 'GET', 'admin.all', () => listPartyGroups(env)) ??
+        route('/party-groups', 'POST', 'admin.all', () => createPartyGroup(request, env)) ??
         routeId('/parties/:id', 'GET', 'admin.all', p => getParty(p.id, env)) ??
         route('/parties', 'POST', 'admin.all', () => createParty(request, env)) ??
         route('/parties/import', 'POST', 'admin.all', () => importParties(request, env)) ??
@@ -1189,7 +1191,47 @@ const partyInvalidToResponse = err => {
 const PARTY_COLUMNS = `id, company_id, code, name, party_type, gstin, phone, email,
   billing_address, state_code, credit_limit_paise, credit_days,
   opening_balance_paise, opening_balance_dir, opening_balance_as_on,
-  is_active, actor_id, business_date, created_at`;
+  is_active, actor_id, business_date, created_at, group_id`;
+
+/** List party groups for this company. */
+async function listPartyGroups(env) {
+  const companyId = companyIdFor(env);
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, label, description, created_at
+       FROM party_groups WHERE company_id = ? ORDER BY name`
+  ).bind(companyId).all();
+  return json(results);
+}
+
+/** Create a party group (unique name per company). */
+async function createPartyGroup(request, env) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  if (!name || name.length > 100) {
+    return json({ error: 'name is required and must be at most 100 chars' }, 400);
+  }
+  const label = typeof body?.label === 'string' ? body.label.trim().slice(0, 64) : '';
+  const description = typeof body?.description === 'string' ? body.description.slice(0, 500) : '';
+  const companyId = companyIdFor(env);
+  let result;
+  try {
+    result = await env.DB.prepare(
+      `INSERT INTO party_groups (company_id, name, label, description) VALUES (?, ?, ?, ?)`
+    ).bind(companyId, name, label, description).run();
+  } catch (err) {
+    if (/UNIQUE constraint failed/i.test(err.message ?? '')) {
+      return json({ error: 'a group with that name already exists' }, 409);
+    }
+    throw err;
+  }
+  const id = result?.meta?.last_row_id ?? result?.lastInsertRowid ?? undefined;
+  return json({ ok: true, id, name }, 201);
+}
 
 /**
  * List parties for this company, newest first, optionally filtered by type and
@@ -1203,6 +1245,8 @@ async function listParties(url, env) {
   if (type !== null) { where.push('party_type = ?'); binds.push(type); }
   const active = url.searchParams.get('active');
   if (active === '0' || active === '1') { where.push('is_active = ?'); binds.push(Number(active)); }
+  const group = url.searchParams.get('group_id');
+  if (group !== null && /^\d+$/.test(group)) { where.push('group_id = ?'); binds.push(Number(group)); }
 
   const { results } = await env.DB.prepare(
     `SELECT ${PARTY_COLUMNS} FROM parties
@@ -1423,6 +1467,13 @@ async function updateParty(id, request, env) {
     .prepare('SELECT id FROM parties WHERE id = ? AND company_id = ?')
     .bind(numeric, companyId).first();
   if (!existing) return json({ error: 'unknown party' }, 404);
+
+  if (patch.group_id !== undefined && patch.group_id !== null) {
+    const grp = await env.DB.prepare(
+      'SELECT id FROM party_groups WHERE id = ? AND company_id = ?'
+    ).bind(patch.group_id, companyId).first();
+    if (!grp) return json({ error: 'unknown party group' }, 404);
+  }
 
   const sets = ['updated_at = CURRENT_TIMESTAMP'];
   const binds = [];

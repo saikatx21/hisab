@@ -117,6 +117,19 @@ export function validateParty(body, { partial = false } = {}) {
     out.credit_days = null;
   }
 
+  // group_id: assign/clear a party's group. PATCH-only (assigned after create).
+  // A positive integer references a party_groups row; null clears membership.
+  if (body.group_id !== undefined) {
+    if (!partial) bad('group_id is assigned via PATCH, not at creation');
+    if (body.group_id === null) {
+      out.group_id = null;
+    } else if (Number.isInteger(body.group_id) && body.group_id > 0) {
+      out.group_id = body.group_id;
+    } else {
+      bad('group_id must be a positive integer or null');
+    }
+  }
+
   // is_active: patchable (restore/hide), never set at creation.
   if (has('is_active')) {
     if (partial) {

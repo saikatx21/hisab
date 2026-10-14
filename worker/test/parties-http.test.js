@@ -24,6 +24,7 @@ const migrations = [
   '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
   '0016_service_wip.sql', '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql', '0019_parties.sql',
+  '0023_party_groups.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'shop-a') {
@@ -240,7 +241,7 @@ test('0019 creates the parties table, its indexes and the Opening Balance Equity
   const indexes = f.sqlite.prepare(
     "SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_parties_%'"
   ).all().map(r => r.name).sort();
-  assert.deepEqual(indexes, ['idx_parties_company_code', 'idx_parties_company_type']);
+  assert.deepEqual(indexes, ['idx_parties_company_code', 'idx_parties_company_group', 'idx_parties_company_type']);
 
   const acc = f.sqlite.prepare("SELECT name, type FROM accounts WHERE code = '3200'").get();
   assert.equal(acc.name, 'Opening Balance Equity');
@@ -260,4 +261,68 @@ test('the DB CHECK rejects a none direction with a positive amount', t => {
     `INSERT INTO parties (company_id, code, name, party_type, opening_balance_paise, opening_balance_dir)
      VALUES ('c', 'X', 'X', 'customer', 100, 'none')`
   ).run(), /CHECK|constraint/i);
+});
+
+
+// --- party groups -----------------------------------------------------------
+
+test('a party group is created and listed', async t => {
+  const f = fixture(t);
+  const res = await f.call('/party-groups', { method: 'POST', body: { name: 'South Zone', label: 'region' } });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  const list = await (await f.call('/party-groups')).json();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].name, 'South Zone');
+  assert.equal(list[0].label, 'region');
+});
+
+test('a duplicate group name is a 409', async t => {
+  const f = fixture(t);
+  await f.call('/party-groups', { method: 'POST', body: { name: 'G1' } });
+  const dup = await f.call('/party-groups', { method: 'POST', body: { name: 'G1' } });
+  assert.equal(dup.status, 409);
+});
+
+test('a party is assigned to a group via PATCH and filtered by group', async t => {
+  const f = fixture(t);
+  const grp = await (await f.call('/party-groups', { method: 'POST', body: { name: 'VIP' } })).json();
+  await makeParty(f, { code: 'C1', name: 'Alice' });
+  await makeParty(f, { code: 'C2', name: 'Bob' });
+  const c1 = f.sqlite.prepare("SELECT id FROM parties WHERE code='C1'").get().id;
+
+  const patch = await f.call(`/parties/${c1}`, { method: 'PATCH', body: { group_id: grp.id } });
+  assert.equal(patch.status, 200, await patch.text());
+
+  const inGroup = await (await f.call(`/parties?group_id=${grp.id}`)).json();
+  assert.equal(inGroup.length, 1);
+  assert.equal(inGroup[0].code, 'C1');
+  assert.equal(inGroup[0].group_id, grp.id);
+});
+
+test('assigning an unknown group is a 404; group_id can be cleared with null', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'C1', name: 'Alice' });
+  const c1 = f.sqlite.prepare("SELECT id FROM parties WHERE code='C1'").get().id;
+  const bad = await f.call(`/parties/${c1}`, { method: 'PATCH', body: { group_id: 9999 } });
+  assert.equal(bad.status, 404);
+  const grp = await (await f.call('/party-groups', { method: 'POST', body: { name: 'G' } })).json();
+  await f.call(`/parties/${c1}`, { method: 'PATCH', body: { group_id: grp.id } });
+  const cleared = await f.call(`/parties/${c1}`, { method: 'PATCH', body: { group_id: null } });
+  assert.equal(cleared.status, 200);
+  const row = await (await f.call(`/parties/${c1}`)).json();
+  assert.equal(row.group_id, null);
+});
+
+test('group_id cannot be set at party creation', async t => {
+  const f = fixture(t);
+  const grp = await (await f.call('/party-groups', { method: 'POST', body: { name: 'G' } })).json();
+  const res = await makeParty(f, { code: 'C1', name: 'Alice', group_id: grp.id });
+  assert.equal(res.status, 400, await res.text());
+});
+
+test('the till token cannot create party groups', async t => {
+  const f = fixture(t);
+  const res = await f.call('/party-groups', { token: TOKEN, method: 'POST', body: { name: 'X' } });
+  assert.equal(res.status, 401);
 });
