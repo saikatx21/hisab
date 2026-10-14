@@ -28,7 +28,36 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Android login screen + version fix — 2026-10-15 (CURRENT)
+### Stable release prep — version 1.1.0 + Codemagic release path — 2026-10-15 (CURRENT)
+
+- **Android debug build is GREEN** (prior failure was 3 self-tests using
+  org.json / an uncapped note — fixed in `f71f2a0`; the build compiles, packages
+  and passes in ~1-2 min with the CI caching).
+- **Version bumped for the stable release:** `android/version.json` →
+  `versionName 1.1.0`, base `versionCode 2`. With the auto-increment
+  (`buildIncrement()` reads Codemagic `BUILD_NUMBER` / GitHub `GITHUB_RUN_NUMBER`),
+  the stable APK shows **1.1.0** and `versionCode = 2 + <build number>`, so each
+  release supersedes the last.
+- **Stable release path (owner-triggered — I must NOT push to main or tag a
+  production release without explicit approval, AGENTS.md §15):**
+    - Codemagic `android-fast-verify` + `android-debug` build the SIGNED release
+      (`hisab-upload-key`, `assembleRelease`) on a **`v*` tag** (and `android-debug`
+      also on a push to `main`). A `v1.1.0` tag → signed APK published to GitHub
+      Releases.
+    - Recommended: push tag `v1.1.0` (does not touch `main`) once the owner
+      approves and the keystore + `posapi` group are configured in Codemagic.
+- **BLOCKER the owner hit on device ("api required"):** login / party / stock /
+  UPI need the NEW backend DEPLOYED. Nothing is deployed yet — production Worker
+  must get migrations `0018`-`0023` (via the `0006`-excluding allowlist) + the
+  new code via `wrangler deploy`, and an owner bootstrapped via
+  `POST /auth/register`, and `merchant_upi_vpa` set via `PUT /settings` for UPI.
+  Until then the device can only do the legacy till flows (catalog/sales).
+- **Next action (RESUME HERE):** (1) deploy the backend (steps below) — this
+  unblocks "api required"; (2) with owner approval, push tag `v1.1.0` to trigger
+  the signed 1.1.0 release via Codemagic. Do NOT push to main or tag without the
+  owner's explicit go.
+
+### Android login screen + version fix — 2026-10-15 (SUPERSEDED)
 
 Two Android changes pushed for the cloud debug build you will install & verify.
 
