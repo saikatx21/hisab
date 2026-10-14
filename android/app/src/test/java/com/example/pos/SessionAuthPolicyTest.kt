@@ -1,7 +1,6 @@
 package com.example.pos
 
 import com.example.pos.auth.SessionAuthPolicy
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -11,9 +10,15 @@ import org.junit.Test
 class SessionAuthPolicyTest {
 
     @Test fun buildsCredentialsBody() {
-        val body = JSONObject(SessionAuthPolicy.credentialsBody("owner", "s3cret-pass"))
-        assertEquals("owner", body.getString("username"))
-        assertEquals("s3cret-pass", body.getString("password"))
+        val body = SessionAuthPolicy.credentialsBody("owner", "s3cret-pass")
+        assertTrue(body.contains("\"username\":\"owner\""))
+        assertTrue(body.contains("\"password\":\"s3cret-pass\""))
+    }
+
+    @Test fun credentialsBodyEscapesQuotes() {
+        val body = SessionAuthPolicy.credentialsBody("ow\"ner", "p\\ass")
+        assertTrue(body.contains("ow\\\"ner"))
+        assertTrue(body.contains("p\\\\ass"))
     }
 
     @Test fun validateAcceptsGoodCredentials() {

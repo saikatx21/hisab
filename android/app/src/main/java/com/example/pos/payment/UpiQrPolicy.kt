@@ -31,17 +31,17 @@ object UpiQrPolicy {
         if (amountPaise <= 0) return Result.Invalid("amount must be greater than zero")
 
         val params = StringBuilder("amount_paise=").append(amountPaise)
-        val trimmedNote = note?.trim().orEmpty()
-        if (trimmedNote.isNotEmpty()) {
-            params.append("&note=").append(encode(trimmedNote.take(160)))
+        val note160 = note?.trim().orEmpty().take(160)
+        if (note160.isNotEmpty()) {
+            params.append("&note=").append(encode(note160))
         }
-        val trimmedRef = ref?.trim().orEmpty()
-        if (trimmedRef.isNotEmpty()) {
-            params.append("&ref=").append(encode(trimmedRef.take(64)))
+        val ref64 = ref?.trim().orEmpty().take(64)
+        if (ref64.isNotEmpty()) {
+            params.append("&ref=").append(encode(ref64))
         }
         return Result.Ok(
             path = "/upi/payment-uri?$params",
-            request = Request(amountPaise, trimmedNote.ifEmpty { null }, trimmedRef.ifEmpty { null }),
+            request = Request(amountPaise, note160.ifEmpty { null }, ref64.ifEmpty { null }),
         )
     }
 

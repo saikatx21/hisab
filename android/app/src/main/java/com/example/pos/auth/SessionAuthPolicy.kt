@@ -1,16 +1,18 @@
 package com.example.pos.auth
 
-import org.json.JSONObject
-
 /**
  * Pure session-auth logic for talking to the Worker's /auth endpoints. No
- * Android, no network, no persistence — so it is unit-testable on the JVM.
+ * Android, no network, no persistence — so it is unit-testable on the plain
+ * JVM.
  *
- * It builds request bodies and parses responses; the actual HTTP call lives in
- * PosApi, and the session token is held in memory for the app session (it is a
- * credential, so it is NOT written to plaintext SharedPreferences; encrypted
- * persistence would need androidx.security.crypto, a separately approved
- * dependency).
+ * It deliberately does NOT use org.json: on the Android unit-test classpath
+ * org.json is a stub that throws ("not mocked"), which would make these pure
+ * tests fail. Request bodies are built with explicit escaping and the login
+ * response is parsed with small, well-scoped string extraction. The real HTTP
+ * call lives in PosApi, and the session token is held in memory for the app
+ * session (a credential is not written to plaintext SharedPreferences;
+ * encrypted persistence would need androidx.security.crypto, a separately
+ * approved dependency).
  */
 object SessionAuthPolicy {
 
@@ -23,9 +25,25 @@ object SessionAuthPolicy {
         val displayName: String,
     )
 
+    /** JSON-escape a string value (quotes, backslash, control chars). */
+    private fun esc(s: String): String {
+        val sb = StringBuilder()
+        for (c in s) {
+            when (c) {
+                '\\' -> sb.append("\\\\")
+                '"' -> sb.append("\\\"")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> if (c < ' ') sb.append("\\u%04x".format(c.code)) else sb.append(c)
+            }
+        }
+        return sb.toString()
+    }
+
     /** Build the JSON body for POST /auth/login or /auth/register. */
     fun credentialsBody(username: String, password: String): String =
-        JSONObject().put("username", username).put("password", password).toString()
+        """{"username":"${esc(username)}","password":"${esc(password)}"}"""
 
     /** Validate credentials client-side before a network call (fast feedback). */
     fun validate(username: String, password: String): String? {
@@ -38,22 +56,38 @@ object SessionAuthPolicy {
 
     /**
      * Parse a successful /auth/login response into a Session. Returns null if
-     * the JSON is missing the token or user — the caller then treats it as a
-     * failed login rather than a half-populated session.
+     * the token or user is missing — the caller then treats it as a failed
+     * login rather than a half-populated session.
+     *
+     * A small hand parser, not org.json: the response shape is fixed and known
+     * (`{"token":"...","user":{"id":..,"username":"..","role":"..",
+     * "display_name":".."}}`), and this must run on the plain JVM in tests.
      */
-    fun parseLogin(json: String): Session? = runCatching {
-        val o = JSONObject(json)
-        val token = o.optString("token", "")
-        val user = o.optJSONObject("user") ?: return@runCatching null
-        if (token.isBlank()) return@runCatching null
-        Session(
-            token = token,
-            userId = user.optInt("id", 0),
-            username = user.optString("username", ""),
-            role = user.optString("role", ""),
-            displayName = user.optString("display_name", ""),
-        )
-    }.getOrNull()
+    fun parseLogin(json: String): Session? {
+        val token = stringField(json, "token") ?: return null
+        if (token.isBlank()) return null
+        // user{} is required
+        if (!json.contains("\"user\"")) return null
+        val userId = intField(json, "id") ?: 0
+        val username = stringField(json, "username") ?: ""
+        val role = stringField(json, "role") ?: ""
+        val displayName = stringField(json, "display_name") ?: ""
+        return Session(token, userId, username, role, displayName)
+    }
+
+    private fun stringField(json: String, key: String): String? {
+        val m = Regex("\"${Regex.escape(key)}\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"").find(json) ?: return null
+        return unescape(m.groupValues[1])
+    }
+
+    private fun intField(json: String, key: String): Int? {
+        val m = Regex("\"${Regex.escape(key)}\"\\s*:\\s*(-?\\d+)").find(json) ?: return null
+        return m.groupValues[1].toIntOrNull()
+    }
+
+    private fun unescape(s: String): String =
+        s.replace("\\\"", "\"").replace("\\\\", "\\").replace("\\n", "\n")
+            .replace("\\r", "\r").replace("\\t", "\t")
 
     /**
      * Does this role carry admin privileges (so the device can reach the
