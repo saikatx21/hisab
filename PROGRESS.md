@@ -28,7 +28,29 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Backend deploy plan + Android UPI-QR client — 2026-10-15 (CURRENT)
+### Android version auto-progression fix — 2026-10-15 (CURRENT)
+
+**Fixed: every APK was version 1 (no progression).** `android/version.json` was
+hardcoded `versionCode: 1` and `app/build.gradle.kts` read it straight through,
+so every debug and release build was versionCode 1 — Android treated each as the
+same version and an "update" would not supersede by version.
+
+- `app/build.gradle.kts` now computes `versionCode = baseVersionCode (from
+  version.json) + buildIncrement()`, where `buildIncrement()` is a MONOTONIC
+  number: CI build number (`GITHUB_RUN_NUMBER`, else Codemagic `BUILD_NUMBER` /
+  `PROJECT_BUILD_NUMBER`), falling back to the git commit count locally, else 0.
+  Each cloud build therefore gets a strictly higher versionCode than the last,
+  so every update installs over the previous one.
+- Debug builds also carry `versionNameSuffix = "-debug.<increment>"`, so
+  progression is visible on the More/About screen (which already shows
+  `BuildConfig.VERSION_NAME (VERSION_CODE)` via `MoreFragment`). No app code
+  change needed — the Gradle values flow through `BuildConfig`.
+- Bumping `version.json`'s `versionCode`/`versionName` still raises the floor for
+  a marketing release.
+- CANNOT be verified locally (no Gradle/SDK); the cloud build will show the real
+  incrementing versionCode in `aapt2 dump badging` on the APK.
+
+### Backend deploy plan + Android client slices — 2026-10-15 (SUPERSEDED AS CURRENT)
 
 **Option C in progress: deploy backend, then wire Android.** Branch:
 `feat/p5-auth-foundation`.

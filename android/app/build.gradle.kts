@@ -5,10 +5,47 @@ plugins {
 }
 
 val appVersion = groovy.json.JsonSlurper().parse(rootProject.file("version.json")) as Map<*, *>
-val appVersionCode = (appVersion["versionCode"] as? Number)?.toInt()
+val baseVersionCode = (appVersion["versionCode"] as? Number)?.toInt()
     ?: error("android/version.json must contain an integer versionCode")
-val appVersionName = appVersion["versionName"] as? String
+val baseVersionName = appVersion["versionName"] as? String
     ?: error("android/version.json must contain a string versionName")
+
+/**
+ * Auto-progressing version so every update installs over the last one.
+ *
+ * The old build read versionCode straight from version.json (a hardcoded 1), so
+ * every APK was version 1 and Android treated each as the SAME version — no
+ * progression, and an "update" would not replace the installed app by version.
+ *
+ * We derive a monotonic increment that works both in CI and locally:
+ *   - CI build number: GitHub Actions GITHUB_RUN_NUMBER, or Codemagic
+ *     BUILD_NUMBER / PROJECT_BUILD_NUMBER. These only ever go up.
+ *   - Local fallback: the git commit count (also monotonic across commits).
+ *   - Last resort: 0 (so a bare local build is still base).
+ * versionCode = baseVersionCode + increment, so a bump of baseVersionCode in
+ * version.json still raises the floor for a marketing release.
+ */
+fun buildIncrement(): Int {
+    val ci = sequenceOf("GITHUB_RUN_NUMBER", "BUILD_NUMBER", "PROJECT_BUILD_NUMBER")
+        .mapNotNull { System.getenv(it)?.trim()?.toIntOrNull() }
+        .firstOrNull()
+    if (ci != null) return ci
+    return runCatching {
+        val p = ProcessBuilder("git", "rev-list", "--count", "HEAD")
+            .directory(rootProject.rootDir)
+            .redirectErrorStream(true)
+            .start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        p.waitFor()
+        out.toIntOrNull() ?: 0
+    }.getOrDefault(0)
+}
+
+val versionIncrement = buildIncrement()
+val appVersionCode = baseVersionCode + versionIncrement
+// Keep the marketing name from version.json, but append the build number for
+// non-release channels so progression is visible on the About screen.
+val appVersionName = baseVersionName
 
 android {
     namespace = "com.example.pos"
@@ -18,7 +55,8 @@ android {
         applicationId = "com.hisab.pos"
         minSdk = 24
         targetSdk = 34
-        // New side-by-side Hisab package starts at version 1.
+        // Auto-progressing version so each update installs over the last.
+        // versionCode = base (version.json) + CI build number / git commit count.
         versionCode = appVersionCode
         versionName = appVersionName
 
@@ -59,6 +97,10 @@ android {
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // Make progression visible on the debug app: 1.0.0-debug.<increment>.
+            // The versionCode still increments too, so each debug update
+            // installs over the last.
+            versionNameSuffix = "-debug.$versionIncrement"
             // Codemagic supplies a dedicated, stable debug key. Local builds
             // without that key continue to use Android's normal debug signer.
             if (!System.getenv("CM_DEBUG_KEYSTORE_PATH").isNullOrBlank()) {
