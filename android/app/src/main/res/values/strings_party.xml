@@ -24,4 +24,24 @@
     <string name="login_not_configured">Connect the till API first (the server URL is not configured in this build).</string>
     <string name="login_success">Signed in as %1$s.</string>
     <string name="login_signed_out_toast">Signed out.</string>
+
+    <!-- Create account (first owner bootstrap) -->
+    <string name="login_register_action">Create account</string>
+    <string name="login_register_created">Account created. Now sign in.</string>
+    <string name="login_register_needs_admin">An account already exists. Ask an owner/admin to add you.</string>
+    <string name="login_register_failed">Could not create the account. Check the connection and try again.</string>
+
+    <!-- Business / UPI settings (signed-in owner) -->
+    <string name="more_section_business">Business</string>
+    <string name="business_upi_title">UPI collection (QR)</string>
+    <string name="business_upi_subtitle_set">Payee: %1$s</string>
+    <string name="business_upi_subtitle_unset">Not set — sign in as owner to configure</string>
+    <string name="business_upi_dialog_title">UPI collection</string>
+    <string name="business_upi_vpa_hint">UPI VPA (e.g. shop@okbank)</string>
+    <string name="business_upi_name_hint">Payee name shown to the customer</string>
+    <string name="business_upi_requires_signin">Sign in as an owner or admin to set the UPI VPA.</string>
+    <string name="business_upi_invalid">Enter a valid UPI VPA like name@bank.</string>
+    <string name="business_upi_saved">UPI collection updated.</string>
+    <string name="business_upi_save_failed">Could not save. The server rejected the VPA or you are not signed in as owner/admin.</string>
+    <string name="save">Save</string>
 </resources>

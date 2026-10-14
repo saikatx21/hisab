@@ -80,6 +80,66 @@ object PosApi {
         return ok
     }
 
+    /** Outcome of a register attempt, so the UI can message precisely. */
+    enum class RegisterOutcome { CREATED, NEEDS_ADMIN, FAILED, NOT_CONFIGURED }
+
+    /**
+     * Create an account. The FIRST account on a fresh deployment becomes the
+     * owner and registration is open; after that the server requires an
+     * owner/admin session (403), which this app does not escalate to here.
+     */
+    fun register(username: String, password: String): RegisterOutcome {
+        if (!configured) return RegisterOutcome.NOT_CONFIGURED
+        val body = com.example.pos.auth.SessionAuthPolicy.credentialsBody(username, password)
+        val req = Request.Builder()
+            .url("$BASE/auth/register")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return http.newCall(req).execute().use { res ->
+            when {
+                res.isSuccessful -> RegisterOutcome.CREATED
+                res.code == 403 -> RegisterOutcome.NEEDS_ADMIN
+                else -> RegisterOutcome.FAILED
+            }
+        }
+    }
+
+    /** The merchant UPI VPA + payee name currently configured on the server. */
+    data class MerchantUpi(val vpa: String, val name: String)
+
+    /** Read the merchant UPI settings (via /shop, which the till token can read). */
+    fun fetchMerchantUpi(): MerchantUpi? {
+        if (!configured) return null
+        val req = Request.Builder().url("$BASE/shop").auth().build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val o = JSONObject(res.body?.string().orEmpty())
+            MerchantUpi(o.optString("merchant_upi_vpa", ""), o.optString("merchant_upi_name", ""))
+        }
+    }
+
+    /**
+     * Set the merchant UPI VPA + payee name. Writing settings is admin-gated,
+     * so this uses the SESSION token (the user must be signed in as owner/admin).
+     * Returns true on success; false if not signed in or the server rejects it
+     * (e.g. a malformed VPA → 400).
+     */
+    fun updateMerchantUpi(vpa: String, name: String): Boolean {
+        val t = sessionToken ?: return false
+        val body = JSONObject()
+            .put("merchant_upi_vpa", vpa)
+            .put("merchant_upi_name", name)
+            .toString()
+        val req = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching { http.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
+    }
+
     /**
      * Pull the catalog for local caching. Throws on network/HTTP failure.
      *

@@ -9,6 +9,7 @@ import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.databinding.DialogLoginBinding
 import com.example.pos.databinding.DialogPartyAccessBinding
+import com.example.pos.databinding.DialogUpiSettingsBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.ThemeDialog
@@ -21,6 +22,7 @@ import kotlinx.coroutines.withContext
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
     private var signedInUser: String? = null
+    private var merchantUpiVpa: String? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -51,6 +53,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             if (user != null) getString(R.string.login_signed_in, user, "session")
             else getString(R.string.login_signed_out),
         ) { if (user != null) confirmSignOut() else showLogin() }
+
+        val business = Sections.section(b.pageBody, getString(R.string.more_section_business))
+        val vpa = merchantUpiVpa
+        Sections.row(
+            business,
+            R.drawable.ic_cloud,
+            getString(R.string.business_upi_title),
+            if (!vpa.isNullOrBlank()) getString(R.string.business_upi_subtitle_set, vpa)
+            else getString(R.string.business_upi_subtitle_unset),
+        ) { showUpiSettings() }
 
         val connection = Sections.section(b.pageBody, getString(R.string.more_section_connection))
         Sections.row(
@@ -102,6 +114,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setTitle(R.string.login_title)
             .setView(content.root)
             .setPositiveButton(R.string.login_action, null) // set below to keep open on error
+            .setNeutralButton(R.string.login_register_action, null) // set below (register)
             .setNegativeButton(R.string.close, null)
             .create()
         dialog.setOnShowListener {
@@ -132,6 +145,31 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                 }
             }
+            // Create account (first owner bootstrap). Validates, registers, then
+            // leaves the dialog open so the user can sign in with the new creds.
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                val username = content.loginUsername.text?.toString()?.trim().orEmpty()
+                val password = content.loginPassword.text?.toString().orEmpty()
+                val problem = SessionAuthPolicy.validate(username, password)
+                if (problem != null) {
+                    content.loginStatus.visibility = View.VISIBLE
+                    content.loginStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.loginStatus.visibility = View.VISIBLE
+                content.loginStatus.setText(R.string.login_in_progress)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val outcome = withContext(Dispatchers.IO) { PosApi.register(username, password) }
+                    content.loginStatus.setText(
+                        when (outcome) {
+                            PosApi.RegisterOutcome.CREATED -> R.string.login_register_created
+                            PosApi.RegisterOutcome.NEEDS_ADMIN -> R.string.login_register_needs_admin
+                            PosApi.RegisterOutcome.NOT_CONFIGURED -> R.string.login_not_configured
+                            PosApi.RegisterOutcome.FAILED -> R.string.login_register_failed
+                        }
+                    )
+                }
+            }
         }
         dialog.show()
     }
@@ -150,6 +188,58 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             .setNegativeButton(R.string.close, null)
             .show()
+    }
+
+    private val vpaShape = Regex("^[A-Za-z0-9][A-Za-z0-9._-]+@[A-Za-z0-9]{2,}$")
+
+    private fun showUpiSettings() {
+        if (signedInUser == null) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.business_upi_dialog_title)
+                .setMessage(R.string.business_upi_requires_signin)
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+        val content = DialogUpiSettingsBinding.inflate(layoutInflater)
+        // Pre-fill from the server's current value.
+        viewLifecycleOwner.lifecycleScope.launch {
+            val current = withContext(Dispatchers.IO) { PosApi.fetchMerchantUpi() }
+            if (current != null) {
+                content.upiVpa.setText(current.vpa)
+                content.upiName.setText(current.name)
+            }
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.business_upi_dialog_title)
+            .setView(content.root)
+            .setPositiveButton(R.string.save, null) // set below to keep open on error
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val vpa = content.upiVpa.text?.toString()?.trim().orEmpty()
+                val name = content.upiName.text?.toString()?.trim().orEmpty()
+                if (!vpaShape.matches(vpa)) {
+                    content.upiStatus.visibility = View.VISIBLE
+                    content.upiStatus.setText(R.string.business_upi_invalid)
+                    return@setOnClickListener
+                }
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val ok = withContext(Dispatchers.IO) { PosApi.updateMerchantUpi(vpa, name) }
+                    if (ok) {
+                        merchantUpiVpa = vpa
+                        Toast.makeText(requireContext(), R.string.business_upi_saved, Toast.LENGTH_SHORT).show()
+                        dialog.dismiss()
+                        render()
+                    } else {
+                        content.upiStatus.visibility = View.VISIBLE
+                        content.upiStatus.setText(R.string.business_upi_save_failed)
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showPartyAccess() {

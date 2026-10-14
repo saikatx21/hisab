@@ -28,7 +28,39 @@ been pushed.
 
 ## Current resume card — read this first
 
-### Stable release prep — version 1.1.0 + Codemagic release path — 2026-10-15 (CURRENT)
+### In-app create-account + UPI settings — 2026-10-15 (CURRENT)
+
+Owner wants to create an account and set the UPI VPA from inside the app (not
+curl). Built that flow (pushed for cloud build).
+
+- `PosApi.kt`: `register()` (returns CREATED / NEEDS_ADMIN / FAILED /
+  NOT_CONFIGURED), `fetchMerchantUpi()` (reads VPA+name from `/shop`),
+  `updateMerchantUpi(vpa,name)` (session-authed `PUT /settings` — writing
+  settings is admin-gated, so it uses the in-memory session token).
+- `MoreFragment.kt`: the Account sign-in dialog now has a **Create account**
+  (neutral) button → `register` → "now sign in". A new **Business → UPI
+  collection (QR)** row (shown always; subtitle shows the configured payee or
+  "sign in as owner to configure") opens a dialog that pre-fills from the server,
+  validates the VPA shape client-side, and saves via `updateMerchantUpi`.
+- New layout `dialog_upi_settings.xml`; strings added to `strings_party.xml`.
+- Braces balanced (44/44); matches the existing Sections/BindingFragment/
+  lifecycleScope patterns. `org.json` is only in PosApi main code (runs on
+  device), not in JVM-tested pure classes.
+- **HARD DEPENDENCY (unchanged):** create-account / login / UPI-save only
+  FUNCTION once the backend is DEPLOYED. The production Worker still runs the
+  old code, so `/auth/register`, `/auth/login`, new `/settings` 404 until
+  `wrangler deploy` + migrations `0008`-`0023` (0006-excluding allowlist, which
+  was verified: matches 0002-0005,0007-0023, excludes 0001+0006). The app cannot
+  deploy the backend — that is the owner's one required manual step.
+- Version is **1.1.0** (version.json code 2 + CI build number); stable signed
+  release comes from Codemagic on a `v*` tag — owner-triggered.
+- CANNOT verify Android locally (no toolchain); GitHub Actions must pass.
+- **Next action (RESUME HERE):** (1) owner deploys the backend (verified steps
+  recorded in earlier cards) → create-account/login/UPI start working; (2) check
+  the Android run is green and install the APK; (3) with owner approval, push tag
+  `v1.1.0` for the signed stable release.
+
+### Stable release prep — version 1.1.0 + Codemagic release path — 2026-10-15 (SUPERSEDED)
 
 - **Android debug build is GREEN** (prior failure was 3 self-tests using
   org.json / an uncapped note — fixed in `f71f2a0`; the build compiles, packages
