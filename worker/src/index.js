@@ -1233,14 +1233,15 @@ const serviceInvalidToResponse = err => {
  * client. No stock columns: a service never has any.
  */
 async function listServiceItems(env, { includeInactive = false } = {}) {
+  const scope = await productScope(env);
   const { results } = await env.DB.prepare(
     `SELECT id, name, price AS price_paise, tax_code, gst_rate_bps, unit,
             billing_basis, category, is_active
        FROM products
-      WHERE kind = 'service'
-      ${includeInactive ? '' : 'AND is_active = 1'}
-      ORDER BY name`
-  ).all();
+       WHERE kind = 'service' AND ${scope.sql}
+       ${includeInactive ? '' : 'AND is_active = 1'}
+       ORDER BY name`
+  ).bind(...scope.binds).all();
   return json(results);
 }
 
@@ -1286,8 +1287,9 @@ async function createRateCard(request, env) {
     return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
   }
 
+  const scope = await productScope(env);
   const product = await env.DB
-    .prepare('SELECT id, kind FROM products WHERE id = ?').bind(card.product_id).first();
+    .prepare(`SELECT id, kind FROM products WHERE id = ? AND ${scope.sql}`).bind(card.product_id, ...scope.binds).first();
   if (!product) return json({ error: 'unknown service item' }, 404);
   if (product.kind !== 'service') {
     return json({ error: 'rate cards apply only to a service item' }, 400);
@@ -2682,7 +2684,9 @@ async function uploadItemImage(id, request, env) {
     return json({ error: 'image storage not configured' }, 503);
   }
 
-  const exists = await env.DB.prepare('SELECT id FROM products WHERE id = ?').bind(id).first();
+  const scope = await productScope(env);
+  const exists = await env.DB.prepare(`SELECT id FROM products WHERE id = ? AND ${scope.sql}`)
+    .bind(id, ...scope.binds).first();
   if (!exists) return json({ error: 'unknown item' }, 404);
 
   let stored;
@@ -2693,8 +2697,8 @@ async function uploadItemImage(id, request, env) {
     throw err;
   }
 
-  await env.DB.prepare('UPDATE products SET image_key = ? WHERE id = ?')
-    .bind(stored.key, id).run();
+  await env.DB.prepare(`UPDATE products SET image_key = ? WHERE id = ?${scope.updateSql}`)
+    .bind(stored.key, id, ...scope.binds).run();
 
   return json({ ok: true, key: stored.key, type: stored.type, size: stored.size }, 201);
 }
@@ -2729,8 +2733,9 @@ async function addOpeningStock(id, request, env) {
     return json({ error: 'cost_paise must be a non-negative integer (total, not per unit)' }, 400);
   }
 
+  const scope = await productScope(env);
   const item = await env.DB
-    .prepare('SELECT id, kind FROM products WHERE id = ?').bind(id).first();
+    .prepare(`SELECT id, kind FROM products WHERE id = ? AND ${scope.sql}`).bind(id, ...scope.binds).first();
   if (!item) return json({ error: 'unknown item' }, 404);
   if (item.kind === 'service') {
     return json({ error: 'a service cannot hold stock' }, 400);
@@ -2977,10 +2982,12 @@ async function recordSale(request, env) {
   // DELETE /items/:id only hid the tile: a till with a cached catalog, or any
   // caller naming the id directly, kept selling it — and a service forever, since
   // services have no stock to run out of.
+  const productFilter = await productScope(env);
   const { results: catalog } = await env.DB.prepare(
     `SELECT id, name, price, kind, tax_code, gst_rate_bps, unit, price_mode
-       FROM products WHERE is_active = 1 AND id IN (${ids.map(() => '?').join(',')})`
-  ).bind(...ids).all();
+       FROM products WHERE is_active = 1 AND ${productFilter.sql}
+         AND id IN (${ids.map(() => '?').join(',')})`
+  ).bind(...productFilter.binds, ...ids).all();
 
   const byId = new Map(catalog.map(p => [p.id, p]));
   const missing = ids.filter(id => !byId.has(id));
@@ -3376,9 +3383,11 @@ async function recordPurchase(request, env) {
   }
 
   const ids = [...new Set(lines.map(l => l.product_id))];
+  const productFilter = await productScope(env);
   const { results: catalog } = await env.DB.prepare(
-    `SELECT id, kind, gst_rate_bps FROM products WHERE id IN (${ids.map(() => '?').join(',')})`
-  ).bind(...ids).all();
+    `SELECT id, kind, gst_rate_bps FROM products WHERE ${productFilter.sql}
+       AND id IN (${ids.map(() => '?').join(',')})`
+  ).bind(...productFilter.binds, ...ids).all();
 
   const byId = new Map(catalog.map(p => [p.id, p]));
   const missing = ids.filter(id => !byId.has(id));

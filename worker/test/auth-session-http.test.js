@@ -278,6 +278,11 @@ test('catalog items do not cross the selected entity boundary', async t => {
   await selectEntity(f, owner.token, second.entity.id);
   const secondItems = await (await f.call('/items', { token: owner.token })).json();
   assert.equal(secondItems.some(item => item.id === 'entity-a-item'), false);
+  const crossEntitySale = await f.call('/sales', {
+    method: 'POST', token: owner.token,
+    body: { client_ref: 'entity-b-sale-1', source: 'web', total: 1000, items: [{ id: 'entity-a-item', qty: 1 }] },
+  });
+  assert.equal(crossEntitySale.status, 400, await crossEntitySale.text());
 });
 
 test('an admin can define an entity role and assign it without gaining owner access', async t => {

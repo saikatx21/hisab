@@ -118,15 +118,16 @@ anything to the ledger.
 ### Phase 5 Slice 5 — catalog entity boundary
 
 Added `0030_product_entity_scope.sql` with an additive `products.company_id`
-column and index. Catalog listing, item creation, item updates, and soft
-deactivation now use the selected server-side entity when the new column is
-available, while older one-company fixtures remain compatible through a schema
-capability check.
+ column and index. Catalog listing, item creation, item updates, soft
+ deactivation, sales catalog resolution, purchase catalog resolution, service
+ listing, image ownership, and opening-stock item ownership now use the selected
+ server-side entity when the new column is available, while older one-company
+ fixtures remain compatible through a schema capability check.
 
 Added a regression test that creates an item in Entity A and verifies it is not
-returned by Entity B’s `/items` listing. This slice does not yet scope sales,
-stock lots, purchases, vouchers, FIFO, images, or opening-stock writes; those
-remain the next financial-isolation slices.
+ returned by Entity B’s `/items` listing, and a direct cross-entity sale attempt
+ is rejected. This slice does not yet scope persisted sales, stock lots,
+ purchases, vouchers, or FIFO; those remain the next financial-isolation slices.
 
 - Catalog/auth targeted tests: **13/13 passed**.
 - Full Worker unit suite: **429/429 passed**.
