@@ -62,6 +62,7 @@ class BooksFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::
         val tax = Sections.section(b.pageBody, getString(R.string.books_section_tax))
         lockedRow(tax, R.string.report_gstr1, R.string.report_gstr1_hint)
         lockedRow(tax, R.string.report_gstr3b, R.string.report_gstr3b_hint)
+        lockedRow(tax, R.string.report_einvoice, R.string.report_einvoice_hint)
     }
 
     private fun lockedRow(container: android.widget.LinearLayout, title: Int, description: Int) {

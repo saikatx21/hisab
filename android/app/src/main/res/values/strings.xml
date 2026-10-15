@@ -127,6 +127,8 @@
     <string name="report_gstr1_hint">Review outward-supply reporting from posted documents.</string>
     <string name="report_gstr3b">GSTR-3B</string>
     <string name="report_gstr3b_hint">Review the ledger-based GST summary.</string>
+    <string name="report_einvoice">E-invoice / IRN register</string>
+    <string name="report_einvoice_hint">Secure compliance integration is not enabled in this build. IRN, signed QR and provider status will appear only after an approved server contract is connected.</string>
 
     <string name="more_title">Make it yours</string>
     <string name="more_subtitle">Display preferences, connection setup and app information.</string>

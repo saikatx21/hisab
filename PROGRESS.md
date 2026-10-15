@@ -2,7 +2,23 @@
 
 **Last Updated:** 2026-10-15
 
-**Branch:** `feat/p3-service-workspace-read` (Phase 3 frontend branch)
+## Phase 4 e-invoice frontend checkpoint — 2026-10-15
+
+The next approved Phase 4 slice is e-invoice. This branch adds the truthful
+Books → GST reporting access boundary for **E-invoice / IRN register**. It is a
+locked, non-posting row only: this checkout has no Worker e-invoice/IRN route or
+provider response contract, so the Android client does not invent IRNs, signed
+QR payloads, applicability thresholds, e-way status, or compliance success.
+
+- Changed `BooksFragment`, `strings.xml`, and the Android workflow trigger so
+  this branch receives cloud verification.
+- No Worker route, migration, tax calculation, invoice posting, QR dependency,
+  or provider credential was added.
+- The next data-bearing e-invoice screen requires an approved server contract:
+  route, permission, provider, response fields, status lifecycle, and
+  date-effective applicability configuration.
+
+**Branch:** `feat/p4-einvoice-frontend` (Phase 4 frontend branch)
 
 ## Main-phase frontend checkpoint — service workspace — 2026-10-15
 
