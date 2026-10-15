@@ -48,25 +48,49 @@ var Reports = (function () {
       });
       if (!login.ok) return say('gate-msg', await errorText(login), 'bad');
       var session = await login.json();
-      var permissions = session.permissions || [];
-      if (!session.token || (!permissions.includes('admin.all') && !permissions.includes('reports.view'))) {
-        return say('gate-msg', 'This account does not have report access.', 'bad');
-      }
+      if (!session.token) return say('gate-msg', 'This account did not return a session.', 'bad');
       token = session.token;
-
-      var res = await api('/reports/profit-loss');
-      if (!res.ok) {
-        token = '';
-        return say('gate-msg', await errorText(res), 'bad');
-      }
-
-      $('gate').hidden = true;
-      $('app').hidden = false;
-      loadReports();
+      populateEntities(session.entities || []);
+      var entityId = session.entities && session.entities[0] ? session.entities[0].id : null;
+      if (entityId) return openEntity(entityId, true);
+      return say('gate-msg', 'Create or join an entity before opening reports.', 'bad');
     } catch (err) {
       token = '';
       say('gate-msg', 'Could not reach the API: ' + err.message, 'bad');
     }
+  }
+
+  function populateEntities(entities) {
+    var select = $('report-entity-select');
+    select.innerHTML = entities.map(function (entity) {
+      return '<option value="' + entity.id + '">' + escapeHtml(entity.legal_name) + '</option>';
+    }).join('');
+    select.hidden = entities.length === 0;
+    $('report-entity-open').hidden = entities.length === 0;
+  }
+
+  async function openEntity(entityId, initial) {
+    try {
+      var selectResponse = await api('/entities/' + encodeURIComponent(entityId) + '/select', { method: 'POST' });
+      if (!selectResponse.ok) return say('gate-msg', await errorText(selectResponse), 'bad');
+      var me = await api('/auth/me');
+      if (!me.ok) return say('gate-msg', await errorText(me), 'bad');
+      var session = await me.json();
+      if (!(session.permissions || []).includes('admin.all') && !(session.permissions || []).includes('reports.view')) {
+        return say('gate-msg', 'This account does not have report access in the selected entity.', 'bad');
+      }
+      $('gate').hidden = true;
+      $('app').hidden = false;
+      $('report-entity-select').value = String(entityId);
+      if (!initial) say('gate-msg', 'Entity selected.', 'ok');
+      loadReports();
+    } catch (err) { say('gate-msg', 'Could not open entity: ' + err.message, 'bad'); }
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
   }
 
   async function logout() {
@@ -454,6 +478,9 @@ var Reports = (function () {
   $('username').addEventListener('keydown', function (e) { if (e.key === 'Enter') unlock(); });
   $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') unlock(); });
   $('logout').addEventListener('click', logout);
+  $('report-entity-open').addEventListener('click', function () {
+    if ($('report-entity-select').value) openEntity($('report-entity-select').value, false);
+  });
 
   return {};
 })();

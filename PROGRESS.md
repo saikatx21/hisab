@@ -83,6 +83,19 @@ changed by this viewer.
 - Full Worker unit suite: **427/427 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 3 — reports entity selection
+
+The reports portal now selects an entity through `POST /entities/:id/select`
+before opening any report. It verifies the selected session with `/auth/me`,
+shows the available entities, and allows switching the server-side entity
+context without accepting a client-supplied company id. This closes the prior
+portal gap where a login response with entity memberships but no selected entity
+was rejected before report access could be opened.
+
+- `node --check ../web/reports.js` and `node --check ../web/admin.js` passed.
+- Full Worker unit suite: **427/427 passed**.
+- `git diff --check` passed.
+
 ## Phase 4 e-invoice evidence slice — 2026-10-15
 
 Added migration `0024_einvoice_evidence.sql` with provider-neutral document,
