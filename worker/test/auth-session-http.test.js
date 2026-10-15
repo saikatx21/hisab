@@ -231,6 +231,29 @@ test('settings stay isolated after switching entities', async t => {
   assert.equal((await (await f.call('/settings', { token: owner.token })).json()).legal_name, 'Books B');
 });
 
+test('authentication audit is readable only inside the selected entity', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  assert.equal((await f.call('/auth/audit', { token: ADMIN })).status, 401);
+  await selectEntity(f, owner.token, first.entity.id);
+  const firstAudit = await f.call('/auth/audit', { token: owner.token });
+  const firstBody = await firstAudit.json();
+  assert.equal(firstAudit.status, 200);
+  assert.equal(firstBody.events.length, 1);
+  assert.equal(firstBody.events[0].after.entity.legal_name, 'Entity A');
+  assert.equal(firstBody.events[0].before_json, undefined);
+
+  await selectEntity(f, owner.token, second.entity.id);
+  const secondBody = await (await f.call('/auth/audit', { token: owner.token })).json();
+  assert.equal(secondBody.events.length, 1);
+  assert.equal(secondBody.events[0].after.entity.legal_name, 'Entity B');
+  assert.equal((await f.call('/auth/audit?limit=0', { token: owner.token })).status, 400);
+});
+
 test('an admin can define an entity role and assign it without gaining owner access', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });

@@ -130,6 +130,15 @@
       <tbody id="role-rows"></tbody></table></div>
   </section>
 
+  <section class="card" aria-labelledby="audit-heading">
+    <h2 id="audit-heading">Access audit</h2>
+    <p class="note">Entity-scoped authentication and access changes. Financial documents are not changed by this viewer.</p>
+    <div class="actions"><button id="audit-refresh">Refresh audit</button></div>
+    <p class="msg" id="audit-msg" role="status" aria-live="polite"></p>
+    <div class="table-scroll"><table><thead><tr><th>When</th><th>Action</th><th>Actor</th><th>Target</th><th>Change</th></tr></thead>
+      <tbody id="audit-rows"></tbody></table></div>
+  </section>
+
   <section class="card" aria-labelledby="refund-heading">
     <h2 id="refund-heading">Commercial refund</h2>
     <p class="note">Creates a commercial credit note. Output GST is not reduced or adjusted in GST returns.

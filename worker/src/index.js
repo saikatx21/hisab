@@ -174,6 +174,7 @@ export default {
         route('/auth/roles', 'POST', 'roles.manage', () => authCreateRole(request, env, auth)) ??
         routeId('/auth/roles/:id/permissions', 'PUT', 'roles.manage', p => authSetRolePermissions(p.id, request, env, auth)) ??
         route('/auth/users', 'GET', 'users.manage', () => authListUsers(env, auth)) ??
+        route('/auth/audit', 'GET', 'users.manage', () => authListAudit(url, env, auth)) ??
         route('/auth/users', 'POST', 'users.manage', () => authAddUser(request, env, auth)) ??
         routeId('/auth/users/:id', 'PATCH', 'users.manage', p => authUpdateUser(p.id, request, env, auth)) ??
         routeId('/auth/users/:id/revoke-sessions', 'POST', 'users.manage', p => authRevokeUserSessions(p.id, env, auth)) ??
@@ -490,6 +491,49 @@ async function authListUsers(env, auth) {
     if (err instanceof AuthError) return json({ error: err.message }, err.status);
     throw err;
   }
+}
+
+async function authListAudit(url, env, auth) {
+  const denied = requireNamedUserAdmin(auth);
+  if (denied) return denied;
+  const rawLimit = url.searchParams.get('limit') ?? '50';
+  const rawOffset = url.searchParams.get('offset') ?? '0';
+  const limit = Number(rawLimit);
+  const offset = Number(rawOffset);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+    return json({ error: 'limit must be an integer from 1 to 200' }, 400);
+  }
+  if (!Number.isInteger(offset) || offset < 0 || offset > 1000000) {
+    return json({ error: 'offset must be an integer from 0 to 1000000' }, 400);
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT a.id, a.action, a.actor_user_id, actor.username AS actor_username,
+            a.target_user_id, target.username AS target_username,
+            a.before_json, a.after_json, a.created_at
+       FROM auth_audit_events a
+       LEFT JOIN auth_users actor ON actor.id = a.actor_user_id
+       LEFT JOIN auth_users target ON target.id = a.target_user_id
+      WHERE a.company_id = ?
+      ORDER BY a.created_at DESC, a.id DESC
+      LIMIT ? OFFSET ?`,
+  ).bind(companyIdFor(env), limit, offset).all();
+  return json({
+    events: results.map(event => ({
+      ...event,
+      before: parseAuditJson(event.before_json),
+      after: parseAuditJson(event.after_json),
+      before_json: undefined,
+      after_json: undefined,
+    })),
+    count: results.length,
+    limit,
+    offset,
+  });
+}
+
+function parseAuditJson(value) {
+  if (value === null || value === undefined) return null;
+  try { return JSON.parse(value); } catch { return { raw: '[unparseable audit value]' }; }
 }
 
 async function authAddUser(request, env, auth) {

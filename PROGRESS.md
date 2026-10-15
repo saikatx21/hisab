@@ -67,6 +67,22 @@ This slice intentionally does not claim full financial isolation yet. Products,
 sales, purchases, stock, vouchers, and reports still require the subsequent
 entity-scope slices before multi-entity production use.
 
+### Phase 5 Slice 2 — entity-scoped authentication audit viewer
+
+Added `GET /auth/audit`, restricted to a named session with `users.manage`,
+which returns only audit events for the selected entity. Pagination is bounded,
+actor and target usernames are server-derived, and stored before/after JSON is
+parsed without exposing the raw JSON columns. The admin workspace now has an
+explicit Access audit viewer and refresh action.
+
+Added coverage for legacy-token denial, selected-entity isolation, pagination
+validation, and the visible access-audit surface. No financial document data is
+changed by this viewer.
+
+- Targeted auth/entity/refund tests: **16/16 passed**.
+- Full Worker unit suite: **427/427 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ## Phase 4 e-invoice evidence slice — 2026-10-15
 
 Added migration `0024_einvoice_evidence.sql` with provider-neutral document,

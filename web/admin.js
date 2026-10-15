@@ -336,6 +336,22 @@ var Admin = (function () {
     } catch (err) { say('user-msg', err.message, 'bad'); }
   }
 
+  async function loadAudit() {
+    try {
+      var res = await api('/auth/audit?limit=100');
+      if (!res.ok) throw new Error(await errorText(res));
+      var events = (await res.json()).events || [];
+      $('audit-rows').innerHTML = events.map(function (event) {
+        var actor = event.actor_username || ('user #' + (event.actor_user_id || '—'));
+        var target = event.target_username || (event.target_user_id ? 'user #' + event.target_user_id : '—');
+        var change = JSON.stringify({ before: event.before, after: event.after });
+        return '<tr><td>' + esc(event.created_at) + '</td><td>' + esc(event.action) +
+          '</td><td>' + esc(actor) + '</td><td>' + esc(target) + '</td><td><code>' + esc(change) + '</code></td></tr>';
+      }).join('') || '<tr><td colspan="5" class="note">No access events yet.</td></tr>';
+      say('audit-msg', events.length + ' events loaded.', 'ok');
+    } catch (err) { say('audit-msg', 'Could not load audit: ' + err.message, 'bad'); }
+  }
+
   function renderRows() {
     $('rows').innerHTML = items.map(function (it) {
       // The TILL token in the image URL, never the named-user session.
@@ -690,6 +706,7 @@ var Admin = (function () {
   $('user-create').addEventListener('click', createUser);
   $('user-refresh').addEventListener('click', loadUsers);
   $('role-create').addEventListener('click', createRole);
+  $('audit-refresh').addEventListener('click', loadAudit);
   $('user-rows').addEventListener('click', function (e) {
     var button = e.target.closest('button');
     if (!button) return;
