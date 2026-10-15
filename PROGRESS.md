@@ -1,8 +1,27 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-13
+**Last Updated:** 2026-10-15
 
-**Branch:** `feat/p3-service-foundation` (pushed to `origin`, in sync)
+**Branch:** `feat/p3-service-workspace-read` (Phase 3 frontend branch)
+
+## Main-phase frontend checkpoint — service workspace — 2026-10-15
+
+The Android Phase 3 service workspace now reads the existing service master and
+capture routes without posting: services, date-effective rate cards, projects,
+and timesheets. It also keeps locally cached service items visible when the API
+is unavailable. No billing, WIP, revenue-recognition, create/edit, migration,
+or journal-posting behavior was added.
+
+- Added typed read-only service API client and DTOs using the existing
+  `inventory.read` till token.
+- Added loading, empty, connection, cache, and per-section error states.
+- Added exact integer-paise, minute, and GST-rate display helpers with JVM
+  tests.
+- Android cloud verification remains required because the local WSL checkout
+  cannot use the Windows SDK path in `local.properties`.
+
+**Next action:** run the Android cloud checks and manually verify More →
+Services on a device with a configured API.
 
 **Workspace:** All implementation, verification, and documentation work for this
 session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
