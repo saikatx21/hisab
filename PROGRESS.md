@@ -4,6 +4,16 @@
 
 ## Phase 4 e-invoice frontend checkpoint — 2026-10-15
 
+### Contract design checkpoint — 2026-10-15
+
+`docs/phase4-einvoice-contract.md` records the provider-neutral contract
+proposal for the next data-bearing e-invoice slice. It is explicitly
+**PROPOSED — NOT IMPLEMENTED**: no route, migration, threshold, provider,
+credential, IRN, signed QR, e-way status, or posting behavior was added. The
+document defines candidate evidence fields, permissions, response classes,
+idempotency, adapter boundaries, Android states, and the decisions that must be
+confirmed by the owner/provider/CA first.
+
 The next approved Phase 4 slice is e-invoice. This branch adds the truthful
 Books → GST reporting access boundary for **E-invoice / IRN register**. It is a
 locked, non-posting row only: this checkout has no Worker e-invoice/IRN route or
@@ -18,7 +28,7 @@ QR payloads, applicability thresholds, e-way status, or compliance success.
   route, permission, provider, response fields, status lifecycle, and
   date-effective applicability configuration.
 
-**Branch:** `feat/p4-einvoice-frontend` (Phase 4 frontend branch)
+**Branch:** `feat/p4-einvoice-contract` (Phase 4 contract branch)
 
 ## Main-phase frontend checkpoint — service workspace — 2026-10-15
 
