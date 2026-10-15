@@ -964,15 +964,16 @@ const IST_OFFSET_MINUTES = 330;
 
 /** Legacy shape: id, name, price, stock. Unchanged so both clients keep working. */
 async function listProducts(env) {
+  const scope = await productScope(env, 'p');
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.name, p.price, p.kind,
             COALESCE(SUM(l.qty_remaining), 0) AS lot_qty
        FROM products p
        LEFT JOIN stock_lots l ON l.product_id = p.id
-      WHERE p.is_active = 1
-      GROUP BY p.id
-      ORDER BY p.name`
-  ).all();
+       WHERE p.is_active = 1 AND ${scope.sql}
+       GROUP BY p.id
+       ORDER BY p.name`
+  ).bind(...scope.binds).all();
 
   return json(results.map(r => ({
     id: r.id,
@@ -989,6 +990,7 @@ async function listProducts(env) {
  * must not see.
  */
 async function listItems(env, { includeInactive = false } = {}) {
+  const scope = await productScope(env, 'p');
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.name, p.price AS price_paise, p.kind, p.tax_code,
             p.gst_rate_bps, p.unit, p.price_mode, p.barcode, p.code,
@@ -998,10 +1000,10 @@ async function listItems(env, { includeInactive = false } = {}) {
             COALESCE(SUM(l.cost_remaining_paise), 0) AS stock_value_paise
        FROM products p
        LEFT JOIN stock_lots l ON l.product_id = p.id
-      ${includeInactive ? '' : 'WHERE p.is_active = 1'}
-      GROUP BY p.id
-      ORDER BY p.name`
-  ).all();
+       WHERE ${scope.sql}${includeInactive ? '' : ' AND p.is_active = 1'}
+       GROUP BY p.id
+       ORDER BY p.name`
+   ).bind(...scope.binds).all();
 
   // A service's stock figure is meaningless rather than zero, so say so.
   return json(results.map(r => ({
@@ -1067,13 +1069,18 @@ async function createItem(request, env) {
   }
 
   try {
+    const scoped = await hasProductCompanyScope(env.DB);
+    const columns = scoped
+      ? '(id, company_id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit, price_mode, barcode, code, billing_basis, is_active)'
+      : '(id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit, price_mode, barcode, code, billing_basis, is_active)';
+    const placeholders = scoped ? '?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1' : '?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1';
     await env.DB.prepare(
       `INSERT INTO products
-         (id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit,
-          price_mode, barcode, code, billing_basis, is_active)
-       VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+         ${columns}
+       VALUES (${placeholders})`
     ).bind(
-      item.id, item.name, item.price, item.category, item.kind, item.tax_code,
+      ...(scoped ? [item.id, companyIdFor(env)] : [item.id]),
+      item.name, item.price, item.category, item.kind, item.tax_code,
       item.gst_rate_bps, item.unit, item.price_mode, item.barcode, item.code,
       billingBasis,
     ).run();
@@ -1105,8 +1112,9 @@ async function updateItem(id, request, env) {
     return json({ error: 'malformed json' }, 400);
   }
 
+  const scope = await productScope(env);
   const existing = await env.DB
-    .prepare('SELECT id, kind FROM products WHERE id = ?').bind(id).first();
+    .prepare(`SELECT id, kind FROM products WHERE id = ? AND ${scope.sql}`).bind(id, ...scope.binds).first();
   if (!existing) return json({ error: 'unknown item' }, 404);
 
   // Phase 3: billing_basis is validated here, not by validateItem, so that a
@@ -1164,7 +1172,7 @@ async function updateItem(id, request, env) {
   try {
     await env.DB.prepare(
       `UPDATE products SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?`
-    ).bind(...cols.map(c => patch[c]), id).run();
+     ).bind(...cols.map(c => patch[c]), id, ...scope.binds).run();
   } catch (err) {
     const conflict = uniqueConflict(err);
     if (conflict) return json({ error: conflict }, 409);
@@ -1188,11 +1196,12 @@ async function updateItem(id, request, env) {
  * to. Sell it, or write it off, first.
  */
 async function deactivateItem(id, env) {
+  const scope = await productScope(env, 'p');
   const row = await env.DB.prepare(
     `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS stock
        FROM products p LEFT JOIN stock_lots l ON l.product_id = p.id
-      WHERE p.id = ? GROUP BY p.id`
-  ).bind(id).first();
+       WHERE p.id = ? AND ${scope.sql} GROUP BY p.id`
+   ).bind(id, ...scope.binds).first();
 
   if (!row) return json({ error: 'unknown item' }, 404);
   if (row.stock > 0) {
@@ -1202,7 +1211,8 @@ async function deactivateItem(id, env) {
     }, 409);
   }
 
-  await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ?').bind(id).run();
+  await env.DB.prepare(`UPDATE products SET is_active = 0 WHERE id = ?${scope.updateSql}`)
+    .bind(id, ...scope.binds).run();
   return json({ ok: true, id, deactivated: true });
 }
 
@@ -2849,6 +2859,21 @@ function companyIdFor(env) {
     : 'default';
   if (id.length > 128) throw new Error('COMPANY_ID is too long');
   return id;
+}
+
+async function hasProductCompanyScope(db) {
+  const { results } = await db.prepare('PRAGMA table_info(products)').all();
+  return results.some(column => column.name === 'company_id');
+}
+
+async function productScope(env, alias = '') {
+  const scoped = await hasProductCompanyScope(env.DB);
+  const prefix = alias ? `${alias}.` : '';
+  return {
+    sql: scoped ? `${prefix}company_id = ?` : '1 = 1',
+    binds: scoped ? [companyIdFor(env)] : [],
+    updateSql: scoped ? ' AND company_id = ?' : '',
+  };
 }
 
 async function debitNoteFingerprint(input) {

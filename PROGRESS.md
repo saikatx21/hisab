@@ -115,6 +115,23 @@ case are covered.
 This is a reporting/control surface only. It does not enforce budgets or post
 anything to the ledger.
 
+### Phase 5 Slice 5 — catalog entity boundary
+
+Added `0030_product_entity_scope.sql` with an additive `products.company_id`
+column and index. Catalog listing, item creation, item updates, and soft
+deactivation now use the selected server-side entity when the new column is
+available, while older one-company fixtures remain compatible through a schema
+capability check.
+
+Added a regression test that creates an item in Entity A and verifies it is not
+returned by Entity B’s `/items` listing. This slice does not yet scope sales,
+stock lots, purchases, vouchers, FIFO, images, or opening-stock writes; those
+remain the next financial-isolation slices.
+
+- Catalog/auth targeted tests: **13/13 passed**.
+- Full Worker unit suite: **429/429 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ## Phase 4 e-invoice evidence slice — 2026-10-15
 
 Added migration `0024_einvoice_evidence.sql` with provider-neutral document,

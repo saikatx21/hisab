@@ -9,10 +9,15 @@ const ADMIN = 'admin-token-x';
 const migrations = [
   '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
   '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
+  '0008_supplier_returns.sql', '0009_service_rate_cards.sql',
+  '0010_projects_timesheets.sql', '0011_service_posting_foundation.sql',
+  '0012_service_billing_gating.sql', '0013_service_invoices.sql',
+  '0014_service_receipts.sql', '0015_tds_receipts_26as.sql', '0016_service_wip.sql',
   '0024_einvoice_evidence.sql', '0025_auth_users_sessions.sql',
   '0026_auth_user_permissions.sql', '0027_entities_roles_memberships.sql',
   '0028_entity_user_permission_overrides.sql',
   '0029_entity_settings.sql',
+  '0030_product_entity_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -252,6 +257,27 @@ test('authentication audit is readable only inside the selected entity', async t
   assert.equal(secondBody.events.length, 1);
   assert.equal(secondBody.events[0].after.entity.legal_name, 'Entity B');
   assert.equal((await f.call('/auth/audit?limit=0', { token: owner.token })).status, 400);
+});
+
+test('catalog items do not cross the selected entity boundary', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const created = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-item', name: 'Entity A Item', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(created.status, 201, await created.text());
+  const firstItems = await (await f.call('/items', { token: owner.token })).json();
+  assert.equal(firstItems.some(item => item.id === 'entity-a-item'), true);
+
+  await selectEntity(f, owner.token, second.entity.id);
+  const secondItems = await (await f.call('/items', { token: owner.token })).json();
+  assert.equal(secondItems.some(item => item.id === 'entity-a-item'), false);
 });
 
 test('an admin can define an entity role and assign it without gaining owner access', async t => {
