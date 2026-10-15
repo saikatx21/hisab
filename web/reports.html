@@ -63,10 +63,13 @@
 <body>
 <div class="wrap gate" id="gate">
   <div class="card">
-    <h2>Reports token</h2>
-    <label for="token">POS_ADMIN_TOKEN</label>
-    <input id="token" type="password" autocomplete="off" placeholder="paste it here">
-    <div class="actions"><button class="primary" id="unlock">Unlock</button></div>
+    <h2>Reports sign-in</h2>
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" placeholder="your username">
+    <label for="password" style="margin-top:10px">Password</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="your password">
+    <p class="note">Requires a server account with report permissions. The password is used only for login.</p>
+    <div class="actions"><button class="primary" id="unlock">Sign in</button></div>
     <p class="msg" id="gate-msg" role="status" aria-live="polite"></p>
   </div>
 </div>
@@ -76,6 +79,7 @@
     <h1>Reports &amp; Analytics</h1>
     <a href="index.html">← Back to till</a>
     <a href="admin.html">← Items &amp; Settings</a>
+    <button id="logout" style="margin-left:auto">Sign out</button>
   </header>
 
   <div class="tabs" id="tabs">

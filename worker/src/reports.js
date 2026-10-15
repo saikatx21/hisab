@@ -7,6 +7,7 @@
 
 import { trialBalance } from './ledger.js';
 import { stockReport } from './fifo.js';
+import { loadSettings } from './settings.js';
 
 const IST_MINUTES = 330;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -39,8 +40,8 @@ function fyStartDate(onOrBefore, fyStart = '04-01') {
 async function reportPeriod(db, options = {}) {
   const to = options.to ?? todayInIndia();
   if (options.from != null) return periodBounds({ from: options.from, to });
-  const setting = await db.prepare("SELECT value FROM settings WHERE key = 'fy_start'").first();
-  return periodBounds({ from: fyStartDate(to, setting?.value ?? '04-01'), to });
+  const settings = await loadSettings(db, options.companyId ?? 'default');
+  return periodBounds({ from: fyStartDate(to, settings.fy_start ?? '04-01'), to });
 }
 
 /** Convert an India calendar date to the UTC timestamp at its IST midnight. */

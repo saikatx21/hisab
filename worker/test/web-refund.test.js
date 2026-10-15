@@ -20,7 +20,7 @@ function fixture() {
   const responses = [];
   let confirmed = true;
   const context = vm.createContext({
-    document: { getElementById: get }, window: { addEventListener() {} },
+    document: { getElementById: get, querySelectorAll() { return []; } }, window: { addEventListener() {} },
     CONFIG: { API_BASE: 'https://test.invalid', API_TOKEN: 'till' },
     crypto: { randomUUID: () => 'stable-refund-key' },
     confirm: () => confirmed,
@@ -38,8 +38,17 @@ function fixture() {
   return { get, calls, responses, reply, sale,
     confirm(value) { confirmed = value; },
     async unlock() {
-      get('token').value = 'admin-secret';
-      responses.push(reply({}), reply([]));
+      get('username').value = 'owner';
+      get('password').value = 'correct-password';
+      responses.push(
+        reply({ token: 'a'.repeat(64), permissions: ['admin.all'], user: { username: 'owner', role: 'owner' },
+          entities: [{ id: 1, legal_name: 'Entity' }] }),
+        reply({ entity: { id: 1, legal_name: 'Entity' } }),
+        reply({}),
+        reply([]),
+        reply({ roles: [] }),
+        reply({ users: [] }),
+      );
       await get('unlock').listeners.click();
     },
     async load() {
@@ -55,7 +64,7 @@ function fixture() {
   };
 }
 
-test('refund unknown-result retry freezes body and key, uses admin auth, blocks duplicate clicks', async () => {
+test('refund unknown-result retry freezes body and key, uses named-user auth, blocks duplicate clicks', async () => {
   const f = fixture();
   await f.unlock();
   await f.load();
@@ -78,7 +87,7 @@ test('refund unknown-result retry freezes body and key, uses admin auth, blocks 
   const posts = f.calls.filter(c => c.url.endsWith('/credit-notes'));
   assert.equal(posts.length, 2);
   assert.equal(posts[0].body, posts[1].body);
-  assert.equal(posts[0].headers.Authorization, 'Bearer admin-secret');
+  assert.equal(posts[0].headers.Authorization, 'Bearer ' + 'a'.repeat(64));
   const payload = JSON.parse(posts[0].body);
   assert.deepEqual(payload.lines, [{ sale_line_id: 7, qty: 1 }]);
   assert.equal(payload.tax_adjusted, 0);

@@ -1,4 +1,5 @@
 import { normalizeStateCode } from './gst.js';
+import { loadSettings } from './settings.js';
 
 const IST_OFFSET_MS = 330 * 60 * 1000;
 const HSN = /^(?:\d{4}|\d{6}|\d{8})$/;
@@ -56,9 +57,7 @@ export function periodParts(period) {
   return { period, month, year, from: sqliteUtc(from), to: sqliteUtc(to) };
 }
 
-const settingsFor = async db => Object.fromEntries(
-  (await query(db, 'SELECT key, value FROM settings')).map(row => [row.key, row.value])
-);
+const settingsFor = async env => loadSettings(env.DB, env.COMPANY_ID ?? 'default');
 
 const tableExists = async (db, name) => Boolean(await db.prepare(
   "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
@@ -372,7 +371,7 @@ const requireRegular = settings => {
 };
 
 export async function gstr1(env, period, { preflightOnly = false } = {}) {
-  const settings = await settingsFor(env.DB);
+  const settings = await settingsFor(env);
   requireRegular(settings);
   const validation = await preflight(env.DB, settings, period);
   if (preflightOnly || !validation.ok) {
@@ -393,7 +392,7 @@ export async function gstr1(env, period, { preflightOnly = false } = {}) {
 
 /** GSTR-3B derives net outward tax and ITC from posted ledger accounts. */
 export async function gstr3b(env, period, { preflightOnly = false } = {}) {
-  const settings = await settingsFor(env.DB);
+  const settings = await settingsFor(env);
   requireRegular(settings);
   const validation = await preflight(env.DB, settings, period);
   if (preflightOnly || !validation.ok) {

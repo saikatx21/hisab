@@ -56,6 +56,15 @@ import {
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
+import {
+  createUser, authenticateLogin, createSession, resolveSession, revokeSession,
+  permissionsForRole, listUsers, updateUser, setUserPermissionOverrides,
+  revokeUserSessions, recordAuthAudit, createEntity, listEntitiesForUser,
+  selectEntity, listEntityRoles, createEntityRole, setEntityRolePermissions,
+  listEntityUsers, addUserToEntity, UNASSIGNED_COMPANY, hashSessionToken,
+  AuthError,
+} from './userauth.js';
+import { loadSettings as loadEntitySettings, writeSettings } from './settings.js';
 import { planReturn, RefundRejection } from './refunds.js';
 import { clientUpdateManifest } from './client-update.js';
 
@@ -80,9 +89,22 @@ export default {
     if (method === 'OPTIONS') return new Response(null, { headers: cors() });
 
     try {
-      // Only the established till/admin credentials are active. The draft
-      // identity endpoints and their unapplied schema are deliberately deferred.
       let auth = await authenticateRequest(request, env, env.DB);
+      // Named sessions are resolved only after the legacy credentials miss. This
+      // preserves the no-database legacy path while giving every user request a
+      // server-derived identity and permission set.
+      if (!auth) {
+        const bearer = (request.headers.get('Authorization') || '')
+          .replace(/^Bearer\s+/i, '');
+        const session = await resolveSession(env.DB, bearer, Date.now(), null);
+        if (session) auth = session;
+      }
+      // Once a named session selects an entity, all existing ledger/report
+      // handlers continue to use their established company_id seam. Bind that
+      // seam from the server-side session, never from a client request field.
+      if (auth?.authType === 'session' && auth.companyId) {
+        env = { ...env, COMPANY_ID: auth.companyId };
+      }
       const queryToken = pathname.startsWith('/images/') ? url.searchParams.get('t') : null;
       if (!auth && queryToken !== null) {
         const authorization = `Bearer ${queryToken}`;
@@ -106,6 +128,9 @@ export default {
         pathname === path && method === m
           ? requireAuth(auth, requiredPerm) ?? handler()
           : null;
+
+      const publicRoute = (path, m, handler) =>
+        pathname === path && method === m ? handler() : null;
 
       const routeId = (pattern, m, requiredPerm, handler) => {
         if (method !== m) return null;
@@ -136,6 +161,24 @@ export default {
         })) ??
         route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
+        route('/compliance/e-invoices', 'GET', 'compliance.read', () => listEinvoiceDocuments(url, env)) ??
+        routeId('/compliance/e-invoices/:id', 'GET', 'compliance.read', p => getEinvoiceDocument(p.id, env)) ??
+        publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??
+        publicRoute('/auth/login', 'POST', () => authLogin(request, env)) ??
+        route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
+        route('/auth/me', 'GET', null, () => authMe(auth, env)) ??
+        route('/entities', 'GET', null, () => authListEntities(env, auth)) ??
+        route('/entities', 'POST', null, () => authCreateEntity(request, env, auth)) ??
+        routeId('/entities/:id/select', 'POST', null, p => authSelectEntity(p.id, request, env, auth)) ??
+        route('/auth/roles', 'GET', 'roles.manage', () => authListRoles(env, auth)) ??
+        route('/auth/roles', 'POST', 'roles.manage', () => authCreateRole(request, env, auth)) ??
+        routeId('/auth/roles/:id/permissions', 'PUT', 'roles.manage', p => authSetRolePermissions(p.id, request, env, auth)) ??
+        route('/auth/users', 'GET', 'users.manage', () => authListUsers(env, auth)) ??
+        route('/auth/users', 'POST', 'users.manage', () => authAddUser(request, env, auth)) ??
+        routeId('/auth/users/:id', 'PATCH', 'users.manage', p => authUpdateUser(p.id, request, env, auth)) ??
+        routeId('/auth/users/:id/revoke-sessions', 'POST', 'users.manage', p => authRevokeUserSessions(p.id, env, auth)) ??
+        routeId('/auth/users/:id/role', 'PUT', 'users.manage', p => authAssignUserRole(p.id, request, env, auth)) ??
+        routeId('/auth/users/:id/permissions', 'PUT', 'users.manage', p => authSetUserPermissions(p.id, request, env, auth)) ??
         route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env)) ??
         route('/debit-notes', 'POST', 'purchases.return', () => recordDebitNoteAtomic(request, env)) ??
         route('/reports/stock', 'GET', 'reports.view', () => reportStock(url, env)) ??
@@ -194,13 +237,482 @@ export default {
 };
 
 // ===========================================================================
+// Named-user auth: register / login / logout / me
+//
+// The deployment company is server-configured. A client cannot select a
+// company, role, or permission by changing the request body.
+// ===========================================================================
+
+const clientMeta = request => ({
+  ipAddress: request.headers.get('CF-Connecting-IP')
+    || request.headers.get('X-Forwarded-For')
+    || null,
+  userAgent: request.headers.get('User-Agent') || null,
+});
+
+async function readAuthJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    throw new AuthError('invalid JSON body');
+  }
+}
+
+async function authRegister(request, env, auth) {
+  try {
+    const existing = await env.DB.prepare(
+      'SELECT COUNT(*) AS n FROM auth_users',
+    ).first();
+    const hasUsers = (existing?.n ?? 0) > 0;
+    if (hasUsers) {
+      return json({ error: 'create or join an entity before adding users' }, 403);
+    }
+
+    const body = await readAuthJson(request);
+    const user = await createUser(env.DB, {
+      companyId: UNASSIGNED_COMPANY,
+      username: body?.username,
+      password: body?.password,
+      role: 'owner',
+      displayName: body?.display_name ?? '',
+      actorId: null,
+    });
+    return json({
+      id: user.id,
+      username: user.username,
+      role: 'account_owner',
+      display_name: user.displayName,
+      company_id: null,
+    }, 201);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authLogin(request, env) {
+  try {
+    const body = await readAuthJson(request);
+    const user = await authenticateLogin(env.DB, {
+      companyId: null,
+      username: body?.username,
+      password: body?.password,
+    });
+    const session = await createSession(env.DB, {
+      userId: user.id,
+      companyId: UNASSIGNED_COMPANY,
+      ...clientMeta(request),
+    });
+    return json({
+      token: session.token,
+      expires_at: session.expiresAt,
+      user: {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        display_name: user.displayName,
+      },
+      permissions: [],
+      entities: await listEntitiesForUser(env.DB, user.id),
+    });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authLogout(request, env, auth) {
+  if (!auth || auth.authType !== 'session') {
+    return json({ error: 'a session token is required to log out' }, 401);
+  }
+  const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  return json({ revoked: await revokeSession(env.DB, bearer, Date.now(), null) });
+}
+
+async function authMe(auth, env) {
+  if (!auth) return json({ error: 'unauthorized' }, 401);
+  return json({
+    username: auth.username,
+    role: auth.role ?? null,
+    auth_type: auth.authType,
+    permissions: auth.permissions,
+    company_id: auth.companyId ?? null,
+    entity_id: auth.entityId ?? null,
+    entities: auth.userId ? await listEntitiesForUser(env.DB, auth.userId) : [],
+  });
+}
+
+function requireNamedSession(auth) {
+  if (!auth || auth.authType !== 'session') return json({ error: 'a named user session is required' }, 401);
+  return null;
+}
+
+function currentEntityId(auth) {
+  if (!auth?.entityId || !auth.companyId) throw new AuthError('select an entity first', 409);
+  return Number(auth.entityId);
+}
+
+async function sessionTokenHashFromRequest(request) {
+  const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  return hashSessionToken(bearer);
+}
+
+async function authListEntities(env, auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  return json({ entities: await listEntitiesForUser(env.DB, auth.userId) });
+}
+
+async function authCreateEntity(request, env, auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  try {
+    const body = await readAuthJson(request);
+    const entity = await createEntity(env.DB, { ownerUserId: auth.userId, legalName: body?.legal_name });
+    const selected = await selectEntity(env.DB, {
+      userId: auth.userId,
+      sessionTokenHash: await sessionTokenHashFromRequest(request),
+      entityId: entity.id,
+    });
+    await recordAuthAudit(env.DB, {
+      companyId: entity.company_id,
+      actorUserId: auth.userId,
+      action: 'entity.created',
+      targetUserId: auth.userId,
+      after: { entity, selected },
+    });
+    return json({ entity, selected }, 201);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authSelectEntity(id, request, env, auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  const entityId = parseAuthUserId(id);
+  if (entityId === null) return json({ error: 'id must be a positive integer' }, 400);
+  try {
+    const selected = await selectEntity(env.DB, {
+      userId: auth.userId,
+      sessionTokenHash: await sessionTokenHashFromRequest(request),
+      entityId,
+    });
+    return json({ entity: selected });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authListRoles(env, auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  try {
+    return json({ roles: await listEntityRoles(env.DB, currentEntityId(auth)) });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authCreateRole(request, env, auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  try {
+    const body = await readAuthJson(request);
+    const entityId = currentEntityId(auth);
+    const role = await createEntityRole(env.DB, {
+      entityId,
+      actorUserId: auth.userId,
+      name: body?.name,
+      permissions: body?.permissions,
+    });
+    await recordAuthAudit(env.DB, {
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: 'role.created',
+      after: role,
+    });
+    return json({ role }, 201);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authSetRolePermissions(id, request, env, auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  const roleId = parseAuthUserId(id);
+  if (roleId === null) return json({ error: 'id must be a positive integer' }, 400);
+  try {
+    const body = await readAuthJson(request);
+    const role = await setEntityRolePermissions(env.DB, {
+      entityId: currentEntityId(auth), roleId, permissions: body?.permissions,
+    });
+    await recordAuthAudit(env.DB, {
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: 'role.permissions.updated',
+      after: role,
+    });
+    return json({ role });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+function requireNamedUserAdmin(auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  if (!hasPermission(auth.permissions, 'users.manage')) {
+    return json({ error: 'users.manage permission is required' }, 403);
+  }
+  return null;
+}
+
+function parseAuthUserId(value) {
+  if (!/^\d+$/.test(value) || Number(value) < 1 || !Number.isSafeInteger(Number(value))) {
+    return null;
+  }
+  return Number(value);
+}
+
+async function authListUsers(env, auth) {
+  const denied = requireNamedUserAdmin(auth);
+  if (denied) return denied;
+  try {
+    return json({ users: await listEntityUsers(env.DB, currentEntityId(auth)) });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authAddUser(request, env, auth) {
+  const denied = requireNamedUserAdmin(auth);
+  if (denied) return denied;
+  try {
+    const body = await readAuthJson(request);
+    const entityId = currentEntityId(auth);
+    const role = await env.DB.prepare(
+      `SELECT id, role_key FROM auth_roles
+        WHERE entity_id = ? AND is_active = 1
+          AND (id = ? OR role_key = ? OR lower(name) = lower(?))
+        ORDER BY CASE WHEN id = ? THEN 0 WHEN role_key = ? THEN 1 ELSE 2 END
+        LIMIT 1`,
+    ).bind(entityId, body?.role_id ?? -1, body?.role ?? '', body?.role ?? '',
+      body?.role_id ?? -1, body?.role ?? '').first();
+    if (!role) return json({ error: 'role not found in this entity' }, 404);
+    if (['owner', 'admin'].includes(role.role_key) && auth.role !== 'owner') {
+      return json({ error: 'only an owner may add owner/admin users' }, 403);
+    }
+    const existing = await env.DB.prepare(
+      'SELECT id FROM auth_users WHERE username = ?',
+    ).bind(String(body?.username ?? '').trim()).first();
+    let userId = existing?.id;
+    if (!userId) {
+      const created = await createUser(env.DB, {
+        companyId: auth.companyId || UNASSIGNED_COMPANY,
+        username: body?.username,
+        password: body?.password,
+        role: 'sales',
+        displayName: body?.display_name ?? '',
+        actorId: auth.userId,
+      });
+      userId = created.id;
+    }
+    const membership = await addUserToEntity(env.DB, {
+      entityId, actorUserId: auth.userId, userId, roleId: role.id,
+    });
+    await recordAuthAudit(env.DB, {
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: 'entity.user.added',
+      targetUserId: userId,
+      after: { ...membership, role_key: role.role_key },
+    });
+    return json({ user_id: userId, role_id: role.id, role_key: role.role_key }, 201);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authAssignUserRole(id, request, env, auth) {
+  const denied = requireNamedUserAdmin(auth);
+  if (denied) return denied;
+  const userId = parseAuthUserId(id);
+  if (userId === null) return json({ error: 'id must be a positive integer' }, 400);
+  try {
+    const body = await readAuthJson(request);
+    const entityId = currentEntityId(auth);
+    const role = await env.DB.prepare(
+      `SELECT id, role_key FROM auth_roles
+        WHERE entity_id = ? AND is_active = 1
+          AND (id = ? OR role_key = ? OR lower(name) = lower(?))
+        LIMIT 1`,
+    ).bind(entityId, body?.role_id ?? -1, body?.role ?? '', body?.role ?? '').first();
+    if (!role) return json({ error: 'role not found in this entity' }, 404);
+    if (['owner', 'admin'].includes(role.role_key) && auth.role !== 'owner') {
+      return json({ error: 'only an owner may assign owner/admin roles' }, 403);
+    }
+    const membership = await addUserToEntity(env.DB, {
+      entityId, actorUserId: auth.userId, userId, roleId: role.id,
+    });
+    await recordAuthAudit(env.DB, {
+      companyId: auth.companyId,
+      actorUserId: auth.userId,
+      action: 'entity.user.role.updated',
+      targetUserId: userId,
+      after: { ...membership, role_key: role.role_key },
+    });
+    return json({ membership, role_key: role.role_key });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authUpdateUser(id, request, env, auth) {
+  const denied = requireNamedUserAdmin(auth);
+  if (denied) return denied;
+  const userId = parseAuthUserId(id);
+  if (userId === null) return json({ error: 'id must be a positive integer' }, 400);
+  try {
+    const body = await readAuthJson(request);
+    if (body?.is_active !== undefined && ![true, false, 0, 1].includes(body.is_active)) {
+      return json({ error: 'is_active must be a boolean' }, 400);
+    }
+    if (auth.entityId) {
+      const entityId = currentEntityId(auth);
+      const before = (await listEntityUsers(env.DB, entityId)).find(user => user.id === userId) ?? null;
+      if (!before) return json({ error: 'user is not a member of this entity' }, 404);
+      if (body?.role !== undefined || body?.role_id !== undefined) {
+        const role = await env.DB.prepare(
+          `SELECT id, role_key FROM auth_roles
+            WHERE entity_id = ? AND is_active = 1
+              AND (id = ? OR role_key = ? OR lower(name) = lower(?))
+            LIMIT 1`,
+        ).bind(entityId, body?.role_id ?? -1, body?.role ?? '', body?.role ?? '').first();
+        if (!role) return json({ error: 'role not found in this entity' }, 404);
+        if (['owner', 'admin'].includes(role.role_key) && auth.role !== 'owner') {
+          return json({ error: 'only an owner may assign owner/admin roles' }, 403);
+        }
+        await addUserToEntity(env.DB, { entityId, actorUserId: auth.userId, userId, roleId: role.id });
+      }
+      if (body?.is_active !== undefined) {
+        await env.DB.prepare(
+          `UPDATE auth_entity_memberships SET is_active = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE entity_id = ? AND user_id = ?`,
+        ).bind(body.is_active ? 1 : 0, entityId, userId).run();
+      }
+      if (body?.display_name !== undefined) {
+        await env.DB.prepare(
+          `UPDATE auth_users SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        ).bind(String(body.display_name), userId).run();
+      }
+      const after = (await listEntityUsers(env.DB, entityId)).find(user => user.id === userId) ?? null;
+      await recordAuthAudit(env.DB, {
+        companyId: auth.companyId,
+        actorUserId: auth.userId,
+        action: 'entity.user.updated',
+        targetUserId: userId,
+        before,
+        after,
+      });
+      return json({ user: after });
+    }
+    const companyId = companyIdFor(env);
+    const before = (await listUsers(env.DB, companyId)).find(user => user.id === userId) ?? null;
+    const user = await updateUser(env.DB, {
+      companyId,
+      userId,
+      actorRole: auth.role,
+      role: body?.role,
+      displayName: body?.display_name,
+      isActive: body?.is_active,
+    });
+    await recordAuthAudit(env.DB, {
+      companyId,
+      actorUserId: auth.userId,
+      action: 'user.updated',
+      targetUserId: userId,
+      before,
+      after: user,
+    });
+    return json({ user });
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authSetUserPermissions(id, request, env, auth) {
+  const denied = requireNamedUserAdmin(auth);
+  if (denied) return denied;
+  const userId = parseAuthUserId(id);
+  if (userId === null) return json({ error: 'id must be a positive integer' }, 400);
+  try {
+    const body = await readAuthJson(request);
+    const entityId = auth.entityId ? currentEntityId(auth) : null;
+    const companyId = auth.companyId || companyIdFor(env);
+    const before = entityId
+      ? (await listEntityUsers(env.DB, entityId)).find(user => user.id === userId) ?? null
+      : (await listUsers(env.DB, companyId)).find(user => user.id === userId) ?? null;
+    if (!before) return json({ error: entityId ? 'user is not a member of this entity' : 'user not found' }, 404);
+    const permissions = await setUserPermissionOverrides(env.DB, {
+      companyId,
+      entityId,
+      userId,
+      actorUserId: auth.userId,
+      actorRole: auth.role,
+      grants: body?.grants,
+      revokes: body?.revokes,
+    });
+    await recordAuthAudit(env.DB, {
+      companyId,
+      actorUserId: auth.userId,
+      action: 'user.permissions.updated',
+      targetUserId: userId,
+      before,
+      after: permissions,
+    });
+    return json(permissions);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+async function authRevokeUserSessions(id, env, auth) {
+  const denied = requireNamedUserAdmin(auth);
+  if (denied) return denied;
+  const userId = parseAuthUserId(id);
+  if (userId === null) return json({ error: 'id must be a positive integer' }, 400);
+  const entityId = auth.entityId ? currentEntityId(auth) : null;
+  const companyId = auth.companyId || companyIdFor(env);
+  const revoked = await revokeUserSessions(env.DB, { companyId, entityId, userId });
+  await recordAuthAudit(env.DB, {
+    companyId,
+    actorUserId: auth.userId,
+    action: 'user.sessions.revoked',
+    targetUserId: userId,
+    after: { revoked },
+  });
+  return json({ revoked });
+}
+
+// ===========================================================================
 // Settings
 // ===========================================================================
 
 /** Every setting as a plain object. One row per knob, so this is a small read. */
 async function loadSettings(env) {
-  const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
-  return Object.fromEntries(results.map(r => [r.key, r.value]));
+  return loadEntitySettings(env.DB, companyIdFor(env));
 }
 
 async function getSettings(env) {
@@ -313,13 +825,11 @@ async function putSettings(request, env) {
   }
   if (!entries.length) return json({ error: 'no settings given' }, 400);
 
-  // Preserve the legacy transaction until identity and atomic auditing have a
-  // reviewed schema. A separate draft audit insert could fail after this write.
-  const stmt = env.DB.prepare(
-    `INSERT INTO settings (key, value) VALUES (?, ?)
-     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  await writeSettings(
+    env.DB,
+    companyIdFor(env),
+    entries.map(([k, v]) => [k, settingValue(k, v)]),
   );
-  await env.DB.batch(entries.map(([k, v]) => stmt.bind(k, settingValue(k, v))));
 
   return json(await loadSettings(env));
 }
@@ -1133,7 +1643,7 @@ async function recordServiceWipAccrual(request, env) {
     return json({ ok: true, duplicate: true, status: existing.status, total_paise: existing.total_paise }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1') {
     return json({ error: 'accounting framework is not confirmed' }, 409);
@@ -1247,7 +1757,7 @@ async function releaseServiceWip(wipRef, request, env) {
   const released = refundDate(release_date ?? business_date);
   if (!released) return json({ error: 'release_date must be a valid date' }, 400);
   const companyId = companyIdFor(env);
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1')
     return json({ error: 'accounting framework is not confirmed' }, 409);
@@ -1361,7 +1871,7 @@ async function recordServiceInvoice(request, env) {
     return json({ ok: true, duplicate: true, invoice_no: existing.invoice_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
 
   // GATE 1: the entity's accounting framework must be confirmed (CA item 1).
   if (settings.accounting_framework_confirmed !== '1') {
@@ -1577,7 +2087,7 @@ async function recordServiceReceipt(request, env) {
     return json({ ok: true, duplicate: true, receipt_no: existing.receipt_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
 
   // GATE: the entity's accounting framework must be confirmed (CA item 1).
   if (settings.accounting_framework_confirmed !== '1') {
@@ -1761,7 +2271,7 @@ async function recordTdsReceipt(body, env) {
     return json({ ok: true, duplicate: true, receipt_no: existing.receipt_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1') {
     return json({
@@ -2272,11 +2782,8 @@ export function fyLabel(date, fyStart = '04-01', offsetMinutes = IST_OFFSET_MINU
 // ------------------------------------------------------------------------
 // Helper functions for refunds
 
-async function getSettingsForTransaction(db) {
-  const rows = await db.prepare('SELECT key, value FROM settings').all();
-  const map = {};
-  for (const r of rows.results ?? rows) map[r.key] = r.value;
-  return map;
+async function getSettingsForTransaction(env) {
+  return loadEntitySettings(env.DB, companyIdFor(env));
 }
 
 async function getOriginalPaymentMode(db, saleRef) {
@@ -2668,6 +3175,94 @@ async function listSales(url, env) {
   });
 }
 
+/**
+ * Provider-neutral e-invoice evidence register. This is deliberately read-only:
+ * source documents are posted elsewhere and provider actions need a separately
+ * reviewed adapter and idempotency contract.
+ */
+async function listEinvoiceDocuments(url, env) {
+  const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '50', 10) || 50, 1), 500);
+  const offset = Math.min(Math.max(parseInt(url.searchParams.get('offset') ?? '0', 10) || 0, 0), 1000000);
+  const filters = [{ sql: 'd.company_id = ?', value: companyIdFor(env) }];
+
+  for (const [queryName, column] of [
+    ['source_type', 'd.source_type'],
+    ['status', 'd.current_status'],
+  ]) {
+    const value = url.searchParams.get(queryName);
+    if (value !== null) {
+      if (!value || value.length > 64) return json({ error: `${queryName} must be 1-64 characters` }, 400);
+      filters.push({ sql: `${column} = ?`, value });
+    }
+  }
+
+  for (const [queryName, operator] of [['since', '>='], ['until', '<=']]) {
+    const value = url.searchParams.get(queryName);
+    if (value !== null) {
+      if (!value || value.length > 64) return json({ error: `${queryName} must be 1-64 characters` }, 400);
+      filters.push({ sql: `d.document_date ${operator} ?`, value });
+    }
+  }
+
+  const where = filters.map(filter => filter.sql).join(' AND ');
+  const values = filters.map(filter => filter.value);
+  const { results } = await env.DB.prepare(
+    `SELECT d.id, d.gstin_id, d.source_type, d.source_ref, d.document_number,
+            d.document_date, d.current_status, d.canonical_request_hash,
+            d.created_at, d.updated_at
+       FROM e_invoice_documents d
+      WHERE ${where}
+      ORDER BY d.document_date DESC, d.id DESC
+      LIMIT ? OFFSET ?`
+  ).bind(...values, limit, offset).all();
+
+  return json({
+    documents: results,
+    count: results.length,
+    limit,
+    offset,
+  });
+}
+
+/**
+ * Return a company-scoped redacted projection. Raw provider responses and
+ * signed QR material are never returned by this ordinary detail route.
+ */
+async function getEinvoiceDocument(id, env) {
+  if (!/^\d+$/.test(id) || Number(id) < 1 || !Number.isSafeInteger(Number(id))) {
+    return json({ error: 'id must be a positive integer' }, 400);
+  }
+
+  const companyId = companyIdFor(env);
+  const document = await env.DB.prepare(
+    `SELECT id, gstin_id, source_type, source_ref, document_number,
+            document_date, applicability_snapshot, canonical_request_hash,
+            current_status, created_at, updated_at
+       FROM e_invoice_documents
+      WHERE company_id = ? AND id = ?`
+  ).bind(companyId, Number(id)).first();
+  if (!document) return json({ error: 'not found' }, 404);
+
+  const { results: attempts } = await env.DB.prepare(
+    `SELECT id, attempt_no, idempotency_key, provider_code,
+            provider_schema_version, provider_request_id, request_hash,
+            http_status, provider_status_code, provider_message, irn,
+            ack_number, ack_date, retryable, created_at
+       FROM e_invoice_attempts
+      WHERE document_id = ?
+      ORDER BY attempt_no DESC, id DESC`
+  ).bind(document.id).all();
+
+  const { results: events } = await env.DB.prepare(
+    `SELECT id, attempt_id, event_type, status, event_reference, created_at
+       FROM e_invoice_events
+      WHERE document_id = ?
+      ORDER BY created_at DESC, id DESC`
+  ).bind(document.id).all();
+
+  return json({ document, attempts, events });
+}
+
 // ===========================================================================
 // Purchases
 // ===========================================================================
@@ -2990,7 +3585,7 @@ async function recordDebitNoteAtomic(request, env) {
     return json({ ok: true, duplicate: true, debit_note_no: existingNote.note_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
   const series = settings.debit_note_series ?? 'DN';
   if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
     return json({ error: 'debit_note_series would produce a document number longer than 16 characters' }, 500);
@@ -3236,7 +3831,7 @@ async function recordCreditNoteDeferredDraft(request, env) {
 
   // Fetch shop settings for default stock_return_mode if not supplied,
   // and for b2cl threshold, registration snapshot, etc.
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
   const effectiveStockMode = stock_return_mode === 'original_lot'
     ? (settings.stock_return_mode ?? 'original_lot')
     : stock_return_mode;
@@ -3597,7 +4192,7 @@ async function recordCreditNoteAtomic(request, env) {
   const issuedDate = refundDate(note_date ?? business_date);
   if (!issuedDate) return json({ error: 'note_date must be a valid date' }, 400);
 
-  const settings = await getSettingsForTransaction(env.DB);
+  const settings = await getSettingsForTransaction(env);
   const effectiveStockMode = stock_return_mode ?? settings.stock_return_mode ?? 'original_lot';
   if (effectiveStockMode !== 'original_lot')
     return json({ error: 'only original_lot credit notes are enabled; damage/new-lot workflows require separate reviewed policy' }, 409);
@@ -3894,11 +4489,11 @@ function reportOptions(url) {
 }
 
 async function reportResponse(url, env, builder) {
-  return json(await builder(env.DB, reportOptions(url)));
+  return json(await builder(env.DB, { ...reportOptions(url), companyId: companyIdFor(env) }));
 }
 
 async function reportStock(url, env) {
-  const report = await reportStockRegister(env.DB, reportOptions(url));
+  const report = await reportStockRegister(env.DB, { ...reportOptions(url), companyId: companyIdFor(env) });
   const live = new Map((report.current_lots ?? []).map(row => [row.id, row]));
   const items = report.items.map(row => ({
     ...row,

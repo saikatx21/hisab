@@ -1,11 +1,9 @@
 /**
  * Admin screen: item management and shop/GST settings.
  *
- * The admin token is held in a closure variable for the life of the tab and
- * nowhere else. Not in config.js, because the till page loads that file and the
- * till must never carry a token that can rewrite tax settings or read the books.
- * Not in localStorage either: it would outlive the tab and be readable by any
- * script that ever runs on this origin.
+ * A named-user session is held in a closure variable for the life of the tab
+ * and nowhere else. The till page still uses only CONFIG.API_TOKEN; this page
+ * never places an admin credential in config.js or localStorage.
  *
  * MONEY IS INTEGER PAISE over the wire. The form takes rupees because that is
  * what a shopkeeper thinks in, and converts once, here.
@@ -14,6 +12,7 @@
 var Admin = (function () {
   var token = '';
   var items = [];
+  var roles = [];
   var refundSale = null;
   var refundPending = null;
   var refundBusy = false;
@@ -72,24 +71,116 @@ var Admin = (function () {
   // -------------------------------------------------------------------------
 
   async function unlock() {
-    token = $('token').value.trim();
-    if (!token) return say('gate-msg', 'Paste the admin token first.', 'bad');
+    var username = $('username').value.trim();
+    var password = $('password').value;
+    if (!username || !password) return say('gate-msg', 'Username and password are required.', 'bad');
 
     say('gate-msg', 'Checking…');
     try {
-      // /settings is admin-only, so a 200 here proves the token is the admin one
-      // and not the till token.
-      var res = await api('/settings');
-      if (res.status === 401) return say('gate-msg', 'That token was rejected.', 'bad');
-      if (!res.ok) return say('gate-msg', await errorText(res), 'bad');
-
+      var login = await fetch(CONFIG.API_BASE + '/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username, password: password }),
+      });
+      if (!login.ok) return say('gate-msg', await errorText(login), 'bad');
+      var session = await login.json();
+      if (!session.token || (!(session.permissions || []).includes('admin.all') &&
+          (session.entities || []).length > 0)) {
+        return say('gate-msg', 'This account does not have admin access.', 'bad');
+      }
+      token = session.token;
       $('gate').hidden = true;
       $('app').hidden = false;
-      fillSettings(await res.json());
-      loadItems();
+      setWorkspaceVisible(false);
+      await beginEntityFlow(session.entities || []);
     } catch (err) {
+      token = '';
       say('gate-msg', 'Could not reach the API: ' + err.message, 'bad');
     }
+  }
+
+  async function registerAccount() {
+    var username = $('username').value.trim();
+    var password = $('password').value;
+    if (!username || !password) return say('gate-msg', 'Username and password are required.', 'bad');
+    say('gate-msg', 'Creating account…');
+    try {
+      var response = await fetch(CONFIG.API_BASE + '/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username, password: password }),
+      });
+      if (!response.ok) return say('gate-msg', await errorText(response), 'bad');
+      say('gate-msg', 'Account created. Signing in…', 'ok');
+      await unlock();
+    } catch (err) {
+      say('gate-msg', 'Could not create account: ' + err.message, 'bad');
+    }
+  }
+
+  function setWorkspaceVisible(selected) {
+    document.querySelectorAll('#app > section:not(#entity-panel)').forEach(function (section) {
+      section.hidden = !selected;
+    });
+  }
+
+  async function beginEntityFlow(entities) {
+    var select = $('entity-select');
+    select.innerHTML = entities.map(function (entity) {
+      return '<option value="' + entity.id + '">' + esc(entity.legal_name) + '</option>';
+    }).join('');
+    select.disabled = entities.length === 0;
+    if (!entities.length) {
+      return say('entity-msg', 'Create your first entity to start the workspace.', 'bad');
+    }
+    await openEntity(entities[0].id);
+  }
+
+  async function openEntity(entityId) {
+    try {
+      var selectResponse = await api('/entities/' + encodeURIComponent(entityId) + '/select', { method: 'POST' });
+      if (!selectResponse.ok) return say('entity-msg', await errorText(selectResponse), 'bad');
+      var settingsResponse = await api('/settings');
+      if (!settingsResponse.ok) return say('entity-msg', await errorText(settingsResponse), 'bad');
+      setWorkspaceVisible(true);
+      fillSettings(await settingsResponse.json());
+      say('entity-msg', 'Entity selected.', 'ok');
+      loadItems();
+      await loadRoles();
+      await loadUsers();
+    } catch (err) { say('entity-msg', err.message, 'bad'); }
+  }
+
+  async function createEntity() {
+    var name = $('entity-name').value.trim();
+    if (!name) return say('entity-msg', 'Enter an entity name.', 'bad');
+    try {
+      var response = await api('/entities', {
+        method: 'POST', body: JSON.stringify({ legal_name: name }),
+      });
+      if (!response.ok) return say('entity-msg', await errorText(response), 'bad');
+      var body = await response.json();
+      $('entity-name').value = '';
+      var option = document.createElement('option');
+      option.value = body.entity.id;
+      option.textContent = body.entity.legal_name;
+      $('entity-select').appendChild(option);
+      $('entity-select').value = String(body.entity.id);
+      await openEntity(body.entity.id);
+    } catch (err) { say('entity-msg', err.message, 'bad'); }
+  }
+
+  async function logout() {
+    if (token) {
+      try {
+        await fetch(CONFIG.API_BASE + '/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token },
+        });
+      } catch (e) { /* local clearing still protects the tab */ }
+    }
+    token = '';
+    window.location.reload();
   }
 
   // -------------------------------------------------------------------------
@@ -109,15 +200,151 @@ var Admin = (function () {
     }
   }
 
+  async function loadUsers() {
+    try {
+      var res = await api('/auth/users');
+      if (!res.ok) throw new Error(await errorText(res));
+      renderUsers((await res.json()).users || []);
+    } catch (err) {
+      say('user-msg', 'Could not load users: ' + err.message, 'bad');
+    }
+  }
+
+  async function loadRoles() {
+    try {
+      var res = await api('/auth/roles');
+      if (!res.ok) throw new Error(await errorText(res));
+      roles = (await res.json()).roles || [];
+      renderAssignableRoles();
+      renderRoles();
+      renderUsersFromCurrentRows();
+    } catch (err) { say('user-msg', 'Could not load roles: ' + err.message, 'bad'); }
+  }
+
+  function renderRoles() {
+    $('role-rows').innerHTML = roles.map(function (role) {
+      return '<tr><td>' + esc(role.name) + '</td><td>' + esc((role.permissions || []).join(', ')) +
+        '</td><td>' + (role.is_system ? 'System' : 'Custom') + '</td></tr>';
+    }).join('') || '<tr><td colspan="3" class="note">No roles yet.</td></tr>';
+  }
+
+  function renderAssignableRoles() {
+    $('u-role').innerHTML = roles.map(function (role) {
+      return '<option value="' + role.id + '">' + esc(role.name) + '</option>';
+    }).join('');
+  }
+
+  function renderUsersFromCurrentRows() {
+    var rows = $('user-rows').querySelectorAll('tr');
+    rows.forEach(function (row) {
+      var select = row.querySelector('[data-user-role]');
+      if (!select || !select.dataset.userCurrentRoleId) return;
+      select.innerHTML = roles.map(function (role) {
+        return '<option value="' + role.id + '"' +
+          (String(role.id) === select.dataset.userCurrentRoleId ? ' selected' : '') + '>' + esc(role.name) + '</option>';
+      }).join('');
+    });
+  }
+
+  function renderUsers(users) {
+    $('user-rows').innerHTML = users.map(function (u) {
+      var overrides = (u.permission_overrides || []).map(function (item) {
+        return item.effect + ':' + item.permission_code;
+      }).join(',');
+      return '<tr>' +
+        '<td>' + esc(u.username) + '</td>' +
+        '<td><select data-user-role="' + u.id + '" data-user-current-role-id="' + u.role_id + '">' +
+          roles.map(function (role) {
+            return '<option value="' + role.id + '"' + (role.id === u.role_id ? ' selected' : '') + '>' + esc(role.name) + '</option>';
+          }).join('') + '</select></td>' +
+        '<td><input type="checkbox" data-user-active="' + u.id + '"' + (u.is_active ? ' checked' : '') + '></td>' +
+        '<td><input data-user-overrides="' + u.id + '" value="' + esc(overrides) + '" placeholder="grant:reports.view"></td>' +
+        '<td><button data-user-save="' + u.id + '">Save</button> ' +
+          '<button data-user-revoke="' + u.id + '">Revoke sessions</button></td>' +
+        '</tr>';
+    }).join('') || '<tr><td colspan="5" class="note">No users yet.</td></tr>';
+  }
+
+  async function createUser() {
+    var username = $('u-username').value.trim();
+    var password = $('u-password').value;
+    if (!username || !password) return say('user-msg', 'Username and password are required.', 'bad');
+    try {
+      var res = await api('/auth/users', {
+        method: 'POST',
+        body: JSON.stringify({ username: username, password: password, role_id: Number($('u-role').value) }),
+      });
+      if (!res.ok) return say('user-msg', await errorText(res), 'bad');
+      $('u-username').value = '';
+      $('u-password').value = '';
+      say('user-msg', 'User created. The user must sign in with the assigned password.', 'ok');
+      loadUsers();
+    } catch (err) { say('user-msg', err.message, 'bad'); }
+  }
+
+  function overrideLists(value) {
+    var grants = [];
+    var revokes = [];
+    String(value || '').split(',').map(function (part) { return part.trim(); }).filter(Boolean).forEach(function (part) {
+      var pieces = part.split(':');
+      if (pieces.length !== 2 || !pieces[1]) return;
+      if (pieces[0] === 'grant') grants.push(pieces[1]);
+      if (pieces[0] === 'revoke') revokes.push(pieces[1]);
+    });
+    return { grants: grants, revokes: revokes };
+  }
+
+  async function saveUser(userId) {
+    var roleId = document.querySelector('[data-user-role="' + userId + '"]').value;
+    var active = document.querySelector('[data-user-active="' + userId + '"]').checked;
+    var overrides = overrideLists(document.querySelector('[data-user-overrides="' + userId + '"]').value);
+    try {
+      var userRes = await api('/auth/users/' + userId, {
+        method: 'PATCH', body: JSON.stringify({ role_id: Number(roleId), is_active: active }),
+      });
+      if (!userRes.ok) return say('user-msg', await errorText(userRes), 'bad');
+      var permissionRes = await api('/auth/users/' + userId + '/permissions', {
+        method: 'PUT', body: JSON.stringify(overrides),
+      });
+      if (!permissionRes.ok) return say('user-msg', await errorText(permissionRes), 'bad');
+      say('user-msg', 'User access updated.', 'ok');
+      loadUsers();
+    } catch (err) { say('user-msg', err.message, 'bad'); }
+  }
+
+  async function revokeUserSessions(userId) {
+    try {
+      var res = await api('/auth/users/' + userId + '/revoke-sessions', { method: 'POST' });
+      if (!res.ok) return say('user-msg', await errorText(res), 'bad');
+      say('user-msg', 'User sessions revoked.', 'ok');
+    } catch (err) { say('user-msg', err.message, 'bad'); }
+  }
+
+  async function createRole() {
+    var name = $('r-name').value.trim();
+    var permissions = $('r-permissions').value.split(',').map(function (value) { return value.trim(); }).filter(Boolean);
+    if (!name || !permissions.length) return say('user-msg', 'Role name and at least one permission are required.', 'bad');
+    try {
+      var res = await api('/auth/roles', {
+        method: 'POST', body: JSON.stringify({ name: name, permissions: permissions }),
+      });
+      if (!res.ok) return say('user-msg', await errorText(res), 'bad');
+      $('r-name').value = '';
+      $('r-permissions').value = '';
+      say('user-msg', 'Role created.', 'ok');
+      loadRoles();
+    } catch (err) { say('user-msg', err.message, 'bad'); }
+  }
+
   function renderRows() {
     $('rows').innerHTML = items.map(function (it) {
-      // The TILL token in the image URL, never the admin one.
+      // The TILL token in the image URL, never the named-user session.
       //
       // A URL ends up in Cloudflare logs, in proxy logs, and in the Referer header
       // of anything the page later links to. The till token is already public by
       // design — it is in this file and extractable from the APK — and it opens
       // only catalog-read and sale-insert, so a product photo URL carrying it
-      // leaks nothing new. The admin token gates the books and the tax settings,
+      // leaks nothing new. The named-user session gates the books and tax settings,
       // and this page promises to keep it in memory only; putting it in an <img>
       // src broke that promise on every row.
       var img = it.image_key
@@ -448,8 +675,26 @@ var Admin = (function () {
   // -------------------------------------------------------------------------
 
   $('unlock').addEventListener('click', unlock);
-  $('token').addEventListener('keydown', function (e) {
+  $('register').addEventListener('click', registerAccount);
+  $('username').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') unlock();
+  });
+  $('password').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') unlock();
+  });
+  $('logout').addEventListener('click', logout);
+  $('entity-create').addEventListener('click', createEntity);
+  $('entity-select-button').addEventListener('click', function () {
+    if ($('entity-select').value) openEntity($('entity-select').value);
+  });
+  $('user-create').addEventListener('click', createUser);
+  $('user-refresh').addEventListener('click', loadUsers);
+  $('role-create').addEventListener('click', createRole);
+  $('user-rows').addEventListener('click', function (e) {
+    var button = e.target.closest('button');
+    if (!button) return;
+    if (button.dataset.userSave) saveUser(button.dataset.userSave);
+    if (button.dataset.userRevoke) revokeUserSessions(button.dataset.userRevoke);
   });
 
   $('create').addEventListener('click', create);
@@ -483,7 +728,7 @@ var Admin = (function () {
     if (b.dataset.on) setActive(b.dataset.on, true);
   });
 
-  $('token').focus();
+  $('username').focus();
 
   return { rupeesToPaise: rupeesToPaise };
 })();

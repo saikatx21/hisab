@@ -35,21 +35,51 @@ var Reports = (function () {
 
   // Gate
   async function unlock() {
-    token = $('token').value.trim();
-    if (!token) return say('gate-msg', 'Paste the admin token first.', 'bad');
+    var username = $('username').value.trim();
+    var password = $('password').value;
+    if (!username || !password) return say('gate-msg', 'Username and password are required.', 'bad');
 
     say('gate-msg', 'Checking…');
     try {
+      var login = await fetch(apiBase + '/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username, password: password }),
+      });
+      if (!login.ok) return say('gate-msg', await errorText(login), 'bad');
+      var session = await login.json();
+      var permissions = session.permissions || [];
+      if (!session.token || (!permissions.includes('admin.all') && !permissions.includes('reports.view'))) {
+        return say('gate-msg', 'This account does not have report access.', 'bad');
+      }
+      token = session.token;
+
       var res = await api('/reports/profit-loss');
-      if (res.status === 401) return say('gate-msg', 'That token was rejected.', 'bad');
-      if (!res.ok) return say('gate-msg', await errorText(res), 'bad');
+      if (!res.ok) {
+        token = '';
+        return say('gate-msg', await errorText(res), 'bad');
+      }
 
       $('gate').hidden = true;
       $('app').hidden = false;
       loadReports();
     } catch (err) {
+      token = '';
       say('gate-msg', 'Could not reach the API: ' + err.message, 'bad');
     }
+  }
+
+  async function logout() {
+    if (token) {
+      try {
+        await fetch(apiBase + '/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + token },
+        });
+      } catch (e) { /* local clearing still protects the tab */ }
+    }
+    token = '';
+    window.location.reload();
   }
 
   // Tabs
@@ -421,7 +451,9 @@ var Reports = (function () {
 
   // Init
   $('unlock').addEventListener('click', unlock);
-  $('token').addEventListener('keydown', function (e) { if (e.key === 'Enter') unlock(); });
+  $('username').addEventListener('keydown', function (e) { if (e.key === 'Enter') unlock(); });
+  $('password').addEventListener('keydown', function (e) { if (e.key === 'Enter') unlock(); });
+  $('logout').addEventListener('click', logout);
 
   return {};
 })();

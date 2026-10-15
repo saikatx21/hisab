@@ -189,10 +189,9 @@ test('path matching precedes authorization and decoding follows authorization', 
   assert.equal((await f.call('/unknown/path', { token: null })).status, 401);
 });
 
-test('unfinished identity and API-key routes are not activated in the legacy API', async t => {
+test('deferred identity-management and API-key routes remain inactive', async t => {
   const f = fixture(t);
   for (const [method, path] of [
-    ['POST', '/auth/login'], ['POST', '/auth/register'], ['GET', '/auth/me'],
     ['GET', '/users'], ['GET', '/users/1'], ['POST', '/api-keys'], ['GET', '/audit-log'],
   ]) {
     assert.equal((await f.call(path, { method, token: ADMIN })).status, 404, `${method} ${path}`);

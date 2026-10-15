@@ -1,0 +1,289 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/index.js';
+
+const TOKEN = 'test-token';
+const ADMIN = 'admin-token-x';
+const migrations = [
+  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
+  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
+  '0024_einvoice_evidence.sql', '0025_auth_users_sessions.sql',
+  '0026_auth_user_permissions.sql', '0027_entities_roles_memberships.sql',
+  '0028_entity_user_permission_overrides.sql',
+  '0029_entity_settings.sql',
+].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+
+function fixture(t, companyId = 'default') {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const sql of migrations) sqlite.exec(sql);
+  t.after(() => sqlite.close());
+
+  function statement(sql, params = []) {
+    return {
+      bind: (...values) => statement(sql, values),
+      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+      async run() { return sqlite.prepare(sql).run(...params); },
+    };
+  }
+  const DB = {
+    prepare: sql => statement(sql),
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const statementToRun of statements) results.push(await statementToRun.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  const env = { DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const call = (path, { token, method = 'GET', body } = {}) => {
+    const headers = new Headers();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }), env);
+  };
+  return { sqlite, env, call };
+}
+
+const register = (f, body, token) => f.call('/auth/register', { method: 'POST', body, token });
+const login = (f, body) => f.call('/auth/login', { method: 'POST', body });
+const createEntity = (f, token, legal_name = 'Saikat Trading') =>
+  f.call('/entities', { method: 'POST', token, body: { legal_name } });
+const selectEntity = (f, token, id) =>
+  f.call(`/entities/${id}/select`, { method: 'POST', token });
+const addUser = (f, token, body) =>
+  f.call('/auth/users', { method: 'POST', token, body });
+
+test('first named user is an owner and password/hash never appear in the response', async t => {
+  const f = fixture(t);
+  const response = await register(f, {
+    username: 'founder', password: 'hunter2hunter', role: 'sales', display_name: 'Founder',
+  });
+  const body = await response.json();
+  assert.equal(response.status, 201);
+  assert.equal(body.role, 'account_owner');
+  assert.equal(body.password, undefined);
+  assert.equal(body.password_hash, undefined);
+
+  const stored = f.sqlite.prepare('SELECT password_hash FROM auth_users WHERE username = ?').get('founder');
+  assert.match(stored.password_hash, /^pbkdf2\$/);
+});
+
+test('login creates a session and /auth/me returns server-derived permissions', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const response = await login(f, { username: 'founder', password: 'hunter2hunter' });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.match(body.token, /^[0-9a-f]{64}$/);
+  assert.equal(body.user.role, 'owner');
+  assert.deepEqual(body.permissions, []);
+
+  const me = await f.call('/auth/me', { token: body.token });
+  assert.equal(me.status, 200);
+  assert.deepEqual((await me.json()).permissions, []);
+});
+
+test('role permissions control e-invoice access on the server', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token)).json();
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  const clerk = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+  await selectEntity(f, clerk.token, entity.entity.id);
+
+  assert.equal((await f.call('/compliance/e-invoices', { token: clerk.token })).status, 403);
+  const ownerRegister = await f.call('/compliance/e-invoices', { token: owner.token });
+  assert.equal(ownerRegister.status, 200);
+});
+
+test('logout revokes a session while entity selection remains server-controlled', async t => {
+  const f = fixture(t, 'company-a');
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const { token } = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+
+  const entity = await (await createEntity(f, token)).json();
+  assert.equal(entity.entity.legal_name, 'Saikat Trading');
+  f.env.COMPANY_ID = 'company-b';
+  assert.equal((await f.call('/auth/me', { token })).status, 200);
+  f.env.COMPANY_ID = 'company-a';
+  assert.equal((await f.call('/auth/logout', { method: 'POST', token })).status, 200);
+  assert.equal((await f.call('/auth/me', { token })).status, 401);
+});
+
+test('bad credentials do not enumerate usernames and legacy credentials remain available', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const unknown = await login(f, { username: 'ghost', password: 'whatever8' });
+  const wrong = await login(f, { username: 'founder', password: 'whatever8' });
+  assert.equal(unknown.status, 401);
+  assert.deepEqual(await unknown.json(), await wrong.json());
+  assert.equal((await f.call('/shop', { token: TOKEN })).status, 200);
+  assert.equal((await f.call('/settings', { token: ADMIN })).status, 200);
+});
+
+test('owner can manage users and grant a non-admin permission override', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  await createEntity(f, owner.token);
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  const clerk = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+  await selectEntity(f, clerk.token, 1);
+
+  const users = await f.call('/auth/users', { token: owner.token });
+  assert.equal(users.status, 200);
+  assert.equal((await users.json()).users.length, 2);
+
+  const changed = await f.call('/auth/users/2/permissions', {
+    method: 'PUT',
+    token: owner.token,
+    body: { grants: ['reports.view'], revokes: [] },
+  });
+  const changedBody = await changed.json();
+  assert.equal(changed.status, 200, JSON.stringify(changedBody));
+  assert.ok(changedBody.permissions.includes('reports.view'));
+
+  const me = await f.call('/auth/me', { token: clerk.token });
+  assert.ok((await me.json()).permissions.includes('reports.view'));
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM auth_audit_events').get().n, 3);
+});
+
+test('only an owner may grant admin.all, and user session revocation is immediate', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  await createEntity(f, owner.token);
+  await addUser(f, owner.token, { username: 'manager', password: 'manager11', role: 'admin' });
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  const manager = await (await login(f, { username: 'manager', password: 'manager11' })).json();
+  const clerk = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+  await selectEntity(f, manager.token, 1);
+  await selectEntity(f, clerk.token, 1);
+
+  const createDenied = await addUser(f, manager.token, {
+    username: 'deputy', password: 'deputy11', role: 'admin',
+  }, manager.token);
+  assert.equal(createDenied.status, 403);
+
+  const denied = await f.call('/auth/users/3/permissions', {
+    method: 'PUT', token: manager.token,
+    body: { grants: ['admin.all'], revokes: [] },
+  });
+  assert.equal(denied.status, 403);
+
+  const revoked = await f.call('/auth/users/3/revoke-sessions', {
+    method: 'POST', token: owner.token,
+  });
+  assert.deepEqual(await revoked.json(), { revoked: 1 });
+  assert.equal((await f.call('/auth/me', { token: clerk.token })).status, 401);
+});
+
+test('user management is session-only and entity-scoped', async t => {
+  const f = fixture(t, 'company-a');
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  assert.equal((await f.call('/auth/users', { token: ADMIN })).status, 401);
+  await createEntity(f, owner.token, 'Entity A');
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+  const users = await (await f.call('/auth/users', { token: owner.token })).json();
+  assert.equal(second.entity.legal_name, 'Entity B');
+  assert.equal(users.users.length, 1);
+  assert.equal(users.users[0].username, 'founder');
+});
+
+test('settings stay isolated after switching entities', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const firstUpdate = await f.call('/settings', {
+    method: 'PUT', token: owner.token, body: { legal_name: 'Books A' },
+  });
+  assert.equal(firstUpdate.status, 200);
+
+  await selectEntity(f, owner.token, second.entity.id);
+  const secondUpdate = await f.call('/settings', {
+    method: 'PUT', token: owner.token, body: { legal_name: 'Books B' },
+  });
+  assert.equal(secondUpdate.status, 200);
+
+  await selectEntity(f, owner.token, first.entity.id);
+  assert.equal((await (await f.call('/settings', { token: owner.token })).json()).legal_name, 'Books A');
+  await selectEntity(f, owner.token, second.entity.id);
+  assert.equal((await (await f.call('/settings', { token: owner.token })).json()).legal_name, 'Books B');
+});
+
+test('an admin can define an entity role and assign it without gaining owner access', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token)).json();
+  await addUser(f, owner.token, { username: 'manager', password: 'manager11', role: 'admin' });
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  const manager = await (await login(f, { username: 'manager', password: 'manager11' })).json();
+  const clerk = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+  await selectEntity(f, manager.token, entity.entity.id);
+  await selectEntity(f, clerk.token, entity.entity.id);
+
+  const roleResponse = await f.call('/auth/roles', {
+    method: 'POST', token: manager.token,
+    body: { name: 'Billing Clerk', permissions: ['sales.read', 'reports.view'] },
+  });
+  const roleBody = await roleResponse.json();
+  assert.equal(roleResponse.status, 201, JSON.stringify(roleBody));
+  assert.equal(roleBody.role.permissions.includes('reports.view'), true);
+
+  const assigned = await f.call('/auth/users/3/role', {
+    method: 'PUT', token: manager.token,
+    body: { role_id: roleBody.role.id },
+  });
+  assert.equal(assigned.status, 200, await assigned.text());
+  const me = await (await f.call('/auth/me', { token: clerk.token })).json();
+  assert.deepEqual(me.permissions.sort(), ['reports.view', 'sales.read'].sort());
+  assert.equal(me.role, 'Billing Clerk');
+});
+
+test('direct permission overrides stay isolated to the selected entity', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  await selectEntity(f, owner.token, second.entity.id);
+  await addUser(f, owner.token, { username: 'clerk', role: 'sales' });
+
+  const clerk = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+  await selectEntity(f, clerk.token, first.entity.id);
+  await selectEntity(f, owner.token, first.entity.id);
+  const override = await f.call('/auth/users/2/permissions', {
+    method: 'PUT', token: owner.token, body: { grants: ['reports.gstr'], revokes: [] },
+  });
+  assert.equal(override.status, 200, await override.text());
+  const firstMe = await (await f.call('/auth/me', { token: clerk.token })).json();
+  assert.equal(firstMe.permissions.includes('reports.gstr'), true);
+
+  await selectEntity(f, clerk.token, second.entity.id);
+  const secondMe = await (await f.call('/auth/me', { token: clerk.token })).json();
+  assert.equal(secondMe.permissions.includes('reports.gstr'), false);
+});

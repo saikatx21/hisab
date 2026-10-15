@@ -2,6 +2,140 @@
 
 **Last Updated:** 2026-10-15
 
+## Phase 5 in-app entity and role workspace — 2026-10-15
+
+The named-user foundation now has an in-app multi-entity onboarding path. A
+global login account can create entities, becomes the owner of each entity, and
+can select the active entity from the browser admin workspace. Entity selection
+is stored on the server-side session; the Worker binds the existing company
+scope from that session before calling ledger/report handlers.
+
+- `0027_entities_roles_memberships.sql` adds the entity catalog, entity-scoped
+  system/custom roles, permission catalog, memberships, and entity-bound
+  sessions. The user does not submit `company_id` to financial routes.
+- `0028_entity_user_permission_overrides.sql` keeps direct grant/revoke
+  overrides entity-scoped while preserving the legacy global override table for
+  pre-entity compatibility.
+- `/entities`, `/entities/:id/select`, `/auth/roles`, and the entity-scoped
+  `/auth/users` routes now create/select entities, define custom roles, add
+  users, assign memberships, update active status, apply overrides, and revoke
+  sessions. Custom roles accept only the server allowlist and cannot grant
+  `admin.all`.
+- `web/admin.html` and `web/admin.js` now provide first-account registration,
+  entity creation/selection, role creation, user creation, role assignment,
+  overrides, and session revocation. The named session remains tab-memory only.
+- Added cross-entity regression coverage proving direct permission overrides do
+  not leak between selected entities. Existing legacy auth compatibility remains
+  covered.
+
+- `cd worker && npm run test:unit`: **425/425 passed**.
+- Targeted auth/entity/refund tests: **14/14 passed**.
+- `node --check src/index.js`, `node --check src/userauth.js`, and
+  `node --check ../web/admin.js` passed.
+- `git diff --check` passed.
+
+Cloudflare Pages/Worker deployment is intentionally not done yet. Wrangler is
+not authenticated in this environment, and deployment waits until the full
+onboarding and isolation flow is accepted. Android cloud verification is also
+still required; this checkout has no local `gradlew`.
+
+The attempted disposable local migration smoke check is currently blocked by
+the local Wrangler/workerd runtime: `npm run migrate:local` reached the local
+D1 database and then failed with `write EPIPE`; the accompanying process
+reported a native tcmalloc virtual-address allocation failure. The in-memory
+Worker suite remains the verified fallback until the local Wrangler runtime is
+usable.
+
+### Phase 5 Slice 1 — entity-scoped settings boundary
+
+Added `0029_entity_settings.sql` and the shared `worker/src/settings.js`
+compatibility layer. New entities copy the legacy settings defaults into their
+own `(company_id, key)` rows; selected entity sessions read and write those
+rows, while one-company fixtures and legacy deployments continue to use the
+old `settings` table until the remaining financial tables are migrated.
+
+Updated Worker settings consumers, transaction settings, report FY defaults,
+and GST-return settings to use the server-derived entity company context. Added
+a regression test proving two selected entities retain independent legal names
+after updates.
+
+- Targeted settings/auth/report/GSTR tests: **54/54 passed**.
+- Full Worker unit suite: **426/426 passed**.
+- Syntax checks and `git diff --check` passed.
+
+This slice intentionally does not claim full financial isolation yet. Products,
+sales, purchases, stock, vouchers, and reports still require the subsequent
+entity-scope slices before multi-entity production use.
+
+## Phase 4 e-invoice evidence slice — 2026-10-15
+
+Added migration `0024_einvoice_evidence.sql` with provider-neutral document,
+attempt, and event evidence tables. Attempts and event history are append-only
+at the database boundary; no provider payload, credential, threshold, IRN
+generation, QR reconstruction, or ledger posting was added.
+
+Added admin-protected Worker read routes:
+
+- `GET /compliance/e-invoices` — company-scoped, paginated register with source,
+  status, and document-date filters.
+- `GET /compliance/e-invoices/:id` — company-scoped redacted detail with attempt
+  and event projections; raw response and signed-QR references are not returned.
+
+Added `worker/test/einvoice-http.test.js` covering till denial, tenant
+isolation, filters, redaction, unknown IDs, malformed IDs, and append-only
+database triggers.
+
+- `cd worker && npm run test:unit`: **411/411 passed**.
+- `node --check src/index.js` and `node --check test/einvoice-http.test.js` passed.
+- `git diff --check` passed.
+
+Provider-backed submission, status refresh, cancellation, applicability
+configuration, and the narrower user-session `compliance.read` permission remain
+out of scope until provider/owner/CA decisions are confirmed.
+
+## Phase 5 authentication foundation — 2026-10-15
+
+The next phase now has a bounded named-user foundation without touching the
+deferred `0006_user_rbac_audit.sql` draft:
+
+- `worker/migrations/0025_auth_users_sessions.sql` adds company-scoped users and
+  revocable sessions without ledger writes.
+- `worker/src/userauth.js` validates credentials, stores PBKDF2 password hashes,
+  issues opaque expiring bearer tokens, enforces lockout, and derives role
+  permissions on the server.
+- Worker routes now support `POST /auth/register`, `POST /auth/login`,
+  `POST /auth/logout`, and `GET /auth/me`.
+- Existing till/admin tokens remain compatible; named sessions are resolved only
+  after legacy credentials fail, and session company scope is checked server-side.
+- Android `PosApi` can log in, hold the session only in memory, log out, and use
+  the named session for subsequent API requests. The compiled till token remains
+  available for the legacy counter flow.
+- Android More → User access now provides the sign-in/sign-out interaction. It
+  does not persist the session token, and it does not pretend that a locked
+  report is available merely because the user is signed in.
+- Browser `admin.html` and `reports.html` now use named-user login sessions
+  instead of pasted shared admin tokens. Sessions remain tab-memory only and
+  are revoked through `/auth/logout`; the till `index.html` and `config.js`
+  still use only the restricted POS token.
+- `worker/migrations/0026_auth_user_permissions.sql` adds per-user grant/revoke
+  overrides and append-only authentication audit events. Owner/admin user APIs
+  now list users, update roles/active status, update permission overrides, and
+  revoke a user’s sessions. The web admin page exposes these controls.
+
+The server protects high-risk access changes: only an owner may grant or revoke
+`admin.all`, only an owner may create owner/admin users, at least one active
+owner must remain, and user-management routes require a named owner/admin
+session rather than the shared legacy admin token.
+
+Role defaults are conservative: only owner/admin receive `admin.all`, which is
+currently what unlocks the compliance register. Accountant/auditor access to
+`compliance.read` is intentionally not guessed.
+
+- Worker unit suite: **420/420 passed**.
+- Android local Gradle verification is unavailable in this WSL checkout because
+  the repository does not contain `gradlew`; cloud Android verification remains
+  required.
+
 ## Phase 4 e-invoice frontend checkpoint — 2026-10-15
 
 ### Provider-neutral identity primitives — 2026-10-15

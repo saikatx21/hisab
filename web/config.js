@@ -13,9 +13,9 @@
  * sale. See "Serving the web app" in the README before putting this on a public
  * URL.
  *
- * The admin token is deliberately NOT here. admin.html asks for it and keeps it
- * in memory only: it gates the books and the tax settings, so it must not sit in
- * a file the till loads.
+ * Named-user credentials are deliberately NOT here. admin.html and reports.html
+ * send them only to /auth/login and keep the returned session in memory; the
+ * till page continues to load only the restricted POS_TOKEN.
  */
 var CONFIG = {
   API_BASE: 'https://pos-api.saikat212567.workers.dev',

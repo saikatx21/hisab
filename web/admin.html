@@ -64,22 +64,21 @@
 <body>
 
 <!--
-  The admin token is asked for here and kept in memory only — never written to a
-  file, never to localStorage. It gates the books and the tax settings, so unlike
-  the till token it must not be sitting in a file that the till page loads, and
-  it must not survive in a browser store that any script on the page could read.
-  Closing the tab forgets it.
+  Passwords are sent only to /auth/login. The named-user session is kept in
+  memory by admin.js and is never written to localStorage.
 -->
 <div class="wrap gate" id="gate">
   <div class="card">
-    <h2>Admin token</h2>
-    <label for="token">POS_ADMIN_TOKEN</label>
-    <input id="token" type="password" autocomplete="off" placeholder="paste it here">
+    <h2>Admin sign-in</h2>
+    <label for="username">Username</label>
+    <input id="username" autocomplete="username" placeholder="your username">
+    <label for="password" style="margin-top:10px">Password</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="your password">
     <p class="note">
-      Kept in memory for this tab only. Not saved anywhere — closing the tab
-      forgets it.
+      Requires a server account with admin permissions. The password is not
+      reused for later API requests.
     </p>
-    <div class="actions"><button class="primary" id="unlock">Unlock</button></div>
+    <div class="actions"><button class="primary" id="unlock">Sign in</button><button id="register">Create account</button></div>
     <p class="msg" id="gate-msg" role="status" aria-live="polite"></p>
   </div>
 </div>
@@ -90,8 +89,46 @@
     <h1>Items, Refunds &amp; Settings</h1>
     <a href="index.html">← Back to till</a>
     <a href="reports.html">→ Reports &amp; GSTR</a>
+    <button id="logout" style="margin-left:auto">Sign out</button>
     <span id="status" class="note" style="margin-left:auto" role="status" aria-live="polite"></span>
   </header>
+
+  <section class="card" id="entity-panel" aria-labelledby="entity-heading">
+    <h2 id="entity-heading">Entity workspace</h2>
+    <p class="note">Create or select the business entity whose users, books and settings you are managing.</p>
+    <div class="grid">
+      <div><label for="entity-name">New entity name</label><input id="entity-name" placeholder="Saikat Trading"></div>
+      <div><label for="entity-select">Selected entity</label><select id="entity-select"></select></div>
+    </div>
+    <div class="actions"><button class="primary" id="entity-create">Create entity</button><button id="entity-select-button">Open selected entity</button></div>
+    <p class="msg" id="entity-msg" role="status" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="users-heading">
+    <h2 id="users-heading">User access</h2>
+    <p class="note">Create named users and assign approved roles. Fine-grained overrides are server-validated and never trusted from the browser.</p>
+    <div class="grid">
+      <div><label for="u-username">Username</label><input id="u-username" autocomplete="off"></div>
+      <div><label for="u-password">Temporary password</label><input id="u-password" type="password" autocomplete="new-password"></div>
+      <div><label for="u-role">Role</label><select id="u-role">
+        <option value="sales">Sales</option><option value="inventory">Inventory</option>
+        <option value="accountant">Accountant</option><option value="auditor">Auditor</option>
+        <option value="admin">Admin</option>
+      </select></div>
+    </div>
+    <div class="actions"><button class="primary" id="user-create">Create user</button><button id="user-refresh">Refresh users</button></div>
+    <p class="msg" id="user-msg" role="status" aria-live="polite"></p>
+    <div class="table-scroll"><table><thead><tr><th>Username</th><th>Role</th><th>Active</th><th>Overrides</th><th></th></tr></thead>
+      <tbody id="user-rows"></tbody></table></div>
+    <h3>Entity roles</h3>
+    <div class="grid">
+      <div><label for="r-name">Role name</label><input id="r-name" placeholder="Billing Clerk"></div>
+      <div><label for="r-permissions">Permissions (comma-separated)</label><input id="r-permissions" placeholder="sales.read,reports.view"></div>
+    </div>
+    <div class="actions"><button id="role-create">Create role</button></div>
+    <div class="table-scroll"><table><thead><tr><th>Role</th><th>Permissions</th><th>Type</th></tr></thead>
+      <tbody id="role-rows"></tbody></table></div>
+  </section>
 
   <section class="card" aria-labelledby="refund-heading">
     <h2 id="refund-heading">Commercial refund</h2>
