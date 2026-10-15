@@ -4,6 +4,19 @@
 
 ## Phase 4 e-invoice frontend checkpoint — 2026-10-15
 
+### Provider-neutral identity primitives — 2026-10-15
+
+Added `worker/src/einvoice.js` and `worker/test/einvoice.test.js` for the
+provider-neutral source-document identity boundary. It normalizes the tenant,
+GSTIN/entity, source reference, document number, and document date; emits a
+stable canonical JSON identity; and computes a SHA-256 fingerprint for future
+idempotency/evidence storage. It does not know an IRP/GSP schema, applicability
+threshold, provider response, QR format, e-way rule, or ledger behavior.
+
+- Targeted tests: **5/5 passed**.
+- Full Worker unit suite: **406/406 passed**.
+- `node --check src/einvoice.js` passed.
+
 ### Contract design checkpoint — 2026-10-15
 
 `docs/phase4-einvoice-contract.md` records the provider-neutral contract
@@ -28,7 +41,7 @@ QR payloads, applicability thresholds, e-way status, or compliance success.
   route, permission, provider, response fields, status lifecycle, and
   date-effective applicability configuration.
 
-**Branch:** `feat/p4-einvoice-contract` (Phase 4 contract branch)
+**Branch:** `feat/p4-einvoice-primitives` (Phase 4 primitives branch)
 
 ## Main-phase frontend checkpoint — service workspace — 2026-10-15
 
