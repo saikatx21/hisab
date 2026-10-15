@@ -69,3 +69,28 @@ export async function eInvoiceIdentityFingerprint(input) {
     .map(value => value.toString(16).padStart(2, '0'))
     .join('');
 }
+
+/**
+ * Classify transport-level outcomes without treating failures as an empty
+ * compliance register. The provider-specific body/status mapping remains a
+ * later contract decision.
+ */
+export function classifyEInvoiceResponse({ httpStatus, bodyValid = true } = {}) {
+  if (!Number.isInteger(httpStatus) || httpStatus < 100 || httpStatus > 599) {
+    bad('httpStatus must be an integer from 100 to 599');
+  }
+  if (typeof bodyValid !== 'boolean') bad('bodyValid must be boolean');
+
+  if (httpStatus >= 200 && httpStatus < 300) {
+    return bodyValid ? 'SUCCESS' : 'MALFORMED_SUCCESS';
+  }
+  if (httpStatus === 400) return 'INVALID_REQUEST';
+  if (httpStatus === 401) return 'UNAUTHORIZED';
+  if (httpStatus === 403) return 'FORBIDDEN';
+  if (httpStatus === 404) return 'INTEGRATION_UNAVAILABLE';
+  if (httpStatus === 409) return 'IDEMPOTENCY_CONFLICT';
+  if (httpStatus === 422) return 'PROVIDER_VALIDATION';
+  if (httpStatus === 429) return 'RATE_LIMITED';
+  if (httpStatus >= 500) return 'PROVIDER_UNAVAILABLE';
+  return 'TRANSPORT_ERROR';
+}

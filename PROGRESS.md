@@ -6,6 +6,12 @@
 
 ### Provider-neutral identity primitives — 2026-10-15
 
+Added `classifyEInvoiceResponse`, a provider-neutral transport classifier that
+keeps success, malformed success, authorization, integration unavailable,
+idempotency conflict, provider validation, rate limiting, and provider outage
+distinct. It prevents a future register from treating failed compliance calls
+as an empty successful result.
+
 Added `worker/src/einvoice.js` and `worker/test/einvoice.test.js` for the
 provider-neutral source-document identity boundary. It normalizes the tenant,
 GSTIN/entity, source reference, document number, and document date; emits a
@@ -13,8 +19,8 @@ stable canonical JSON identity; and computes a SHA-256 fingerprint for future
 idempotency/evidence storage. It does not know an IRP/GSP schema, applicability
 threshold, provider response, QR format, e-way rule, or ledger behavior.
 
-- Targeted tests: **5/5 passed**.
-- Full Worker unit suite: **406/406 passed**.
+- Targeted tests: **7/7 passed**.
+- Full Worker unit suite: **408/408 passed**.
 - `node --check src/einvoice.js` passed.
 
 ### Contract design checkpoint — 2026-10-15

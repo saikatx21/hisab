@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canonicalEInvoiceIdentity,
+  classifyEInvoiceResponse,
   eInvoiceIdentityFingerprint,
   InvalidEInvoiceIdentity,
   normalizeEInvoiceIdentity,
@@ -77,4 +78,22 @@ test('source type remains provider-neutral but safely bounded', () => {
     () => normalizeEInvoiceIdentity(identity({ source_type: 'not approved yet' })),
     InvalidEInvoiceIdentity,
   );
+});
+
+test('response classification keeps compliance failures distinct from empty success', () => {
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 200 }), 'SUCCESS');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 200, bodyValid: false }), 'MALFORMED_SUCCESS');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 401 }), 'UNAUTHORIZED');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 403 }), 'FORBIDDEN');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 404 }), 'INTEGRATION_UNAVAILABLE');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 409 }), 'IDEMPOTENCY_CONFLICT');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 422 }), 'PROVIDER_VALIDATION');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 429 }), 'RATE_LIMITED');
+  assert.equal(classifyEInvoiceResponse({ httpStatus: 503 }), 'PROVIDER_UNAVAILABLE');
+});
+
+test('response classification rejects impossible transport inputs', () => {
+  assert.throws(() => classifyEInvoiceResponse({ httpStatus: 99 }), InvalidEInvoiceIdentity);
+  assert.throws(() => classifyEInvoiceResponse({ httpStatus: 600 }), InvalidEInvoiceIdentity);
+  assert.throws(() => classifyEInvoiceResponse({ httpStatus: 200, bodyValid: 'yes' }), InvalidEInvoiceIdentity);
 });
