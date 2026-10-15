@@ -96,6 +96,25 @@ was rejected before report access could be opened.
 - Full Worker unit suite: **427/427 passed**.
 - `git diff --check` passed.
 
+### Phase 5 Slice 4 — project budget versus captured cost
+
+Added `GET /reports/project-budgets`, scoped by the server-derived company
+context and protected by `reports.view`. It compares each project’s optional
+integer-paise budget with captured timesheet cost using the frozen rate snapshot
+multiplied by minutes, and reports billable/non-billable minutes. The response
+explicitly says that service invoices and WIP are excluded from this cost basis.
+
+The reports portal now exposes a Project Budgets tab with totals and per-project
+variance. Cross-company isolation, integer-paise output, and the empty-project
+case are covered.
+
+- Targeted project/auth tests: **27/27 passed**.
+- Full Worker unit suite: **428/428 passed**.
+- Syntax checks and `git diff --check` passed.
+
+This is a reporting/control surface only. It does not enforce budgets or post
+anything to the ledger.
+
 ## Phase 4 e-invoice evidence slice — 2026-10-15
 
 Added migration `0024_einvoice_evidence.sql` with provider-neutral document,

@@ -191,6 +191,7 @@ export default {
         route('/reports/cash-book', 'GET', 'reports.view', () => reportResponse(url, env, reportCashBook)) ??
         route('/reports/day-book', 'GET', 'reports.view', () => reportResponse(url, env, reportDayBook)) ??
         route('/reports/integrity/stock', 'GET', 'reports.view', () => reportResponse(url, env, reportStockIntegrity)) ??
+        route('/reports/project-budgets', 'GET', 'reports.view', () => reportProjectBudgets(url, env)) ??
         route('/credit-notes', 'POST', 'sales.refund', () => recordCreditNoteAtomic(request, env)) ??
         routeId('/admin/sales/:ref', 'GET', 'sales.refund', p => getSale(p.ref, url, env, true)) ??
         route('/reports/gstr1', 'GET', 'reports.gstr', () => reportGstr(url, env, gstr1)) ??
@@ -4547,6 +4548,71 @@ async function reportStock(url, env) {
     value_paise: live.get(row.id)?.value_paise ?? row.closing_value_paise,
   }));
   return json({ ...report, items, totalValuePaise: items.reduce((sum, row) => sum + row.value_paise, 0) });
+}
+
+async function reportProjectBudgets(url, env) {
+  const status = url.searchParams.get('status');
+  const validStatuses = new Set(['active', 'on_hold', 'completed', 'cancelled']);
+  if (status !== null && !validStatuses.has(status)) {
+    return json({ error: 'status must be active, on_hold, completed or cancelled' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const where = ['p.company_id = ?'];
+  const values = [companyId];
+  if (status !== null) {
+    where.push('p.status = ?');
+    values.push(status);
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.code, p.name, p.client_ref, p.budget_paise, p.status,
+            COALESCE(SUM(t.minutes * COALESCE(t.rate_paise, 0)), 0) AS actual_cost_paise,
+            COALESCE(SUM(t.minutes), 0) AS minutes,
+            COALESCE(SUM(CASE WHEN t.billable = 1 THEN t.minutes ELSE 0 END), 0) AS billable_minutes,
+            COALESCE(SUM(CASE WHEN t.billable = 0 THEN t.minutes ELSE 0 END), 0) AS non_billable_minutes
+       FROM projects p
+       LEFT JOIN timesheets t
+         ON t.company_id = p.company_id AND t.project_id = p.id
+      WHERE ${where.join(' AND ')}
+      GROUP BY p.id
+      ORDER BY p.name COLLATE NOCASE, p.id`,
+  ).bind(...values).all();
+  const projects = results.map(project => {
+    const actual = Number(project.actual_cost_paise);
+    const minutes = Number(project.minutes);
+    const billableMinutes = Number(project.billable_minutes);
+    const nonBillableMinutes = Number(project.non_billable_minutes);
+    if (![actual, minutes, billableMinutes, nonBillableMinutes].every(Number.isSafeInteger)) {
+      throw new Error('project budget report contains an unsafe integer');
+    }
+    const budget = project.budget_paise === null ? null : Number(project.budget_paise);
+    if (budget !== null && !Number.isSafeInteger(budget)) throw new Error('project budget is unsafe');
+    return {
+      id: project.id,
+      code: project.code,
+      name: project.name,
+      client_ref: project.client_ref,
+      budget_paise: budget,
+      actual_cost_paise: actual,
+      variance_paise: budget === null ? null : budget - actual,
+      minutes,
+      billable_minutes: billableMinutes,
+      non_billable_minutes: nonBillableMinutes,
+      cost_basis: 'timesheet rate snapshot multiplied by minutes; excludes invoices and WIP',
+      status: project.status,
+    };
+  });
+  const totalBudget = projects.reduce((sum, project) => sum + (project.budget_paise ?? 0), 0);
+  const totalActual = projects.reduce((sum, project) => sum + project.actual_cost_paise, 0);
+  if (![totalBudget, totalActual].every(Number.isSafeInteger)) throw new Error('project budget totals are unsafe');
+  return json({
+    projects,
+    totals: {
+      budget_paise: totalBudget,
+      actual_cost_paise: totalActual,
+      variance_paise: totalBudget - totalActual,
+    },
+    status: status ?? null,
+  });
 }
 
 /**

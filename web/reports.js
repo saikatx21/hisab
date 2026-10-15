@@ -120,6 +120,7 @@ var Reports = (function () {
     if (tab.dataset.tab === 'purchase') loadPurchaseRegister();
     if (tab.dataset.tab === 'cash') loadCashBook();
     if (tab.dataset.tab === 'stock') loadStockReport();
+    if (tab.dataset.tab === 'project-budgets') loadProjectBudgets();
     if (tab.dataset.tab === 'gstr1') loadGSTR1();
     if (tab.dataset.tab === 'gstr3b') loadGSTR3B();
     if (tab.dataset.tab === 'credits') loadCredits();
@@ -152,6 +153,7 @@ var Reports = (function () {
     if (activeTab === 'purchase') loadPurchaseRegister();
     if (activeTab === 'cash') loadCashBook();
     if (activeTab === 'stock') loadStockReport();
+    if (activeTab === 'project-budgets') loadProjectBudgets();
   });
 
   $('download').addEventListener('click', function () {
@@ -162,6 +164,7 @@ var Reports = (function () {
     if (activeTab === 'purchase') downloadReport('purchase-register');
     if (activeTab === 'cash') downloadReport('cash-book');
     if (activeTab === 'stock') downloadReport('stock');
+    if (activeTab === 'project-budgets') downloadReport('project-budgets');
     if (activeTab === 'gstr1') downloadGSTR('gstr1');
     if (activeTab === 'gstr3b') downloadGSTR('gstr3b');
   });
@@ -220,6 +223,26 @@ var Reports = (function () {
     } finally {
       $('refresh').textContent = 'Refresh';
     }
+  }
+
+  async function loadProjectBudgets() {
+    $('refresh').textContent = 'Loading…';
+    try {
+      var res = await api('/reports/project-budgets');
+      if (!res.ok) return say('gate-msg', await errorText(res), 'bad');
+      var body = await res.json();
+      $('project-budget-rows').innerHTML = (body.projects || []).map(function (project) {
+        return '<tr><td>' + escapeHtml(project.code + ' — ' + project.name) + '</td><td>' + escapeHtml(project.status) +
+          '</td><td class="r">' + (project.budget_paise === null ? '—' : money(project.budget_paise)) +
+          '</td><td class="r">' + money(project.actual_cost_paise) + '</td><td class="r">' +
+          (project.variance_paise === null ? '—' : money(project.variance_paise)) + '</td><td class="r">' +
+          project.minutes + '</td></tr>';
+      }).join('') || '<tr><td colspan="6" class="note">No projects found.</td></tr>';
+      $('project-budget-total').textContent = money(body.totals.budget_paise);
+      $('project-actual-total').textContent = money(body.totals.actual_cost_paise);
+      $('project-variance-total').textContent = money(body.totals.variance_paise);
+    } catch (err) { say('gate-msg', err.message, 'bad'); }
+    finally { $('refresh').textContent = 'Refresh'; }
   }
 
   function showCredits(data) {

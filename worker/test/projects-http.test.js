@@ -195,6 +195,29 @@ test('billable filter splits the list', async t => {
   assert.equal(billable[0].minutes, 60);
 });
 
+test('project budget report compares captured timesheet cost and stays company-scoped', async t => {
+  const f = fixture(t, 'shop-a');
+  await makeProject(f, { budget_paise: 50000000 });
+  const id = projectId(f);
+  const timesheet = await f.call('/timesheets', {
+    method: 'POST',
+    body: { project_id: id, work_date: '2026-05-15', minutes: 90, rate_paise: 1200, billable: 1 },
+  });
+  assert.equal(timesheet.status, 201, await timesheet.text());
+
+  const report = await f.call('/reports/project-budgets');
+  const body = await report.json();
+  assert.equal(report.status, 200, JSON.stringify(body));
+  assert.equal(body.projects.length, 1);
+  assert.equal(body.projects[0].actual_cost_paise, 108000);
+  assert.equal(body.projects[0].variance_paise, 49892000);
+  assert.equal(body.projects[0].cost_basis.includes('timesheet rate snapshot'), true);
+
+  const other = fixture(t, 'shop-b');
+  const otherReport = await (await other.call('/reports/project-budgets')).json();
+  assert.deepEqual(otherReport.projects, []);
+});
+
 // --- no posting ------------------------------------------------------------
 
 test('capturing projects and timesheets writes NO ledger entries', async t => {

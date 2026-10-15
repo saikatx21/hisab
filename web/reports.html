@@ -91,6 +91,7 @@
     <button class="tab" data-tab="purchase">Purchase Register</button>
     <button class="tab" data-tab="cash">Cash Book</button>
     <button class="tab" data-tab="stock">Stock Report</button>
+    <button class="tab" data-tab="project-budgets">Project Budgets</button>
   </div>
 
   <div class="card">
@@ -166,6 +167,18 @@
       <th>Item</th><th class="r">Qty</th><th class="r">Value</th>
     </tr></thead><tbody id="stock-rows"></tbody></table>
     <div class="kpi"><div class="val" id="stock-total">₹0.00</div><div class="label">Total Stock Value</div></div>
+  </section>
+
+  <section class="card section" id="section-project-budgets">
+    <h2>Project Budgets</h2>
+    <p class="note">Actual cost uses captured timesheet rate snapshots multiplied by minutes. It excludes service invoices and WIP until those are explicitly linked.</p>
+    <table><thead><tr><th>Project</th><th>Status</th><th class="r">Budget</th><th class="r">Actual cost</th><th class="r">Variance</th><th class="r">Minutes</th></tr></thead>
+      <tbody id="project-budget-rows"></tbody></table>
+    <div class="grid">
+      <div class="kpi"><div class="val" id="project-budget-total">₹0.00</div><div class="label">Total Budget</div></div>
+      <div class="kpi"><div class="val" id="project-actual-total">₹0.00</div><div class="label">Captured Cost</div></div>
+      <div class="kpi"><div class="val" id="project-variance-total">₹0.00</div><div class="label">Variance</div></div>
+    </div>
   </section>
 
 </div>
