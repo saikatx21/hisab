@@ -23,6 +23,8 @@ class SessionAuthPolicyTest {
 
     @Test fun validateAcceptsGoodCredentials() {
         assertNull(SessionAuthPolicy.validate("owner", "longenough"))
+        assertNull(SessionAuthPolicy.validate("Owner", "longenough"))          // uppercase allowed
+        assertNull(SessionAuthPolicy.validate("SAIKAT_Das-1", "longenough"))   // mixed case allowed
     }
 
     @Test fun validateRejectsBadCredentials() {

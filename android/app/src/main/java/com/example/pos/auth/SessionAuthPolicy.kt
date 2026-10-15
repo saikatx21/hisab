@@ -49,7 +49,7 @@ object SessionAuthPolicy {
     fun validate(username: String, password: String): String? {
         val u = username.trim()
         if (u.length < 3 || u.length > 32) return "username must be 3-32 characters"
-        if (!Regex("^[a-z0-9._-]+$").matches(u.lowercase())) return "username has invalid characters"
+        if (!Regex("^[A-Za-z0-9._-]+$").matches(u)) return "username has invalid characters"
         if (password.length < 8 || password.length > 200) return "password must be 8-200 characters"
         return null
     }

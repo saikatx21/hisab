@@ -16,10 +16,12 @@ import {
 test('validateUsername accepts valid names and normalizes whitespace', () => {
   assert.equal(validateUsername('  owner.1  '), 'owner.1');
   assert.equal(validateUsername('a_b-c'), 'a_b-c');
+  assert.equal(validateUsername('Owner'), 'Owner');
+  assert.equal(validateUsername('SAIKAT_Das-1'), 'SAIKAT_Das-1');
 });
 
-test('validateUsername rejects bad length, case and characters', () => {
-  for (const bad of ['ab', 'x'.repeat(33), 'Owner', 'with space', 'ta\tb', 'emoji😀', 42, null]) {
+test('validateUsername rejects bad length and characters', () => {
+  for (const bad of ['ab', 'x'.repeat(33), 'with space', 'ta\tb', 'emoji😀', 'a@b', 42, null]) {
     assert.throws(() => validateUsername(bad), AuthError, String(bad));
   }
 });

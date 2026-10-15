@@ -47,13 +47,13 @@ export function permissionsForRole(role) {
 // Validation (pure)
 // ---------------------------------------------------------------------------
 
-/** Usernames: 3-32 chars, lowercase letters, digits, dot, underscore, hyphen. */
+/** Usernames: 3-32 chars, letters (upper or lower), digits, dot, underscore, hyphen. Case-sensitive. */
 export function validateUsername(username) {
   if (typeof username !== 'string') throw new AuthError('username must be a string');
   const u = username.trim();
   if (u.length < 3 || u.length > 32) throw new AuthError('username must be 3-32 characters');
-  if (!/^[a-z0-9._-]+$/.test(u)) {
-    throw new AuthError('username may use only lowercase letters, digits, dot, underscore, hyphen');
+  if (!/^[A-Za-z0-9._-]+$/.test(u)) {
+    throw new AuthError('username may use only letters, digits, dot, underscore, hyphen');
   }
   return u;
 }
