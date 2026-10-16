@@ -4,8 +4,8 @@
 
 ## Current resume card — Phase 5 entity numbering boundary
 
-The next bounded change is ready for review but is not yet committed or
-applied to a live D1 database. Migration `0034_invoice_series_entity_scope.sql`
+The next bounded change is committed as `06ca298` but is not yet applied to a
+live D1 database. Migration `0034_invoice_series_entity_scope.sql`
 adds `company_id` to the financial-year invoice-series key and replaces the
 legacy global document-number indexes with entity-aware unique indexes. Worker
 number allocation now reads and increments the selected entity's series for
@@ -16,14 +16,14 @@ same series and invoice number without colliding.
 - `cd worker && npm run test:unit`: **434/434 passed** after the numbering and
   index changes.
 - `node --check src/index.js` and `git diff --check` passed.
-- The migration and posting/numbering changes require owner review before a
-  commit or D1 application. No live migration or deployment has been run.
+- The migration and posting/numbering changes are committed and require owner
+  review before D1 application. No live migration or deployment has been run.
 - Android cloud Gradle verification and Wrangler/D1 smoke verification remain
   unavailable in this checkout.
 
-**Next action:** review/approve the additive numbering migration, then commit
-only the Worker migration, implementation, test, and this progress update;
-keep the unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
+**Next action:** apply the reviewed migration in an authorized D1 environment,
+then run the Worker smoke checks. Keep the unrelated `ServiceApi.kt` and
+e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
 
