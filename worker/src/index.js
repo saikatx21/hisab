@@ -2037,15 +2037,16 @@ async function recordServiceInvoice(request, env) {
   if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
     return json({ error: 'service_invoice_series would produce a document number longer than 16 characters' }, 500);
   const fy = fyLabel(issued, settings.fy_start ?? '04-01');
+  const seriesScope = await invoiceSeriesScope(env);
 
   const invoiceNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
-    FROM invoice_series WHERE series = ? AND fy = ?)`;
+    FROM invoice_series WHERE series = ? AND fy = ? AND ${seriesScope.sql})`;
 
   const statements = [
     env.DB.prepare(`
-      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
-       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
-    `).bind(series, fy),
+      INSERT INTO invoice_series (series, fy, last_no${seriesScope.columns}) VALUES (?, ?, 1${seriesScope.values})
+       ON CONFLICT(${seriesScope.conflict}) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy, ...seriesScope.binds),
     env.DB.prepare(`
       INSERT INTO service_invoices
         (client_ref, company_id, source, invoice_no, invoice_date,
@@ -2054,7 +2055,7 @@ async function recordServiceInvoice(request, env) {
          round_off_paise, total_paise, narration, actor_id, business_date)
       VALUES (?, ?, ?, ${invoiceNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
-      client_ref, companyId, source, series, fy, series, fy, invoiceDate,
+      client_ref, companyId, source, series, fy, series, fy, ...seriesScope.binds, invoiceDate,
       engagement_type_code, eng.recognition_method, client_name, client_gstin,
       buyerState, taxable, cgst, sgst, igst, roundOffPaise, rounded.total,
       narration, actor_id, business_date,
@@ -2203,15 +2204,16 @@ async function recordServiceReceipt(request, env) {
   if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
     return json({ error: 'receipt_voucher_series would produce a number longer than 16 characters' }, 500);
   const fy = fyLabel(issued, settings.fy_start ?? '04-01');
+  const seriesScope = await invoiceSeriesScope(env);
 
   const receiptNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
-    FROM invoice_series WHERE series = ? AND fy = ?)`;
+    FROM invoice_series WHERE series = ? AND fy = ? AND ${seriesScope.sql})`;
 
   const statements = [
     env.DB.prepare(`
-      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
-       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
-    `).bind(series, fy),
+      INSERT INTO invoice_series (series, fy, last_no${seriesScope.columns}) VALUES (?, ?, 1${seriesScope.values})
+       ON CONFLICT(${seriesScope.conflict}) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy, ...seriesScope.binds),
     env.DB.prepare(`
       INSERT INTO service_receipts
         (client_ref, company_id, source, receipt_no, receipt_date, is_advance,
@@ -2221,7 +2223,7 @@ async function recordServiceReceipt(request, env) {
          narration, actor_id, business_date)
        VALUES (?, ?, ?, ${receiptNo}, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
-      client_ref, companyId, source, series, fy, series, fy, receiptDate,
+       client_ref, companyId, source, series, fy, series, fy, ...seriesScope.binds, receiptDate,
       receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
        client_name, client_gstin, buyerState, split.taxable_paise, taxSplit.cgst,
        taxSplit.sgst, taxSplit.igst, receivedActual, receivedActual,
@@ -2501,13 +2503,14 @@ async function recordTdsReceipt(body, env) {
   if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
     return json({ error: 'receipt_voucher_series would produce a number longer than 16 characters' }, 500);
   const fy = fyLabel(issued, settings.fy_start ?? '04-01');
+  const seriesScope = await invoiceSeriesScope(env);
   const receiptNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
-    FROM invoice_series WHERE series = ? AND fy = ?)`;
+    FROM invoice_series WHERE series = ? AND fy = ? AND ${seriesScope.sql})`;
   const statements = [
     env.DB.prepare(`
-      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
-       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
-    `).bind(series, fy),
+      INSERT INTO invoice_series (series, fy, last_no${seriesScope.columns}) VALUES (?, ?, 1${seriesScope.values})
+       ON CONFLICT(${seriesScope.conflict}) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy, ...seriesScope.binds),
     env.DB.prepare(`
       INSERT INTO service_receipts
         (client_ref, company_id, source, receipt_no, receipt_date, is_advance,
@@ -2521,7 +2524,7 @@ async function recordTdsReceipt(body, env) {
              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         FROM service_invoices WHERE client_ref = ? AND company_id = ?
     `).bind(
-      client_ref, companyId, source, series, fy, series, fy, receiptDate,
+       client_ref, companyId, source, series, fy, series, fy, ...seriesScope.binds, receiptDate,
       received_paise, invoice_ref, gross_settled_paise, tds_deducted_paise,
       deductor_ref?.trim() ?? null, tds_deducted_paise > 0 ? tdsEventDate : null,
       tds_deducted_paise > 0 ? 'PENDING' : 'NOT_APPLICABLE', fingerprint,
@@ -2902,11 +2905,23 @@ async function hasProductCompanyScope(db) {
 }
 
 async function hasTableColumn(db, table, column) {
-  if (!/^(sales|sale_payments|credit_notes|products|stock_lots|vouchers)$/.test(table)) {
+  if (!/^(sales|sale_payments|credit_notes|products|stock_lots|vouchers|invoice_series)$/.test(table)) {
     throw new Error(`unsupported schema capability table: ${table}`);
   }
   const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
   return results.some(candidate => candidate.name === column);
+}
+
+async function invoiceSeriesScope(env) {
+  const scoped = await hasTableColumn(env.DB, 'invoice_series', 'company_id');
+  return {
+    scoped,
+    sql: scoped ? 'company_id = ?' : '1 = 1',
+    binds: scoped ? [companyIdFor(env)] : [],
+    columns: scoped ? ', company_id' : '',
+    values: scoped ? ', ?' : '',
+    conflict: scoped ? 'company_id, series, fy' : 'series, fy',
+  };
 }
 
 async function stockCompanyId(env) {
@@ -3172,9 +3187,10 @@ async function recordSale(request, env) {
   // --- write ---------------------------------------------------------------
   const series = settings.invoice_series || 'A';
   const fy = fyLabel(new Date(), settings.fy_start ?? '04-01');
+  const seriesScope = await invoiceSeriesScope(env);
   const invoiceNo =
     `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
-        FROM invoice_series WHERE series = ? AND fy = ?)`;
+        FROM invoice_series WHERE series = ? AND fy = ? AND ${seriesScope.sql})`;
   const salesEntityScope = await entityScope(env, 'sales');
   const paymentEntityScope = await entityScope(env, 'sale_payments');
 
@@ -3191,9 +3207,9 @@ async function recordSale(request, env) {
     // back with everything else if the sale turns out to be a duplicate, which
     // is what keeps the numbering gapless.
     env.DB.prepare(
-      `INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
-       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1`
-    ).bind(series, fy),
+       `INSERT INTO invoice_series (series, fy, last_no${seriesScope.columns}) VALUES (?, ?, 1${seriesScope.values})
+        ON CONFLICT(${seriesScope.conflict}) DO UPDATE SET last_no = last_no + 1`
+     ).bind(series, fy, ...seriesScope.binds),
 
     env.DB.prepare(
       `INSERT INTO sales
@@ -3204,7 +3220,7 @@ async function recordSale(request, env) {
         VALUES (?, ?, ?, ?, ${invoiceNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${salesEntityScope.scoped ? ', ?' : ''})`
     ).bind(
       client_ref, src, total, JSON.stringify(items),
-      series, fy, series, fy,
+       series, fy, series, fy, ...seriesScope.binds,
       totals.taxable, totals.cgst, totals.sgst, totals.igst, totals.roundOff,
       totals.total, cogsTotal,
        total === totals.total ? 0 : 1,
@@ -3859,13 +3875,14 @@ async function recordDebitNoteAtomic(request, env) {
     throw error;
   }
 
+  const seriesScope = await invoiceSeriesScope(env);
   const noteNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
-    FROM invoice_series WHERE series = ? AND fy = ?)`;
+    FROM invoice_series WHERE series = ? AND fy = ? AND ${seriesScope.sql})`;
   const statements = [
     env.DB.prepare(`
-      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
-       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
-    `).bind(series, fy),
+      INSERT INTO invoice_series (series, fy, last_no${seriesScope.columns}) VALUES (?, ?, 1${seriesScope.values})
+       ON CONFLICT(${seriesScope.conflict}) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy, ...seriesScope.binds),
     env.DB.prepare(`
       INSERT INTO purchase_debit_notes
         (client_ref, company_id, source, note_no, note_date, purchase_id,
@@ -3876,7 +3893,7 @@ async function recordDebitNoteAtomic(request, env) {
          business_date)
       VALUES (?, ?, ?, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
-      client_ref, companyId, source, series, fy, series, fy, noteDate,
+       client_ref, companyId, source, series, fy, series, fy, ...seriesScope.binds, noteDate,
       purchase.id, purchase.supplier_name, purchase.supplier_gstin,
       purchase.supplier_inv_no, purchase.invoice_date, reason,
       purchase.registration_snapshot, purchase.supplier_state,
@@ -4012,15 +4029,16 @@ async function recordCreditNoteDeferredDraft(request, env) {
     ? settings.invoice_series
     : 'bill';
   const fy = fyLabel(new Date(supplyDate));
+  const seriesScope = await invoiceSeriesScope(env);
   statements.push(env.DB.prepare(
-    `INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
-     ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1`
-  ).bind(invoiceNoSeries, fy));
+    `INSERT INTO invoice_series (series, fy, last_no${seriesScope.columns}) VALUES (?, ?, 1${seriesScope.values})
+     ON CONFLICT(${seriesScope.conflict}) DO UPDATE SET last_no = last_no + 1`
+  ).bind(invoiceNoSeries, fy, ...seriesScope.binds));
 
   // 2. Retrieve the last inserted number inside the same transaction.
   statements.push(env.DB.prepare(
-    `SELECT last_no FROM invoice_series WHERE series = ? AND fy = ?`
-  ).bind(invoiceNoSeries, fy));
+    `SELECT last_no FROM invoice_series WHERE series = ? AND fy = ? AND ${seriesScope.sql}`
+  ).bind(invoiceNoSeries, fy, ...seriesScope.binds));
 
   // 3. For each line, plan the return, collect allocations and statements.
   let totalQty = 0;
@@ -4502,8 +4520,9 @@ async function recordCreditNoteAtomic(request, env) {
   const noteDateDb = dbDate(issuedDate);
   const originalInvoiceDate = sale.sold_at;
   const businessDate = business_date ?? istDateKey(issuedDate);
+  const seriesScope = await invoiceSeriesScope(env);
   const noteNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
-    FROM invoice_series WHERE series = ? AND fy = ?)`;
+    FROM invoice_series WHERE series = ? AND fy = ? AND ${seriesScope.sql})`;
   const statements = [
     // Count also catches concurrent zero-value notes: their quantities matter.
     env.DB.prepare(`
@@ -4518,9 +4537,9 @@ async function recordCreditNoteAtomic(request, env) {
        returned.note_count, original_sale_ref, ...creditNoteEntityScope.binds,
        returned.total_paise),
     env.DB.prepare(`
-      INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
-      ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
-    `).bind(series, fy),
+      INSERT INTO invoice_series (series, fy, last_no${seriesScope.columns}) VALUES (?, ?, 1${seriesScope.values})
+       ON CONFLICT(${seriesScope.conflict}) DO UPDATE SET last_no = last_no + 1
+    `).bind(series, fy, ...seriesScope.binds),
     env.DB.prepare(`
       INSERT INTO credit_notes
         (client_ref, source${creditNoteEntityScope.scoped ? ', company_id' : ''}, note_no, note_date, sale_ref, original_invoice_no,
@@ -4530,7 +4549,7 @@ async function recordCreditNoteAtomic(request, env) {
          tax_adjusted, gstr1_table, refund_mode, actor_id, business_date)
       VALUES (?, ?${creditNoteEntityScope.scoped ? ', ?' : ''}, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
-      client_ref, source, ...(creditNoteEntityScope.scoped ? [companyId] : []), series, fy, series, fy, noteDateDb, original_sale_ref,
+       client_ref, source, ...(creditNoteEntityScope.scoped ? [companyId] : []), series, fy, series, fy, ...seriesScope.binds, noteDateDb, original_sale_ref,
       sale.invoice_no ?? null, originalInvoiceDate, reason, registration,
       sale.place_of_supply ?? null, sale.customer_gstin ?? null,
       String(sale.customer_gstin ?? '').trim() ? 1 : 0,

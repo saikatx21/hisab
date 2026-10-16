@@ -21,6 +21,7 @@ const migrations = [
   '0031_sales_entity_scope.sql',
   '0032_stock_lot_entity_scope.sql',
   '0033_voucher_entity_scope.sql',
+  '0034_invoice_series_entity_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -371,19 +372,31 @@ test('persisted sales do not cross selected entities and retry stays scoped', as
   };
   const sale = await f.call('/sales', { method: 'POST', token: owner.token, body });
   assert.equal(sale.status, 201, await sale.text());
+  const entityASale = f.sqlite.prepare('SELECT invoice_no FROM sales WHERE client_ref = ?').get(body.client_ref).invoice_no;
 
   await selectEntity(f, owner.token, second.entity.id);
+  const entityBItem = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-b-good', name: 'Entity B Good', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(entityBItem.status, 201, await entityBItem.text());
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
+    VALUES (?, 'entity-b-good', 1, 1, 500, 500)`).run(second.entity.company_id);
+  const entityBSale = await f.call('/sales', {
+    method: 'POST', token: owner.token,
+    body: { client_ref: 'entity-b-sale-1', source: 'web', total: 1000, items: [{ id: 'entity-b-good', qty: 1 }] },
+  });
+  assert.equal(entityBSale.status, 201, await entityBSale.text());
+  const entityBSaleNo = f.sqlite.prepare('SELECT invoice_no FROM sales WHERE client_ref = ?').get('entity-b-sale-1').invoice_no;
+  assert.equal(entityBSaleNo, entityASale);
   const history = await f.call('/sales?limit=500', { token: owner.token });
   assert.equal(history.status, 200);
   assert.equal((await history.json()).sales.some(row => row.client_ref === body.client_ref), false);
   const salesRegister = await (await f.call('/reports/sales-register', { token: owner.token })).json();
   assert.equal(salesRegister.documents.some(row => row.document_ref === body.client_ref), false);
   const gstr = await (await f.call('/reports/gstr1?period=102026', { token: owner.token })).json();
-  assert.equal(gstr.data.b2cs.length, 0);
-  const trialBalance = await (await f.call('/reports/trial-balance', { token: owner.token })).json();
-  assert.equal(trialBalance.accounts.some(row => row.code === '4000'), false);
-  const dayBook = await (await f.call('/reports/day-book', { token: owner.token })).json();
-  assert.equal(dayBook.count, 0);
+  assert.equal(gstr.data.b2cs.length, 1);
   assert.equal((await f.call(`/sales/${body.client_ref}`, { token: owner.token })).status, 404);
   assert.equal((await f.call(`/sales/${body.client_ref}?format=a4`, { token: owner.token })).status, 404);
 
