@@ -4483,10 +4483,13 @@ async function recordCreditNoteAtomic(request, env) {
       INSERT INTO sale_lines (sale_ref, product_id, name, qty, price_paise)
       SELECT sale_ref, product_id, name, 0, 0 FROM sale_lines
        WHERE sale_ref = ? AND (
-         (SELECT COUNT(*) FROM credit_notes WHERE sale_ref = ?) != ? OR
-         (SELECT COALESCE(SUM(total_paise), 0) FROM credit_notes WHERE sale_ref = ?) != ?)
-    `).bind(original_sale_ref, original_sale_ref, returned.note_count,
-      original_sale_ref, returned.total_paise),
+         (SELECT COUNT(*) FROM credit_notes cn
+           WHERE cn.sale_ref = ? AND ${creditNoteEntityScope.sql}) != ? OR
+         (SELECT COALESCE(SUM(cn.total_paise), 0) FROM credit_notes cn
+           WHERE cn.sale_ref = ? AND ${creditNoteEntityScope.sql}) != ?)
+     `).bind(original_sale_ref, original_sale_ref, ...creditNoteEntityScope.binds,
+       returned.note_count, original_sale_ref, ...creditNoteEntityScope.binds,
+       returned.total_paise),
     env.DB.prepare(`
       INSERT INTO invoice_series (series, fy, last_no) VALUES (?, ?, 1)
       ON CONFLICT(series, fy) DO UPDATE SET last_no = last_no + 1
@@ -4528,9 +4531,12 @@ async function recordCreditNoteAtomic(request, env) {
       SELECT s.client_ref, sl.product_id, sl.name, 0, 0
         FROM sales s JOIN sale_lines sl ON sl.sale_ref = s.client_ref
        WHERE s.client_ref = ?
-         AND COALESCE((SELECT SUM(total_paise) FROM credit_notes WHERE sale_ref = s.client_ref), 0)
+         AND ${salesEntityScope.sql}
+         AND COALESCE((SELECT SUM(cn.total_paise) FROM credit_notes cn
+                         WHERE cn.sale_ref = s.client_ref AND ${creditNoteEntityScope.sql}), 0)
              > COALESCE(s.total_paise, s.total)
-    `).bind(original_sale_ref),
+     `).bind(original_sale_ref, ...salesEntityScope.binds,
+       ...creditNoteEntityScope.binds),
     ...plannedLines.flatMap(line => saleLineSnapshotStatements(env.DB, original_sale_ref, {
       sale_line_id: line.sale_line_id,
       qty: line.qty,
@@ -4613,8 +4619,9 @@ async function recordCreditNoteAtomic(request, env) {
   } catch (error) {
     if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? '')) {
       const existing = await env.DB.prepare(
-        'SELECT note_no FROM credit_notes WHERE client_ref = ?'
-      ).bind(client_ref).first();
+        `SELECT cn.note_no FROM credit_notes cn
+          WHERE cn.client_ref = ? AND ${creditNoteEntityScope.sql}`
+      ).bind(client_ref, ...creditNoteEntityScope.binds).first();
       if (existing) return json({ ok: true, duplicate: true, credit_note_no: existing.note_no }, 200);
       console.error('credit note rolled back on a constraint other than client_ref', client_ref, error);
       return json({ error: 'credit note not recorded' }, 500);
@@ -4626,8 +4633,9 @@ async function recordCreditNoteAtomic(request, env) {
   }
 
   const created = await env.DB.prepare(
-    'SELECT note_no FROM credit_notes WHERE client_ref = ?'
-  ).bind(client_ref).first();
+    `SELECT cn.note_no FROM credit_notes cn
+      WHERE cn.client_ref = ? AND ${creditNoteEntityScope.sql}`
+  ).bind(client_ref, ...creditNoteEntityScope.binds).first();
   return json({ ok: true, credit_note_no: created.note_no }, 201);
 }
 

@@ -274,6 +274,17 @@ service-invoice parent lookup while retaining legacy single-company fixtures.
 - Full Worker unit suite: **434/434 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 17 — credit-note concurrency guard entity boundary
+
+Credit-note batch concurrency assertions now apply the selected entity scope to
+the count/sum of prior notes, the over-return guard, and duplicate-result reads.
+This keeps retry and concurrent-return checks from aggregating a different
+entity's credit-note evidence while preserving the legacy schema fallback.
+
+- Targeted credit-note/entity tests: **30/30 passed**.
+- Full Worker unit suite: **434/434 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply
