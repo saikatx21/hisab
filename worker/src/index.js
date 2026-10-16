@@ -1548,8 +1548,10 @@ async function createTimesheet(request, env) {
   if (!project) return json({ error: 'unknown project' }, 404);
 
   if (entry.service_item_id) {
+    const serviceItemScope = await productScope(env);
     const svc = await env.DB
-      .prepare('SELECT id, kind FROM products WHERE id = ?').bind(entry.service_item_id).first();
+      .prepare(`SELECT id, kind FROM products WHERE id = ? AND ${serviceItemScope.sql}`)
+      .bind(entry.service_item_id, ...serviceItemScope.binds).first();
     if (!svc) return json({ error: 'unknown service item' }, 404);
     if (svc.kind !== 'service') return json({ error: 'service_item_id must be a service item' }, 400);
   }
@@ -1957,6 +1959,7 @@ async function recordServiceInvoice(request, env) {
 
   const sellerState = normalizeStateCode(settings.state_code) ?? '';
   const buyerState = normalizeStateCode(place_of_supply) ?? sellerState;
+  const serviceProductScope = await productScope(env, 'p');
 
   // Validate and price each line. GST is computed PER LINE (a service invoice
   // may mix SACs and rates), then split by place of supply.
@@ -1971,8 +1974,9 @@ async function recordServiceInvoice(request, env) {
       return json({ error: `line ${l.product_id}: rate_paise must be a non-negative integer` }, 400);
 
     const product = await env.DB
-      .prepare('SELECT id, name, kind, tax_code, gst_rate_bps FROM products WHERE id = ?')
-      .bind(l.product_id).first();
+      .prepare(`SELECT p.id, p.name, p.kind, p.tax_code, p.gst_rate_bps
+                  FROM products p WHERE p.id = ? AND ${serviceProductScope.sql}`)
+      .bind(l.product_id, ...serviceProductScope.binds).first();
     if (!product) return json({ error: `unknown service item ${l.product_id}` }, 404);
     if (product.kind !== 'service')
       return json({ error: `line ${l.product_id} is not a service item` }, 400);

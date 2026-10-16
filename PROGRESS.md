@@ -239,6 +239,17 @@ succeeds and persists.
 - Full Worker unit suite: **433/433 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 14 — service product lookup entity boundary
+
+Timesheet capture and point-in-time service invoice pricing now resolve service
+products through the selected server-side entity. A service item from Entity A
+cannot be attached to an Entity B timesheet or invoice, while older fixtures
+without the additive product scope continue through the capability fallback.
+
+- Targeted service/entity tests: **52/52 passed**.
+- Full Worker unit suite: **434/434 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply

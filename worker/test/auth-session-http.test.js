@@ -299,6 +299,38 @@ test('catalog items do not cross the selected entity boundary', async t => {
   assert.equal(crossEntitySale.status, 400, await crossEntitySale.text());
 });
 
+test('service product lookups do not cross the selected entity boundary', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const service = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-service', name: 'Entity A Service', kind: 'service', price: 1000, gst_rate_bps: 1800, tax_code: '9983', unit: 'NA' },
+  });
+  assert.equal(service.status, 201, await service.text());
+
+  await selectEntity(f, owner.token, second.entity.id);
+  const project = await f.call('/projects', {
+    method: 'POST', token: owner.token,
+    body: { code: 'ENTITY-B-PROJECT', name: 'Entity B Project' },
+  });
+  const projectBody = await project.json();
+  assert.equal(project.status, 201, JSON.stringify(projectBody));
+  const timesheet = await f.call('/timesheets', {
+    method: 'POST', token: owner.token,
+    body: {
+      project_id: projectBody.id,
+      service_item_id: 'entity-a-service', work_date: '2026-10-16', minutes: 60,
+      billable: 1, rate_paise: 1000,
+    },
+  });
+  assert.equal(timesheet.status, 404, await timesheet.text());
+});
+
 test('persisted sales do not cross selected entities and retry stays scoped', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });
