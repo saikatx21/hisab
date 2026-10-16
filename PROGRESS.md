@@ -263,6 +263,17 @@ fallbacks when `sales.company_id` or `stock_lots.company_id` is absent.
 - Full Worker unit suite: **434/434 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 16 — service voucher verification boundary
+
+Service WIP release and TDS receipt flows now verify the corresponding posted
+service-invoice voucher through the selected entity's capability-aware voucher
+scope. This keeps the posted-evidence check aligned with the already scoped
+service-invoice parent lookup while retaining legacy single-company fixtures.
+
+- Targeted service posting tests: **31/31 passed**.
+- Full Worker unit suite: **434/434 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply

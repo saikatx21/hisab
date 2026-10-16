@@ -1839,9 +1839,11 @@ async function releaseServiceWip(wipRef, request, env) {
     'SELECT client_ref FROM service_invoices WHERE client_ref = ? AND company_id = ?'
   ).bind(invoice_ref, companyId).first();
   if (!invoice) return json({ error: 'service invoice does not exist' }, 404);
+  const postedVoucherScope = await entityScope(env, 'vouchers', 'v');
   const posted = await env.DB.prepare(
-    "SELECT id FROM vouchers WHERE type = 'service_invoice' AND ref = ?"
-  ).bind(invoice_ref).first();
+    `SELECT v.id FROM vouchers v
+       WHERE v.type = 'service_invoice' AND v.ref = ? AND ${postedVoucherScope.sql}`
+  ).bind(invoice_ref, ...postedVoucherScope.binds).first();
   if (!posted) return json({ error: 'service invoice is not posted' }, 409);
 
   let voucher;
@@ -2348,9 +2350,11 @@ async function recordTdsReceipt(body, env) {
   `).bind(invoice_ref, companyId).first();
   if (!invoice) return json({ error: 'service invoice does not exist' }, 404);
 
+  const postedVoucherScope = await entityScope(env, 'vouchers', 'v');
   const posted = await env.DB.prepare(
-    `SELECT id FROM vouchers WHERE type = 'service_invoice' AND ref = ?`
-  ).bind(invoice_ref).first();
+    `SELECT v.id FROM vouchers v
+       WHERE v.type = 'service_invoice' AND v.ref = ? AND ${postedVoucherScope.sql}`
+  ).bind(invoice_ref, ...postedVoucherScope.binds).first();
   if (!posted) return json({ error: 'service invoice is not posted' }, 409);
 
   const invoiceDate = refundDate(invoice.invoice_date);
