@@ -14,6 +14,17 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export class InvalidReportPeriod extends Error {}
 
+async function entityScope(db, table, alias, companyId) {
+  if (!companyId) return { sql: '1 = 1', binds: [] };
+  try {
+    const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
+    if (results.some(column => column.name === 'company_id')) {
+      return { sql: `${alias}.company_id = ?`, binds: [companyId] };
+    }
+  } catch { /* simplified report fixtures may not implement PRAGMA */ }
+  return { sql: '1 = 1', binds: [] };
+}
+
 const dateOnly = date => date.toISOString().slice(0, 10);
 
 function validDate(value, name) {
@@ -278,6 +289,8 @@ export async function reportBalanceSheet(db, options = {}) {
 
 export async function reportSalesRegister(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const salesScope = await entityScope(db, 'sales', 's', options.companyId);
+  const creditScope = await entityScope(db, 'credit_notes', 'cn', options.companyId);
   const { results } = await db.prepare(
     `SELECT 'sale' AS document_type, s.sold_at AS document_date,
             s.client_ref AS document_ref, s.invoice_no AS document_no,
@@ -288,7 +301,7 @@ export async function reportSalesRegister(db, options = {}) {
             s.round_off_paise, s.total_paise, s.cogs_paise,
             s.payment_mode, NULL AS refund_mode, 1 AS tax_adjusted
        FROM sales s
-      WHERE s.sold_at >= ? AND s.sold_at < ?
+       WHERE s.sold_at >= ? AND s.sold_at < ? AND ${salesScope.sql}
       UNION ALL
      SELECT 'credit_note', cn.note_date, cn.client_ref, cn.note_no,
             cn.sale_ref, cn.original_invoice_no, cn.original_invoice_date,
@@ -298,9 +311,12 @@ export async function reportSalesRegister(db, options = {}) {
             -cn.round_off_paise, -cn.total_paise, -cn.cogs_reversed_paise,
             cn.refund_mode, cn.refund_mode, cn.tax_adjusted
        FROM credit_notes cn
-      WHERE cn.note_date >= ? AND cn.note_date < ?
+       WHERE cn.note_date >= ? AND cn.note_date < ? AND ${creditScope.sql}
       ORDER BY document_date, document_type, document_ref`
-  ).bind(period.from_utc, period.to_exclusive_utc, period.from_utc, period.to_exclusive_utc).all();
+  ).bind(
+    period.from_utc, period.to_exclusive_utc, ...salesScope.binds,
+    period.from_utc, period.to_exclusive_utc, ...creditScope.binds,
+  ).all();
   // Sales have no registration/GSTR bucket snapshot in migrations 0001–0005.
   // Leave those fields unknown rather than deriving history from live settings.
   const documents = results.map(row => ({

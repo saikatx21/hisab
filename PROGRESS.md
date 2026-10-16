@@ -155,6 +155,22 @@ Reports/GSTR queries, stock lots, FIFO allocations, vouchers, and sale-line
 foreign-key scope still need follow-up slices before full multi-entity financial
 isolation can be claimed.
 
+### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
+
+Updated the sales register and provider-neutral GSTR-1 read builders to apply
+the selected company scope when the additive `company_id` columns are present.
+This covers GSTR preflight, B2C/B2B rows, HSN summaries, document issue ranges,
+registered credit-note rows, and sales-register credit notes. Simplified report
+fixtures without the new columns continue to run through a safe capability
+fallback.
+
+Added an HTTP regression assertion that Entity B cannot see Entity A’s sale in
+the sales register or GSTR-1 output after switching the named session.
+
+- Targeted GSTR/report/auth tests: **39/39 passed**.
+- Full Worker unit suite: **430/430 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ## Phase 4 e-invoice evidence slice — 2026-10-15
 
 Added migration `0024_einvoice_evidence.sql` with provider-neutral document,

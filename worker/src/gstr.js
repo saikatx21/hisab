@@ -57,11 +57,25 @@ export function periodParts(period) {
   return { period, month, year, from: sqliteUtc(from), to: sqliteUtc(to) };
 }
 
-const settingsFor = async env => loadSettings(env.DB, env.COMPANY_ID ?? 'default');
+const settingsFor = async env => ({
+  ...(await loadSettings(env.DB, env.COMPANY_ID ?? 'default')),
+  __company_id: env.COMPANY_ID ?? null,
+});
 
 const tableExists = async (db, name) => Boolean(await db.prepare(
   "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
 ).bind(name).first());
+
+const entityScope = async (db, table, alias, companyId) => {
+  if (!companyId) return { sql: '1 = 1', binds: [] };
+  try {
+    const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
+    if (results.some(column => column.name === 'company_id')) {
+      return { sql: `${alias}.company_id = ?`, binds: [companyId] };
+    }
+  } catch { /* simplified report fixtures may not implement PRAGMA */ }
+  return { sql: '1 = 1', binds: [] };
+};
 
 const canonicalPos = (value, fallback) => {
   const raw = value ?? fallback;
@@ -82,13 +96,17 @@ const issue = (field, rows, message) => ({
  */
 export async function preflight(db, settings, period) {
   const { from, to } = periodParts(period);
+  const salesScope = await entityScope(db, 'sales', 's', settings.__company_id);
+  const creditScope = await entityScope(db, 'credit_notes', 'cn', settings.__company_id);
   const sales = await query(db,
     `SELECT client_ref, place_of_supply, invoice_no
-       FROM sales WHERE sold_at >= ? AND sold_at < ?`, from, to);
+       FROM sales s WHERE s.sold_at >= ? AND s.sold_at < ? AND ${salesScope.sql}`,
+    from, to, ...salesScope.binds);
   const lines = await query(db,
     `SELECT sl.sale_ref AS client_ref, sl.tax_code, sl.unit
        FROM sale_lines sl JOIN sales s ON s.client_ref = sl.sale_ref
-      WHERE s.sold_at >= ? AND s.sold_at < ?`, from, to);
+      WHERE s.sold_at >= ? AND s.sold_at < ? AND ${salesScope.sql}`,
+    from, to, ...salesScope.binds);
   const errors = [];
   const badPos = sales.filter(row => !canonicalPos(row.place_of_supply, settings.state_code));
   if (badPos.length) errors.push(issue(
@@ -113,7 +131,8 @@ export async function preflight(db, settings, period) {
   if (await tableExists(db, 'credit_notes')) {
     const notes = await query(db,
       `SELECT client_ref, place_of_supply, note_no
-         FROM credit_notes WHERE note_date >= ? AND note_date < ?`, from, to);
+         FROM credit_notes cn WHERE cn.note_date >= ? AND cn.note_date < ? AND ${creditScope.sql}`,
+      from, to, ...creditScope.binds);
     const badNotePos = notes.filter(row => !canonicalPos(row.place_of_supply, settings.state_code));
     if (badNotePos.length) errors.push(issue(
       'credit_note.place_of_supply', badNotePos,
@@ -156,14 +175,16 @@ const portalTax = row => ({
 /** Table 7: B2C supplies, net of ordinary B2C credit notes when available. */
 export async function b2csRows(db, settings, period) {
   const { from, to } = periodParts(period);
+  const salesScope = await entityScope(db, 'sales', 's', settings.__company_id);
+  const creditScope = await entityScope(db, 'credit_notes', 'cn', settings.__company_id);
   const sales = await query(db,
     `SELECT s.place_of_supply AS pos, sl.gst_rate_bps,
             SUM(sl.taxable_paise) AS taxable_paise, SUM(sl.igst_paise) AS igst_paise,
             SUM(sl.cgst_paise) AS cgst_paise, SUM(sl.sgst_paise) AS sgst_paise
        FROM sales s JOIN sale_lines sl ON sl.sale_ref = s.client_ref
-      WHERE s.sold_at >= ? AND s.sold_at < ?
+       WHERE s.sold_at >= ? AND s.sold_at < ? AND ${salesScope.sql}
         AND COALESCE(TRIM(s.customer_gstin), '') = ''
-      GROUP BY s.place_of_supply, sl.gst_rate_bps`, from, to);
+      GROUP BY s.place_of_supply, sl.gst_rate_bps`, from, to, ...salesScope.binds);
   const grouped = new Map();
   for (const row of sales) {
     const pos = canonicalPos(row.pos, settings.state_code);
@@ -178,9 +199,9 @@ export async function b2csRows(db, settings, period) {
               -SUM(cnl.taxable_paise) AS taxable_paise, -SUM(cnl.igst_paise) AS igst_paise,
               -SUM(cnl.cgst_paise) AS cgst_paise, -SUM(cnl.sgst_paise) AS sgst_paise
          FROM credit_notes cn JOIN credit_note_lines cnl ON cnl.note_ref = cn.client_ref
-        WHERE cn.note_date >= ? AND cn.note_date < ?
+        WHERE cn.note_date >= ? AND cn.note_date < ? AND ${creditScope.sql}
           AND cn.tax_adjusted = 1 AND cn.gstr1_table = 'b2cs_net'
-        GROUP BY cn.place_of_supply, cnl.gst_rate_bps`, from, to);
+        GROUP BY cn.place_of_supply, cnl.gst_rate_bps`, from, to, ...creditScope.binds);
     for (const row of notes) {
       const pos = canonicalPos(row.pos, settings.state_code);
       add(grouped, `${pos}:${row.gst_rate_bps}`, { ...row, pos, cess_paise: 0 });
@@ -199,14 +220,15 @@ export async function b2csRows(db, settings, period) {
 /** GSTR-1 B2B invoice rows; this data must never be quietly omitted from B2C. */
 export async function b2bRows(db, settings, period) {
   const { from, to } = periodParts(period);
+  const salesScope = await entityScope(db, 'sales', 's', settings.__company_id);
   const rows = await query(db,
     `SELECT s.client_ref, s.customer_gstin, s.invoice_no, s.sold_at, s.total_paise,
             s.place_of_supply AS pos, sl.gst_rate_bps, sl.taxable_paise, sl.igst_paise,
             sl.cgst_paise, sl.sgst_paise
        FROM sales s JOIN sale_lines sl ON sl.sale_ref = s.client_ref
-      WHERE s.sold_at >= ? AND s.sold_at < ?
+      WHERE s.sold_at >= ? AND s.sold_at < ? AND ${salesScope.sql}
         AND COALESCE(TRIM(s.customer_gstin), '') <> ''
-      ORDER BY s.customer_gstin, s.sold_at, s.client_ref, sl.id`, from, to);
+      ORDER BY s.customer_gstin, s.sold_at, s.client_ref, sl.id`, from, to, ...salesScope.binds);
   const invoices = new Map();
   for (const row of rows) {
     const invoice = invoices.get(row.client_ref) ?? {
@@ -238,14 +260,16 @@ export async function b2bRows(db, settings, period) {
 /** Table 12 HSN/SAC summary, net of credit notes once their designed schema exists. */
 export async function hsnRows(db, _settings, period) {
   const { from, to } = periodParts(period);
+  const salesScope = await entityScope(db, 'sales', 's', _settings.__company_id);
+  const creditScope = await entityScope(db, 'credit_notes', 'cn', _settings.__company_id);
   const lines = await query(db,
     `SELECT sl.tax_code, sl.unit, sl.name, sl.gst_rate_bps,
             SUM(sl.qty) AS qty, SUM(sl.taxable_paise) AS taxable_paise,
             SUM(sl.igst_paise) AS igst_paise, SUM(sl.cgst_paise) AS cgst_paise,
             SUM(sl.sgst_paise) AS sgst_paise
        FROM sale_lines sl JOIN sales s ON s.client_ref = sl.sale_ref
-      WHERE s.sold_at >= ? AND s.sold_at < ?
-      GROUP BY sl.tax_code, sl.unit, sl.name, sl.gst_rate_bps`, from, to);
+      WHERE s.sold_at >= ? AND s.sold_at < ? AND ${salesScope.sql}
+      GROUP BY sl.tax_code, sl.unit, sl.name, sl.gst_rate_bps`, from, to, ...salesScope.binds);
   const grouped = new Map();
   const addHsn = row => {
     const key = `${row.tax_code}:${row.unit}:${row.gst_rate_bps}`;
@@ -262,8 +286,8 @@ export async function hsnRows(db, _settings, period) {
               -SUM(cnl.igst_paise) AS igst_paise, -SUM(cnl.cgst_paise) AS cgst_paise,
               -SUM(cnl.sgst_paise) AS sgst_paise
          FROM credit_notes cn JOIN credit_note_lines cnl ON cnl.note_ref = cn.client_ref
-        WHERE cn.note_date >= ? AND cn.note_date < ? AND cn.tax_adjusted = 1
-        GROUP BY cnl.tax_code, cnl.unit, cnl.name, cnl.gst_rate_bps`, from, to);
+        WHERE cn.note_date >= ? AND cn.note_date < ? AND cn.tax_adjusted = 1 AND ${creditScope.sql}
+        GROUP BY cnl.tax_code, cnl.unit, cnl.name, cnl.gst_rate_bps`, from, to, ...creditScope.binds);
     credits.forEach(addHsn);
   }
 
@@ -283,12 +307,16 @@ const seriesOf = invoiceNo => invoiceNo.slice(0, invoiceNo.lastIndexOf('/'));
 /** Table 13 document issue ranges from documents actually issued in the period. */
 export async function docIssueRows(db, _settings, period) {
   const { from, to } = periodParts(period);
+  const salesScope = await entityScope(db, 'sales', 's', _settings.__company_id);
+  const creditScope = await entityScope(db, 'credit_notes', 'cn', _settings.__company_id);
   const sales = await query(db,
-    `SELECT invoice_no FROM sales WHERE sold_at >= ? AND sold_at < ?`, from, to);
+    `SELECT s.invoice_no FROM sales s WHERE s.sold_at >= ? AND s.sold_at < ? AND ${salesScope.sql}`,
+    from, to, ...salesScope.binds);
   const documents = sales.map(row => ({ type: 1, no: row.invoice_no }));
   if (await tableExists(db, 'credit_notes')) {
     const notes = await query(db,
-      `SELECT note_no FROM credit_notes WHERE note_date >= ? AND note_date < ?`, from, to);
+        `SELECT cn.note_no FROM credit_notes cn WHERE cn.note_date >= ? AND cn.note_date < ? AND ${creditScope.sql}`,
+        from, to, ...creditScope.binds);
     documents.push(...notes.map(row => ({ type: 5, no: row.note_no })));
   }
   const groups = new Map();
@@ -312,14 +340,15 @@ export async function docIssueRows(db, _settings, period) {
 export async function cdnrRows(db, _settings, period) {
   if (!(await tableExists(db, 'credit_notes'))) return [];
   const { from, to } = periodParts(period);
+  const creditScope = await entityScope(db, 'credit_notes', 'cn', _settings.__company_id);
   const rows = await query(db,
     `SELECT cn.client_ref, cn.customer_gstin, cn.note_no, cn.note_date,
             cn.original_invoice_no, cn.original_invoice_date, cn.total_paise,
             cnl.gst_rate_bps, cnl.taxable_paise, cnl.igst_paise, cnl.cgst_paise, cnl.sgst_paise
        FROM credit_notes cn JOIN credit_note_lines cnl ON cnl.note_ref = cn.client_ref
-      WHERE cn.note_date >= ? AND cn.note_date < ?
+      WHERE cn.note_date >= ? AND cn.note_date < ? AND ${creditScope.sql}
         AND cn.tax_adjusted = 1 AND cn.gstr1_table = 'cdnr'
-      ORDER BY cn.customer_gstin, cn.note_date, cn.client_ref, cnl.id`, from, to);
+      ORDER BY cn.customer_gstin, cn.note_date, cn.client_ref, cnl.id`, from, to, ...creditScope.binds);
   const notes = new Map();
   for (const row of rows) {
     const note = notes.get(row.client_ref) ?? {

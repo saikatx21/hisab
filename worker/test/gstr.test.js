@@ -109,7 +109,7 @@ function fakeDb({ settings = {}, sales = [], saleLines = [], creditNotes = [], c
     [/SELECT s\.client_ref, s\.customer_gstin, s\.invoice_no/, () => joinLines(sales.filter(s => (s.customer_gstin ?? '').trim()), saleLines)],
     [/SELECT sl\.tax_code, sl\.unit, sl\.name/, () => hsnAgg(saleLines)],
     [/SELECT cnl\.tax_code, cnl\.unit, cnl\.name/, () => hsnAgg(creditNoteLines, true)],
-    [/SELECT invoice_no FROM sales/, () => sales.map(s => ({ invoice_no: s.invoice_no }))],
+    [/SELECT (?:invoice_no|s\.invoice_no) FROM sales/, () => sales.map(s => ({ invoice_no: s.invoice_no }))],
     [/SELECT note_no FROM credit_notes/, () => creditNotes.map(c => ({ note_no: c.note_no }))],
     [/FROM credit_notes cn JOIN credit_note_lines cnl.*gstr1_table = 'cdnr'/s, () => joinCdnr(creditNotes, creditNoteLines)],
     [/SELECT client_ref, place_of_supply, invoice_no/, () => sales.map(s => ({ client_ref: s.client_ref, place_of_supply: s.place_of_supply, invoice_no: s.invoice_no }))],

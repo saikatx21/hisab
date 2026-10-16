@@ -314,6 +314,10 @@ test('persisted sales do not cross selected entities and retry stays scoped', as
   const history = await f.call('/sales?limit=500', { token: owner.token });
   assert.equal(history.status, 200);
   assert.equal((await history.json()).sales.some(row => row.client_ref === body.client_ref), false);
+  const salesRegister = await (await f.call('/reports/sales-register', { token: owner.token })).json();
+  assert.equal(salesRegister.documents.some(row => row.document_ref === body.client_ref), false);
+  const gstr = await (await f.call('/reports/gstr1?period=102026', { token: owner.token })).json();
+  assert.equal(gstr.data.b2cs.length, 0);
   assert.equal((await f.call(`/sales/${body.client_ref}`, { token: owner.token })).status, 404);
   assert.equal((await f.call(`/sales/${body.client_ref}?format=a4`, { token: owner.token })).status, 404);
 
