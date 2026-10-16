@@ -222,7 +222,7 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef, 
         UPDATE stock_lots
            SET qty_remaining = qty_remaining - ?,
                cost_remaining_paise = cost_remaining_paise - ?
-         WHERE id = ? AND purchase_line_id = ?
+          WHERE id = ? AND purchase_line_id = ? AND ${updateScope.sql}
       `).bind(take, cost, lot.id, purchaseLineId, ...updateScope.binds),
     );
   }

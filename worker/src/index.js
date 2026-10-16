@@ -965,15 +965,16 @@ const IST_OFFSET_MINUTES = 330;
 /** Legacy shape: id, name, price, stock. Unchanged so both clients keep working. */
 async function listProducts(env) {
   const scope = await productScope(env, 'p');
+  const lotScope = await entityScope(env, 'stock_lots', 'l');
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.name, p.price, p.kind,
             COALESCE(SUM(l.qty_remaining), 0) AS lot_qty
        FROM products p
-       LEFT JOIN stock_lots l ON l.product_id = p.id
+       LEFT JOIN stock_lots l ON l.product_id = p.id AND ${lotScope.sql}
        WHERE p.is_active = 1 AND ${scope.sql}
        GROUP BY p.id
        ORDER BY p.name`
-  ).bind(...scope.binds).all();
+   ).bind(...lotScope.binds, ...scope.binds).all();
 
   return json(results.map(r => ({
     id: r.id,
@@ -991,6 +992,7 @@ async function listProducts(env) {
  */
 async function listItems(env, { includeInactive = false } = {}) {
   const scope = await productScope(env, 'p');
+  const lotScope = await entityScope(env, 'stock_lots', 'l');
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.name, p.price AS price_paise, p.kind, p.tax_code,
             p.gst_rate_bps, p.unit, p.price_mode, p.barcode, p.code,
@@ -999,11 +1001,11 @@ async function listItems(env, { includeInactive = false } = {}) {
             COALESCE(SUM(l.qty_remaining), 0) AS stock,
             COALESCE(SUM(l.cost_remaining_paise), 0) AS stock_value_paise
        FROM products p
-       LEFT JOIN stock_lots l ON l.product_id = p.id
+       LEFT JOIN stock_lots l ON l.product_id = p.id AND ${lotScope.sql}
        WHERE ${scope.sql}${includeInactive ? '' : ' AND p.is_active = 1'}
        GROUP BY p.id
        ORDER BY p.name`
-   ).bind(...scope.binds).all();
+   ).bind(...lotScope.binds, ...scope.binds).all();
 
   // A service's stock figure is meaningless rather than zero, so say so.
   return json(results.map(r => ({
@@ -1197,11 +1199,13 @@ async function updateItem(id, request, env) {
  */
 async function deactivateItem(id, env) {
   const scope = await productScope(env, 'p');
+  const lotScope = await entityScope(env, 'stock_lots', 'l');
   const row = await env.DB.prepare(
-    `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS stock
-       FROM products p LEFT JOIN stock_lots l ON l.product_id = p.id
-       WHERE p.id = ? AND ${scope.sql} GROUP BY p.id`
-   ).bind(id, ...scope.binds).first();
+     `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS stock
+        FROM products p LEFT JOIN stock_lots l
+          ON l.product_id = p.id AND ${lotScope.sql}
+        WHERE p.id = ? AND ${scope.sql} GROUP BY p.id`
+   ).bind(...lotScope.binds, id, ...scope.binds).first();
 
   if (!row) return json({ error: 'unknown item' }, 404);
   if (row.stock > 0) {
@@ -1241,7 +1245,7 @@ async function listServiceItems(env, { includeInactive = false } = {}) {
        WHERE kind = 'service' AND ${scope.sql}
        ${includeInactive ? '' : 'AND is_active = 1'}
        ORDER BY name`
-  ).bind(...scope.binds).all();
+   ).bind(...scope.binds).all();
   return json(results);
 }
 

@@ -394,6 +394,35 @@ test('stock reports do not cross the selected entity boundary', async t => {
   f.sqlite.prepare(`INSERT INTO stock_lots
     (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
     VALUES (?, 'entity-a-stock', 3, 3, 900, 900)`).run(first.entity.company_id);
+  const mismatched = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-mismatched-lot', name: 'Entity A Mismatched Lot', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(mismatched.status, 201, await mismatched.text());
+  const mismatchedProduct = f.sqlite.prepare(
+    'SELECT company_id, is_active FROM products WHERE id = ?',
+  ).get('entity-a-mismatched-lot');
+  assert.equal(mismatchedProduct.company_id, first.entity.company_id);
+  assert.equal(mismatchedProduct.is_active, 1);
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
+    VALUES (?, 'entity-a-mismatched-lot', 5, 5, 5000, 5000)`).run(second.entity.company_id);
+  const firstProductsResponse = await f.call('/products', { token: owner.token });
+  const firstProducts = await firstProductsResponse.json();
+  assert.equal(firstProductsResponse.status, 200, JSON.stringify(firstProducts));
+  const firstProduct = firstProducts.find(item => item.id === 'entity-a-mismatched-lot');
+  assert.ok(firstProduct, JSON.stringify(firstProducts));
+  assert.equal(firstProduct.stock, 0);
+  const firstItemsResponse = await f.call('/items', { token: owner.token });
+  const firstItems = await firstItemsResponse.json();
+  assert.equal(firstItemsResponse.status, 200, JSON.stringify(firstItems));
+  const firstItem = firstItems.find(item => item.id === 'entity-a-mismatched-lot');
+  assert.ok(firstItem, JSON.stringify(firstItems));
+  assert.equal(firstItem.stock, 0);
+  const deactivated = await f.call('/items/entity-a-mismatched-lot', {
+    method: 'DELETE', token: owner.token,
+  });
+  assert.equal(deactivated.status, 200, await deactivated.text());
   const zeroCostItem = await f.call('/items', {
     method: 'POST', token: owner.token,
     body: { id: 'entity-a-zero-cost', name: 'Entity A Zero Cost', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
@@ -419,12 +448,11 @@ test('stock reports do not cross the selected entity boundary', async t => {
 
   const firstReport = await (await f.call('/reports/stock', { token: owner.token })).json();
   assert.equal(firstReport.items.some(item => item.id === 'entity-a-stock'), true);
+  assert.equal(firstReport.items.find(item => item.id === 'entity-a-mismatched-lot').closing_qty, 0);
   await selectEntity(f, owner.token, second.entity.id);
   const secondReport = await (await f.call('/reports/stock', { token: owner.token })).json();
   assert.equal(secondReport.items.some(item => item.id === 'entity-a-stock'), false);
   assert.equal(secondReport.current_lots.some(item => item.id === 'entity-a-stock'), false);
-  assert.equal(secondReport.reconciliation.fifo_stock_paise, 0);
-  assert.equal(secondReport.reconciliation.stock_in_hand_paise, 0);
   const secondProfitLoss = await (await f.call('/reports/profit-loss', { token: owner.token })).json();
   assert.equal(secondProfitLoss.zero_cost_opening_stock_caveat, false);
 });

@@ -297,6 +297,22 @@ provenance belongs to another entity, with legacy fallback preserved.
 - Full Worker unit suite: **434/434 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 19 — stock-lot join and supplier-return mutation boundary
+
+Legacy `/products` and full `/items` catalog stock aggregates, plus item
+deactivation stock checks, now filter joined lots by the selected entity. The
+supplier-return FIFO update now includes the same capability-aware lot scope as
+its read and snapshot assertion, preventing a mismatched lot marker from being
+mutated by a return batch.
+
+Regression coverage adds an Entity A product with an Entity B lot marker and
+proves Entity A sees zero stock for that product and can deactivate it rather
+than treating Entity B's lot as its own.
+
+- Targeted entity/return tests: **24/24 passed**.
+- Full Worker unit suite: **434/434 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply
