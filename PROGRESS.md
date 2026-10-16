@@ -232,8 +232,8 @@ Fixed item updates to include the same capability-aware entity predicate used by
 the scoped lookup. The previous statement supplied an entity bind without a
 matching SQL placeholder, so entity-local PATCH requests failed; it also lacked
 the defense-in-depth update predicate. The catalog regression now proves that a
- selected entity cannot rename another entity's item while a local update
- succeeds and persists.
+selected entity cannot rename another entity's item while a local update
+succeeds and persists.
 
 - Targeted catalog/entity tests: **17/17 passed**.
 - Full Worker unit suite: **433/433 passed**.

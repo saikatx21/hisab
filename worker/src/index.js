@@ -1171,7 +1171,7 @@ async function updateItem(id, request, env) {
 
   try {
     await env.DB.prepare(
-       `UPDATE products SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?${scope.updateSql}`
+      `UPDATE products SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?${scope.updateSql}`
      ).bind(...cols.map(c => patch[c]), id, ...scope.binds).run();
   } catch (err) {
     const conflict = uniqueConflict(err);
