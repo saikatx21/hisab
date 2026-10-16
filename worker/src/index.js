@@ -4313,6 +4313,7 @@ async function recordCreditNoteAtomic(request, env) {
   // retried after the counters are exhausted; idempotency must not turn that
   // safe retry into an over-return conflict.
   const creditNoteEntityScope = await entityScope(env, 'credit_notes', 'cn');
+  const companyId = companyIdFor(env);
   const existingNote = await env.DB.prepare(
     `SELECT cn.note_no FROM credit_notes cn
       WHERE cn.client_ref = ? AND ${creditNoteEntityScope.sql}`
@@ -4480,14 +4481,14 @@ async function recordCreditNoteAtomic(request, env) {
     `).bind(series, fy),
     env.DB.prepare(`
       INSERT INTO credit_notes
-        (client_ref, source, note_no, note_date, sale_ref, original_invoice_no,
+        (client_ref, source${creditNoteEntityScope.scoped ? ', company_id' : ''}, note_no, note_date, sale_ref, original_invoice_no,
          original_invoice_date, reason, registration, place_of_supply, customer_gstin,
          customer_registered, taxable_paise, cgst_paise, sgst_paise, igst_paise,
          round_off_paise, total_paise, cogs_reversed_paise, stock_return_mode,
          tax_adjusted, gstr1_table, refund_mode, actor_id, business_date)
-      VALUES (?, ?, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?${creditNoteEntityScope.scoped ? ', ?' : ''}, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
-      client_ref, source, series, fy, series, fy, noteDateDb, original_sale_ref,
+      client_ref, source, ...(creditNoteEntityScope.scoped ? [companyId] : []), series, fy, series, fy, noteDateDb, original_sale_ref,
       sale.invoice_no ?? null, originalInvoiceDate, reason, registration,
       sale.place_of_supply ?? null, sale.customer_gstin ?? null,
       String(sale.customer_gstin ?? '').trim() ? 1 : 0,

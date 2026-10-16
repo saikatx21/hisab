@@ -359,6 +359,44 @@ test('stock reports do not cross the selected entity boundary', async t => {
   assert.equal(secondReport.items.some(item => item.id === 'entity-a-stock'), false);
 });
 
+test('credit notes retain the selected entity and do not appear in another entity report', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const created = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-refund', name: 'Entity A Refund', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(created.status, 201, await created.text());
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
+    VALUES (?, 'entity-a-refund', 1, 1, 500, 500)`).run(first.entity.company_id);
+  const sale = await f.call('/sales', {
+    method: 'POST', token: owner.token,
+    body: { client_ref: 'entity-a-refund-sale', total: 1000, items: [{ id: 'entity-a-refund', qty: 1 }] },
+  });
+  assert.equal(sale.status, 201, await sale.text());
+  const saleLine = f.sqlite.prepare('SELECT id FROM sale_lines WHERE sale_ref = ?').get('entity-a-refund-sale');
+
+  const note = await f.call('/credit-notes', {
+    method: 'POST', token: owner.token,
+    body: {
+      client_ref: 'entity-a-credit-note', original_sale_ref: 'entity-a-refund-sale',
+      lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cash', tax_adjusted: 0,
+    },
+  });
+  assert.equal(note.status, 201, await note.text());
+  assert.equal(f.sqlite.prepare('SELECT company_id FROM credit_notes WHERE client_ref = ?').get('entity-a-credit-note').company_id, first.entity.company_id);
+
+  await selectEntity(f, owner.token, second.entity.id);
+  const report = await (await f.call('/reports/sales-register', { token: owner.token })).json();
+  assert.equal(report.documents.some(row => row.document_ref === 'entity-a-credit-note'), false);
+});
+
 test('purchase register and supplier returns do not cross the selected entity boundary', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });

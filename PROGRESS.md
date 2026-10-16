@@ -201,6 +201,18 @@ also proves an entity cannot return another entity's purchase line or purchase.
 - Full Worker unit suite: **432/432 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 11 — credit-note entity persistence boundary
+
+Credit-note creation now writes the server-derived entity into the additive
+`credit_notes.company_id` column when that capability is present. Older
+0001–0005 fixtures continue to use the legacy insert shape. The HTTP regression
+creates a sale and credit note in Entity A, verifies the stored company marker,
+and proves Entity B's sales register cannot see the note.
+
+- Targeted credit-note/entity tests: **29/29 passed**.
+- Full Worker unit suite: **433/433 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply
