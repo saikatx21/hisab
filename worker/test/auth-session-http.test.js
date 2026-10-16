@@ -19,6 +19,7 @@ const migrations = [
   '0029_entity_settings.sql',
   '0030_product_entity_scope.sql',
   '0031_sales_entity_scope.sql',
+  '0032_stock_lot_entity_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -300,8 +301,8 @@ test('persisted sales do not cross selected entities and retry stays scoped', as
   });
   assert.equal(created.status, 201, await created.text());
   f.sqlite.prepare(`INSERT INTO stock_lots
-    (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
-    VALUES ('entity-a-good', 1, 1, 500, 500)`).run();
+    (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
+    VALUES (?, 'entity-a-good', 1, 1, 500, 500)`).run(first.entity.company_id);
 
   const body = {
     client_ref: 'entity-a-sale-1', source: 'web', total: 1000,
@@ -327,6 +328,30 @@ test('persisted sales do not cross selected entities and retry stays scoped', as
   assert.equal(retry.status, 200, JSON.stringify(retryBody));
   assert.equal(retryBody.duplicate, true);
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM sales WHERE client_ref = ?').get(body.client_ref).n, 1);
+});
+
+test('stock reports do not cross the selected entity boundary', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const created = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-stock', name: 'Entity A Stock', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(created.status, 201, await created.text());
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
+    VALUES (?, 'entity-a-stock', 3, 3, 900, 900)`).run(first.entity.company_id);
+
+  const firstReport = await (await f.call('/reports/stock', { token: owner.token })).json();
+  assert.equal(firstReport.items.some(item => item.id === 'entity-a-stock'), true);
+  await selectEntity(f, owner.token, second.entity.id);
+  const secondReport = await (await f.call('/reports/stock', { token: owner.token })).json();
+  assert.equal(secondReport.items.some(item => item.id === 'entity-a-stock'), false);
 });
 
 test('an admin can define an entity role and assign it without gaining owner access', async t => {

@@ -395,13 +395,16 @@ export async function reportPurchaseRegister(db, options = {}) {
 
 // Reconstruct immutable stock movements, not today's remaining balances.
 // Return lots may carry copied receipt dates: count them only at the note date.
-async function stockEvents(db, endUtc) {
+async function stockEvents(db, endUtc, companyId) {
+  const lotScope = await entityScope(db, 'stock_lots', 'l', companyId);
+  const salesScope = await entityScope(db, 'sales', 's', companyId);
+  const creditScope = await entityScope(db, 'credit_notes', 'cn', companyId);
   const { results } = await db.prepare(
     `SELECT l.product_id, l.received_at AS occurred_at, 'receipt' AS event_type,
             l.id AS event_id, l.qty_in AS qty_delta, l.cost_in_paise AS value_delta,
             0 AS written_off_qty, 0 AS written_off_value_paise
        FROM stock_lots l
-      WHERE l.received_at < ?
+       WHERE l.received_at < ? AND ${lotScope.sql}
         AND NOT EXISTS (
           SELECT 1 FROM return_allocations ra WHERE ra.lot_id = l.id AND ra.mode = 'new_lot'
         )
@@ -410,7 +413,7 @@ async function stockEvents(db, endUtc) {
        FROM cogs_allocations ca
        JOIN sale_lines sl ON sl.id = ca.sale_line_id
        JOIN sales s ON s.client_ref = sl.sale_ref
-      WHERE s.sold_at < ?
+       WHERE s.sold_at < ? AND ${salesScope.sql}
       UNION ALL
      SELECT cnl.product_id, cn.note_date,
             CASE WHEN ra.mode = 'none' THEN 'return_written_off' ELSE 'return_to_stock' END,
@@ -422,19 +425,25 @@ async function stockEvents(db, endUtc) {
        FROM return_allocations ra
        JOIN credit_note_lines cnl ON cnl.id = ra.credit_note_line_id
        JOIN credit_notes cn ON cn.client_ref = cnl.note_ref
-      WHERE cn.note_date < ?
+       WHERE cn.note_date < ? AND ${creditScope.sql}
       ORDER BY occurred_at, event_type, event_id`
-  ).bind(endUtc, endUtc, endUtc).all();
+  ).bind(
+    endUtc, ...lotScope.binds,
+    endUtc, ...salesScope.binds,
+    endUtc, ...creditScope.binds,
+  ).all();
   return results;
 }
 
 export async function reportStockRegister(db, options = {}) {
   const bounds = asOfBounds(options);
   const period = await reportPeriod(db, { from: options.from, to: bounds.as_of });
-  const events = await stockEvents(db, bounds.to_exclusive_utc);
+  const events = await stockEvents(db, bounds.to_exclusive_utc, options.companyId);
+  const productScope = await entityScope(db, 'products', 'p', options.companyId);
   const { results: products } = await db.prepare(
-    `SELECT id, name, unit, tax_code FROM products WHERE kind = 'good' ORDER BY name`
-  ).all();
+    `SELECT id, name, unit, tax_code FROM products p
+      WHERE kind = 'good' AND ${productScope.sql} ORDER BY name`
+  ).bind(...productScope.binds).all();
   const byProduct = new Map(products.map(product => [product.id, {
     ...product, opening_qty: 0, opening_value_paise: 0, received_qty: 0,
     received_value_paise: 0, sold_qty: 0, sold_value_paise: 0,
@@ -477,7 +486,7 @@ export async function reportStockRegister(db, options = {}) {
   // disagree, that is exactly what reportStockIntegrity below exists to catch;
   // overwriting one with the other here would hide the disagreement instead.
   const isCurrent = !options.as_of || options.as_of === todayInIndia();
-  const currentLots = isCurrent ? await stockReport(db) : undefined;
+  const currentLots = isCurrent ? await stockReport(db, { companyId: options.companyId }) : undefined;
   const totals = {
     opening_qty: sum(items, 'opening_qty'), opening_value_paise: sum(items, 'opening_value_paise'),
     received_qty: sum(items, 'received_qty'), received_value_paise: sum(items, 'received_value_paise'),
@@ -503,11 +512,13 @@ export async function reportStockIntegrity(db, options = {}) {
   // no date filter (that is what "remaining" already means). Historical: that
   // column only reflects today's state, so reconstruct the as-of value from
   // the same immutable event stream the stock register uses.
+  const lotScope = await entityScope(db, 'stock_lots', 'l', options.companyId);
   const fifoValue = isCurrent
     ? money((await db.prepare(
-        'SELECT COALESCE(SUM(cost_remaining_paise), 0) AS value_paise FROM stock_lots'
-      ).first())?.value_paise)
-    : (await stockEvents(db, bounds.to_exclusive_utc))
+        `SELECT COALESCE(SUM(l.cost_remaining_paise), 0) AS value_paise
+           FROM stock_lots l WHERE ${lotScope.sql}`
+      ).bind(...lotScope.binds).first())?.value_paise)
+    : (await stockEvents(db, bounds.to_exclusive_utc, options.companyId))
         .reduce((total, row) => total + money(row.value_delta), 0);
 
   const ledger = await db.prepare(

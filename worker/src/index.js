@@ -2751,9 +2751,10 @@ async function addOpeningStock(id, request, env) {
     // received_at in the past so opening stock sits at the head of the FIFO
     // queue: it was on the shelf before anything bought since, so it should sell
     // first.
-    lotInsert(env.DB, {
-      productId: id, qty, costPaise: cost_paise, receivedAt: '1970-01-02 00:00:00',
-    }),
+      lotInsert(env.DB, {
+       productId: id, qty, costPaise: cost_paise, receivedAt: '1970-01-02 00:00:00',
+       companyId: await stockCompanyId(env),
+     }),
     ...voucherStatements(
       env.DB,
       { type: 'journal', ref, narration: `Opening stock ${id}` },
@@ -2873,11 +2874,15 @@ async function hasProductCompanyScope(db) {
 }
 
 async function hasTableColumn(db, table, column) {
-  if (!/^(sales|sale_payments|credit_notes|products)$/.test(table)) {
+  if (!/^(sales|sale_payments|credit_notes|products|stock_lots)$/.test(table)) {
     throw new Error(`unsupported schema capability table: ${table}`);
   }
   const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
   return results.some(candidate => candidate.name === column);
+}
+
+async function stockCompanyId(env) {
+  return (await hasTableColumn(env.DB, 'stock_lots', 'company_id')) ? companyIdFor(env) : null;
 }
 
 async function entityScope(env, table, alias = '') {
@@ -3085,7 +3090,7 @@ async function recordSale(request, env) {
 
   try {
     for (const line of lines) {
-      const plan = await planConsume(env.DB, line.product, line.qty);
+      const plan = await planConsume(env.DB, line.product, line.qty, { companyId: companyIdFor(env) });
       line.cogs = plan.cogsPaise;
       cogsTotal += plan.cogsPaise;
       stockStatements.push(...plan.statements);
@@ -3440,6 +3445,7 @@ async function recordPurchase(request, env) {
 
   const settings = await loadSettings(env);
   const companyId = companyIdFor(env);
+  const stockId = await stockCompanyId(env);
   const sellerState = normalizeStateCode(settings.state_code) ?? '';
 
   // Same trust boundary as a sale: the supplier's state decides whether input
@@ -3558,7 +3564,7 @@ async function recordPurchase(request, env) {
       // inserted between the two would be picked up instead.
       lotInsert(env.DB, {
         productId: l.productId, qty: l.qty, costPaise: l.costPaise,
-        linkPurchaseLine: true,
+        linkPurchaseLine: true, companyId: stockId,
       }),
     ]),
     ...voucherStatements(

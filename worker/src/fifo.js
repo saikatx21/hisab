@@ -17,6 +17,17 @@ export class PurchaseReturnRejection extends Error {
   }
 }
 
+async function stockScope(db, companyId, alias = '') {
+  if (!companyId) return { sql: '1 = 1', binds: [] };
+  try {
+    const { results } = await db.prepare('PRAGMA table_info(stock_lots)').all();
+    if (results.some(column => column.name === 'company_id')) {
+      return { sql: `${alias ? `${alias}.` : ''}company_id = ?`, binds: [companyId] };
+    }
+  } catch { /* legacy/unit fixtures may not expose PRAGMA */ }
+  return { sql: '1 = 1', binds: [] };
+}
+
 function returnCost(costRemaining, qtyTaken, qtyRemaining) {
   if (qtyTaken === qtyRemaining) return costRemaining;
   const product = costRemaining * qtyTaken;
@@ -41,7 +52,7 @@ function returnCost(costRemaining, qtyTaken, qtyRemaining) {
  * @returns {Promise<{allocations: Array, cogsPaise: number, statements: Array}>}
  * @throws {InsufficientStock} when the lots cannot cover `qty`
  */
-export async function planConsume(db, item, qty) {
+export async function planConsume(db, item, qty, { companyId = null } = {}) {
   if (item.kind === 'service') {
     // A service has nothing to deplete and no cost of goods. One early return
     // here is why no caller downstream needs to know the difference, and why
@@ -49,14 +60,16 @@ export async function planConsume(db, item, qty) {
     return { allocations: [], cogsPaise: 0, statements: [] };
   }
 
+  const scope = await stockScope(db, companyId, 'l');
+  const updateScope = await stockScope(db, companyId);
   const { results: lots } = await db
     .prepare(
       `SELECT id, qty_remaining, cost_remaining_paise
-         FROM stock_lots
-        WHERE product_id = ? AND qty_remaining > 0
+         FROM stock_lots l
+         WHERE product_id = ? AND qty_remaining > 0 AND ${scope.sql}
         ORDER BY received_at, id`   // this ordering is the FIFO queue
     )
-    .bind(item.id)
+    .bind(item.id, ...scope.binds)
     .all();
 
   const available = lots.reduce((s, l) => s + l.qty_remaining, 0);
@@ -99,8 +112,8 @@ export async function planConsume(db, item, qty) {
         `UPDATE stock_lots
             SET qty_remaining = qty_remaining - ?,
                 cost_remaining_paise = cost_remaining_paise - ?
-          WHERE id = ?`
-      ).bind(take, cost, lot.id)
+          WHERE id = ? AND ${updateScope.sql}`
+      ).bind(take, cost, lot.id, ...updateScope.binds)
     );
 
     cogsPaise += cost;
@@ -120,7 +133,7 @@ export async function planConsume(db, item, qty) {
  * a zero-quantity allocation, which violates the table CHECK and rolls back the
  * complete D1 batch rather than allowing a zero-row UPDATE to succeed silently.
  */
-export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) {
+export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef, { companyId = null } = {}) {
   if (!Number.isSafeInteger(purchaseLineId) || purchaseLineId <= 0 ||
       !Number.isSafeInteger(qty) || qty <= 0 ||
       typeof debitNoteRef !== 'string' || debitNoteRef.length === 0) {
@@ -129,12 +142,14 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) 
     );
   }
 
+  const scope = await stockScope(db, companyId, 'l');
+  const updateScope = await stockScope(db, companyId);
   const { results: lots } = await db.prepare(`
       SELECT id, product_id, purchase_line_id, qty_remaining, cost_remaining_paise
-        FROM stock_lots
-       WHERE purchase_line_id = ? AND qty_remaining > 0
+        FROM stock_lots l
+       WHERE purchase_line_id = ? AND qty_remaining > 0 AND ${scope.sql}
        ORDER BY received_at, id
-    `).bind(purchaseLineId).all();
+    `).bind(purchaseLineId, ...scope.binds).all();
 
   let available = 0;
   for (const lot of lots) {
@@ -183,20 +198,21 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) 
         SELECT (SELECT id FROM purchase_debit_note_lines
                  WHERE note_ref = ? AND purchase_line_id = ?), ?, ?, 0, 0, 'original_lot'
          WHERE NOT EXISTS (
-           SELECT 1 FROM stock_lots
-            WHERE id = ? AND purchase_line_id = ?
+            SELECT 1 FROM stock_lots l
+             WHERE id = ? AND purchase_line_id = ? AND ${updateScope.sql}
               AND qty_remaining = ? AND cost_remaining_paise = ?
          )
-      `).bind(
-        debitNoteRef, purchaseLineId, purchaseLineId, lot.id,
-        lot.id, purchaseLineId, lot.qty_remaining, lot.cost_remaining_paise,
-      ),
+       `).bind(
+         debitNoteRef, purchaseLineId, purchaseLineId, lot.id,
+         lot.id, purchaseLineId, lot.qty_remaining, lot.cost_remaining_paise,
+         ...scope.binds,
+       ),
       db.prepare(`
         UPDATE stock_lots
            SET qty_remaining = qty_remaining - ?,
                cost_remaining_paise = cost_remaining_paise - ?
          WHERE id = ? AND purchase_line_id = ?
-      `).bind(take, cost, lot.id, purchaseLineId),
+      `).bind(take, cost, lot.id, purchaseLineId, ...updateScope.binds),
     );
   }
 
@@ -213,19 +229,20 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) 
  * construction — there is no separate valuation pass to disagree with it.
  * Services are excluded: they have no stock to report.
  */
-export async function stockReport(db) {
+export async function stockReport(db, { companyId = null } = {}) {
+  const lotScope = await stockScope(db, companyId, 'l');
   const { results } = await db
     .prepare(
       `SELECT p.id, p.name, p.unit, p.tax_code,
               COALESCE(SUM(l.qty_remaining), 0)        AS qty,
               COALESCE(SUM(l.cost_remaining_paise), 0) AS value_paise
          FROM products p
-         LEFT JOIN stock_lots l ON l.product_id = p.id
+         LEFT JOIN stock_lots l ON l.product_id = p.id AND ${lotScope.sql}
         WHERE p.kind = 'good'
         GROUP BY p.id
         ORDER BY p.name`
-    )
-    .all();
+     )
+     .bind(...lotScope.binds).all();
   return results;
 }
 
@@ -246,12 +263,15 @@ export async function stockReport(db) {
  *    line happened to be inserted last, from an unrelated product, producing a
  *    false audit trail. See test/api.test.js.
  */
-export function lotInsert(db, { productId, qty, costPaise, receivedAt = null, linkPurchaseLine = false }) {
+export function lotInsert(db, { productId, qty, costPaise, receivedAt = null, linkPurchaseLine = false, companyId = null }) {
   const purchaseLine = linkPurchaseLine ? '(SELECT MAX(id) FROM purchase_lines)' : 'NULL';
+  const companyColumn = companyId === null ? '' : ', company_id';
+  const companyValue = companyId === null ? '' : ', ?';
   return db.prepare(
     `INSERT INTO stock_lots
        (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise,
-        purchase_line_id, received_at)
-     VALUES (?, ?, ?, ?, ?, ${purchaseLine}, COALESCE(?, CURRENT_TIMESTAMP))`
-  ).bind(productId, qty, qty, costPaise, costPaise, receivedAt);
+        purchase_line_id, received_at${companyColumn})
+     VALUES (?, ?, ?, ?, ?, ${purchaseLine}, COALESCE(?, CURRENT_TIMESTAMP)${companyValue})`
+  ).bind(productId, qty, qty, costPaise, costPaise, receivedAt,
+    ...(companyId === null ? [] : [companyId]));
 }

@@ -155,6 +155,23 @@ Reports/GSTR queries, stock lots, FIFO allocations, vouchers, and sale-line
 foreign-key scope still need follow-up slices before full multi-entity financial
 isolation can be claimed.
 
+### Phase 5 Slice 8 — stock-lot and FIFO entity boundary
+
+Added `0032_stock_lot_entity_scope.sql` with an additive `stock_lots.company_id`
+column and FIFO index. Sale consumption, supplier-return planning, opening-stock
+lots, purchase-created lots, current stock snapshots, historical stock events,
+stock-register products, and stock-integrity FIFO totals now use the selected
+entity when the new column exists. Legacy/unit fixtures retain the capability
+fallback.
+
+Added a regression test proving an Entity A lot appears in Entity A’s stock
+report but not Entity B’s report. Existing FIFO arithmetic and report tests
+remain green.
+
+- Targeted stock/auth/report tests: **43/43 passed**.
+- Full Worker unit suite: **431/431 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply
