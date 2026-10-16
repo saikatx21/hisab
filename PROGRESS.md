@@ -133,6 +133,28 @@ Added a regression test that creates an item in Entity A and verifies it is not
 - Full Worker unit suite: **429/429 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 6 — persisted sales entity boundary
+
+Added `0031_sales_entity_scope.sql` with additive `company_id` columns on
+`sales`, `sale_payments`, and `credit_notes`, plus company/date indexes. Sale
+creation writes the server-derived entity, sale idempotency is checked within
+that entity, and history/detail/print routes no longer expose another entity’s
+sale. Purchase/catalog resolution and commercial credit-note source reads use
+the same capability-aware scope where their direct sales lookup is involved.
+
+Added a two-entity regression test covering sale creation, history isolation,
+bill/detail isolation, cross-entity retry behavior, and same-entity idempotent
+retry. Legacy fixtures without the new columns continue through the existing
+schema-capability fallback.
+
+- Targeted auth/sales/refund tests: **30/30 passed**.
+- Full Worker unit suite: **430/430 passed**.
+- Syntax checks and `git diff --check` passed.
+
+Reports/GSTR queries, stock lots, FIFO allocations, vouchers, and sale-line
+foreign-key scope still need follow-up slices before full multi-entity financial
+isolation can be claimed.
+
 ## Phase 4 e-invoice evidence slice — 2026-10-15
 
 Added migration `0024_einvoice_evidence.sql` with provider-neutral document,

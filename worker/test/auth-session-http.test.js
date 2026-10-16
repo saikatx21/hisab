@@ -18,6 +18,7 @@ const migrations = [
   '0028_entity_user_permission_overrides.sql',
   '0029_entity_settings.sql',
   '0030_product_entity_scope.sql',
+  '0031_sales_entity_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -283,6 +284,45 @@ test('catalog items do not cross the selected entity boundary', async t => {
     body: { client_ref: 'entity-b-sale-1', source: 'web', total: 1000, items: [{ id: 'entity-a-item', qty: 1 }] },
   });
   assert.equal(crossEntitySale.status, 400, await crossEntitySale.text());
+});
+
+test('persisted sales do not cross selected entities and retry stays scoped', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const created = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-good', name: 'Entity A Good', kind: 'good', price: 1000, gst_rate_bps: 1800, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(created.status, 201, await created.text());
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
+    VALUES ('entity-a-good', 1, 1, 500, 500)`).run();
+
+  const body = {
+    client_ref: 'entity-a-sale-1', source: 'web', total: 1000,
+    items: [{ id: 'entity-a-good', qty: 1 }],
+  };
+  const sale = await f.call('/sales', { method: 'POST', token: owner.token, body });
+  assert.equal(sale.status, 201, await sale.text());
+
+  await selectEntity(f, owner.token, second.entity.id);
+  const history = await f.call('/sales?limit=500', { token: owner.token });
+  assert.equal(history.status, 200);
+  assert.equal((await history.json()).sales.some(row => row.client_ref === body.client_ref), false);
+  assert.equal((await f.call(`/sales/${body.client_ref}`, { token: owner.token })).status, 404);
+  assert.equal((await f.call(`/sales/${body.client_ref}?format=a4`, { token: owner.token })).status, 404);
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const retry = await f.call('/sales', { method: 'POST', token: owner.token, body });
+  const retryBody = await retry.json();
+  assert.equal(retry.status, 200, JSON.stringify(retryBody));
+  assert.equal(retryBody.duplicate, true);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM sales WHERE client_ref = ?').get(body.client_ref).n, 1);
 });
 
 test('an admin can define an entity role and assign it without gaining owner access', async t => {

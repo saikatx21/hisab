@@ -2779,12 +2779,14 @@ async function getSale(ref, url, env, adminDetail = false) {
   // supply that wrongly shows tax is a compliance problem, not a display bug.
   const format = url.searchParams.get('format');
 
+  const salesScope = await entityScope(env, 'sales', 's');
   const sale = await env.DB.prepare(
-    `SELECT client_ref, source, total, sold_at, invoice_no, taxable_paise,
-            cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise,
-            cogs_paise, place_of_supply, customer_gstin, payment_mode
-       FROM sales WHERE client_ref = ?`
-  ).bind(ref).first();
+    `SELECT s.client_ref, s.source, s.total, s.sold_at, s.invoice_no, s.taxable_paise,
+             s.cgst_paise, s.sgst_paise, s.igst_paise, s.round_off_paise, s.total_paise,
+             s.cogs_paise, s.place_of_supply, s.customer_gstin, s.payment_mode
+        FROM sales s
+       WHERE s.client_ref = ? AND ${salesScope.sql}`
+  ).bind(ref, ...salesScope.binds).first();
 
   if (!sale) return json({ error: 'unknown sale' }, 404);
 
@@ -2867,8 +2869,25 @@ function companyIdFor(env) {
 }
 
 async function hasProductCompanyScope(db) {
-  const { results } = await db.prepare('PRAGMA table_info(products)').all();
-  return results.some(column => column.name === 'company_id');
+  return hasTableColumn(db, 'products', 'company_id');
+}
+
+async function hasTableColumn(db, table, column) {
+  if (!/^(sales|sale_payments|credit_notes|products)$/.test(table)) {
+    throw new Error(`unsupported schema capability table: ${table}`);
+  }
+  const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
+  return results.some(candidate => candidate.name === column);
+}
+
+async function entityScope(env, table, alias = '') {
+  const scoped = await hasTableColumn(env.DB, table, 'company_id');
+  const prefix = alias ? `${alias}.` : '';
+  return {
+    sql: scoped ? `${prefix}company_id = ?` : '1 = 1',
+    binds: scoped ? [companyIdFor(env)] : [],
+    scoped,
+  };
 }
 
 async function productScope(env, alias = '') {
@@ -2944,6 +2963,15 @@ async function recordSale(request, env) {
     }
   }
   const src = source === 'android' ? 'android' : 'web';
+
+  // Resolve an idempotent retry before planning stock or rebuilding the
+  // invoice. A successful first sale may have consumed the last unit, and a
+  // retry must still return the original success for this selected entity.
+  const existingSaleScope = await entityScope(env, 'sales', 's');
+  const existingSale = await env.DB.prepare(
+    `SELECT 1 FROM sales s WHERE s.client_ref = ? AND ${existingSaleScope.sql}`
+  ).bind(client_ref, ...existingSaleScope.binds).first();
+  if (existingSale) return json({ ok: true, duplicate: true }, 200);
 
   // Validated rather than defaulted: settlementAccount() used to fall through to
   // Cash in Hand for anything it did not recognise, so a typo like "cheque"
@@ -3108,6 +3136,8 @@ async function recordSale(request, env) {
   const invoiceNo =
     `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
         FROM invoice_series WHERE series = ? AND fy = ?)`;
+  const salesEntityScope = await entityScope(env, 'sales');
+  const paymentEntityScope = await entityScope(env, 'sale_payments');
 
   const allocStatements = [...allocByProduct].flatMap(([productId, allocations]) =>
     allocations.map(a => env.DB.prepare(
@@ -3128,25 +3158,27 @@ async function recordSale(request, env) {
 
     env.DB.prepare(
       `INSERT INTO sales
-         (client_ref, source, total, items, invoice_no, taxable_paise,
-          cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise,
-          cogs_paise, total_mismatch, place_of_supply, customer_gstin, payment_mode,
-          actor_id, business_date)
-       VALUES (?, ?, ?, ?, ${invoiceNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          (client_ref, source, total, items, invoice_no, taxable_paise,
+           cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise,
+           cogs_paise, total_mismatch, place_of_supply, customer_gstin, payment_mode,
+           actor_id, business_date${salesEntityScope.scoped ? ', company_id' : ''})
+        VALUES (?, ?, ?, ?, ${invoiceNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${salesEntityScope.scoped ? ', ?' : ''})`
     ).bind(
       client_ref, src, total, JSON.stringify(items),
       series, fy, series, fy,
       totals.taxable, totals.cgst, totals.sgst, totals.igst, totals.roundOff,
       totals.total, cogsTotal,
-      total === totals.total ? 0 : 1,
-      ctx.buyerState, body.customer_gstin ?? null, paymentMode,
-      body.actor_id ?? null, body.business_date ?? null,
-    ),
+       total === totals.total ? 0 : 1,
+       ctx.buyerState, body.customer_gstin ?? null, paymentMode,
+       body.actor_id ?? null, body.business_date ?? null,
+       ...(salesEntityScope.scoped ? [companyIdFor(env)] : []),
+      ),
 
     ...(payments ?? []).map(payment => env.DB.prepare(
-      `INSERT INTO sale_payments (sale_ref, payment_mode, amount_paise)
-       VALUES (?, ?, ?)`
-    ).bind(client_ref, payment.paymentMode, payment.amountPaise)),
+      `INSERT INTO sale_payments (sale_ref, payment_mode, amount_paise${paymentEntityScope.scoped ? ', company_id' : ''})
+       VALUES (?, ?, ?${paymentEntityScope.scoped ? ', ?' : ''})`
+    ).bind(client_ref, payment.paymentMode, payment.amountPaise,
+      ...(paymentEntityScope.scoped ? [companyIdFor(env)] : []))),
 
     ...lines.map(l => env.DB.prepare(
       `INSERT INTO sale_lines
@@ -3189,9 +3221,10 @@ async function recordSale(request, env) {
     // the till a sale succeeded when nothing was written: the receipt prints,
     // the cash goes in the drawer, and no record of it exists anywhere.
     if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? '')) {
+      const salesScope = await entityScope(env, 'sales', 's');
       const existing = await env.DB
-        .prepare('SELECT 1 FROM sales WHERE client_ref = ?')
-        .bind(client_ref)
+        .prepare(`SELECT 1 FROM sales s WHERE s.client_ref = ? AND ${salesScope.sql}`)
+        .bind(client_ref, ...salesScope.binds)
         .first();
       if (existing) return json({ ok: true, duplicate: true }, 200);
       console.error('sale rolled back on a constraint other than client_ref', client_ref, err);
@@ -3231,13 +3264,17 @@ async function listSales(url, env) {
      cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise,
      cogs_paise, total_mismatch, place_of_supply, payment_mode`;
 
-  const { results } = since
-    ? await env.DB.prepare(
-        `SELECT ${cols} FROM sales WHERE sold_at >= ? ORDER BY sold_at DESC LIMIT ?`
-      ).bind(since, limit).all()
-    : await env.DB.prepare(
-        `SELECT ${cols} FROM sales ORDER BY sold_at DESC LIMIT ?`
-      ).bind(limit).all();
+  const salesScope = await entityScope(env, 'sales', 's');
+  const where = [salesScope.sql];
+  const binds = [...salesScope.binds];
+  if (since) {
+    where.push('s.sold_at >= ?');
+    binds.push(since);
+  }
+  binds.push(limit);
+  const { results } = await env.DB.prepare(
+    `SELECT ${cols} FROM sales s WHERE ${where.join(' AND ')} ORDER BY s.sold_at DESC LIMIT ?`
+  ).bind(...binds).all();
 
   const sales = results.map(r => ({ ...r, items: JSON.parse(r.items) }));
 
@@ -4263,9 +4300,11 @@ async function recordCreditNoteAtomic(request, env) {
   // Return the original result before planning. A lost response can be
   // retried after the counters are exhausted; idempotency must not turn that
   // safe retry into an over-return conflict.
+  const creditNoteEntityScope = await entityScope(env, 'credit_notes', 'cn');
   const existingNote = await env.DB.prepare(
-    'SELECT note_no FROM credit_notes WHERE client_ref = ?'
-  ).bind(client_ref).first();
+    `SELECT cn.note_no FROM credit_notes cn
+      WHERE cn.client_ref = ? AND ${creditNoteEntityScope.sql}`
+  ).bind(client_ref, ...creditNoteEntityScope.binds).first();
   if (existingNote) return json({ ok: true, duplicate: true, credit_note_no: existingNote.note_no }, 200);
 
   const issuedDate = refundDate(note_date ?? business_date);
@@ -4281,12 +4320,13 @@ async function recordCreditNoteAtomic(request, env) {
     return json({ error: 'credit_note_series would produce a document number longer than 16 characters' }, 500);
   const fy = fyLabel(issuedDate, settings.fy_start ?? '04-01');
 
+  const salesEntityScope = await entityScope(env, 'sales', 's');
   const sale = await env.DB.prepare(`
-    SELECT client_ref, total, sold_at, invoice_no, taxable_paise, cgst_paise,
+    SELECT s.client_ref, s.total, s.sold_at, s.invoice_no, s.taxable_paise, s.cgst_paise,
            sgst_paise, igst_paise, round_off_paise, total_paise, place_of_supply,
            customer_gstin, payment_mode
-      FROM sales WHERE client_ref = ?
-  `).bind(original_sale_ref).first();
+      FROM sales s WHERE s.client_ref = ? AND ${salesEntityScope.sql}
+  `).bind(original_sale_ref, ...salesEntityScope.binds).first();
   if (!sale) return json({ error: `sale ${original_sale_ref} does not exist` }, 404);
 
   const supplyDate = refundDate(sale.sold_at);
@@ -4356,10 +4396,10 @@ async function recordCreditNoteAtomic(request, env) {
   const taxPaise = safeAdd(safeAdd(cgstPaise, sgstPaise), igstPaise);
   const beforeRound = safeAdd(taxablePaise, taxPaise);
   const returned = await env.DB.prepare(
-    `SELECT COUNT(*) AS note_count, COALESCE(SUM(total_paise), 0) AS total_paise,
+    `SELECT COUNT(*) AS note_count, COALESCE(SUM(cn.total_paise), 0) AS total_paise,
       COALESCE(SUM(taxable_paise + cgst_paise + sgst_paise + igst_paise), 0) AS gross_paise
-      FROM credit_notes WHERE sale_ref = ?`
-  ).bind(original_sale_ref).first();
+      FROM credit_notes cn WHERE cn.sale_ref = ? AND ${creditNoteEntityScope.sql}`
+  ).bind(original_sale_ref, ...creditNoteEntityScope.binds).first();
   if (!Number.isSafeInteger(returned.total_paise) || returned.total_paise < 0)
     return json({ error: 'existing credit-note totals are invalid' }, 500);
   const originalTotal = Number.isSafeInteger(sale.total_paise) ? sale.total_paise : sale.total;
