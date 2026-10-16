@@ -239,7 +239,7 @@ class MainActivity : AppCompatActivity() {
     // refresh if the network happens to be up.
     // -----------------------------------------------------------------------
     private fun loadCatalog() = lifecycleScope.launch {
-        catalog = dao.products()
+        catalog = dao.products(PosApi.cacheCompanyId)
         // A recreated Activity can restore a sale before Room has returned the
         // cache. Keep those snapshot products available for the cart and tiles.
         catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }
@@ -263,7 +263,7 @@ class MainActivity : AppCompatActivity() {
             // Replace rather than upsert: an item deactivated on the server must
             // disappear from this device, or its tile keeps working offline and
             // every sale of it is rejected at sync.
-            dao.replaceCatalog(fresh)
+            dao.replaceCatalog(PosApi.cacheCompanyId, fresh)
             catalog = (fresh + cart.values.map { it.product }).distinctBy { it.id }
 
             // Settings are only allowed to change an empty cart. A server refresh
@@ -292,7 +292,7 @@ class MainActivity : AppCompatActivity() {
                 message.contains(" 403") -> "API access denied"
                 else -> "Offline or server unavailable"
             }
-            status("$state · cached catalog (${dao.pendingCount()} queued)")
+            status("$state · cached catalog (${dao.pendingCount(PosApi.cacheCompanyId)} queued)")
         }
     }
 
@@ -303,8 +303,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSyncQueue() {
         lifecycleScope.launch {
-            val pending = withContext(Dispatchers.IO) { dao.pendingSales() }
-            val failed = withContext(Dispatchers.IO) { dao.failedSales() }
+            val pending = withContext(Dispatchers.IO) { dao.pendingSales(PosApi.cacheCompanyId) }
+            val failed = withContext(Dispatchers.IO) { dao.failedSales(PosApi.cacheCompanyId) }
             val recovery = failedSalesAction(failed.size, PosApi.configured)
             val message = buildString {
                 if (pending.isEmpty() && failed.isEmpty()) {
@@ -353,7 +353,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun retryFailedSales() {
         lifecycleScope.launch {
-            withContext(Dispatchers.IO) { dao.retryFailed() }
+            withContext(Dispatchers.IO) { dao.retryFailed(PosApi.cacheCompanyId) }
             SyncWorker.enqueue(this@MainActivity)
             refreshSyncStatus()
             toast(getString(R.string.sync_queue_retry_started))
@@ -469,6 +469,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             dao.queueSale(
                 SaleEntity(
+                    companyId = PosApi.cacheCompanyId,
                     clientRef = ref,
                     totalPaise = total,
                     itemsJson = items,
@@ -477,12 +478,12 @@ class MainActivity : AppCompatActivity() {
                     paymentsJson = paymentsJson,
                 )
             )
-            sold.forEach { (id, qty) -> dao.decrementStock(id, qty) }
+            sold.forEach { (id, qty) -> dao.decrementStock(PosApi.cacheCompanyId, id, qty) }
 
             cart.clear()
             splitPayments = emptyList()
             cartView.lastId = null
-            catalog = dao.products()
+            catalog = dao.products(PosApi.cacheCompanyId)
             showFiltered()
             renderCart()
 
@@ -628,7 +629,7 @@ class MainActivity : AppCompatActivity() {
 
             if (bill == null) {
                 toast(
-                    if (dao.pendingCount() > 0)
+                    if (dao.pendingCount(PosApi.cacheCompanyId) > 0)
                         "Bill needs the server — this sale hasn't synced yet"
                     else "Could not fetch the bill"
                 )
@@ -678,8 +679,8 @@ class MainActivity : AppCompatActivity() {
      * priority over the pending count in the status line.
      */
     private suspend fun refreshSyncStatus() {
-        val failed = dao.failedCount()
-        val pending = dao.pendingCount()
+        val failed = dao.failedCount(PosApi.cacheCompanyId)
+        val pending = dao.pendingCount(PosApi.cacheCompanyId)
         when {
             failed > 0 -> {
                 b.syncStatus.text = "$failed sale(s) REJECTED · not recorded on the server"
@@ -768,6 +769,7 @@ class MainActivity : AppCompatActivity() {
                 val qty = item.optInt("qty", 0)
                 if (qty < 1) return@repeat
                 val product = ProductEntity(
+                    companyId = PosApi.cacheCompanyId,
                     id = item.getString("id"),
                     name = item.getString("name"),
                     pricePaise = item.getInt("price_paise"),

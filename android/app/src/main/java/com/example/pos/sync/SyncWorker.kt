@@ -26,12 +26,14 @@ class SyncWorker(context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result {
         if (!PosApi.configured) return Result.success()   // nothing to sync to
 
+        val context = PosApi.syncContext() ?: return Result.success()
         val dao = PosDb.get(applicationContext).dao()
+        val companyId = context.companyId
         var deferred = false
 
-        for (sale in dao.pendingSales()) {
+        for (sale in dao.pendingSales(companyId)) {
             try {
-                if (PosApi.pushSale(sale)) dao.markSynced(sale.clientRef)
+                if (PosApi.pushSale(sale, context.bearer)) dao.markSynced(companyId, sale.clientRef)
                 else deferred = true                        // 5xx: try again later
             } catch (e: PosApi.PermanentRejection) {
                 // Server will never accept this row (bad token, rejected
@@ -41,7 +43,7 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                 // sale as a completed one, so the money would silently vanish.
                 // MainActivity surfaces the failed count so it gets noticed.
                 Log.e(TAG, "sale rejected, needs attention: ${sale.clientRef}", e)
-                dao.markFailed(sale.clientRef)
+                dao.markFailed(companyId, sale.clientRef)
             } catch (e: Exception) {
                 // Network died mid-drain. Stop; retry keeps the rest queued.
                 Log.w(TAG, "sync interrupted", e)

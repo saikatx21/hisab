@@ -119,9 +119,13 @@ export default {
         } catch {
           return json({ error: 'unauthorized' }, 401);
         }
-        const imageAuth = await authenticateRequest(imageRequest, env, env.DB);
+        const imageAuth = await authenticateRequest(imageRequest, env, env.DB)
+          ?? await resolveSession(env.DB, queryToken, Date.now(), null);
         // An admin credential must never be accepted in a URL.
-        if (imageAuth?.authType === 'legacy_till') auth = imageAuth;
+         if (imageAuth?.authType === 'legacy_till' || imageAuth?.authType === 'session') {
+           auth = imageAuth;
+           if (auth.companyId) env = { ...env, COMPANY_ID: auth.companyId };
+         }
       }
       const adminOnly = auth && hasPermission(auth.permissions, 'admin.all');
       const route = (path, m, requiredPerm, handler) =>
@@ -225,7 +229,7 @@ export default {
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
-          ? getImage(env, `items/${p.id}`, cors)
+          ? getItemImage(p.id, env)
           : json({ error: 'image storage not configured' }, 503)) ??
         routeId('/sales/:ref', 'GET', 'sales.print', p => getSale(p.ref, url, env)) ??
         (auth ? json({ error: 'not found' }, 404) : json({ error: 'unauthorized' }, 401))
@@ -2713,6 +2717,18 @@ async function uploadItemImage(id, request, env) {
     .bind(stored.key, id, ...scope.binds).run();
 
   return json({ ok: true, key: stored.key, type: stored.type, size: stored.size }, 201);
+}
+
+async function getItemImage(id, env) {
+  if (!(await hasProductCompanyScope(env.DB))) {
+    return getImage(env, `items/${id}`, cors);
+  }
+  const scope = await productScope(env);
+  const item = await env.DB.prepare(
+    `SELECT image_key FROM products WHERE id = ? AND ${scope.sql}`,
+  ).bind(id, ...scope.binds).first();
+  if (!item?.image_key) return json({ error: 'unknown item' }, 404);
+  return getImage(env, item.image_key, cors);
 }
 
 /**

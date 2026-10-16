@@ -23,9 +23,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  *    server, so there is exactly one code path to get wrong.
  */
 
-@Entity(tableName = "products")
+@Entity(tableName = "products", primaryKeys = ["companyId", "id"])
 data class ProductEntity(
-    @PrimaryKey val id: String,
+    @ColumnInfo(defaultValue = "legacy") val companyId: String = "legacy",
+    val id: String,
     val name: String,
     /** Money in integer paise, matching the API. Doubles lose fractions once
      *  you sum them, and a POS sums every line of every sale. */
@@ -52,12 +53,13 @@ data class ProductEntity(
     val imageKey: String? = null,
 )
 
-@Entity(tableName = "sales")
+@Entity(tableName = "sales", primaryKeys = ["companyId", "clientRef"])
 data class SaleEntity(
+    @ColumnInfo(defaultValue = "legacy") val companyId: String = "legacy",
     /** Device-generated UUID. Sent to the server as `client_ref`, where a
      *  unique index turns a retried upload into a no-op instead of a
      *  duplicate sale. This is the whole offline-safety story. */
-    @PrimaryKey val clientRef: String,
+    val clientRef: String,
     /** Money in integer paise, matching the API. */
     val totalPaise: Int,
     /** Line items as a JSON array string: [{"id","name","price","qty"}].
@@ -91,14 +93,14 @@ data class SaleEntity(
 interface PosDao {
 
     // --- catalog -----------------------------------------------------------
-    @Query("SELECT * FROM products ORDER BY name")
-    suspend fun products(): List<ProductEntity>
+    @Query("SELECT * FROM products WHERE companyId = :companyId ORDER BY name")
+    suspend fun products(companyId: String): List<ProductEntity>
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertProducts(products: List<ProductEntity>)
 
-    @Query("DELETE FROM products")
-    suspend fun clearProducts()
+    @Query("DELETE FROM products WHERE companyId = :companyId")
+    suspend fun clearProducts(companyId: String)
 
     /**
      * Replace the whole cached catalog in one transaction.
@@ -113,9 +115,9 @@ interface PosDao {
      * until the network came back.
      */
     @androidx.room.Transaction
-    suspend fun replaceCatalog(products: List<ProductEntity>) {
-        clearProducts()
-        upsertProducts(products)
+    suspend fun replaceCatalog(companyId: String, products: List<ProductEntity>) {
+        clearProducts(companyId)
+        upsertProducts(products.filter { it.companyId == companyId })
     }
 
     /**
@@ -125,8 +127,8 @@ interface PosDao {
      * and MAX(0, NULL - n) would write a 0, which every stock check reads as
      * "out of stock" — a service would become unsellable after being sold once.
      */
-    @Query("UPDATE products SET stock = MAX(0, stock - :qty) WHERE id = :id AND stock IS NOT NULL")
-    suspend fun decrementStock(id: String, qty: Int)
+    @Query("UPDATE products SET stock = MAX(0, stock - :qty) WHERE companyId = :companyId AND id = :id AND stock IS NOT NULL")
+    suspend fun decrementStock(companyId: String, id: String, qty: Int)
 
     // No per-term lookup queries here on purpose. A catalog is hundreds of rows,
     // the till already holds all of them in memory to draw the tiles, and
@@ -139,28 +141,28 @@ interface PosDao {
     suspend fun queueSale(sale: SaleEntity)
 
     /** Sales still worth sending. Excludes ones the server permanently refused. */
-    @Query("SELECT * FROM sales WHERE synced = 0 AND failed = 0 ORDER BY soldAtMillis")
-    suspend fun pendingSales(): List<SaleEntity>
+    @Query("SELECT * FROM sales WHERE companyId = :companyId AND synced = 0 AND failed = 0 ORDER BY soldAtMillis")
+    suspend fun pendingSales(companyId: String): List<SaleEntity>
 
-    @Query("SELECT COUNT(*) FROM sales WHERE synced = 0 AND failed = 0")
-    suspend fun pendingCount(): Int
+    @Query("SELECT COUNT(*) FROM sales WHERE companyId = :companyId AND synced = 0 AND failed = 0")
+    suspend fun pendingCount(companyId: String): Int
 
     /** Sales the server refused. These need a human to look at them. */
-    @Query("SELECT COUNT(*) FROM sales WHERE failed = 1")
-    suspend fun failedCount(): Int
+    @Query("SELECT COUNT(*) FROM sales WHERE companyId = :companyId AND failed = 1")
+    suspend fun failedCount(companyId: String): Int
 
-    @Query("SELECT * FROM sales WHERE failed = 1 ORDER BY soldAtMillis")
-    suspend fun failedSales(): List<SaleEntity>
+    @Query("SELECT * FROM sales WHERE companyId = :companyId AND failed = 1 ORDER BY soldAtMillis")
+    suspend fun failedSales(companyId: String): List<SaleEntity>
 
-    @Query("UPDATE sales SET synced = 1 WHERE clientRef = :ref")
-    suspend fun markSynced(ref: String)
+    @Query("UPDATE sales SET synced = 1 WHERE companyId = :companyId AND clientRef = :ref")
+    suspend fun markSynced(companyId: String, ref: String)
 
-    @Query("UPDATE sales SET failed = 1 WHERE clientRef = :ref")
-    suspend fun markFailed(ref: String)
+    @Query("UPDATE sales SET failed = 1 WHERE companyId = :companyId AND clientRef = :ref")
+    suspend fun markFailed(companyId: String, ref: String)
 
     /** Put failed sales back in the queue, e.g. after fixing a bad token. */
-    @Query("UPDATE sales SET failed = 0 WHERE failed = 1")
-    suspend fun retryFailed()
+    @Query("UPDATE sales SET failed = 0 WHERE companyId = :companyId AND failed = 1")
+    suspend fun retryFailed(companyId: String)
 }
 
 /**
@@ -251,7 +253,62 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [ProductEntity::class, SaleEntity::class], version = 3)
+/**
+ * Schema version 4: cache and queue rows are keyed by the server entity.
+ *
+ * Products are disposable cache data, so they may be rebuilt empty. Sales are
+ * money that may exist only on this device, so they are copied and retained
+ * under the legacy scope rather than dropped.
+ */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TABLE IF EXISTS products")
+        db.execSQL(
+            """CREATE TABLE products (
+                 companyId TEXT NOT NULL DEFAULT 'legacy',
+                 id TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 pricePaise INTEGER NOT NULL,
+                 stock INTEGER,
+                 kind TEXT NOT NULL,
+                 taxCode TEXT NOT NULL,
+                 gstRateBps INTEGER NOT NULL,
+                 unit TEXT NOT NULL,
+                 priceMode TEXT,
+                 code TEXT,
+                 barcode TEXT,
+                 imageKey TEXT,
+                 PRIMARY KEY(companyId, id)
+               )"""
+        )
+        db.execSQL(
+            """CREATE TABLE sales_new (
+                 companyId TEXT NOT NULL DEFAULT 'legacy',
+                 clientRef TEXT NOT NULL,
+                 totalPaise INTEGER NOT NULL,
+                 itemsJson TEXT NOT NULL,
+                 soldAtMillis INTEGER NOT NULL,
+                 synced INTEGER NOT NULL,
+                 failed INTEGER NOT NULL,
+                 paymentMode TEXT NOT NULL DEFAULT 'cash',
+                 paymentsJson TEXT,
+                 PRIMARY KEY(companyId, clientRef)
+               )"""
+        )
+        db.execSQL(
+            """INSERT INTO sales_new
+                 (companyId, clientRef, totalPaise, itemsJson, soldAtMillis,
+                  synced, failed, paymentMode, paymentsJson)
+               SELECT 'legacy', clientRef, totalPaise, itemsJson, soldAtMillis,
+                      synced, failed, paymentMode, paymentsJson
+                 FROM sales"""
+        )
+        db.execSQL("DROP TABLE sales")
+        db.execSQL("ALTER TABLE sales_new RENAME TO sales")
+    }
+}
+
+@Database(entities = [ProductEntity::class, SaleEntity::class], version = 4)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -262,7 +319,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build().also { instance = it }
         }
     }

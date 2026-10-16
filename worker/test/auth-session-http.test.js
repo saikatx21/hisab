@@ -275,12 +275,29 @@ test('catalog items do not cross the selected entity boundary', async t => {
     body: { id: 'entity-a-item', name: 'Entity A Item', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
   });
   assert.equal(created.status, 201, await created.text());
+  f.sqlite.prepare('UPDATE products SET image_key = ? WHERE id = ?').run('items/entity-a-item', 'entity-a-item');
+  f.env.IMAGES = {
+    async get(key) {
+      assert.equal(key, 'items/entity-a-item');
+      return {
+        body: new Uint8Array([1, 2, 3]),
+        httpEtag: 'entity-a-etag',
+        writeHttpMetadata(headers) { headers.set('Content-Type', 'image/png'); },
+      };
+    },
+  };
   const firstItems = await (await f.call('/items', { token: owner.token })).json();
   assert.equal(firstItems.some(item => item.id === 'entity-a-item'), true);
 
   await selectEntity(f, owner.token, second.entity.id);
   const secondItems = await (await f.call('/items', { token: owner.token })).json();
   assert.equal(secondItems.some(item => item.id === 'entity-a-item'), false);
+  const crossEntityImage = await f.call(`/images/items/entity-a-item?t=${owner.token}`, { token: undefined });
+  assert.equal(crossEntityImage.status, 404, await crossEntityImage.text());
+  await selectEntity(f, owner.token, first.entity.id);
+  const localImage = await f.call(`/images/items/entity-a-item?t=${owner.token}`, { token: undefined });
+  assert.equal(localImage.status, 200, await localImage.text());
+  await selectEntity(f, owner.token, second.entity.id);
   const crossEntityUpdate = await f.call('/items/entity-a-item', {
     method: 'PATCH', token: owner.token, body: { name: 'Entity B Must Not Rename' },
   });

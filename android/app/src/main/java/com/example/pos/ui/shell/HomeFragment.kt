@@ -11,6 +11,7 @@ import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.databinding.FragmentHomeBinding
 import com.example.pos.databinding.ViewQuickActionBinding
+import com.example.pos.net.PosApi
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -48,7 +49,11 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
                 val db = PosDb.get(requireContext())
                 val snapshot = db.withTransaction {
                     val dao = db.dao()
-                    Triple(dao.products().size, dao.pendingCount(), dao.failedCount())
+                    Triple(
+                        dao.products(PosApi.cacheCompanyId).size,
+                        dao.pendingCount(PosApi.cacheCompanyId),
+                        dao.failedCount(PosApi.cacheCompanyId),
+                    )
                 }
                 renderSnapshot(snapshot.first, snapshot.second, snapshot.third)
             } catch (e: CancellationException) {

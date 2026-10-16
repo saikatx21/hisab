@@ -8,6 +8,7 @@ import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.ServiceApi
+import com.example.pos.net.PosApi
 import com.example.pos.net.ServiceItem
 import com.example.pos.net.ServiceProject
 import com.example.pos.net.ServiceRateCard
@@ -70,7 +71,7 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 cachedServices = withContext(Dispatchers.IO) {
-                    PosDb.get(requireContext()).dao().products().filter { it.kind == "service" }
+                    PosDb.get(requireContext()).dao().products(PosApi.cacheCompanyId).filter { it.kind == "service" }
                 }
             } catch (e: CancellationException) {
                 throw e

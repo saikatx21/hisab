@@ -313,6 +313,36 @@ than treating Entity B's lot as its own.
 - Full Worker unit suite: **434/434 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 20 — Android entity session and offline cache boundary
+
+The Android named-session client now parses entity memberships from login,
+selects an entity through `POST /entities/:id/select`, and retains the selected
+server company context in memory. The More workspace exposes an entity picker;
+switching or signing out recreates the activity so the active catalog and queue
+context cannot remain on screen accidentally.
+
+Room schema version 4 keys cached products and queued sales by `companyId`.
+`MIGRATION_3_4` preserves unsynced legacy rows under the explicit `legacy`
+scope, and all catalog, queue, stock-decrement, retry, and sync-worker reads
+now require the active cache company. The server session remains in memory;
+no bearer token is persisted to plaintext storage.
+
+- Android pure auth/entity regression coverage added in `SessionAuthPolicyTest`.
+- Local Android Gradle verification unavailable: this checkout has no
+  `android/gradlew`, system Gradle, or `kotlinc`.
+
+### Phase 5 Slice 21 — image entity boundary
+
+Named-session image query tokens now resolve through the server session and bind
+the selected company before route handling. Scoped product deployments verify
+that the requested item has an image in the selected entity before reading R2;
+an Entity B session cannot fetch Entity A's image. Legacy schemas retain the
+previous direct image-key fallback for compatibility.
+
+- Cross-entity image access is covered in the HTTP auth/entity regression.
+- Full Worker unit suite: **434/434 passed**.
+- Worker syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply

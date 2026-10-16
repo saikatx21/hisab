@@ -51,7 +51,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         empty(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                catalog = PosDb.get(requireContext()).dao().products()
+                catalog = PosDb.get(requireContext()).dao().products(PosApi.cacheCompanyId)
                 loaded = true
                 render()
             } catch (e: CancellationException) {
@@ -101,7 +101,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             try {
                 val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
                 withContext(Dispatchers.IO) {
-                    PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                    PosDb.get(requireContext()).dao().replaceCatalog(PosApi.cacheCompanyId, fresh)
                 }
                 catalog = fresh
                 loaded = true

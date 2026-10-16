@@ -1,6 +1,7 @@
 package com.example.pos.net
 
 import com.example.pos.BuildConfig
+import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.update.ClientUpdate
@@ -17,16 +18,18 @@ import java.util.concurrent.TimeUnit
  *
  * Two endpoints, so no SDK and no JSON library: org.json ships with Android.
  *
- * The bearer token is compiled into the APK and can be extracted from it, so
- * it only keeps strangers out of a write-only sales endpoint. Rotate it by
- * setting a new Worker secret and rebuilding.
+ * The compiled bearer token remains the restricted till credential. A named
+ * user can sign in and then the same request wrapper uses that user's revocable
+ * server session, so the Worker—not the client—decides which features are open.
  */
 object PosApi {
+
+    const val LEGACY_CACHE_COMPANY = "legacy"
 
     private val BASE = BuildConfig.API_BASE.trimEnd('/')
     private val TOKEN = BuildConfig.API_TOKEN
 
-    val configured: Boolean get() = BASE.isNotBlank() && TOKEN.isNotBlank()
+    val configured: Boolean get() = BASE.isNotBlank() && (TOKEN.isNotBlank() || signedIn)
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -35,7 +38,85 @@ object PosApi {
 
     private val JSON = "application/json".toMediaType()
 
-    private fun Request.Builder.auth() = header("Authorization", "Bearer $TOKEN")
+    @Volatile private var sessionToken: String? = null
+    @Volatile private var session: SessionAuthPolicy.Session? = null
+
+    val signedIn: Boolean get() = sessionToken != null
+    val currentUsername: String? get() = session?.username
+    val currentRole: String? get() = session?.role
+    val selectedCompanyId: String? get() = session?.selectedCompanyId
+    val selectedEntityId: Int? get() = session?.selectedEntityId
+    val currentCompanyId: String? get() = selectedCompanyId
+    val currentEntityId: Int? get() = selectedEntityId
+    val cacheCompanyId: String get() = selectedCompanyId ?: LEGACY_CACHE_COMPANY
+    val entities: List<SessionAuthPolicy.EntityMembership>
+        get() = session?.entities.orEmpty()
+    val selectedEntityName: String? get() = session?.selectedEntity?.legalName
+
+    data class SyncContext(val companyId: String, val bearer: String)
+
+    /** Snapshot both values so an entity switch cannot send old rows with a new bearer. */
+    fun syncContext(): SyncContext? {
+        if (signedIn && selectedCompanyId == null) return null
+        return currentBearer()?.let { SyncContext(cacheCompanyId, it) }
+    }
+
+    private fun activeToken(): String = sessionToken ?: TOKEN
+    /** Authorization value for sibling API wrappers in this app. */
+    fun currentBearer(): String? = sessionToken ?: TOKEN.ifBlank { null }
+    private fun Request.Builder.auth() = header("Authorization", "Bearer ${activeToken()}")
+
+    /** Login sends the password only to the HTTPS login endpoint. */
+    fun login(username: String, password: String): SessionAuthPolicy.Session? {
+        if (BASE.isBlank() || SessionAuthPolicy.validate(username, password) != null) return null
+        val request = Request.Builder()
+            .url("$BASE/auth/login")
+            .header("Content-Type", "application/json")
+            .post(SessionAuthPolicy.credentialsBody(username, password).toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                SessionAuthPolicy.parseLogin(response.body?.string().orEmpty())
+            }
+        }.getOrNull()?.also {
+            sessionToken = it.token
+            session = it
+        }
+    }
+
+    /** Select an entity for the active named session and retain its server context. */
+    fun selectEntity(entityId: Int): SessionAuthPolicy.Session? {
+        if (BASE.isBlank() || entityId <= 0 || sessionToken == null) return null
+        val request = Request.Builder()
+            .url("$BASE/entities/$entityId/select")
+            .auth()
+            .post("".toRequestBody(JSON))
+            .build()
+        val selected = runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                SessionAuthPolicy.parseSelectionContext(response.body?.string().orEmpty())
+            }
+        }.getOrNull() ?: return null
+        val activeSession = session ?: return null
+        return activeSession.withSelectedEntity(selected).also { session = it }
+    }
+
+    /** Revoke the session server-side, then clear the local in-memory token. */
+    fun logout(): Boolean {
+        val token = sessionToken ?: return true
+        val request = Request.Builder()
+            .url("$BASE/auth/logout")
+            .header("Authorization", "Bearer $token")
+            .post("".toRequestBody(JSON))
+            .build()
+        val result = runCatching { http.newCall(request).execute().use { it.isSuccessful } }
+            .getOrDefault(false)
+        sessionToken = null
+        session = null
+        return result
+    }
 
     /**
      * Pull the catalog for local caching. Throws on network/HTTP failure.
@@ -56,6 +137,7 @@ object PosApi {
             return List(arr.length()) { i ->
                 val o = arr.getJSONObject(i)
                 ProductEntity(
+                    companyId = cacheCompanyId,
                     id = o.getString("id"),
                     name = o.getString("name"),
                     pricePaise = o.getInt("price_paise"),
@@ -89,7 +171,7 @@ object PosApi {
      * extractable from the APK, which is why it only opens catalog-read and
      * sale-insert.
      */
-    fun imageUrl(imageKey: String): String = "$BASE/images/$imageKey?t=$TOKEN"
+    fun imageUrl(imageKey: String): String = "$BASE/images/$imageKey?t=${activeToken()}"
 
     /**
      * Shop-wide display settings: pricing mode and whether to round.
@@ -214,6 +296,11 @@ object PosApi {
      * @throws PermanentRejection for 4xx, which retrying will never fix.
      */
     fun pushSale(sale: SaleEntity): Boolean {
+        val context = syncContext() ?: return false
+        return pushSale(sale, context.bearer)
+    }
+
+    fun pushSale(sale: SaleEntity, bearer: String): Boolean {
         val payload = JSONObject()
             .put("client_ref", sale.clientRef)
             .put("source", "android")
@@ -229,7 +316,7 @@ object PosApi {
 
         val req = Request.Builder()
             .url("$BASE/sales")
-            .auth()
+            .header("Authorization", "Bearer $bearer")
             .header("Content-Type", "application/json")
             .post(payload.toRequestBody(JSON))
             .build()
