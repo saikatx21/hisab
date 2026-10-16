@@ -285,6 +285,18 @@ entity's credit-note evidence while preserving the legacy schema fallback.
 - Full Worker unit suite: **434/434 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 18 — return child-provenance entity boundary
+
+Supplier debit-note line resolution now validates the referenced product through
+the selected entity scope. Credit-note sale-line resolution now joins the
+selected entity's parent sale rather than reading child rows by reference alone.
+This keeps return documents from snapshotting a child row whose parent/product
+provenance belongs to another entity, with legacy fallback preserved.
+
+- Targeted return/entity tests: **36/36 passed**.
+- Full Worker unit suite: **434/434 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply

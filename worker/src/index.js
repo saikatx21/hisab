@@ -3746,6 +3746,7 @@ async function recordDebitNoteAtomic(request, env) {
   }
 
   const ids = lines.map(line => line.purchase_line_id);
+  const purchaseProductScope = await productScope(env, 'p');
   const { results: purchaseLines } = await env.DB.prepare(`
     SELECT pl.id, pl.purchase_id, pl.product_id, pl.qty, pl.taxable_paise,
            pl.gst_rate_bps, pl.cgst_paise, pl.sgst_paise, pl.igst_paise,
@@ -3753,10 +3754,11 @@ async function recordDebitNoteAtomic(request, env) {
            pl.cgst_returnable_paise, pl.sgst_returnable_paise,
            pl.igst_returnable_paise, pl.stock_cost_returnable_paise,
            p.name, p.kind, p.tax_code, p.unit
-      FROM purchase_lines pl
-      JOIN products p ON p.id = pl.product_id
-     WHERE pl.purchase_id = ? AND pl.id IN (${ids.map(() => '?').join(',')})
-  `).bind(original_purchase_id, ...ids).all();
+       FROM purchase_lines pl
+       JOIN products p ON p.id = pl.product_id
+      WHERE pl.purchase_id = ? AND pl.id IN (${ids.map(() => '?').join(',')})
+        AND ${purchaseProductScope.sql}
+  `).bind(original_purchase_id, ...ids, ...purchaseProductScope.binds).all();
   const byId = new Map(purchaseLines.map(line => [line.id, line]));
 
   const plannedLines = [];
@@ -4360,12 +4362,17 @@ async function recordCreditNoteAtomic(request, env) {
     return json({ error: 'original sale lacks required invoice and place-of-supply evidence' }, 409);
 
   const { results: saleLines } = await env.DB.prepare(`
-    SELECT id AS sale_line_id, product_id, name, kind, tax_code, unit, qty,
-           price_paise, gst_rate_bps, taxable_paise, cgst_paise, sgst_paise,
-           igst_paise, cogs_paise, qty_returnable, taxable_returnable_paise,
-           cgst_returnable_paise, sgst_returnable_paise, igst_returnable_paise
-      FROM sale_lines WHERE sale_ref = ? ORDER BY id
-  `).bind(original_sale_ref).all();
+     SELECT sl.id AS sale_line_id, sl.product_id, sl.name, sl.kind, sl.tax_code,
+            sl.unit, sl.qty, sl.price_paise, sl.gst_rate_bps, sl.taxable_paise,
+            sl.cgst_paise, sl.sgst_paise, sl.igst_paise, sl.cogs_paise,
+            sl.qty_returnable, sl.taxable_returnable_paise,
+            sl.cgst_returnable_paise, sl.sgst_returnable_paise,
+            sl.igst_returnable_paise
+       FROM sale_lines sl
+       JOIN sales s ON s.client_ref = sl.sale_ref
+      WHERE sl.sale_ref = ? AND ${salesEntityScope.sql}
+      ORDER BY sl.id
+  `).bind(original_sale_ref, ...salesEntityScope.binds).all();
   const saleLinesById = new Map(saleLines.map(line => [line.sale_line_id, line]));
 
   const plannedLines = [];
