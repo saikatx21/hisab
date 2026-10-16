@@ -351,12 +351,39 @@ test('stock reports do not cross the selected entity boundary', async t => {
   f.sqlite.prepare(`INSERT INTO stock_lots
     (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
     VALUES (?, 'entity-a-stock', 3, 3, 900, 900)`).run(first.entity.company_id);
+  const zeroCostItem = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-zero-cost', name: 'Entity A Zero Cost', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(zeroCostItem.status, 201, await zeroCostItem.text());
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise)
+    VALUES (?, 'entity-a-zero-cost', 1, 1, 0, 0)`).run(first.entity.company_id);
+  const zeroCostLot = f.sqlite.prepare(
+    'SELECT id FROM stock_lots WHERE product_id = ? AND company_id = ?',
+  ).get('entity-a-zero-cost', first.entity.company_id);
+  f.sqlite.prepare(`INSERT INTO sales
+    (client_ref, source, total, items, company_id)
+    VALUES ('entity-a-zero-cost-sale', 'web', 1000, ?, ?)`)
+    .run(JSON.stringify([{ id: 'entity-a-zero-cost', qty: 1 }]), first.entity.company_id);
+  const zeroCostLine = f.sqlite.prepare(`INSERT INTO sale_lines
+    (sale_ref, product_id, name, kind, tax_code, unit, qty, price_paise, taxable_paise)
+    VALUES ('entity-a-zero-cost-sale', 'entity-a-zero-cost', 'Entity A Zero Cost', 'good', '1006', 'PCS', 1, 1000, 1000)`)
+    .run().lastInsertRowid;
+  f.sqlite.prepare(`INSERT INTO cogs_allocations
+    (sale_line_id, lot_id, qty, cost_paise, qty_returnable, cost_returnable_paise)
+    VALUES (?, ?, 1, 0, 1, 0)`).run(zeroCostLine, zeroCostLot.id);
 
   const firstReport = await (await f.call('/reports/stock', { token: owner.token })).json();
   assert.equal(firstReport.items.some(item => item.id === 'entity-a-stock'), true);
   await selectEntity(f, owner.token, second.entity.id);
   const secondReport = await (await f.call('/reports/stock', { token: owner.token })).json();
   assert.equal(secondReport.items.some(item => item.id === 'entity-a-stock'), false);
+  assert.equal(secondReport.current_lots.some(item => item.id === 'entity-a-stock'), false);
+  assert.equal(secondReport.reconciliation.fifo_stock_paise, 0);
+  assert.equal(secondReport.reconciliation.stock_in_hand_paise, 0);
+  const secondProfitLoss = await (await f.call('/reports/profit-loss', { token: owner.token })).json();
+  assert.equal(secondProfitLoss.zero_cost_opening_stock_caveat, false);
 });
 
 test('credit notes retain the selected entity and do not appear in another entity report', async t => {

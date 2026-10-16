@@ -209,15 +209,18 @@ export async function reportProfitLoss(db, options = {}) {
   const totalRevenue = goods + services + otherRevenue;
   const totalExpenses = cogs + sum(expenses, 'amount_paise');
 
+  const salesScope = await entityScope(db, 'sales', 's', options.companyId);
+  const lotScope = await entityScope(db, 'stock_lots', 'l', options.companyId);
   const zeroCost = await db.prepare(
     `SELECT EXISTS(
        SELECT 1 FROM cogs_allocations ca
        JOIN sale_lines sl ON sl.id = ca.sale_line_id
        JOIN sales s ON s.client_ref = sl.sale_ref
        JOIN stock_lots l ON l.id = ca.lot_id
-      WHERE s.sold_at >= ? AND s.sold_at < ? AND l.cost_in_paise = 0
+        WHERE s.sold_at >= ? AND s.sold_at < ? AND l.cost_in_paise = 0
+         AND ${salesScope.sql} AND ${lotScope.sql}
      ) AS found`
-  ).bind(period.from_utc, period.to_exclusive_utc).first();
+   ).bind(period.from_utc, period.to_exclusive_utc, ...salesScope.binds, ...lotScope.binds).first();
 
   return {
     ...reportMeta(period),
@@ -502,7 +505,7 @@ export async function reportStockRegister(db, options = {}) {
     written_off_qty: sum(items, 'written_off_qty'), written_off_value_paise: sum(items, 'written_off_value_paise'),
     closing_qty: sum(items, 'closing_qty'), closing_value_paise: sum(items, 'closing_value_paise'),
   };
-  const reconciliation = await reportStockIntegrity(db, { as_of: bounds.as_of });
+  const reconciliation = await reportStockIntegrity(db, { as_of: bounds.as_of, companyId: options.companyId });
   return { ...reportMeta(period), as_of: bounds.as_of, items, current_lots: currentLots, totals, reconciliation };
 }
 

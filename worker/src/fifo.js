@@ -28,6 +28,17 @@ async function stockScope(db, companyId, alias = '') {
   return { sql: '1 = 1', binds: [] };
 }
 
+async function productScope(db, companyId, alias = '') {
+  if (!companyId) return { sql: '1 = 1', binds: [] };
+  try {
+    const { results } = await db.prepare('PRAGMA table_info(products)').all();
+    if (results.some(column => column.name === 'company_id')) {
+      return { sql: `${alias ? `${alias}.` : ''}company_id = ?`, binds: [companyId] };
+    }
+  } catch { /* simplified report fixtures may not implement PRAGMA */ }
+  return { sql: '1 = 1', binds: [] };
+}
+
 function returnCost(costRemaining, qtyTaken, qtyRemaining) {
   if (qtyTaken === qtyRemaining) return costRemaining;
   const product = costRemaining * qtyTaken;
@@ -231,6 +242,7 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef, 
  */
 export async function stockReport(db, { companyId = null } = {}) {
   const lotScope = await stockScope(db, companyId, 'l');
+  const itemScope = await productScope(db, companyId, 'p');
   const { results } = await db
     .prepare(
       `SELECT p.id, p.name, p.unit, p.tax_code,
@@ -238,11 +250,11 @@ export async function stockReport(db, { companyId = null } = {}) {
               COALESCE(SUM(l.cost_remaining_paise), 0) AS value_paise
          FROM products p
          LEFT JOIN stock_lots l ON l.product_id = p.id AND ${lotScope.sql}
-        WHERE p.kind = 'good'
-        GROUP BY p.id
-        ORDER BY p.name`
+         WHERE p.kind = 'good' AND ${itemScope.sql}
+         GROUP BY p.id
+         ORDER BY p.name`
      )
-     .bind(...lotScope.binds).all();
+     .bind(...lotScope.binds, ...itemScope.binds).all();
   return results;
 }
 

@@ -213,6 +213,19 @@ and proves Entity B's sales register cannot see the note.
 - Full Worker unit suite: **433/433 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 12 — stock report and reconciliation entity boundary
+
+The current-stock drill-down now scopes both products and stock lots by the
+selected entity, so `current_lots` cannot expose another entity's catalog
+identity. Stock-register reconciliation now passes the selected company into
+the FIFO-versus-ledger check. The P&L zero-cost opening-stock caveat now scopes
+its sale and lot evidence as well; it cannot be triggered by another entity's
+zero-cost sale.
+
+- Targeted stock/report/entity tests: **48/48 passed**.
+- Full Worker unit suite: **433/433 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply
