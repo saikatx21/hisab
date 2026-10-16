@@ -432,6 +432,7 @@ export async function gstr3b(env, period, { preflightOnly = false } = {}) {
     return body;
   }
   const { from, to } = periodParts(period);
+  const voucherScope = await entityScope(env.DB, 'vouchers', 'v', settings.__company_id);
   const [row] = await query(env.DB,
     `SELECT
        COALESCE(SUM(CASE WHEN vl.account_code IN ('4000', '4100')
@@ -448,8 +449,9 @@ export async function gstr3b(env, period, { preflightOnly = false } = {}) {
                          THEN vl.debit_paise - vl.credit_paise ELSE 0 END), 0) AS input_cgst_paise,
        COALESCE(SUM(CASE WHEN vl.account_code = '1310'
                          THEN vl.debit_paise - vl.credit_paise ELSE 0 END), 0) AS input_sgst_paise
-       FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE v.date >= ? AND v.date < ?`, from, to);
+        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+       WHERE v.date >= ? AND v.date < ? AND ${voucherScope.sql}`,
+    from, to, ...voucherScope.binds);
   const outward = portalTax(row);
   const itc = {
     txval: 0,

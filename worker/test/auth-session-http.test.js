@@ -20,6 +20,7 @@ const migrations = [
   '0030_product_entity_scope.sql',
   '0031_sales_entity_scope.sql',
   '0032_stock_lot_entity_scope.sql',
+  '0033_voucher_entity_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -319,6 +320,10 @@ test('persisted sales do not cross selected entities and retry stays scoped', as
   assert.equal(salesRegister.documents.some(row => row.document_ref === body.client_ref), false);
   const gstr = await (await f.call('/reports/gstr1?period=102026', { token: owner.token })).json();
   assert.equal(gstr.data.b2cs.length, 0);
+  const trialBalance = await (await f.call('/reports/trial-balance', { token: owner.token })).json();
+  assert.equal(trialBalance.accounts.some(row => row.code === '4000'), false);
+  const dayBook = await (await f.call('/reports/day-book', { token: owner.token })).json();
+  assert.equal(dayBook.count, 0);
   assert.equal((await f.call(`/sales/${body.client_ref}`, { token: owner.token })).status, 404);
   assert.equal((await f.call(`/sales/${body.client_ref}?format=a4`, { token: owner.token })).status, 404);
 

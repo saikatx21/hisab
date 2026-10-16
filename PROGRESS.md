@@ -172,6 +172,22 @@ remain green.
 - Full Worker unit suite: **431/431 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 9 — voucher and ledger report entity boundary
+
+Added `0033_voucher_entity_scope.sql` with an additive `vouchers.company_id`
+column and index. All Worker-generated voucher statements now write the
+server-derived entity when the column is available; legacy fixtures retain the
+capability fallback. Trial balance, P&L, balance sheet account rolls, cash
+book, day book, stock-integrity ledger comparison, and GSTR-3B ledger reads now
+filter the selected entity’s vouchers.
+
+The persisted-sales cross-entity regression now also checks that Entity B cannot
+see Entity A’s revenue account in trial balance or Entity A’s day-book voucher.
+
+- Targeted ledger/report/auth tests: **68/68 passed**.
+- Full Worker unit suite: **431/431 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply

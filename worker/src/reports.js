@@ -93,7 +93,7 @@ export function asOfBounds({ as_of = todayInIndia() } = {}) {
 const money = value => Number(value ?? 0);
 const natural = (type, raw) => type === 'asset' || type === 'expense' ? money(raw) : -money(raw);
 const sum = (rows, key) => rows.reduce((total, row) => total + money(row[key]), 0);
-const accountSql = `
+const accountSql = scope => `
   SELECT a.code, a.name, a.type,
          COALESCE(SUM(CASE WHEN v.date < ? THEN vl.debit_paise - vl.credit_paise ELSE 0 END), 0) AS opening_raw_paise,
          COALESCE(SUM(CASE WHEN v.date >= ? AND v.date < ? THEN vl.debit_paise - vl.credit_paise ELSE 0 END), 0) AS movement_raw_paise,
@@ -101,12 +101,14 @@ const accountSql = `
     FROM accounts a
     LEFT JOIN voucher_lines vl ON vl.account_code = a.code
     LEFT JOIN vouchers v ON v.id = vl.voucher_id
+   ${scope.sql === '1 = 1' ? '' : `WHERE ${scope.sql}`}
    GROUP BY a.code, a.name, a.type
    ORDER BY a.code`;
 
-async function accountRolls(db, bounds, fromUtc = bounds.from_utc) {
-  const { results } = await db.prepare(accountSql)
-    .bind(fromUtc, fromUtc, bounds.to_exclusive_utc, bounds.to_exclusive_utc).all();
+async function accountRolls(db, bounds, fromUtc = bounds.from_utc, companyId = null) {
+  const scope = await entityScope(db, 'vouchers', 'v', companyId);
+  const { results } = await db.prepare(accountSql(scope))
+    .bind(fromUtc, fromUtc, bounds.to_exclusive_utc, bounds.to_exclusive_utc, ...scope.binds).all();
   return results.map(row => ({
     code: row.code, name: row.name, type: row.type,
     opening_paise: natural(row.type, row.opening_raw_paise),
@@ -154,7 +156,7 @@ export async function reportTrialBalance(db, options = {}) {
   const from = trialBound(options.from, 'from');
   const to = trialBound(options.to, 'to');
   if (!from && !to) {
-    const tb = await trialBalance(db);
+    const tb = await trialBalance(db, { companyId: options.companyId });
     return { ...tb, balanced: tb.net === 0 };
   }
   if ((from && !from.day) || (to && !to.day)) {
@@ -163,18 +165,20 @@ export async function reportTrialBalance(db, options = {}) {
       throw new InvalidReportPeriod('from must not be after to');
     }
     const tb = await trialBalance(db, {
+      companyId: options.companyId,
       from: from?.utc,
       ...(to?.day ? { to_exclusive: end } : { to: end }),
     });
     return { ...tb, balanced: tb.net === 0 };
   }
   const period = periodBounds({ from: from?.day, to: to?.day });
-  const tb = await trialBalance(db, { from: period.from_utc, to_exclusive: period.to_exclusive_utc });
+  const tb = await trialBalance(db, { from: period.from_utc, to_exclusive: period.to_exclusive_utc, companyId: options.companyId });
   return { ...reportMeta(period), ...tb, balanced: tb.net === 0 };
 }
 
 export async function reportProfitLoss(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const voucherScope = await entityScope(db, 'vouchers', 'v', options.companyId);
   const { results } = await db.prepare(
     `SELECT a.code, a.name, a.type,
             COALESCE(SUM(vl.debit_paise), 0) AS debit_paise,
@@ -182,11 +186,11 @@ export async function reportProfitLoss(db, options = {}) {
        FROM accounts a
        JOIN voucher_lines vl ON vl.account_code = a.code
        JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE a.type IN ('income', 'expense')
-        AND v.date >= ? AND v.date < ?
+       WHERE a.type IN ('income', 'expense')
+         AND v.date >= ? AND v.date < ? AND ${voucherScope.sql}
       GROUP BY a.code, a.name, a.type
       ORDER BY a.code`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+   ).bind(period.from_utc, period.to_exclusive_utc, ...voucherScope.binds).all();
 
   const lines = results.map(row => ({
     code: row.code,
@@ -235,7 +239,7 @@ export async function reportProfitLoss(db, options = {}) {
 export async function reportBalanceSheet(db, options = {}) {
   const to = options.as_of ?? options.to ?? todayInIndia();
   const period = await reportPeriod(db, { from: options.from, to });
-  const rolls = await accountRolls(db, period, period.from_utc);
+  const rolls = await accountRolls(db, period, period.from_utc, options.companyId);
   const closing = rolls.filter(row => row.closing_paise !== 0);
   const assets = closing.filter(row => row.type === 'asset');
   const liabilities = closing.filter(row => row.type === 'liability');
@@ -521,11 +525,12 @@ export async function reportStockIntegrity(db, options = {}) {
     : (await stockEvents(db, bounds.to_exclusive_utc, options.companyId))
         .reduce((total, row) => total + money(row.value_delta), 0);
 
+  const voucherScope = await entityScope(db, 'vouchers', 'v', options.companyId);
   const ledger = await db.prepare(
     `SELECT COALESCE(SUM(vl.debit_paise - vl.credit_paise), 0) AS value_paise
        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE vl.account_code = '1200' AND v.date < ?`
-  ).bind(bounds.to_exclusive_utc).first();
+       WHERE vl.account_code = '1200' AND v.date < ? AND ${voucherScope.sql}`
+  ).bind(bounds.to_exclusive_utc, ...voucherScope.binds).first();
   const ledgerValue = money(ledger?.value_paise);
 
   return {
@@ -540,20 +545,21 @@ export async function reportStockIntegrity(db, options = {}) {
 
 export async function reportCashBook(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const voucherScope = await entityScope(db, 'vouchers', 'v', options.companyId);
   const openingRow = await db.prepare(
     `SELECT COALESCE(SUM(vl.debit_paise - vl.credit_paise), 0) AS opening_paise
        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE vl.account_code = '1000' AND v.date < ?`
-  ).bind(period.from_utc).first();
+       WHERE vl.account_code = '1000' AND v.date < ? AND ${voucherScope.sql}`
+  ).bind(period.from_utc, ...voucherScope.binds).first();
   const { results } = await db.prepare(
     `SELECT v.id AS voucher_id, v.date, v.type, v.ref, v.narration,
             vl.id AS line_id, vl.debit_paise AS receipt_paise,
             vl.credit_paise AS payment_paise,
             vl.debit_paise - vl.credit_paise AS movement_paise
        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE vl.account_code = '1000' AND v.date >= ? AND v.date < ?
+       WHERE vl.account_code = '1000' AND v.date >= ? AND v.date < ? AND ${voucherScope.sql}
       ORDER BY v.date, v.id, vl.id`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+   ).bind(period.from_utc, period.to_exclusive_utc, ...voucherScope.binds).all();
   let running = money(openingRow?.opening_paise);
   const entries = results.map(row => ({ ...row, receipt_paise: money(row.receipt_paise),
     payment_paise: money(row.payment_paise), movement_paise: money(row.movement_paise),
@@ -565,15 +571,16 @@ export async function reportCashBook(db, options = {}) {
 
 export async function reportDayBook(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const voucherScope = await entityScope(db, 'vouchers', 'v', options.companyId);
   const { results } = await db.prepare(
     `SELECT v.id AS voucher_id, v.date, v.type, v.ref, v.narration,
             vl.id AS line_id, vl.account_code, a.name AS account_name,
             vl.debit_paise, vl.credit_paise
        FROM vouchers v JOIN voucher_lines vl ON vl.voucher_id = v.id
        JOIN accounts a ON a.code = vl.account_code
-      WHERE v.date >= ? AND v.date < ?
+       WHERE v.date >= ? AND v.date < ? AND ${voucherScope.sql}
       ORDER BY v.date, v.id, vl.id`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+   ).bind(period.from_utc, period.to_exclusive_utc, ...voucherScope.binds).all();
   const groups = new Map();
   for (const row of results) {
     if (!groups.has(row.voucher_id)) groups.set(row.voucher_id, {

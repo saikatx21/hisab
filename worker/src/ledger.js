@@ -424,14 +424,17 @@ export function creditNoteVoucherLines({
  * (sales.client_ref) plus the (type, ref) unique index on the voucher INSERT
  * itself, neither of which this touches.
  */
-export function voucherStatements(db, { type, ref, narration, date }, lines) {
+export function voucherStatements(db, { type, ref, narration, date, companyId = null }, lines) {
   const vid = `(SELECT MAX(id) FROM vouchers)`;
+  const companyColumn = companyId === null ? '' : ', company_id';
+  const companyValue = companyId === null ? '' : ', ?';
 
   return [
     db.prepare(
-      `INSERT INTO vouchers (type, ref, narration, date)
-       VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`
-    ).bind(type, ref ?? null, narration ?? '', date ?? null),
+      `INSERT INTO vouchers (type, ref, narration, date${companyColumn})
+       VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP)${companyValue})`
+    ).bind(type, ref ?? null, narration ?? '', date ?? null,
+      ...(companyId === null ? [] : [companyId])),
 
     ...lines.map(l =>
       db.prepare(
@@ -451,12 +454,21 @@ export function voucherStatements(db, { type, ref, narration, date }, lines) {
  */
 // Calendar-date reports supply to_exclusive; `to` retains the inclusive raw
 // timestamp contract used by legacy callers. Neither path changes postings.
-export async function trialBalance(db, { from = null, to = null, to_exclusive = null } = {}) {
+export async function trialBalance(db, { from = null, to = null, to_exclusive = null, companyId = null } = {}) {
   const where = [];
   const binds = [];
   if (from) { where.push('v.date >= ?'); binds.push(from); }
   if (to_exclusive) { where.push('v.date < ?'); binds.push(to_exclusive); }
   else if (to) { where.push('v.date <= ?'); binds.push(to); }
+  if (companyId) {
+    try {
+      const { results: columns } = await db.prepare('PRAGMA table_info(vouchers)').all();
+      if (columns.some(column => column.name === 'company_id')) {
+        where.push('v.company_id = ?');
+        binds.push(companyId);
+      }
+    } catch { /* legacy/unit fixtures may not expose PRAGMA */ }
+  }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   const { results } = await db

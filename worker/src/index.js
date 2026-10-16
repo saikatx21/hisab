@@ -1778,11 +1778,11 @@ async function recordServiceWipAccrual(request, env) {
     ...ids.map(id => env.DB.prepare(
       'INSERT INTO service_wip_timesheets (wip_ref, company_id, timesheet_id) VALUES (?, ?, ?)'
     ).bind(client_ref, companyId, id)),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       { type: 'service_wip_accrual', ref: client_ref, narration: narration || `Service WIP accrual ${project_id}`, date: periodDbDate },
       voucher.lines,
-    ),
+    )),
   ];
   try {
     await env.DB.batch(statements);
@@ -1866,11 +1866,11 @@ async function releaseServiceWip(wipRef, request, env) {
        WHERE id IN (SELECT timesheet_id FROM service_wip_timesheets WHERE wip_ref = ? AND company_id = ?)
          AND company_id = ?
     `).bind(wipRef, companyId, companyId),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       { type: 'service_wip_release', ref: release_ref, narration: `Service WIP release ${wipRef}`, date: releaseDbDate },
       voucher.lines,
-    ),
+    )),
   ];
   try {
     await env.DB.batch(statements);
@@ -2054,11 +2054,11 @@ async function recordServiceInvoice(request, env) {
       client_ref, r.product_id, r.name, r.sac_code, r.qty, r.rate_paise,
       r.gst_rate_bps, r.taxable_paise, r.cgst, r.sgst, r.igst, r.tds_section_code,
     )),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       { type: 'service_invoice', ref: client_ref, narration: narration || `Service invoice ${engagement_type_code}`, date: invoiceDate },
       voucher.lines,
-    ),
+    )),
   ];
 
   try {
@@ -2213,11 +2213,11 @@ async function recordServiceReceipt(request, env) {
        taxSplit.sgst, taxSplit.igst, receivedActual, receivedActual,
        narration, actor_id, business_date,
     ),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       { type: 'service_receipt', ref: client_ref, narration: narration || 'Service advance receipt', date: receiptDate },
       voucher.lines,
-    ),
+    )),
   ];
 
   try {
@@ -2524,11 +2524,11 @@ async function recordTdsReceipt(body, env) {
       row.certificate_no, row.tds_event_date, row.tds_base_paise,
       row.tds_deducted_paise, row.gross_allocated_paise, row.deduction_basis,
     )),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       { type: 'service_receipt', ref: client_ref, narration: narration || 'TDS-adjusted service receipt', date: receiptDate },
       voucher.lines,
-    ),
+    )),
   ];
 
   try {
@@ -2755,11 +2755,11 @@ async function addOpeningStock(id, request, env) {
        productId: id, qty, costPaise: cost_paise, receivedAt: '1970-01-02 00:00:00',
        companyId: await stockCompanyId(env),
      }),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       { type: 'journal', ref, narration: `Opening stock ${id}` },
-      voucher.lines
-    ),
+       voucher.lines
+     )),
   ]);
 
   return json({ ok: true, id, qty, cost_paise }, 201);
@@ -2874,7 +2874,7 @@ async function hasProductCompanyScope(db) {
 }
 
 async function hasTableColumn(db, table, column) {
-  if (!/^(sales|sale_payments|credit_notes|products|stock_lots)$/.test(table)) {
+  if (!/^(sales|sale_payments|credit_notes|products|stock_lots|vouchers)$/.test(table)) {
     throw new Error(`unsupported schema capability table: ${table}`);
   }
   const { results } = await db.prepare(`PRAGMA table_info(${table})`).all();
@@ -2883,6 +2883,12 @@ async function hasTableColumn(db, table, column) {
 
 async function stockCompanyId(env) {
   return (await hasTableColumn(env.DB, 'stock_lots', 'company_id')) ? companyIdFor(env) : null;
+}
+
+async function voucherStatementsForEnv(env, metadata, lines) {
+  const companyId = (await hasTableColumn(env.DB, 'vouchers', 'company_id'))
+    ? companyIdFor(env) : null;
+  return voucherStatements(env.DB, { ...metadata, companyId }, lines);
 }
 
 async function entityScope(env, table, alias = '') {
@@ -3206,11 +3212,11 @@ async function recordSale(request, env) {
 
     ...stockStatements,
 
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       { type: 'sale', ref: client_ref, narration: `Sale ${client_ref}` },
-      voucher.lines
-    ),
+       voucher.lines
+     )),
   ];
 
   try {
@@ -3567,15 +3573,15 @@ async function recordPurchase(request, env) {
         linkPurchaseLine: true, companyId: stockId,
       }),
     ]),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       {
         type: 'purchase',
         ref: supplier_inv_no ? `${supplier_name ?? ''}:${supplier_inv_no}` : null,
         narration: `Purchase ${supplier_inv_no ?? ''}`.trim(),
       },
-      voucher.lines
-    ),
+       voucher.lines
+     )),
   ]);
 
   return json({ ok: true, taxable_paise: taxable, total_paise: total, lots: lots.length }, 201);
@@ -3870,8 +3876,8 @@ async function recordDebitNoteAtomic(request, env) {
         allocation.qty, allocation.costPaise,
       )),
     ]),
-    ...voucherStatements(
-      env.DB,
+    ...(await voucherStatementsForEnv(
+      env,
       {
         type: 'debit_note',
         ref: client_ref,
@@ -3879,7 +3885,7 @@ async function recordDebitNoteAtomic(request, env) {
         date: noteDate,
       },
       voucher.lines,
-    ),
+    )),
   ];
 
   try {
@@ -4126,11 +4132,11 @@ async function recordCreditNoteDeferredDraft(request, env) {
   }
 
   // 9. Add the voucher statements.
-  statements.push(...voucherStatements(
-    env.DB,
+  statements.push(...(await voucherStatementsForEnv(
+    env,
     { type: 'credit_note', ref: client_ref, narration, date: new Date().toISOString() },
     voucher.lines,
-  ));
+  )));
 
   // 10. Execute the batch.
   try {
@@ -4577,11 +4583,11 @@ async function recordCreditNoteAtomic(request, env) {
     }
   }
 
-  statements.push(...voucherStatements(
-    env.DB,
+  statements.push(...(await voucherStatementsForEnv(
+    env,
     { type: 'credit_note', ref: client_ref, narration: narration || `Credit note against ${sale.invoice_no ?? original_sale_ref}`, date: noteDateDb },
-    voucher.lines,
-  ));
+     voucher.lines,
+  )));
 
   try {
     await env.DB.batch(statements);
