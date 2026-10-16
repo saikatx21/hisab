@@ -1,6 +1,6 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-15
+**Last Updated:** 2026-10-16
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
 
@@ -186,6 +186,19 @@ see Entity A’s revenue account in trial balance or Entity A’s day-book vouch
 
 - Targeted ledger/report/auth tests: **68/68 passed**.
 - Full Worker unit suite: **431/431 passed**.
+- Syntax checks and `git diff --check` passed.
+
+### Phase 5 Slice 10 — purchase register and supplier-return boundary
+
+The purchase register now filters purchase headers by the selected server-side
+entity and filters the stock-lot aggregation used for its carrying-value column
+by the same entity. This prevents a purchase from another entity appearing in
+the register or contributing stock value. Supplier debit-note source selection
+was already parent-scoped by `purchases.company_id`; the new HTTP regression
+also proves an entity cannot return another entity's purchase line or purchase.
+
+- Targeted purchase/auth/report tests: **47/47 passed**.
+- Full Worker unit suite: **432/432 passed**.
 - Syntax checks and `git diff --check` passed.
 
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads

@@ -359,6 +359,48 @@ test('stock reports do not cross the selected entity boundary', async t => {
   assert.equal(secondReport.items.some(item => item.id === 'entity-a-stock'), false);
 });
 
+test('purchase register and supplier returns do not cross the selected entity boundary', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const first = await (await createEntity(f, owner.token, 'Entity A')).json();
+  const second = await (await createEntity(f, owner.token, 'Entity B')).json();
+
+  await selectEntity(f, owner.token, first.entity.id);
+  const item = await f.call('/items', {
+    method: 'POST', token: owner.token,
+    body: { id: 'entity-a-purchase', name: 'Entity A Purchase', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
+  });
+  assert.equal(item.status, 201, await item.text());
+  const purchase = await f.call('/purchases', {
+    method: 'POST', token: owner.token,
+    body: {
+      supplier_name: 'Entity A Supplier', supplier_inv_no: 'A-INV-1', payment_mode: 'credit',
+      lines: [{ product_id: 'entity-a-purchase', qty: 2, taxable_paise: 1800, tax_paise: 0 }],
+    },
+  });
+  assert.equal(purchase.status, 201, await purchase.text());
+  const source = f.sqlite.prepare(
+    'SELECT p.id AS purchase_id, pl.id AS purchase_line_id FROM purchases p JOIN purchase_lines pl ON pl.purchase_id = p.id WHERE p.supplier_inv_no = ?',
+  ).get('A-INV-1');
+
+  const firstRegister = await (await f.call('/reports/purchase-register', { token: owner.token })).json();
+  assert.equal(firstRegister.purchases.some(row => row.supplier_inv_no === 'A-INV-1'), true);
+
+  await selectEntity(f, owner.token, second.entity.id);
+  const secondRegister = await (await f.call('/reports/purchase-register', { token: owner.token })).json();
+  assert.equal(secondRegister.purchases.some(row => row.supplier_inv_no === 'A-INV-1'), false);
+  const debitNote = await f.call('/debit-notes', {
+    method: 'POST', token: owner.token,
+    body: {
+      client_ref: 'entity-b-cross-purchase-return', original_purchase_id: source.purchase_id,
+      lines: [{ purchase_line_id: source.purchase_line_id, qty: 1 }],
+      reason: 'wrong_item', note_date: '2026-10-08',
+    },
+  });
+  assert.equal(debitNote.status, 404, await debitNote.text());
+});
+
 test('an admin can define an entity role and assign it without gaining owner access', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });

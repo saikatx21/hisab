@@ -363,6 +363,8 @@ export async function reportSalesRegister(db, options = {}) {
 
 export async function reportPurchaseRegister(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const purchaseScope = await entityScope(db, 'purchases', 'p', options.companyId);
+  const lotScope = await entityScope(db, 'stock_lots', 'l', options.companyId);
   const { results } = await db.prepare(
     `SELECT p.id AS purchase_id, p.invoice_date, p.supplier_name,
             p.supplier_gstin, p.supplier_inv_no, p.payment_mode,
@@ -374,16 +376,17 @@ export async function reportPurchaseRegister(db, options = {}) {
        LEFT JOIN purchase_lines pl ON pl.purchase_id = p.id
        LEFT JOIN (
          SELECT l.purchase_line_id, SUM(l.cost_in_paise) AS cost_in_paise
-           FROM stock_lots l
-          WHERE NOT EXISTS (
-            SELECT 1 FROM return_allocations ra WHERE ra.lot_id = l.id AND ra.mode = 'new_lot'
-          )
+            FROM stock_lots l
+           WHERE ${lotScope.sql}
+             AND NOT EXISTS (
+             SELECT 1 FROM return_allocations ra WHERE ra.lot_id = l.id AND ra.mode = 'new_lot'
+           )
           GROUP BY l.purchase_line_id
        ) l ON l.purchase_line_id = pl.id
-      WHERE p.invoice_date >= ? AND p.invoice_date < ?
-      GROUP BY p.id
-      ORDER BY p.invoice_date, p.id`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+       WHERE p.invoice_date >= ? AND p.invoice_date < ? AND ${purchaseScope.sql}
+       GROUP BY p.id
+       ORDER BY p.invoice_date, p.id`
+   ).bind(...lotScope.binds, period.from_utc, period.to_exclusive_utc, ...purchaseScope.binds).all();
   const purchases = results.map(row => Object.fromEntries(
     Object.entries(row).map(([key, value]) => [key, key.endsWith('_paise') || key === 'quantity_received' ? money(value) : value])
   ));
