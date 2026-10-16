@@ -226,6 +226,19 @@ zero-cost sale.
 - Full Worker unit suite: **433/433 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 13 — catalog update entity boundary
+
+Fixed item updates to include the same capability-aware entity predicate used by
+the scoped lookup. The previous statement supplied an entity bind without a
+matching SQL placeholder, so entity-local PATCH requests failed; it also lacked
+the defense-in-depth update predicate. The catalog regression now proves that a
+ selected entity cannot rename another entity's item while a local update
+ succeeds and persists.
+
+- Targeted catalog/entity tests: **17/17 passed**.
+- Full Worker unit suite: **433/433 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply

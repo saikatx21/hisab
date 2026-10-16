@@ -281,6 +281,17 @@ test('catalog items do not cross the selected entity boundary', async t => {
   await selectEntity(f, owner.token, second.entity.id);
   const secondItems = await (await f.call('/items', { token: owner.token })).json();
   assert.equal(secondItems.some(item => item.id === 'entity-a-item'), false);
+  const crossEntityUpdate = await f.call('/items/entity-a-item', {
+    method: 'PATCH', token: owner.token, body: { name: 'Entity B Must Not Rename' },
+  });
+  assert.equal(crossEntityUpdate.status, 404, await crossEntityUpdate.text());
+  await selectEntity(f, owner.token, first.entity.id);
+  const localUpdate = await f.call('/items/entity-a-item', {
+    method: 'PATCH', token: owner.token, body: { name: 'Entity A Renamed' },
+  });
+  assert.equal(localUpdate.status, 200, await localUpdate.text());
+  assert.equal(f.sqlite.prepare('SELECT name FROM products WHERE id = ?').get('entity-a-item').name, 'Entity A Renamed');
+  await selectEntity(f, owner.token, second.entity.id);
   const crossEntitySale = await f.call('/sales', {
     method: 'POST', token: owner.token,
     body: { client_ref: 'entity-b-sale-1', source: 'web', total: 1000, items: [{ id: 'entity-a-item', qty: 1 }] },
