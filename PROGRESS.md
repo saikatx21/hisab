@@ -250,6 +250,19 @@ without the additive product scope continue through the capability fallback.
 - Full Worker unit suite: **434/434 passed**.
 - Syntax checks and `git diff --check` passed.
 
+### Phase 5 Slice 15 — live return provenance entity boundary
+
+Supplier-return FIFO planning now receives the selected company from the live
+debit-note route. Credit-note allocation planning now scopes candidate COGS
+allocations through their parent sale, and physical stock-lot provenance reads,
+restoration updates, and the deferred new-lot copy path carry the selected
+entity predicate. Legacy refund fixtures continue through capability-aware
+fallbacks when `sales.company_id` or `stock_lots.company_id` is absent.
+
+- Targeted return/entity tests: **59/59 passed**.
+- Full Worker unit suite: **434/434 passed**.
+- Syntax checks and `git diff --check` passed.
+
 ### Phase 5 Slice 7 — entity-scoped sales registers and GST export reads
 
 Updated the sales register and provider-neutral GSTR-1 read builders to apply

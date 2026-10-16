@@ -19,6 +19,17 @@ export class RefundRejection extends Error {
   }
 }
 
+async function salesScope(db, companyId, alias = '') {
+  if (!companyId) return { sql: '1 = 1', binds: [] };
+  try {
+    const { results } = await db.prepare('PRAGMA table_info(sales)').all();
+    if (results.some(column => column.name === 'company_id')) {
+      return { sql: `${alias ? `${alias}.` : ''}company_id = ?`, binds: [companyId] };
+    }
+  } catch { /* legacy/unit fixtures may not expose PRAGMA */ }
+  return { sql: '1 = 1', binds: [] };
+}
+
 /**
  * Return the original-sale date from the database, or throw if the sale
  * is not found. Needed for tax_adjusted vs financial cutoff.
@@ -64,17 +75,20 @@ const positiveSafeInteger = value => Number.isSafeInteger(value) && value > 0;
  * own document, stock-restoration and ledger writes. This planner neither
  * restores lots nor chooses GST treatment or cumulative refund rounding.
  */
-export async function planReturn(db, saleLineId, qty) {
+export async function planReturn(db, saleLineId, qty, { companyId = null } = {}) {
   if (!positiveSafeInteger(saleLineId) || !positiveSafeInteger(qty)) {
     throw new RefundRejection('saleLineId and qty must be positive safe integers');
   }
+  const scope = await salesScope(db, companyId, 's');
   const { results: candidates } = await db.prepare(`
-      SELECT id, lot_id, qty_returnable, cost_returnable_paise
-        FROM cogs_allocations
-       WHERE sale_line_id = ?
-         AND qty_returnable > 0
-       ORDER BY id DESC
-    `).bind(saleLineId).all();
+      SELECT ca.id, ca.lot_id, ca.qty_returnable, ca.cost_returnable_paise
+        FROM cogs_allocations ca
+        JOIN sale_lines sl ON sl.id = ca.sale_line_id
+        JOIN sales s ON s.client_ref = sl.sale_ref
+       WHERE ca.sale_line_id = ? AND ${scope.sql}
+         AND ca.qty_returnable > 0
+        ORDER BY ca.id DESC
+    `).bind(saleLineId, ...scope.binds).all();
 
   let remaining = qty;
   const allocations = [];
@@ -124,19 +138,31 @@ export async function planReturn(db, saleLineId, qty) {
         SELECT ?, ?, 0, 0, 0, 0
          WHERE NOT EXISTS (
            SELECT 1 FROM cogs_allocations
-            WHERE id = ? AND sale_line_id = ? AND lot_id = ?
-              AND qty_returnable = ? AND cost_returnable_paise = ?
-         )
-      `).bind(saleLineId, alloc.lot_id, alloc.id, saleLineId, alloc.lot_id,
-        alloc.qty_returnable, alloc.cost_returnable_paise),
+             WHERE id = ? AND sale_line_id = ? AND lot_id = ?
+               AND qty_returnable = ? AND cost_returnable_paise = ?
+               AND EXISTS (
+                 SELECT 1 FROM sale_lines sl
+                 JOIN sales s ON s.client_ref = sl.sale_ref
+                 WHERE sl.id = ? AND ${scope.sql}
+               )
+          )
+       `).bind(saleLineId, alloc.lot_id, alloc.id, saleLineId, alloc.lot_id,
+         alloc.qty_returnable, alloc.cost_returnable_paise, saleLineId,
+         ...scope.binds),
       // Keep this immediately after its assertion, inside the same batch.
       // Original qty, cost and provenance remain immutable.
       db.prepare(`
         UPDATE cogs_allocations
            SET qty_returnable = qty_returnable - ?,
                cost_returnable_paise = cost_returnable_paise - ?
-         WHERE id = ? AND sale_line_id = ? AND lot_id = ?
-      `).bind(take, cost, alloc.id, saleLineId, alloc.lot_id)
+          WHERE id = ? AND sale_line_id = ? AND lot_id = ?
+            AND EXISTS (
+              SELECT 1 FROM sale_lines sl
+              JOIN sales s ON s.client_ref = sl.sale_ref
+              WHERE sl.id = ? AND ${scope.sql}
+            )
+       `).bind(take, cost, alloc.id, saleLineId, alloc.lot_id, saleLineId,
+         ...scope.binds)
     );
   }
 

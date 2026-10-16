@@ -3781,7 +3781,9 @@ async function recordDebitNoteAtomic(request, env) {
 
     let plan;
     try {
-      plan = await planPurchaseReturn(env.DB, line.id, requested.qty, client_ref);
+      plan = await planPurchaseReturn(env.DB, line.id, requested.qty, client_ref, {
+        companyId: companyIdFor(env),
+      });
     } catch (error) {
       if (error instanceof PurchaseReturnRejection)
         return json({ error: error.message }, 409);
@@ -4383,7 +4385,9 @@ async function recordCreditNoteAtomic(request, env) {
     let plan = { allocations: [], cogsPaise: 0, statements: [] };
     if (stored.kind === 'good') {
       try {
-        plan = await planReturn(env.DB, stored.sale_line_id, requested.qty);
+         plan = await planReturn(env.DB, stored.sale_line_id, requested.qty, {
+           companyId: companyIdFor(env),
+         });
       } catch (error) {
         if (error instanceof RefundRejection)
           return json({ error: error.message }, error.status === 400 ? 409 : error.status);
@@ -4537,23 +4541,26 @@ async function recordCreditNoteAtomic(request, env) {
       igst_paise: line.igst_paise,
     })),
   ];
+  const stockSelectScope = await entityScope(env, 'stock_lots', 'l');
+  const stockUpdateScope = await entityScope(env, 'stock_lots');
 
   for (const line of plannedLines) {
     for (const allocation of line.plan.allocations) {
       const lot = await env.DB.prepare(`
         SELECT product_id, purchase_line_id, received_at
-          FROM stock_lots WHERE id = ?
-      `).bind(allocation.lot_id).first();
+          FROM stock_lots l WHERE l.id = ? AND ${stockSelectScope.sql}
+      `).bind(allocation.lot_id, ...stockSelectScope.binds).first();
       if (!lot || lot.product_id !== line.stored.product_id)
         return json({ error: `return allocation ${allocation.cogs_allocation_id} has invalid stock provenance` }, 409);
 
       if (effectiveStockMode === 'original_lot') {
         statements.push(env.DB.prepare(`
           UPDATE stock_lots
-             SET qty_remaining = qty_remaining + ?,
-                 cost_remaining_paise = cost_remaining_paise + ?
-           WHERE id = ?
-        `).bind(allocation.qty, allocation.cost_paise, allocation.lot_id));
+           SET qty_remaining = qty_remaining + ?,
+               cost_remaining_paise = cost_remaining_paise + ?
+            WHERE id = ? AND ${stockUpdateScope.sql}
+        `).bind(allocation.qty, allocation.cost_paise, allocation.lot_id,
+          ...stockUpdateScope.binds));
         statements.push(env.DB.prepare(`
           INSERT INTO return_allocations
             (credit_note_line_id, cogs_allocation_id, lot_id, qty, cost_paise, mode)
@@ -4561,14 +4568,17 @@ async function recordCreditNoteAtomic(request, env) {
         `).bind(client_ref, line.sale_line_id, allocation.cogs_allocation_id,
           allocation.lot_id, allocation.qty, allocation.cost_paise, effectiveStockMode));
       } else if (effectiveStockMode === 'new_lot') {
+        const companyColumns = stockSelectScope.scoped ? ', company_id' : '';
+        const companyValues = stockSelectScope.scoped ? ', company_id' : '';
         statements.push(env.DB.prepare(`
           INSERT INTO stock_lots
             (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise,
-             purchase_line_id, received_at)
-          SELECT product_id, ?, ?, ?, ?, purchase_line_id, received_at
-            FROM stock_lots WHERE id = ?
+             purchase_line_id, received_at${companyColumns})
+           SELECT product_id, ?, ?, ?, ?, purchase_line_id, received_at${companyValues}
+             FROM stock_lots l WHERE l.id = ? AND ${stockSelectScope.sql}
         `).bind(line.stored.product_id, allocation.qty, allocation.qty,
-          allocation.cost_paise, allocation.cost_paise, allocation.lot_id));
+          allocation.cost_paise, allocation.cost_paise, allocation.lot_id,
+          ...stockSelectScope.binds));
         statements.push(env.DB.prepare(`
           INSERT INTO return_allocations
             (credit_note_line_id, cogs_allocation_id, lot_id, qty, cost_paise, mode)
