@@ -174,6 +174,8 @@ export default {
         route('/entities', 'GET', null, () => authListEntities(env, auth)) ??
         route('/entities', 'POST', null, () => authCreateEntity(request, env, auth)) ??
         routeId('/entities/:id/select', 'POST', null, p => authSelectEntity(p.id, request, env, auth)) ??
+        route('/financial-year-locks', 'GET', null, () => authListFinancialYearLocks(env, auth)) ??
+        route('/financial-year-locks', 'POST', null, () => authLockFinancialYear(request, env, auth)) ??
         route('/auth/roles', 'GET', 'roles.manage', () => authListRoles(env, auth)) ??
         route('/auth/roles', 'POST', 'roles.manage', () => authCreateRole(request, env, auth)) ??
         routeId('/auth/roles/:id/permissions', 'PUT', 'roles.manage', p => authSetRolePermissions(p.id, request, env, auth)) ??
@@ -236,6 +238,7 @@ export default {
       );
     } catch (err) {
       if (err instanceof InvalidReportPeriod) return json({ error: err.message }, 400);
+      if (err instanceof AuthError) return json({ error: err.message }, err.status);
       console.error('unhandled', err);
       return json({ error: 'internal error' }, 500);
     }
@@ -410,6 +413,89 @@ async function authSelectEntity(id, request, env, auth) {
     if (err instanceof AuthError) return json({ error: err.message }, err.status);
     throw err;
   }
+}
+
+function requireEntityOwnerOrAdmin(auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  if (!['owner', 'admin'].includes(auth.role)) {
+    return json({ error: 'owner or admin role is required' }, 403);
+  }
+  return null;
+}
+
+function financialYearPeriod(fy, fyStart) {
+  if (!/^\d{2}-\d{2}$/.test(fy)) throw new AuthError('fy must use the YY-YY format');
+  const [startShort, endShort] = fy.split('-').map(Number);
+  if ((startShort + 1) % 100 !== endShort) throw new AuthError('fy must contain consecutive years');
+  const [month, day] = String(fyStart ?? '04-01').split('-').map(Number);
+  if (!Number.isInteger(month) || !Number.isInteger(day) || month < 1 || month > 12 || day < 1 || day > 31) {
+    throw new AuthError('fy_start is invalid');
+  }
+  const startYear = 2000 + startShort;
+  const start = new Date(Date.UTC(startYear, month - 1, day));
+  if (start.getUTCFullYear() !== startYear || start.getUTCMonth() !== month - 1 || start.getUTCDate() !== day) {
+    throw new AuthError('fy_start is invalid');
+  }
+  const end = new Date(Date.UTC(startYear + 1, month - 1, day));
+  return {
+    start: start.toISOString().slice(0, 10),
+    end: end.toISOString().slice(0, 10),
+  };
+}
+
+async function authListFinancialYearLocks(env, auth) {
+  const denied = requireNamedSession(auth);
+  if (denied) return denied;
+  currentEntityId(auth);
+  const { results } = await env.DB.prepare(
+    `SELECT fy, period_start, period_end, locked_at, locked_by, reason
+       FROM financial_year_locks
+      WHERE company_id = ?
+      ORDER BY period_start DESC`,
+  ).bind(companyIdFor(env)).all();
+  return json({ locks: results });
+}
+
+async function authLockFinancialYear(request, env, auth) {
+  const denied = requireEntityOwnerOrAdmin(auth);
+  if (denied) return denied;
+  const body = await readAuthJson(request);
+  const settings = await loadEntitySettings(env.DB, companyIdFor(env));
+  const fy = String(body?.fy ?? '').trim();
+  const period = financialYearPeriod(fy, settings.fy_start ?? '04-01');
+  const reason = body?.reason === undefined || body?.reason === null
+    ? null
+    : String(body.reason).trim();
+  if (reason !== null && reason.length > 500) {
+    return json({ error: 'reason must be at most 500 characters' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const existing = await env.DB.prepare(
+    'SELECT fy FROM financial_year_locks WHERE company_id = ? AND fy = ?',
+  ).bind(companyId, fy).first();
+  if (existing) return json({ error: 'financial year is already locked' }, 409);
+  const lock = {
+    company_id: companyId,
+    fy,
+    period_start: period.start,
+    period_end: period.end,
+    locked_by: auth.userId,
+    reason,
+  };
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO financial_year_locks
+        (company_id, fy, period_start, period_end, locked_by, reason)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind(companyId, fy, period.start, period.end, auth.userId, reason),
+    env.DB.prepare(
+      `INSERT INTO auth_audit_events
+        (company_id, actor_user_id, action, after_json)
+       VALUES (?, ?, 'financial_year.locked', ?)`,
+    ).bind(companyId, auth.userId, JSON.stringify(lock)),
+  ]);
+  return json({ lock }, 201);
 }
 
 async function authListRoles(env, auth) {
@@ -2912,6 +2998,27 @@ async function hasTableColumn(db, table, column) {
   return results.some(candidate => candidate.name === column);
 }
 
+async function hasTable(db, table) {
+  const row = await db.prepare(
+    `SELECT 1 AS present FROM sqlite_master
+      WHERE type = 'table' AND name = ? LIMIT 1`,
+  ).bind(table).first();
+  return Boolean(row?.present);
+}
+
+async function assertFinancialYearOpen(env, postedDate = null) {
+  if (!(await hasTable(env.DB, 'financial_year_locks'))) return;
+  const date = postedDate ? new Date(postedDate) : new Date();
+  if (Number.isNaN(date.getTime())) throw new AuthError('posting date is invalid', 400);
+  const settings = await loadEntitySettings(env.DB, companyIdFor(env));
+  const fy = fyLabel(date, settings.fy_start ?? '04-01');
+  const lock = await env.DB.prepare(
+    `SELECT fy FROM financial_year_locks
+      WHERE company_id = ? AND fy = ? LIMIT 1`,
+  ).bind(companyIdFor(env), fy).first();
+  if (lock) throw new AuthError(`financial year ${fy} is locked`, 423);
+}
+
 async function invoiceSeriesScope(env) {
   const scoped = await hasTableColumn(env.DB, 'invoice_series', 'company_id');
   return {
@@ -2929,6 +3036,7 @@ async function stockCompanyId(env) {
 }
 
 async function voucherStatementsForEnv(env, metadata, lines) {
+  await assertFinancialYearOpen(env, metadata.date ?? null);
   const companyId = (await hasTableColumn(env.DB, 'vouchers', 'company_id'))
     ? companyIdFor(env) : null;
   return voucherStatements(env.DB, { ...metadata, companyId }, lines);

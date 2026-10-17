@@ -22,6 +22,7 @@ const migrations = [
   '0032_stock_lot_entity_scope.sql',
   '0033_voucher_entity_scope.sql',
   '0034_invoice_series_entity_scope.sql',
+  '0035_financial_year_lock_immutability.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -622,4 +623,78 @@ test('direct permission overrides stay isolated to the selected entity', async t
   await selectEntity(f, clerk.token, second.entity.id);
   const secondMe = await (await f.call('/auth/me', { token: clerk.token })).json();
   assert.equal(secondMe.permissions.includes('reports.gstr'), false);
+});
+
+test('owner locks a financial year and posted ledger evidence is immutable', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Locked Books')).json();
+  const companyId = entity.entity.company_id;
+
+  f.sqlite.prepare(
+    `INSERT INTO vouchers (type, ref, narration, date, company_id)
+     VALUES ('journal', 'immutable-1', 'Immutable test', '2025-04-02', ?)`
+  ).run(companyId);
+  const voucherId = f.sqlite.prepare('SELECT id FROM vouchers WHERE ref = ?').get('immutable-1').id;
+  f.sqlite.prepare(
+    `INSERT INTO voucher_lines (voucher_id, account_code, debit_paise, credit_paise)
+     VALUES (?, '1000', 100, 0)`
+  ).run(voucherId);
+
+  assert.throws(
+    () => f.sqlite.prepare('UPDATE vouchers SET narration = ? WHERE id = ?').run('changed', voucherId),
+    /posted vouchers are immutable/,
+  );
+  assert.throws(
+    () => f.sqlite.prepare('DELETE FROM vouchers WHERE id = ?').run(voucherId),
+    /posted vouchers are immutable/,
+  );
+  const lineId = f.sqlite.prepare('SELECT id FROM voucher_lines WHERE voucher_id = ?').get(voucherId).id;
+  assert.throws(
+    () => f.sqlite.prepare('UPDATE voucher_lines SET debit_paise = 200 WHERE id = ?').run(lineId),
+    /posted voucher lines are immutable/,
+  );
+  assert.throws(
+    () => f.sqlite.prepare('DELETE FROM voucher_lines WHERE id = ?').run(lineId),
+    /posted voucher lines are immutable/,
+  );
+
+  const lock = await f.call('/financial-year-locks', {
+    method: 'POST', token: owner.token,
+    body: { fy: '26-27', reason: 'year-end close' },
+  });
+  const lockBody = await lock.json();
+  assert.equal(lock.status, 201, JSON.stringify(lockBody));
+  assert.equal(lockBody.lock.company_id, companyId);
+  assert.equal(lockBody.lock.period_start, '2026-04-01');
+  assert.equal(lockBody.lock.period_end, '2027-04-01');
+
+  const locks = await (await f.call('/financial-year-locks', { token: owner.token })).json();
+  assert.equal(locks.locks.length, 1);
+  assert.equal(locks.locks[0].fy, '26-27');
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'financial_year.locked'`,
+  ).get(companyId).n, 1);
+
+  assert.throws(
+    () => f.sqlite.prepare(
+      `INSERT INTO vouchers (type, ref, narration, date, company_id)
+       VALUES ('journal', 'locked-1', 'Locked test', '2026-10-17', ?)`
+    ).run(companyId),
+    /financial year is locked/,
+  );
+  const auditId = f.sqlite.prepare(
+    `SELECT id FROM auth_audit_events
+      WHERE company_id = ? AND action = 'financial_year.locked'`,
+  ).get(companyId).id;
+  assert.throws(
+    () => f.sqlite.prepare('UPDATE auth_audit_events SET action = ? WHERE id = ?').run('changed', auditId),
+    /authentication audit events are immutable/,
+  );
+  assert.throws(
+    () => f.sqlite.prepare('DELETE FROM auth_audit_events WHERE id = ?').run(auditId),
+    /authentication audit events are immutable/,
+  );
 });
