@@ -207,9 +207,9 @@ export default {
         route('/settings', 'PUT', 'settings.write', () => putSettings(request, env, auth)) ??
         route('/shop', 'GET', null, () => getShop(env)) ??
         route('/client-update', 'GET', null, () => json(clientUpdateManifest(env))) ??
-        route('/items', 'POST', 'inventory.write', () => createItem(request, env)) ??
-        routeId('/items/:id', 'PATCH', 'inventory.write', p => updateItem(p.id, request, env)) ??
-        routeId('/items/:id', 'DELETE', 'inventory.write', p => deactivateItem(p.id, env)) ??
+        route('/items', 'POST', 'inventory.write', () => createItem(request, env, auth)) ??
+        routeId('/items/:id', 'PATCH', 'inventory.write', p => updateItem(p.id, request, env, auth)) ??
+        routeId('/items/:id', 'DELETE', 'inventory.write', p => deactivateItem(p.id, env, auth)) ??
         route('/services', 'GET', 'inventory.read', () => listServiceItems(env, {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
@@ -914,6 +914,17 @@ const settingValue = (key, v) => {
   return String(v);
 };
 
+async function addMutationAudit(statements, env, auth, action, before, after) {
+  if (!(await hasTable(env.DB, 'auth_audit_events'))) return;
+  statements.push(authAuditStatement(env.DB, {
+    companyId: companyIdFor(env),
+    actorUserId: auth?.authType === 'session' ? auth.userId : null,
+    action,
+    before,
+    after: { ...after, auth_type: auth?.authType ?? 'unknown' },
+  }));
+}
+
 async function putSettings(request, env, auth) {
   let body;
   try {
@@ -1142,7 +1153,7 @@ function uniqueConflict(err) {
   return 'that value is already used by another item';
 }
 
-async function createItem(request, env) {
+async function createItem(request, env, auth) {
   let body;
   try {
     body = await request.json();
@@ -1178,7 +1189,7 @@ async function createItem(request, env) {
       ? '(id, company_id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit, price_mode, barcode, code, billing_basis, is_active)'
       : '(id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit, price_mode, barcode, code, billing_basis, is_active)';
     const placeholders = scoped ? '?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1' : '?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1';
-    await env.DB.prepare(
+    const insert = env.DB.prepare(
       `INSERT INTO products
          ${columns}
        VALUES (${placeholders})`
@@ -1187,7 +1198,12 @@ async function createItem(request, env) {
       item.name, item.price, item.category, item.kind, item.tax_code,
       item.gst_rate_bps, item.unit, item.price_mode, item.barcode, item.code,
       billingBasis,
-    ).run();
+    );
+    const statements = [insert];
+    await addMutationAudit(statements, env, auth, 'catalog.item.created', null, {
+      item: { ...item, billing_basis: billingBasis },
+    });
+    await env.DB.batch(statements);
   } catch (err) {
     const conflict = uniqueConflict(err);
     if (conflict) return json({ error: conflict }, 409);
@@ -1208,7 +1224,7 @@ async function createItem(request, env) {
  * selling price would falsify the FIFO history and retroactively change the COGS
  * of every sale already made from it.
  */
-async function updateItem(id, request, env) {
+async function updateItem(id, request, env, auth) {
   let body;
   try {
     body = await request.json();
@@ -1218,7 +1234,7 @@ async function updateItem(id, request, env) {
 
   const scope = await productScope(env);
   const existing = await env.DB
-    .prepare(`SELECT id, kind FROM products WHERE id = ? AND ${scope.sql}`).bind(id, ...scope.binds).first();
+    .prepare(`SELECT * FROM products WHERE id = ? AND ${scope.sql}`).bind(id, ...scope.binds).first();
   if (!existing) return json({ error: 'unknown item' }, 404);
 
   // Phase 3: billing_basis is validated here, not by validateItem, so that a
@@ -1274,9 +1290,15 @@ async function updateItem(id, request, env) {
   if (!cols.length) return json({ error: 'no fields to update' }, 400);
 
   try {
-    await env.DB.prepare(
+    const update = env.DB.prepare(
       `UPDATE products SET ${cols.map(c => `${c} = ?`).join(', ')} WHERE id = ?${scope.updateSql}`
-     ).bind(...cols.map(c => patch[c]), id, ...scope.binds).run();
+     ).bind(...cols.map(c => patch[c]), id, ...scope.binds);
+    const statements = [update];
+    await addMutationAudit(statements, env, auth, 'catalog.item.updated', existing, {
+      item_id: id,
+      values: patch,
+    });
+    await env.DB.batch(statements);
   } catch (err) {
     const conflict = uniqueConflict(err);
     if (conflict) return json({ error: conflict }, 409);
@@ -1299,11 +1321,11 @@ async function updateItem(id, request, env) {
  * sheet, and hiding the item would leave the value with nothing to attribute it
  * to. Sell it, or write it off, first.
  */
-async function deactivateItem(id, env) {
+async function deactivateItem(id, env, auth) {
   const scope = await productScope(env, 'p');
   const lotScope = await entityScope(env, 'stock_lots', 'l');
   const row = await env.DB.prepare(
-     `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS stock
+      `SELECT p.*, COALESCE(SUM(l.qty_remaining), 0) AS stock
         FROM products p LEFT JOIN stock_lots l
           ON l.product_id = p.id AND ${lotScope.sql}
         WHERE p.id = ? AND ${scope.sql} GROUP BY p.id`
@@ -1317,8 +1339,13 @@ async function deactivateItem(id, env) {
     }, 409);
   }
 
-  await env.DB.prepare(`UPDATE products SET is_active = 0 WHERE id = ?${scope.updateSql}`)
-    .bind(id, ...scope.binds).run();
+  const statements = [env.DB.prepare(`UPDATE products SET is_active = 0 WHERE id = ?${scope.updateSql}`)
+    .bind(id, ...scope.binds)];
+  await addMutationAudit(statements, env, auth, 'catalog.item.deactivated', row, {
+    item_id: id,
+    is_active: 0,
+  });
+  await env.DB.batch(statements);
   return json({ ok: true, id, deactivated: true });
 }
 

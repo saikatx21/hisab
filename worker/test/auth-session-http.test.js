@@ -285,6 +285,12 @@ test('catalog items do not cross the selected entity boundary', async t => {
     body: { id: 'entity-a-item', name: 'Entity A Item', kind: 'good', price: 1000, gst_rate_bps: 0, tax_code: '1006', unit: 'PCS' },
   });
   assert.equal(created.status, 201, await created.text());
+  const itemCreateAudit = f.sqlite.prepare(
+    `SELECT actor_user_id, after_json FROM auth_audit_events
+      WHERE company_id = ? AND action = 'catalog.item.created'`,
+  ).get(first.entity.company_id);
+  assert.equal(itemCreateAudit.actor_user_id, 1);
+  assert.equal(JSON.parse(itemCreateAudit.after_json).item.id, 'entity-a-item');
   f.sqlite.prepare('UPDATE products SET image_key = ? WHERE id = ?').run('items/entity-a-item', 'entity-a-item');
   f.env.IMAGES = {
     async get(key) {
@@ -318,6 +324,12 @@ test('catalog items do not cross the selected entity boundary', async t => {
   });
   assert.equal(localUpdate.status, 200, await localUpdate.text());
   assert.equal(f.sqlite.prepare('SELECT name FROM products WHERE id = ?').get('entity-a-item').name, 'Entity A Renamed');
+  const itemUpdateAudit = f.sqlite.prepare(
+    `SELECT before_json, after_json FROM auth_audit_events
+      WHERE company_id = ? AND action = 'catalog.item.updated'`,
+  ).get(first.entity.company_id);
+  assert.equal(JSON.parse(itemUpdateAudit.before_json).name, 'Entity A Item');
+  assert.equal(JSON.parse(itemUpdateAudit.after_json).values.name, 'Entity A Renamed');
   await selectEntity(f, owner.token, second.entity.id);
   const crossEntitySale = await f.call('/sales', {
     method: 'POST', token: owner.token,
