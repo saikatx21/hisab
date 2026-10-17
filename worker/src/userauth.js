@@ -542,7 +542,7 @@ async function effectivePermissions(db, userId, role) {
 }
 
 export async function updateUser(db, {
-  companyId, userId, actorRole, role, displayName, isActive,
+  companyId, userId, actorRole, role, displayName, isActive, mutationStatements = null,
 }) {
   const current = await db.prepare(
     `SELECT id, company_id, username, role, display_name, is_active
@@ -568,11 +568,13 @@ export async function updateUser(db, {
     }
   }
 
-  await db.prepare(
+  const update = db.prepare(
     `UPDATE auth_users
         SET role = ?, display_name = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
       WHERE id = ? AND company_id = ?`,
-  ).bind(nextRole, nextDisplay, nextActive, userId, companyId).run();
+  ).bind(nextRole, nextDisplay, nextActive, userId, companyId);
+  if (mutationStatements) mutationStatements.push(update);
+  else await update.run();
   return {
     id: current.id,
     username: current.username,

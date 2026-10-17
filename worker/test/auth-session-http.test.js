@@ -910,6 +910,40 @@ test('entity user updates roll back when their audit event cannot be written', a
   ).get(entity.entity.company_id).n, 0);
 });
 
+test('legacy user updates roll back when their audit event cannot be written', async t => {
+  const f = fixture(t, '__unassigned__');
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  f.sqlite.prepare(
+    `INSERT INTO auth_users (company_id, username, password_hash, role)
+      VALUES ('__unassigned__', 'clerk', 'test-hash', 'sales')`,
+  ).run();
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  f.sqlite.prepare(
+    `INSERT INTO auth_user_permission_overrides
+      (user_id, permission_code, effect, created_by)
+      VALUES (1, 'users.manage', 'grant', 1)`,
+  ).run();
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_legacy_user_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'user.updated'
+    BEGIN SELECT RAISE(ABORT, 'forced legacy user audit failure'); END;
+  `);
+
+  const response = await f.call('/auth/users/2', {
+    method: 'PATCH', token: owner.token,
+    body: { display_name: 'Should Roll Back' },
+  });
+  assert.equal(response.status, 500);
+  assert.equal(f.sqlite.prepare(
+    'SELECT display_name FROM auth_users WHERE id = 2',
+  ).get().display_name, '');
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = '__unassigned__' AND action = 'user.updated'`,
+  ).get().n, 0);
+});
+
 test('session revocation rolls back when its audit event cannot be written', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });

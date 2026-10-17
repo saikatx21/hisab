@@ -798,6 +798,7 @@ async function authUpdateUser(id, request, env, auth) {
     }
     const companyId = companyIdFor(env);
     const before = (await listUsers(env.DB, companyId)).find(user => user.id === userId) ?? null;
+    const mutationStatements = [];
     const user = await updateUser(env.DB, {
       companyId,
       userId,
@@ -805,15 +806,10 @@ async function authUpdateUser(id, request, env, auth) {
       role: body?.role,
       displayName: body?.display_name,
       isActive: body?.is_active,
+      mutationStatements,
     });
-    await recordAuthAudit(env.DB, {
-      companyId,
-      actorUserId: auth.userId,
-      action: 'user.updated',
-      targetUserId: userId,
-      before,
-      after: user,
-    });
+    await addMutationAudit(mutationStatements, env, auth, 'user.updated', before, user, userId);
+    await env.DB.batch(mutationStatements);
     return json({ user });
   } catch (err) {
     if (err instanceof AuthError) return json({ error: err.message }, err.status);
