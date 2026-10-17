@@ -228,6 +228,14 @@ test('settings stay isolated after switching entities', async t => {
     method: 'PUT', token: owner.token, body: { legal_name: 'Books A' },
   });
   assert.equal(firstUpdate.status, 200);
+  const settingsAudit = f.sqlite.prepare(
+    `SELECT actor_user_id, before_json, after_json
+       FROM auth_audit_events
+      WHERE company_id = ? AND action = 'settings.updated'`,
+  ).get(first.entity.company_id);
+  assert.equal(settingsAudit.actor_user_id, 1);
+  assert.equal(JSON.parse(settingsAudit.before_json).legal_name, '');
+  assert.equal(JSON.parse(settingsAudit.after_json).values.legal_name, 'Books A');
 
   await selectEntity(f, owner.token, second.entity.id);
   const secondUpdate = await f.call('/settings', {

@@ -37,18 +37,21 @@ export async function copyLegacySettingsToEntity(db, companyId) {
 }
 
 export async function writeSettings(db, companyId, entries) {
+  await db.batch(await settingsWriteStatements(db, companyId, entries));
+}
+
+export async function settingsWriteStatements(db, companyId, entries) {
   if (await hasEntitySettingsTable(db)) {
-    await db.batch(entries.map(([key, value]) => db.prepare(
+    return entries.map(([key, value]) => db.prepare(
       `INSERT INTO entity_settings (company_id, key, value, updated_at)
        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
        ON CONFLICT(company_id, key) DO UPDATE SET
-         value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
-    ).bind(companyId, key, value)));
-    return;
+          value = excluded.value, updated_at = CURRENT_TIMESTAMP`,
+    ).bind(companyId, key, value));
   }
   const statement = db.prepare(
     `INSERT INTO settings (key, value) VALUES (?, ?)
      ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
   );
-  await db.batch(entries.map(([key, value]) => statement.bind(key, value)));
+  return entries.map(([key, value]) => statement.bind(key, value));
 }

@@ -633,10 +633,10 @@ export async function revokeUserSessions(db, { companyId, entityId = null, userI
   return Number(result?.meta?.changes ?? result?.changes ?? 0);
 }
 
-export async function recordAuthAudit(db, {
+export function authAuditStatement(db, {
   companyId, actorUserId = null, action, targetUserId = null, before = null, after = null,
 }) {
-  await db.prepare(
+  return db.prepare(
     `INSERT INTO auth_audit_events
        (company_id, actor_user_id, action, target_user_id, before_json, after_json)
      VALUES (?, ?, ?, ?, ?, ?)`,
@@ -647,7 +647,11 @@ export async function recordAuthAudit(db, {
     targetUserId,
     before === null ? null : JSON.stringify(before),
     after === null ? null : JSON.stringify(after),
-  ).run();
+  );
+}
+
+export async function recordAuthAudit(db, details) {
+  await authAuditStatement(db, details).run();
 }
 
 export async function revokeSession(db, token, nowMs = Date.now(), companyId = null) {

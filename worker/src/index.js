@@ -62,9 +62,9 @@ import {
   revokeUserSessions, recordAuthAudit, createEntity, listEntitiesForUser,
   selectEntity, listEntityRoles, createEntityRole, setEntityRolePermissions,
   listEntityUsers, addUserToEntity, UNASSIGNED_COMPANY, hashSessionToken,
-  AuthError,
+  AuthError, authAuditStatement,
 } from './userauth.js';
-import { loadSettings as loadEntitySettings, writeSettings } from './settings.js';
+import { loadSettings as loadEntitySettings, settingsWriteStatements } from './settings.js';
 import { planReturn, RefundRejection } from './refunds.js';
 import { clientUpdateManifest } from './client-update.js';
 
@@ -204,7 +204,7 @@ export default {
         route('/reports/gstr1', 'GET', 'reports.gstr', () => reportGstr(url, env, gstr1)) ??
         route('/reports/gstr3b', 'GET', 'reports.gstr', () => reportGstr(url, env, gstr3b)) ??
         route('/settings', 'GET', 'settings.read', () => getSettings(env)) ??
-        route('/settings', 'PUT', 'settings.write', () => putSettings(request, env)) ??
+        route('/settings', 'PUT', 'settings.write', () => putSettings(request, env, auth)) ??
         route('/shop', 'GET', null, () => getShop(env)) ??
         route('/client-update', 'GET', null, () => json(clientUpdateManifest(env))) ??
         route('/items', 'POST', 'inventory.write', () => createItem(request, env)) ??
@@ -914,7 +914,7 @@ const settingValue = (key, v) => {
   return String(v);
 };
 
-async function putSettings(request, env) {
+async function putSettings(request, env, auth) {
   let body;
   try {
     body = await request.json();
@@ -961,11 +961,22 @@ async function putSettings(request, env) {
   }
   if (!entries.length) return json({ error: 'no settings given' }, 400);
 
-  await writeSettings(
-    env.DB,
-    companyIdFor(env),
-    entries.map(([k, v]) => [k, settingValue(k, v)]),
-  );
+  const companyId = companyIdFor(env);
+  const changed = entries.map(([key, value]) => [key, settingValue(key, value)]);
+  const beforeSettings = await loadEntitySettings(env.DB, companyId);
+  const before = Object.fromEntries(changed.map(([key]) => [key, beforeSettings[key] ?? null]));
+  const after = Object.fromEntries(changed);
+  const statements = await settingsWriteStatements(env.DB, companyId, changed);
+  if (await hasTable(env.DB, 'auth_audit_events')) {
+    statements.push(authAuditStatement(env.DB, {
+      companyId,
+      actorUserId: auth?.authType === 'session' ? auth.userId : null,
+      action: 'settings.updated',
+      before,
+      after: { values: after, auth_type: auth?.authType ?? 'unknown' },
+    }));
+  }
+  await env.DB.batch(statements);
 
   return json(await loadSettings(env));
 }
