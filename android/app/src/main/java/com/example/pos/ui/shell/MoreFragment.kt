@@ -131,12 +131,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val username = EditText(requireContext()).apply {
             hint = getString(R.string.auth_username_hint)
             inputType = InputType.TYPE_CLASS_TEXT
-            singleLine = true
+            setSingleLine(true)
         }
         val password = EditText(requireContext()).apply {
             hint = getString(R.string.auth_password_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            singleLine = true
+            setSingleLine(true)
         }
         form.addView(username, LinearLayout.LayoutParams(-1, -2))
         form.addView(password, LinearLayout.LayoutParams(-1, -2).apply {
