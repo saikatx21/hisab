@@ -733,3 +733,29 @@ test('only an entity owner or admin may lock a financial year', async t => {
   });
   assert.equal(denied.status, 403, await denied.text());
 });
+
+test('entity user updates roll back when their audit event cannot be written', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Atomic Access')).json();
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_entity_user_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'entity.user.updated'
+    BEGIN SELECT RAISE(ABORT, 'forced entity audit failure'); END;
+  `);
+
+  const response = await f.call('/auth/users/2', {
+    method: 'PATCH', token: owner.token,
+    body: { display_name: 'Should Roll Back' },
+  });
+  assert.equal(response.status, 500);
+  const stored = f.sqlite.prepare('SELECT display_name FROM auth_users WHERE id = 2').get();
+  assert.equal(stored.display_name, '');
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'entity.user.updated'`,
+  ).get(entity.entity.company_id).n, 0);
+});

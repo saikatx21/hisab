@@ -741,6 +741,7 @@ async function authUpdateUser(id, request, env, auth) {
           return json({ error: 'at least one active owner must remain' }, 409);
         }
       }
+      const mutationStatements = [];
       if (body?.role !== undefined || body?.role_id !== undefined) {
         const role = await env.DB.prepare(
           `SELECT id, role_key FROM auth_roles
@@ -755,28 +756,28 @@ async function authUpdateUser(id, request, env, auth) {
         if (before.role_key === 'owner' && role.role_key !== 'owner' && await activeOwnerCount() <= 1) {
           return json({ error: 'at least one active owner must remain' }, 409);
         }
-        await addUserToEntity(env.DB, { entityId, actorUserId: auth.userId, userId, roleId: role.id });
+        mutationStatements.push(env.DB.prepare(
+          `UPDATE auth_entity_memberships
+              SET role_id = ?, is_active = 1, updated_at = CURRENT_TIMESTAMP
+            WHERE entity_id = ? AND user_id = ?`,
+        ).bind(role.id, entityId, userId));
       }
       if (body?.is_active !== undefined) {
-        await env.DB.prepare(
+        mutationStatements.push(env.DB.prepare(
           `UPDATE auth_entity_memberships SET is_active = ?, updated_at = CURRENT_TIMESTAMP
             WHERE entity_id = ? AND user_id = ?`,
-        ).bind(body.is_active ? 1 : 0, entityId, userId).run();
+        ).bind(body.is_active ? 1 : 0, entityId, userId));
       }
       if (body?.display_name !== undefined) {
-        await env.DB.prepare(
+        mutationStatements.push(env.DB.prepare(
           `UPDATE auth_users SET display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-        ).bind(String(body.display_name), userId).run();
+        ).bind(String(body.display_name), userId));
       }
+      await addMutationAudit(mutationStatements, env, auth, 'entity.user.updated', before, {
+        requested: body,
+      }, userId);
+      await env.DB.batch(mutationStatements);
       const after = (await listEntityUsers(env.DB, entityId)).find(user => user.id === userId) ?? null;
-      await recordAuthAudit(env.DB, {
-        companyId: auth.companyId,
-        actorUserId: auth.userId,
-        action: 'entity.user.updated',
-        targetUserId: userId,
-        before,
-        after,
-      });
       return json({ user: after });
     }
     const companyId = companyIdFor(env);
@@ -931,12 +932,13 @@ const settingValue = (key, v) => {
   return String(v);
 };
 
-async function addMutationAudit(statements, env, auth, action, before, after) {
+async function addMutationAudit(statements, env, auth, action, before, after, targetUserId = null) {
   if (!(await hasTable(env.DB, 'auth_audit_events'))) return;
   statements.push(authAuditStatement(env.DB, {
     companyId: companyIdFor(env),
     actorUserId: auth?.authType === 'session' ? auth.userId : null,
     action,
+    targetUserId,
     before,
     after: { ...after, auth_type: auth?.authType ?? 'unknown' },
   }));
