@@ -214,9 +214,9 @@ export default {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
         route('/service-rate-cards', 'GET', 'inventory.read', () => listRateCards(url, env)) ??
-        route('/service-rate-cards', 'POST', 'inventory.write', () => createRateCard(request, env)) ??
+        route('/service-rate-cards', 'POST', 'inventory.write', () => createRateCard(request, env, auth)) ??
         route('/service-rate-cards/resolve', 'GET', 'inventory.read', () => resolveServiceRate(url, env)) ??
-        routeId('/service-rate-cards/:id', 'DELETE', 'inventory.write', p => deactivateRateCard(p.id, env)) ??
+        routeId('/service-rate-cards/:id', 'DELETE', 'inventory.write', p => deactivateRateCard(p.id, env, auth)) ??
         route('/projects', 'GET', 'inventory.read', () => listProjects(url, env)) ??
         route('/projects', 'POST', 'inventory.write', () => createProject(request, env)) ??
         routeId('/projects/:id', 'PATCH', 'inventory.write', p => updateProject(p.id, request, env)) ??
@@ -1405,7 +1405,7 @@ async function listRateCards(url, env) {
  * it references must exist and be a service item; a rate card against a good or
  * an unknown id is a mistake, not a tier.
  */
-async function createRateCard(request, env) {
+async function createRateCard(request, env, auth) {
   let body;
   try {
     body = await request.json();
@@ -1430,7 +1430,7 @@ async function createRateCard(request, env) {
 
   const companyId = companyIdFor(env);
   try {
-    await env.DB.prepare(
+    const insert = env.DB.prepare(
       `INSERT INTO service_rate_cards
          (company_id, product_id, client_tier, rate_paise, rate_unit,
           effective_from, effective_to, is_active)
@@ -1438,7 +1438,10 @@ async function createRateCard(request, env) {
     ).bind(
       companyId, card.product_id, card.client_tier, card.rate_paise,
       card.rate_unit, card.effective_from, card.effective_to,
-    ).run();
+    );
+    const statements = [insert];
+    await addMutationAudit(statements, env, auth, 'catalog.rate_card.created', null, { card });
+    await env.DB.batch(statements);
   } catch (err) {
     // The partial unique indexes forbid two active open-ended windows for the
     // same (company, product, tier): close the old one first.
@@ -1488,19 +1491,24 @@ async function resolveServiceRate(url, env) {
  * historical documents, so the row stays as evidence and is simply excluded
  * from future resolution.
  */
-async function deactivateRateCard(id, env) {
+async function deactivateRateCard(id, env, auth) {
   const numeric = Number(id);
   if (!Number.isInteger(numeric) || numeric <= 0) {
     return json({ error: 'rate card id must be a positive integer' }, 400);
   }
   const companyId = companyIdFor(env);
   const row = await env.DB
-    .prepare('SELECT id FROM service_rate_cards WHERE id = ? AND company_id = ?')
+    .prepare('SELECT * FROM service_rate_cards WHERE id = ? AND company_id = ?')
     .bind(numeric, companyId).first();
   if (!row) return json({ error: 'unknown rate card' }, 404);
 
-  await env.DB.prepare('UPDATE service_rate_cards SET is_active = 0 WHERE id = ? AND company_id = ?')
-    .bind(numeric, companyId).run();
+  const statements = [env.DB.prepare('UPDATE service_rate_cards SET is_active = 0 WHERE id = ? AND company_id = ?')
+    .bind(numeric, companyId)];
+  await addMutationAudit(statements, env, auth, 'catalog.rate_card.deactivated', row, {
+    rate_card_id: numeric,
+    is_active: 0,
+  });
+  await env.DB.batch(statements);
   return json({ ok: true, id: numeric, deactivated: true });
 }
 
