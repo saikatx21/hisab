@@ -12,7 +12,7 @@ entity-scoped, and audit-recorded. Voucher headers/lines and authentication
 audit events are database-protected against updates/deletes, and posting paths
 check the selected entity's lock before creating voucher evidence.
 
-- `cd worker && npm run test:unit`: **436/436 passed** after lock and
+- `cd worker && npm run test:unit`: **439/439 passed** after lock and
   immutability changes.
 - `node --check src/index.js` and `git diff --check` passed.
 - `npm run migrate` applied migration `0035` remotely; a second migration-list
@@ -20,7 +20,7 @@ check the selected entity's lock before creating voucher evidence.
 - Remote schema checks confirm the entity-scoped `invoice_series` primary key,
   document-number indexes, and the 0035 lock/immutability triggers.
 - Worker `pos-api` was deployed as version
-  `b4213cc6-2327-4816-85f9-4e7db9c9cbd6` on 2026-10-17.
+  `d21dcfa6-50a6-485c-8620-a2f3246d76f3` on 2026-10-17.
 - Production read-only smoke checks passed for login, entity selection,
   financial-year-lock listing, audit listing, and logout/session revocation.
   No financial records were created.
@@ -39,14 +39,20 @@ check the selected entity's lock before creating voucher evidence.
 - Entity user deactivation and owner-role changes now preserve the invariant
   that at least one active owner remains, and non-owners cannot deactivate an
   owner/admin membership.
+- Session revocation now verifies entity membership and updates sessions plus
+  its `user.sessions.revoked` audit event in one D1 batch; a regression test
+  proves an audit failure rolls back the revocation. Production unauthenticated
+  smoke checks returned 401 for protected catalog, lock, and Bank Book routes;
+  `OPTIONS /auth/login` returned 200.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
 - Android cloud Gradle verification remains unavailable in this checkout; the
   deployed Worker and remote D1 have now been verified.
 
-**Next action:** continue Phase 5 with catalog/rate-card audit coverage and
-additional read-only reports. Complete Android cloud verification separately.
+**Next action:** continue Phase 5 with atomic role creation, permission-change,
+and user-addition audit coverage, then add additional read-only reports.
+Complete Android cloud verification separately.
 Keep the unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
