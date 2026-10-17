@@ -59,7 +59,7 @@ import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
   createUser, authenticateLogin, createSession, resolveSession, revokeSession,
   permissionsForRole, listUsers, updateUser, setUserPermissionOverrides,
-  revokeUserSessions, recordAuthAudit, createEntity, listEntitiesForUser,
+  recordAuthAudit, createEntity, listEntitiesForUser,
   selectEntity, listEntityRoles, createEntityRole, setEntityRolePermissions,
   listEntityUsers, addUserToEntity, UNASSIGNED_COMPANY, hashSessionToken,
   AuthError, authAuditStatement,
@@ -849,14 +849,28 @@ async function authRevokeUserSessions(id, env, auth) {
   if (userId === null) return json({ error: 'id must be a positive integer' }, 400);
   const entityId = auth.entityId ? currentEntityId(auth) : null;
   const companyId = auth.companyId || companyIdFor(env);
-  const revoked = await revokeUserSessions(env.DB, { companyId, entityId, userId });
-  await recordAuthAudit(env.DB, {
-    companyId,
-    actorUserId: auth.userId,
-    action: 'user.sessions.revoked',
-    targetUserId: userId,
-    after: { revoked },
-  });
+  if (entityId) {
+    const member = await env.DB.prepare(
+      `SELECT 1 AS present FROM auth_entity_memberships
+        WHERE entity_id = ? AND user_id = ? AND is_active = 1`,
+    ).bind(entityId, userId).first();
+    if (!member) return json({ error: 'user is not a member of this entity' }, 404);
+  }
+  const revokedAt = new Date().toISOString();
+  const revokeSql = entityId
+    ? `UPDATE auth_sessions SET revoked_at = ?
+        WHERE entity_id = ? AND user_id = ? AND revoked_at IS NULL`
+    : `UPDATE auth_sessions SET revoked_at = ?
+        WHERE company_id = ? AND user_id = ? AND revoked_at IS NULL`;
+  const revokeBinds = entityId ? [revokedAt, entityId, userId] : [revokedAt, companyId, userId];
+  const revokeStatement = env.DB.prepare(revokeSql).bind(...revokeBinds);
+  const auditStatements = [revokeStatement];
+  await addMutationAudit(auditStatements, env, auth, 'user.sessions.revoked', null, {
+    entity_id: entityId,
+    user_id: userId,
+  }, userId);
+  const results = await env.DB.batch(auditStatements);
+  const revoked = Number(results[0]?.meta?.changes ?? results[0]?.changes ?? 0);
   return json({ revoked });
 }
 

@@ -759,3 +759,30 @@ test('entity user updates roll back when their audit event cannot be written', a
       WHERE company_id = ? AND action = 'entity.user.updated'`,
   ).get(entity.entity.company_id).n, 0);
 });
+
+test('session revocation rolls back when its audit event cannot be written', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Atomic Sessions')).json();
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  const clerk = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+  await selectEntity(f, owner.token, entity.entity.id);
+  await selectEntity(f, clerk.token, entity.entity.id);
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_session_revoke_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'user.sessions.revoked'
+    BEGIN SELECT RAISE(ABORT, 'forced session audit failure'); END;
+  `);
+
+  const response = await f.call('/auth/users/2/revoke-sessions', {
+    method: 'POST', token: owner.token,
+  });
+  assert.equal(response.status, 500);
+  assert.equal((await f.call('/auth/me', { token: clerk.token })).status, 200);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'user.sessions.revoked'`,
+  ).get(entity.entity.company_id).n, 0);
+});
