@@ -727,6 +727,20 @@ async function authUpdateUser(id, request, env, auth) {
       const entityId = currentEntityId(auth);
       const before = (await listEntityUsers(env.DB, entityId)).find(user => user.id === userId) ?? null;
       if (!before) return json({ error: 'user is not a member of this entity' }, 404);
+      const activeOwnerCount = async () => Number((await env.DB.prepare(
+        `SELECT COUNT(*) AS n
+           FROM auth_entity_memberships m
+           JOIN auth_roles r ON r.id = m.role_id
+          WHERE m.entity_id = ? AND m.is_active = 1 AND r.role_key = 'owner'`,
+      ).bind(entityId).first())?.n ?? 0);
+      if (body?.is_active === false || body?.is_active === 0) {
+        if (['owner', 'admin'].includes(before.role_key) && auth.role !== 'owner') {
+          return json({ error: 'only an owner may deactivate an owner or admin' }, 403);
+        }
+        if (before.role_key === 'owner' && await activeOwnerCount() <= 1) {
+          return json({ error: 'at least one active owner must remain' }, 409);
+        }
+      }
       if (body?.role !== undefined || body?.role_id !== undefined) {
         const role = await env.DB.prepare(
           `SELECT id, role_key FROM auth_roles
@@ -737,6 +751,9 @@ async function authUpdateUser(id, request, env, auth) {
         if (!role) return json({ error: 'role not found in this entity' }, 404);
         if (['owner', 'admin'].includes(role.role_key) && auth.role !== 'owner') {
           return json({ error: 'only an owner may assign owner/admin roles' }, 403);
+        }
+        if (before.role_key === 'owner' && role.role_key !== 'owner' && await activeOwnerCount() <= 1) {
+          return json({ error: 'at least one active owner must remain' }, 409);
         }
         await addUserToEntity(env.DB, { entityId, actorUserId: auth.userId, userId, roleId: role.id });
       }
