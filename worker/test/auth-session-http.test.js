@@ -618,6 +618,156 @@ test('an admin can define an entity role and assign it without gaining owner acc
   assert.equal(me.role, 'Billing Clerk');
 });
 
+test('custom role creation rolls back when its audit event cannot be written', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Atomic Roles')).json();
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_role_create_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'role.created'
+    BEGIN SELECT RAISE(ABORT, 'forced role create audit failure'); END;
+  `);
+
+  const response = await f.call('/auth/roles', {
+    method: 'POST', token: owner.token,
+    body: { name: 'Should Roll Back', permissions: ['reports.view'] },
+  });
+  assert.equal(response.status, 500);
+  assert.equal(f.sqlite.prepare(
+    'SELECT COUNT(*) AS n FROM auth_roles WHERE entity_id = ? AND name = ?',
+  ).get(entity.entity.id, 'Should Roll Back').n, 0);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'role.created'`,
+  ).get(entity.entity.company_id).n, 0);
+});
+
+test('role permission changes roll back when their audit event cannot be written', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Atomic Role Permissions')).json();
+  const created = await (await f.call('/auth/roles', {
+    method: 'POST', token: owner.token,
+    body: { name: 'Original Permissions', permissions: ['reports.view'] },
+  })).json();
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_role_permissions_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'role.permissions.updated'
+    BEGIN SELECT RAISE(ABORT, 'forced role permissions audit failure'); END;
+  `);
+
+  const response = await f.call(`/auth/roles/${created.role.id}/permissions`, {
+    method: 'PUT', token: owner.token,
+    body: { permissions: ['sales.read'] },
+  });
+  assert.equal(response.status, 500);
+  assert.deepEqual(f.sqlite.prepare(
+    `SELECT permission_code FROM auth_role_permissions
+      WHERE role_id = ? ORDER BY permission_code`,
+  ).all(created.role.id).map(row => row.permission_code), ['reports.view']);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'role.permissions.updated'`,
+  ).get(entity.entity.company_id).n, 0);
+});
+
+test('entity role assignment rolls back when its audit event cannot be written', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Atomic Assignments')).json();
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  const role = await (await f.call('/auth/roles', {
+    method: 'POST', token: owner.token,
+    body: { name: 'Billing Clerk', permissions: ['reports.view'] },
+  })).json();
+  const original = f.sqlite.prepare(
+    'SELECT role_id FROM auth_entity_memberships WHERE entity_id = ? AND user_id = 2',
+  ).get(entity.entity.id).role_id;
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_role_assignment_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'entity.user.role.updated'
+    BEGIN SELECT RAISE(ABORT, 'forced role assignment audit failure'); END;
+  `);
+
+  const response = await f.call('/auth/users/2/role', {
+    method: 'PUT', token: owner.token,
+    body: { role_id: role.role.id },
+  });
+  assert.equal(response.status, 500);
+  assert.equal(f.sqlite.prepare(
+    'SELECT role_id FROM auth_entity_memberships WHERE entity_id = ? AND user_id = 2',
+  ).get(entity.entity.id).role_id, original);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'entity.user.role.updated'`,
+  ).get(entity.entity.company_id).n, 0);
+});
+
+test('permission overrides roll back when their audit event cannot be written', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Atomic Overrides')).json();
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_permission_override_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'user.permissions.updated'
+    BEGIN SELECT RAISE(ABORT, 'forced permission override audit failure'); END;
+  `);
+
+  const response = await f.call('/auth/users/2/permissions', {
+    method: 'PUT', token: owner.token,
+    body: { grants: ['reports.view'], revokes: [] },
+  });
+  assert.equal(response.status, 500);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_entity_user_permission_overrides
+      WHERE entity_id = ? AND user_id = 2`,
+  ).get(entity.entity.id).n, 0);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'user.permissions.updated'`,
+  ).get(entity.entity.company_id).n, 0);
+});
+
+test('adding a user rolls back when its audit event cannot be written', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Atomic User Addition')).json();
+  f.sqlite.exec(`
+    CREATE TRIGGER fail_user_add_audit
+    BEFORE INSERT ON auth_audit_events
+    WHEN NEW.action = 'entity.user.added'
+    BEGIN SELECT RAISE(ABORT, 'forced user add audit failure'); END;
+  `);
+
+  const response = await f.call('/auth/users', {
+    method: 'POST', token: owner.token,
+    body: { username: 'new-clerk', password: 'register11', role: 'sales' },
+  });
+  assert.equal(response.status, 500);
+  assert.equal(f.sqlite.prepare(
+    'SELECT COUNT(*) AS n FROM auth_users WHERE username = ?',
+  ).get('new-clerk').n, 0);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_entity_memberships m
+      JOIN auth_users u ON u.id = m.user_id
+      WHERE m.entity_id = ? AND u.username = ?`,
+  ).get(entity.entity.id, 'new-clerk').n, 0);
+  assert.equal(f.sqlite.prepare(
+    `SELECT COUNT(*) AS n FROM auth_audit_events
+      WHERE company_id = ? AND action = 'entity.user.added'`,
+  ).get(entity.entity.company_id).n, 0);
+});
+
 test('direct permission overrides stay isolated to the selected entity', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });

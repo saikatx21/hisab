@@ -516,17 +516,18 @@ async function authCreateRole(request, env, auth) {
   try {
     const body = await readAuthJson(request);
     const entityId = currentEntityId(auth);
+    const auditStatements = [];
+    await addMutationAudit(auditStatements, env, auth, 'role.created', null, {
+      entity_id: entityId,
+      name: typeof body?.name === 'string' ? body.name.trim() : body?.name,
+      permissions: body?.permissions,
+    });
     const role = await createEntityRole(env.DB, {
       entityId,
       actorUserId: auth.userId,
       name: body?.name,
       permissions: body?.permissions,
-    });
-    await recordAuthAudit(env.DB, {
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: 'role.created',
-      after: role,
+      auditStatements,
     });
     return json({ role }, 201);
   } catch (err) {
@@ -542,14 +543,13 @@ async function authSetRolePermissions(id, request, env, auth) {
   if (roleId === null) return json({ error: 'id must be a positive integer' }, 400);
   try {
     const body = await readAuthJson(request);
-    const role = await setEntityRolePermissions(env.DB, {
-      entityId: currentEntityId(auth), roleId, permissions: body?.permissions,
+    const auditStatements = [];
+    await addMutationAudit(auditStatements, env, auth, 'role.permissions.updated', null, {
+      role_id: roleId,
+      permissions: body?.permissions,
     });
-    await recordAuthAudit(env.DB, {
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: 'role.permissions.updated',
-      after: role,
+    const role = await setEntityRolePermissions(env.DB, {
+      entityId: currentEntityId(auth), roleId, permissions: body?.permissions, auditStatements,
     });
     return json({ role });
   } catch (err) {
@@ -650,27 +650,43 @@ async function authAddUser(request, env, auth) {
       'SELECT id FROM auth_users WHERE username = ?',
     ).bind(String(body?.username ?? '').trim()).first();
     let userId = existing?.id;
+    const username = String(body?.username ?? '').trim();
+    const statements = [];
     if (!userId) {
-      const created = await createUser(env.DB, {
+      await createUser(env.DB, {
         companyId: auth.companyId || UNASSIGNED_COMPANY,
         username: body?.username,
         password: body?.password,
         role: 'sales',
         displayName: body?.display_name ?? '',
         actorId: auth.userId,
+        statements,
       });
-      userId = created.id;
     }
-    const membership = await addUserToEntity(env.DB, {
-      entityId, actorUserId: auth.userId, userId, roleId: role.id,
-    });
-    await recordAuthAudit(env.DB, {
-      companyId: auth.companyId,
+    const auditStatements = [];
+    await addMutationAudit(auditStatements, env, auth, 'entity.user.added', null, {
+      entity_id: entityId,
+      username,
+      user_id: userId ?? null,
+      role_id: role.id,
+      role_key: role.role_key,
+    }, userId ?? null);
+    await addUserToEntity(env.DB, {
+      entityId,
       actorUserId: auth.userId,
-      action: 'entity.user.added',
-      targetUserId: userId,
-      after: { ...membership, role_key: role.role_key },
+      userId,
+      username,
+      roleId: role.id,
+      auditStatements,
+      mutationStatements: statements,
     });
+    await env.DB.batch(statements);
+    if (userId === undefined || userId === null) {
+      const resolved = await env.DB.prepare(
+        'SELECT id FROM auth_users WHERE username = ?',
+      ).bind(username).first();
+      return json({ user_id: resolved?.id ?? null, role_id: role.id, role_key: role.role_key }, 201);
+    }
     return json({ user_id: userId, role_id: role.id, role_key: role.role_key }, 201);
   } catch (err) {
     if (err instanceof AuthError) return json({ error: err.message }, err.status);
@@ -696,15 +712,15 @@ async function authAssignUserRole(id, request, env, auth) {
     if (['owner', 'admin'].includes(role.role_key) && auth.role !== 'owner') {
       return json({ error: 'only an owner may assign owner/admin roles' }, 403);
     }
+    const auditStatements = [];
+    await addMutationAudit(auditStatements, env, auth, 'entity.user.role.updated', null, {
+      entity_id: entityId,
+      user_id: userId,
+      role_id: role.id,
+      role_key: role.role_key,
+    }, userId);
     const membership = await addUserToEntity(env.DB, {
-      entityId, actorUserId: auth.userId, userId, roleId: role.id,
-    });
-    await recordAuthAudit(env.DB, {
-      companyId: auth.companyId,
-      actorUserId: auth.userId,
-      action: 'entity.user.role.updated',
-      targetUserId: userId,
-      after: { ...membership, role_key: role.role_key },
+      entityId, actorUserId: auth.userId, userId, roleId: role.id, auditStatements,
     });
     return json({ membership, role_key: role.role_key });
   } catch (err) {
@@ -818,6 +834,12 @@ async function authSetUserPermissions(id, request, env, auth) {
       ? (await listEntityUsers(env.DB, entityId)).find(user => user.id === userId) ?? null
       : (await listUsers(env.DB, companyId)).find(user => user.id === userId) ?? null;
     if (!before) return json({ error: entityId ? 'user is not a member of this entity' : 'user not found' }, 404);
+    const auditStatements = [];
+    await addMutationAudit(auditStatements, env, auth, 'user.permissions.updated', before, {
+      user_id: userId,
+      grants: body?.grants,
+      revokes: body?.revokes,
+    }, userId);
     const permissions = await setUserPermissionOverrides(env.DB, {
       companyId,
       entityId,
@@ -826,14 +848,7 @@ async function authSetUserPermissions(id, request, env, auth) {
       actorRole: auth.role,
       grants: body?.grants,
       revokes: body?.revokes,
-    });
-    await recordAuthAudit(env.DB, {
-      companyId,
-      actorUserId: auth.userId,
-      action: 'user.permissions.updated',
-      targetUserId: userId,
-      before,
-      after: permissions,
+      auditStatements,
     });
     return json(permissions);
   } catch (err) {

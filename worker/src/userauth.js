@@ -155,6 +155,7 @@ export async function hashSessionToken(token) {
 
 export async function createUser(db, {
   companyId = 'default', username, password, role, displayName = '', actorId = null,
+  statements = null,
 }) {
   const value = validateUsername(username);
   validatePassword(password);
@@ -171,11 +172,16 @@ export async function createUser(db, {
 
   const passwordHash = await hashPassword(password);
   const display = String(displayName ?? '');
-  const result = await db.prepare(
+  const insert = db.prepare(
     `INSERT INTO auth_users
        (company_id, username, password_hash, role, display_name, actor_id)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  ).bind(companyId, value, passwordHash, finalRole, display, actorId).run();
+      VALUES (?, ?, ?, ?, ?, ?)`,
+  ).bind(companyId, value, passwordHash, finalRole, display, actorId);
+  if (statements) {
+    statements.push(insert);
+    return { id: null, companyId, username: value, role: finalRole, displayName: display, isFirst };
+  }
+  const result = await insert.run();
   const id = Number(result?.lastInsertRowid ?? result?.meta?.last_row_id ?? 0);
   return { id, companyId, username: value, role: finalRole, displayName: display, isFirst };
 }
@@ -269,7 +275,9 @@ export async function listEntityRoles(db, entityId) {
   }));
 }
 
-export async function createEntityRole(db, { entityId, actorUserId, name, permissions }) {
+export async function createEntityRole(db, {
+  entityId, actorUserId, name, permissions, auditStatements = null,
+}) {
   if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 80) {
     throw new AuthError('role name must be 2-80 characters');
   }
@@ -279,18 +287,30 @@ export async function createEntityRole(db, { entityId, actorUserId, name, permis
   ).bind(entityId, name.trim()).first();
   if (duplicate) throw new AuthError('role name already exists', 409);
   if (codes.includes('admin.all')) throw new AuthError('custom roles cannot grant admin.all', 403);
-  const result = await db.prepare(
+  const roleName = name.trim();
+  const roleInsert = db.prepare(
     `INSERT INTO auth_roles (entity_id, name, is_system, created_by)
      VALUES (?, ?, 0, ?)`,
-  ).bind(entityId, name.trim(), actorUserId).run();
-  const roleId = Number(result?.lastInsertRowid ?? result?.meta?.last_row_id ?? 0);
-  await db.batch(codes.map(permission => db.prepare(
-    `INSERT INTO auth_role_permissions (role_id, permission_code) VALUES (?, ?)`,
-  ).bind(roleId, permission)));
-  return { id: roleId, entity_id: entityId, name: name.trim(), permissions: codes, is_system: 0 };
+  ).bind(entityId, roleName, actorUserId);
+  const statements = [roleInsert];
+  statements.push(...codes.map(permission => db.prepare(
+    `INSERT INTO auth_role_permissions (role_id, permission_code)
+     VALUES ((SELECT id FROM auth_roles WHERE entity_id = ? AND name = ?), ?)`,
+  ).bind(entityId, roleName, permission)));
+  if (auditStatements?.length) statements.push(...auditStatements);
+  await db.batch(statements);
+  const role = await db.prepare(
+    `SELECT id FROM auth_roles
+      WHERE entity_id = ? AND name = ?
+      ORDER BY id DESC LIMIT 1`,
+  ).bind(entityId, roleName).first();
+  if (!role) throw new AuthError('role could not be created', 500);
+  return { id: role.id, entity_id: entityId, name: roleName, permissions: codes, is_system: 0 };
 }
 
-export async function setEntityRolePermissions(db, { entityId, roleId, permissions }) {
+export async function setEntityRolePermissions(db, {
+  entityId, roleId, permissions, auditStatements = null,
+}) {
   const role = await db.prepare(
     `SELECT id, name, is_system FROM auth_roles WHERE id = ? AND entity_id = ?`,
   ).bind(roleId, entityId).first();
@@ -302,6 +322,7 @@ export async function setEntityRolePermissions(db, { entityId, roleId, permissio
   statements.push(...codes.map(permission => db.prepare(
     `INSERT INTO auth_role_permissions (role_id, permission_code) VALUES (?, ?)`,
   ).bind(roleId, permission)));
+  if (auditStatements?.length) statements.push(...auditStatements);
   await db.batch(statements);
   return { id: roleId, entity_id: entityId, name: role.name, permissions: codes };
 }
@@ -327,19 +348,37 @@ export async function listEntityUsers(db, entityId) {
   })));
 }
 
-export async function addUserToEntity(db, { entityId, actorUserId, userId, roleId }) {
+export async function addUserToEntity(db, {
+  entityId, actorUserId, userId, username = null, roleId, auditStatements = null,
+  mutationStatements = null,
+}) {
   const role = await db.prepare(
     'SELECT id FROM auth_roles WHERE id = ? AND entity_id = ? AND is_active = 1',
   ).bind(roleId, entityId).first();
   if (!role) throw new AuthError('role not found', 404);
-  const user = await db.prepare('SELECT id FROM auth_users WHERE id = ?').bind(userId).first();
-  if (!user) throw new AuthError('user not found', 404);
-  await db.prepare(
-    `INSERT INTO auth_entity_memberships (entity_id, user_id, role_id, created_by)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(entity_id, user_id) DO UPDATE SET role_id = excluded.role_id,
-       is_active = 1, updated_at = CURRENT_TIMESTAMP`,
-  ).bind(entityId, userId, roleId, actorUserId).run();
+  if (userId === null || userId === undefined) {
+    if (typeof username !== 'string' || !username) throw new AuthError('user not found', 404);
+  } else {
+    const user = await db.prepare('SELECT id FROM auth_users WHERE id = ?').bind(userId).first();
+    if (!user) throw new AuthError('user not found', 404);
+  }
+  const membership = userId === null || userId === undefined
+    ? db.prepare(
+      `INSERT INTO auth_entity_memberships (entity_id, user_id, role_id, created_by)
+       SELECT ?, id, ?, ? FROM auth_users WHERE username = ?
+       ON CONFLICT(entity_id, user_id) DO UPDATE SET role_id = excluded.role_id,
+          is_active = 1, updated_at = CURRENT_TIMESTAMP`,
+    ).bind(entityId, roleId, actorUserId, username)
+    : db.prepare(
+      `INSERT INTO auth_entity_memberships (entity_id, user_id, role_id, created_by)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(entity_id, user_id) DO UPDATE SET role_id = excluded.role_id,
+          is_active = 1, updated_at = CURRENT_TIMESTAMP`,
+    ).bind(entityId, userId, roleId, actorUserId);
+  const statements = [membership];
+  if (auditStatements?.length) statements.push(...auditStatements);
+  if (mutationStatements) mutationStatements.push(...statements);
+  else await db.batch(statements);
   return { entity_id: entityId, user_id: userId, role_id: roleId };
 }
 
@@ -546,6 +585,7 @@ export async function updateUser(db, {
 
 export async function setUserPermissionOverrides(db, {
   companyId, entityId = null, userId, actorUserId, actorRole, grants = [], revokes = [],
+  auditStatements = null,
 }) {
   const target = entityId
     ? await db.prepare(
@@ -587,6 +627,7 @@ export async function setUserPermissionOverrides(db, {
        VALUES (${entityId ? '?, ' : ''}?, ?, 'revoke', ?)`,
     ).bind(...(entityId ? [entityId, userId, code, actorUserId] : [userId, code, actorUserId])));
   }
+  if (auditStatements?.length) statements.push(...auditStatements);
   await db.batch(statements);
   return {
     user_id: userId,
