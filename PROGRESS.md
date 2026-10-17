@@ -27,12 +27,18 @@ same series and invoice number without colliding.
 - Production smoke checks passed without writing financial data: `OPTIONS /`
   returned 200, unauthenticated `GET /auth/me` and `GET /settings` returned the
   expected 401 JSON response, and remote D1 reported no migrations to apply.
+- Authenticated smoke check using the dedicated `Saikatx21` account passed
+  login, `/auth/me`, and logout/session revocation. The account currently has
+  zero entities and zero effective permissions, so `/items`,
+  `/reports/trial-balance`, and `/auth/audit` correctly returned 403; no entity
+  or financial data was created.
 - Android cloud Gradle verification remains unavailable in this checkout; the
   deployed Worker and remote D1 have now been verified.
 
-**Next action:** run authenticated application smoke checks with a supplied
-named-user test account, then complete Android cloud verification. Keep the
-unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
+**Next action:** provision/select a non-production test entity for the smoke
+account through the intended onboarding flow, then rerun entity-scoped read
+checks. Complete Android cloud verification separately. Keep the unrelated
+`ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
 
