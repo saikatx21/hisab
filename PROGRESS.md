@@ -20,14 +20,19 @@ same series and invoice number without colliding.
 - `npm run migrate` applied migrations `0024` through `0034` remotely; a second
   migration-list check reports **No migrations to apply**.
 - Remote schema checks confirm the entity-scoped `invoice_series` primary key
-  and document-number indexes. The Worker code itself has not been deployed.
-- Android cloud Gradle verification and Wrangler/D1 smoke verification remain
-  unavailable in this checkout; Wrangler authentication is now available and
-  the D1 migration was verified remotely.
+  and document-number indexes.
+- Worker `pos-api` was deployed to
+  `https://pos-api.saikat212567.workers.dev` as version
+  `cf967714-cbcf-43f9-936b-a345e40ae57e` on 2026-10-17.
+- Production smoke checks passed without writing financial data: `OPTIONS /`
+  returned 200, unauthenticated `GET /auth/me` and `GET /settings` returned the
+  expected 401 JSON response, and remote D1 reported no migrations to apply.
+- Android cloud Gradle verification remains unavailable in this checkout; the
+  deployed Worker and remote D1 have now been verified.
 
-**Next action:** deploy the committed Worker code in an authorized release
-window, then run authenticated application smoke checks. Keep the unrelated
-`ServiceApi.kt` and e-invoice contract changes unstaged.
+**Next action:** run authenticated application smoke checks with a supplied
+named-user test account, then complete Android cloud verification. Keep the
+unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
 
