@@ -20,7 +20,7 @@ check the selected entity's lock before creating voucher evidence.
 - Remote schema checks confirm the entity-scoped `invoice_series` primary key,
   document-number indexes, and the 0035 lock/immutability triggers.
 - Worker `pos-api` was deployed as version
-  `181a2b2c-3646-4757-91fe-0d062e45a96d` on 2026-10-17.
+  `8e08e09e-1f97-4c7a-9565-950273a8f4bf` on 2026-10-17.
 - Production read-only smoke checks passed for login, entity selection,
   financial-year-lock listing, audit listing, and logout/session revocation.
   No financial records were created.
@@ -34,6 +34,8 @@ check the selected entity's lock before creating voucher evidence.
 - Item create, update, and soft-deactivation now use the same atomic audit
   pattern with entity-scoped before/after snapshots. Production read-only
   smoke checks passed for the deployed catalog and audit routes.
+- Service rate-card creation and soft-deactivation now also use atomic,
+  entity-scoped audit events.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
