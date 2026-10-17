@@ -698,3 +698,18 @@ test('owner locks a financial year and posted ledger evidence is immutable', asy
     /authentication audit events are immutable/,
   );
 });
+
+test('only an entity owner or admin may lock a financial year', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const entity = await (await createEntity(f, owner.token, 'Lock Access')).json();
+  await addUser(f, owner.token, { username: 'clerk', password: 'register11', role: 'sales' });
+  const clerk = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+  await selectEntity(f, clerk.token, entity.entity.id);
+
+  const denied = await f.call('/financial-year-locks', {
+    method: 'POST', token: clerk.token, body: { fy: '26-27' },
+  });
+  assert.equal(denied.status, 403, await denied.text());
+});
