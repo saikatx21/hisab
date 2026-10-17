@@ -20,19 +20,26 @@ check the selected entity's lock before creating voucher evidence.
 - Remote schema checks confirm the entity-scoped `invoice_series` primary key,
   document-number indexes, and the 0035 lock/immutability triggers.
 - Worker `pos-api` was deployed as version
-  `fb95de20-6f1a-4eff-999f-7d94c9903cbe` on 2026-10-17.
+  `841194d0-92cf-43f7-bb44-e86d6ec909e8` on 2026-10-17.
 - Production read-only smoke checks passed for login, entity selection,
   financial-year-lock listing, audit listing, and logout/session revocation.
   No financial records were created.
+- Added the read-only entity-scoped `/reports/bank-book` report for account
+  `1010`, reusing the existing Cash Book period/running-balance contract;
+  `npm run test:unit` now passes **437/437**.
+- Settings writes now audit the changed keys atomically with the settings
+  mutation when the active audit schema is available. Named sessions record the
+  server-derived actor; legacy compatibility retains a null actor with an
+  explicit auth-type marker.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
 - Android cloud Gradle verification remains unavailable in this checkout; the
   deployed Worker and remote D1 have now been verified.
 
-**Next action:** continue Phase 5 with audit coverage and advanced reporting;
-complete Android cloud verification separately. Keep the unrelated
-`ServiceApi.kt` and e-invoice contract changes unstaged.
+**Next action:** continue Phase 5 with catalog/rate-card audit coverage and
+additional read-only reports. Complete Android cloud verification separately.
+Keep the unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
 
