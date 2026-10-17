@@ -61,6 +61,8 @@ workflows:
       branch_patterns:
         - pattern: feat/p2-client-foundation
           include: true
+        - pattern: feat/p4-einvoice-primitives
+          include: true
       cancel_previous_builds: true
 
     # Build automatically on frontend-branch pushes using the existing till
