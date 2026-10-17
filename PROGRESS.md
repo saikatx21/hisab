@@ -1,52 +1,38 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-16
+**Last Updated:** 2026-10-17
 
-## Current resume card — Phase 5 entity numbering boundary
+## Current resume card — Phase 5 audit/lock hardening
 
-The bounded numbering change is committed as `06ca298` and has been applied to
-the remote D1 database `pos` (`66f8b8ee-7cf2-4f53-bf95-31c9565f988f`). Migration
-`0034_invoice_series_entity_scope.sql`
-adds `company_id` to the financial-year invoice-series key and replaces the
-legacy global document-number indexes with entity-aware unique indexes. Worker
-number allocation now reads and increments the selected entity's series for
-sales, service invoices, advance/TDS receipts, credit notes, and supplier debit
-notes. The cross-entity sales regression proves that two entities may use the
-same series and invoice number without colliding.
+The entity-scoped numbering change remains live. Phase 5 now also has additive
+financial-year locking and posted-ledger immutability in migration
+`0035_financial_year_lock_immutability.sql`. Named owner/admin sessions can
+lock an entity's FY through `/financial-year-locks`; locks are monotonic,
+entity-scoped, and audit-recorded. Voucher headers/lines and authentication
+audit events are database-protected against updates/deletes, and posting paths
+check the selected entity's lock before creating voucher evidence.
 
-- `cd worker && npm run test:unit`: **434/434 passed** after the numbering and
-  index changes.
+- `cd worker && npm run test:unit`: **436/436 passed** after lock and
+  immutability changes.
 - `node --check src/index.js` and `git diff --check` passed.
-- `npm run migrate` applied migrations `0024` through `0034` remotely; a second
-  migration-list check reports **No migrations to apply**.
-- Remote schema checks confirm the entity-scoped `invoice_series` primary key
-  and document-number indexes.
-- Worker `pos-api` was deployed to
-  `https://pos-api.saikat212567.workers.dev` as version
-  `cf967714-cbcf-43f9-936b-a345e40ae57e` on 2026-10-17.
-- Production smoke checks passed without writing financial data: `OPTIONS /`
-  returned 200, unauthenticated `GET /auth/me` and `GET /settings` returned the
-  expected 401 JSON response, and remote D1 reported no migrations to apply.
-- Authenticated smoke check using the dedicated `Saikatx21` account passed
-  login, `/auth/me`, and logout/session revocation. The account currently has
-  zero entities and zero effective permissions, so `/items`,
-  `/reports/trial-balance`, and `/auth/audit` correctly returned 403; no entity
-  or financial data was created.
-- The normal onboarding API then created and selected the clearly labeled
-  `OmniRush Production Smoke Test` entity (entity id `1`, company marker
-  redacted here). Authenticated read checks passed for `/items`, trial balance,
-  sales register, and `/auth/audit`; all returned empty/no-error results, and
-  the smoke session was revoked. Direct D1 counts confirmed zero sales,
-  purchases, vouchers, and products for the test company.
+- `npm run migrate` applied migration `0035` remotely; a second migration-list
+  check reports **No migrations to apply**.
+- Remote schema checks confirm the entity-scoped `invoice_series` primary key,
+  document-number indexes, and the 0035 lock/immutability triggers.
+- Worker `pos-api` was deployed as version
+  `fb95de20-6f1a-4eff-999f-7d94c9903cbe` on 2026-10-17.
+- Production read-only smoke checks passed for login, entity selection,
+  financial-year-lock listing, audit listing, and logout/session revocation.
+  No financial records were created.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
 - Android cloud Gradle verification remains unavailable in this checkout; the
   deployed Worker and remote D1 have now been verified.
 
-**Next action:** complete Android cloud verification separately and decide
-whether the persistent smoke entity should remain for future checks. Keep the
-unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
+**Next action:** continue Phase 5 with audit coverage and advanced reporting;
+complete Android cloud verification separately. Keep the unrelated
+`ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
 
