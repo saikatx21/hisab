@@ -51,15 +51,19 @@ check the selected entity's lock before creating voucher evidence.
 - The legacy non-entity `PATCH /auth/users/:id` compatibility path now also
   batches its user update with `user.updated` audit evidence. A regression test
   covers rollback when the audit insert fails.
+- The reports portal now exposes the entity-scoped Bank Book beside Cash Book,
+  with the same IST period controls, receipt/payment/running-balance rows,
+  opening and closing KPIs, and JSON download path.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
 - Android cloud Gradle verification remains unavailable in this checkout; the
   deployed Worker and remote D1 have now been verified.
 
-**Next action:** expose the deployed Bank Book in the reports portal, then
-review the remaining budgeting/variance surfaces. Complete Android cloud
-verification separately.
+**Next action:** review the remaining budgeting/variance surfaces. The current
+project-budget report is already read-only and timesheet-cost based; identify
+whether the next control should extend that report or add a different named
+variance report. Complete Android cloud verification separately.
 Keep the unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15

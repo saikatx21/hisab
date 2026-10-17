@@ -119,6 +119,7 @@ var Reports = (function () {
     if (tab.dataset.tab === 'sales') loadSalesRegister();
     if (tab.dataset.tab === 'purchase') loadPurchaseRegister();
     if (tab.dataset.tab === 'cash') loadCashBook();
+    if (tab.dataset.tab === 'bank') loadBankBook();
     if (tab.dataset.tab === 'stock') loadStockReport();
     if (tab.dataset.tab === 'project-budgets') loadProjectBudgets();
     if (tab.dataset.tab === 'gstr1') loadGSTR1();
@@ -152,6 +153,7 @@ var Reports = (function () {
     if (activeTab === 'sales') loadSalesRegister();
     if (activeTab === 'purchase') loadPurchaseRegister();
     if (activeTab === 'cash') loadCashBook();
+    if (activeTab === 'bank') loadBankBook();
     if (activeTab === 'stock') loadStockReport();
     if (activeTab === 'project-budgets') loadProjectBudgets();
   });
@@ -163,6 +165,7 @@ var Reports = (function () {
     if (activeTab === 'sales') downloadReport('sales-register');
     if (activeTab === 'purchase') downloadReport('purchase-register');
     if (activeTab === 'cash') downloadReport('cash-book');
+    if (activeTab === 'bank') downloadReport('bank-book');
     if (activeTab === 'stock') downloadReport('stock');
     if (activeTab === 'project-budgets') downloadReport('project-budgets');
     if (activeTab === 'gstr1') downloadGSTR('gstr1');
@@ -453,6 +456,39 @@ var Reports = (function () {
       if (!res.ok) return say('gate-msg', await errorText(res), 'bad');
       var data = await res.json();
       renderCashBook(data);
+    } catch (err) {
+      say('gate-msg', err.message, 'bad');
+    } finally {
+      $('refresh').textContent = 'Refresh';
+    }
+  }
+
+  function renderBankBook(data) {
+    $('bb-opening').textContent = money(data.opening_paise);
+    $('bb-receipts').textContent = money(data.totals.receipts_paise);
+    $('bb-payments').textContent = money(data.totals.payments_paise);
+    $('bb-closing').textContent = money(data.closing_paise);
+
+    var tbody = $('bank-rows');
+    if (!data.entries.length) return tbody.innerHTML = '<tr><td colspan="6" class="note">No bank movements in period</td></tr>';
+    tbody.innerHTML = data.entries.map(function (e) {
+      return '<tr><td>' + e.date.split('T')[0] + '</td>' +
+        '<td>' + e.type + '</td>' +
+        '<td>' + (e.ref || e.voucher_id) + '</td>' +
+        '<td class="r">' + money(e.receipt_paise) + '</td>' +
+        '<td class="r">' + money(e.payment_paise) + '</td>' +
+        '<td class="r">' + money(e.running_balance_paise) + '</td></tr>';
+    }).join('');
+  }
+
+  async function loadBankBook() {
+    var url = '/reports/bank-book' + periodParams();
+    $('refresh').textContent = 'Loading…';
+    try {
+      var res = await api(url);
+      if (!res.ok) return say('gate-msg', await errorText(res), 'bad');
+      var data = await res.json();
+      renderBankBook(data);
     } catch (err) {
       say('gate-msg', err.message, 'bad');
     } finally {
