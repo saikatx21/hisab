@@ -20,7 +20,7 @@ check the selected entity's lock before creating voucher evidence.
 - Remote schema checks confirm the entity-scoped `invoice_series` primary key,
   document-number indexes, and the 0035 lock/immutability triggers.
 - Worker `pos-api` was deployed as version
-  `8e08e09e-1f97-4c7a-9565-950273a8f4bf` on 2026-10-17.
+  `b4213cc6-2327-4816-85f9-4e7db9c9cbd6` on 2026-10-17.
 - Production read-only smoke checks passed for login, entity selection,
   financial-year-lock listing, audit listing, and logout/session revocation.
   No financial records were created.
@@ -36,6 +36,9 @@ check the selected entity's lock before creating voucher evidence.
   smoke checks passed for the deployed catalog and audit routes.
 - Service rate-card creation and soft-deactivation now also use atomic,
   entity-scoped audit events.
+- Entity user deactivation and owner-role changes now preserve the invariant
+  that at least one active owner remains, and non-owners cannot deactivate an
+  owner/admin membership.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
