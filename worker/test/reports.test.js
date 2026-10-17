@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import {
   periodBounds, istStart, reportTrialBalance, reportProfitLoss, reportBalanceSheet,
   reportSalesRegister, reportPurchaseRegister, reportStockRegister, reportStockIntegrity,
-  reportCashBook, reportDayBook, InvalidReportPeriod,
+  reportCashBook, reportBankBook, reportDayBook, InvalidReportPeriod,
 } from '../src/reports.js';
 
 const db = new DatabaseSync(':memory:');
@@ -202,6 +202,34 @@ test('day book returns no vouchers', async () => {
   assert.equal(db.vouchers.length, 0);
   assert.equal(db.totals.debit_paise, 0);
   assert.equal(db.totals.credit_paise, 0);
+});
+
+test('bank book reads only account 1010 and carries the running balance', async () => {
+  const addVoucher = (date, ref, account, debit, credit) => {
+    const id = db.prepare('INSERT INTO vouchers (type, date, narration, ref) VALUES (?, ?, ?, ?)')
+      .run('receipt', date, ref, ref).lastInsertRowid;
+    db.prepare(
+      'INSERT INTO voucher_lines (voucher_id, account_code, debit_paise, credit_paise) VALUES (?, ?, ?, ?)',
+    ).run(id, account, debit, credit);
+    db.prepare(
+      'INSERT INTO voucher_lines (voucher_id, account_code, debit_paise, credit_paise) VALUES (?, ?, ?, ?)',
+    ).run(id, '4000', credit, debit);
+  };
+  addVoucher(istStart('2026-03-31'), 'bank-opening-in', '1010', 1000, 0);
+  addVoucher(istStart('2026-03-31'), 'bank-opening-out', '1010', 0, 250);
+  addVoucher(istStart('2026-04-15'), 'bank-period-in', '1010', 500, 0);
+  addVoucher(istStart('2026-04-20'), 'bank-period-out', '1010', 0, 125);
+  addVoucher(istStart('2026-04-20'), 'cash-not-bank', '1000', 999, 0);
+
+  const bank = await reportBankBook(dbBind, { from: '2026-04-01', to: '2026-04-30' });
+  assert.equal(bank.account_code, '1010');
+  assert.equal(bank.opening_paise, 750);
+  assert.equal(bank.entries.length, 2);
+  assert.deepEqual(bank.entries.map(entry => entry.movement_paise), [500, -125]);
+  assert.deepEqual(bank.entries.map(entry => entry.running_balance_paise), [1250, 1125]);
+  assert.equal(bank.closing_paise, 1125);
+  assert.equal(bank.totals.receipts_paise, 500);
+  assert.equal(bank.totals.payments_paise, 125);
 });
 
 test('sales register returns seeded sales when vouchers exist', async () => {

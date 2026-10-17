@@ -222,7 +222,7 @@ test('legacy settings update succeeds without activating the draft audit schema'
 
 const reports = [
   'stock', 'trial-balance', 'profit-loss', 'balance-sheet', 'sales-register',
-  'purchase-register', 'cash-book', 'day-book', 'integrity/stock',
+  'purchase-register', 'cash-book', 'bank-book', 'day-book', 'integrity/stock',
 ];
 
 test('all report HTTP adapters return JSON Responses with omitted date defaults', async t => {

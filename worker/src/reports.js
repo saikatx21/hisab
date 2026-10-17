@@ -549,30 +549,38 @@ export async function reportStockIntegrity(db, options = {}) {
   };
 }
 
-export async function reportCashBook(db, options = {}) {
+async function reportLedgerBook(db, options, accountCode) {
   const period = await reportPeriod(db, options);
   const voucherScope = await entityScope(db, 'vouchers', 'v', options.companyId);
   const openingRow = await db.prepare(
     `SELECT COALESCE(SUM(vl.debit_paise - vl.credit_paise), 0) AS opening_paise
        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-       WHERE vl.account_code = '1000' AND v.date < ? AND ${voucherScope.sql}`
-  ).bind(period.from_utc, ...voucherScope.binds).first();
+        WHERE vl.account_code = ? AND v.date < ? AND ${voucherScope.sql}`
+  ).bind(accountCode, period.from_utc, ...voucherScope.binds).first();
   const { results } = await db.prepare(
     `SELECT v.id AS voucher_id, v.date, v.type, v.ref, v.narration,
             vl.id AS line_id, vl.debit_paise AS receipt_paise,
             vl.credit_paise AS payment_paise,
             vl.debit_paise - vl.credit_paise AS movement_paise
-       FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-       WHERE vl.account_code = '1000' AND v.date >= ? AND v.date < ? AND ${voucherScope.sql}
-      ORDER BY v.date, v.id, vl.id`
-   ).bind(period.from_utc, period.to_exclusive_utc, ...voucherScope.binds).all();
+        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+        WHERE vl.account_code = ? AND v.date >= ? AND v.date < ? AND ${voucherScope.sql}
+       ORDER BY v.date, v.id, vl.id`
+    ).bind(accountCode, period.from_utc, period.to_exclusive_utc, ...voucherScope.binds).all();
   let running = money(openingRow?.opening_paise);
   const entries = results.map(row => ({ ...row, receipt_paise: money(row.receipt_paise),
     payment_paise: money(row.payment_paise), movement_paise: money(row.movement_paise),
     running_balance_paise: running += money(row.movement_paise) }));
-  return { ...reportMeta(period), account_code: '1000', opening_paise: money(openingRow?.opening_paise),
+  return { ...reportMeta(period), account_code: accountCode, opening_paise: money(openingRow?.opening_paise),
     entries, closing_paise: running,
     totals: { receipts_paise: sum(entries, 'receipt_paise'), payments_paise: sum(entries, 'payment_paise') } };
+}
+
+export async function reportCashBook(db, options = {}) {
+  return reportLedgerBook(db, options, '1000');
+}
+
+export async function reportBankBook(db, options = {}) {
+  return reportLedgerBook(db, options, '1010');
 }
 
 export async function reportDayBook(db, options = {}) {

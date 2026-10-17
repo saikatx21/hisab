@@ -17,6 +17,7 @@ const routes = [
   ['sales-register', 'documents', 'from'],
   ['purchase-register', 'purchases', 'from'],
   ['cash-book', 'entries', 'from'],
+  ['bank-book', 'entries', 'from'],
   ['day-book', 'vouchers', 'from'],
   ['integrity/stock', 'reconciled', 'as_of'],
 ];

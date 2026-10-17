@@ -53,7 +53,7 @@ import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
 import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
   reportSalesRegister, reportPurchaseRegister, reportStockRegister,
-  reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
+  reportStockIntegrity, reportCashBook, reportBankBook, reportDayBook, InvalidReportPeriod,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
@@ -195,6 +195,7 @@ export default {
         route('/reports/sales-register', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesRegister)) ??
         route('/reports/purchase-register', 'GET', 'reports.view', () => reportResponse(url, env, reportPurchaseRegister)) ??
         route('/reports/cash-book', 'GET', 'reports.view', () => reportResponse(url, env, reportCashBook)) ??
+        route('/reports/bank-book', 'GET', 'reports.view', () => reportResponse(url, env, reportBankBook)) ??
         route('/reports/day-book', 'GET', 'reports.view', () => reportResponse(url, env, reportDayBook)) ??
         route('/reports/integrity/stock', 'GET', 'reports.view', () => reportResponse(url, env, reportStockIntegrity)) ??
         route('/reports/project-budgets', 'GET', 'reports.view', () => reportProjectBudgets(url, env)) ??
