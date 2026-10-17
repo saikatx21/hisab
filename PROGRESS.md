@@ -32,13 +32,21 @@ same series and invoice number without colliding.
   zero entities and zero effective permissions, so `/items`,
   `/reports/trial-balance`, and `/auth/audit` correctly returned 403; no entity
   or financial data was created.
+- The normal onboarding API then created and selected the clearly labeled
+  `OmniRush Production Smoke Test` entity (entity id `1`, company marker
+  redacted here). Authenticated read checks passed for `/items`, trial balance,
+  sales register, and `/auth/audit`; all returned empty/no-error results, and
+  the smoke session was revoked. Direct D1 counts confirmed zero sales,
+  purchases, vouchers, and products for the test company.
+- The test entity is persistent because no supported entity-delete route exists;
+  do not use direct destructive D1 deletion without a separately approved
+  cleanup plan.
 - Android cloud Gradle verification remains unavailable in this checkout; the
   deployed Worker and remote D1 have now been verified.
 
-**Next action:** provision/select a non-production test entity for the smoke
-account through the intended onboarding flow, then rerun entity-scoped read
-checks. Complete Android cloud verification separately. Keep the unrelated
-`ServiceApi.kt` and e-invoice contract changes unstaged.
+**Next action:** complete Android cloud verification separately and decide
+whether the persistent smoke entity should remain for future checks. Keep the
+unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15
 
