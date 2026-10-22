@@ -14,7 +14,9 @@ import com.example.pos.party.PartyPolicy
 import com.example.pos.party.PartyTransactionPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import java.time.LocalDate
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -210,7 +212,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         val isCustomer = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire
         val kind = if (isCustomer) PartyTransactionPolicy.Kind.RECEIPT else PartyTransactionPolicy.Kind.PAYMENT
         val content = DialogPartyTransactionBinding.inflate(layoutInflater)
-        val today = LocalDate.now().toString()
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         var mode = PartyTransactionPolicy.Mode.CASH
         content.partyModeCash.isChecked = true
         content.partyTransactionDate.setText(today)

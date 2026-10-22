@@ -2,7 +2,9 @@ package com.example.pos.party
 
 import java.math.BigDecimal
 import java.math.RoundingMode
-import java.time.LocalDate
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 /** Pure validation/body construction for party receipts and supplier payments. */
 object PartyTransactionPolicy {
@@ -24,7 +26,7 @@ object PartyTransactionPolicy {
 
     fun validate(kind: Kind, amount: String, date: String, narration: String): String? {
         if (amountToPaise(amount) == null) return "Enter a positive amount with at most 2 decimals."
-        if (!ISO_DATE.matches(date.trim()) || runCatching { LocalDate.parse(date.trim()) }.isFailure) {
+        if (!isIsoDate(date.trim())) {
             return "Enter a valid date as YYYY-MM-DD."
         }
         if (narration.length > 500) return "Narration must be at most 500 characters."
@@ -32,6 +34,14 @@ object PartyTransactionPolicy {
             Kind.RECEIPT -> null
             Kind.PAYMENT -> null
         }
+    }
+
+    private fun isIsoDate(value: String): Boolean {
+        if (!ISO_DATE.matches(value)) return false
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        val position = ParsePosition(0)
+        val parsed = format.parse(value, position)
+        return parsed != null && position.index == value.length
     }
 
     fun requestBody(
