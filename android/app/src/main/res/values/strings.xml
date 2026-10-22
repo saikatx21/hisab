@@ -55,6 +55,13 @@
     <string name="stock_results">%1$d of %2$d cached items · Device quantities</string>
     <string name="stock_no_matches">No matching items</string>
     <string name="stock_adjust_search">Try a different search or select All items.</string>
+    <string name="credit_customer_select">Select customer for credit sale</string>
+    <string name="credit_customer_selected">Customer: %1$s</string>
+    <string name="credit_customer_title">Select customer</string>
+    <string name="credit_customer_loading">Loading customers…</string>
+    <string name="credit_customer_empty">No active customers found.</string>
+    <string name="credit_customer_unavailable">Customers require an owner/admin session and a working connection.</string>
+    <string name="credit_customer_required">Select a customer before charging a credit sale.</string>
 
     <string name="stock_adjust_action">Adjust stock</string>
     <string name="stock_adjust_requires_admin">Sign in as owner or admin to add or adjust stock.</string>

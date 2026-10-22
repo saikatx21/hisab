@@ -337,9 +337,10 @@ object PosApi {
             // A legacy sale uses one payment_mode. Split sales carry their exact
             // settlement allocations so the server can debit each account.
             .apply {
-                if (sale.paymentsJson == null) put("payment_mode", sale.paymentMode)
-                else put("payments", JSONArray(sale.paymentsJson))
-            }
+                 if (sale.paymentsJson == null) put("payment_mode", sale.paymentMode)
+                 else put("payments", JSONArray(sale.paymentsJson))
+                if (sale.partyId != null && sale.paymentMode == "credit") put("party_id", sale.partyId)
+             }
             .toString()
 
         val req = Request.Builder()

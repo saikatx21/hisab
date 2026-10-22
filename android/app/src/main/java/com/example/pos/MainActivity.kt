@@ -27,6 +27,7 @@ import com.example.pos.data.SaleEntity
 import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
 import com.example.pos.payment.PaymentAllocation
+import com.example.pos.payment.CreditSalePolicy
 import com.example.pos.payment.SINGLE_PAYMENT_MODES
 import com.example.pos.payment.SplitPaymentEvaluation
 import com.example.pos.payment.evaluateSplitPaymentAmounts
@@ -116,6 +117,8 @@ class MainActivity : AppCompatActivity() {
     private val payModes = SINGLE_PAYMENT_MODES + "split"
     private val formats = listOf("58mm", "80mm", "a4")
     private var splitPayments: List<PaymentAllocation> = emptyList()
+    private var selectedCustomerId: Int? = null
+    private var selectedCustomerName: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         themeManager = ThemeManager(this)
@@ -148,13 +151,19 @@ class MainActivity : AppCompatActivity() {
         b.format.adapter = spinner(listOf("58mm roll", "80mm roll", "A4 invoice"))
         b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                if (payModes.getOrNull(position) != "split") splitPayments = emptyList()
+                val mode = payModes.getOrNull(position) ?: "cash"
+                if (mode != "split") splitPayments = emptyList()
+                if (!CreditSalePolicy.requiresCustomer(mode)) {
+                    selectedCustomerId = null
+                    selectedCustomerName = null
+                }
                 updatePaymentControls()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = updatePaymentControls()
         }
         b.splitPayment.setOnClickListener { configureSplitPayment() }
+        b.customerSelector.setOnClickListener { chooseCreditCustomer() }
 
         b.charge.setOnClickListener { charge() }
         b.print.setOnClickListener { bill(share = false) }
@@ -432,6 +441,11 @@ class MainActivity : AppCompatActivity() {
         val lines = cart.values.toList()
         val total = totalPaise(lines, priceMode, roundOff, registration)
         val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
+        CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId)?.let {
+            toast(it)
+            updatePaymentControls()
+            return
+        }
         val paymentsJson = if (selectedMode == "split") {
             if (!validSplitPayments(splitPayments, total)) {
                 toast("Set split payments equal to ₹${formatMoney(total)}")
@@ -475,12 +489,15 @@ class MainActivity : AppCompatActivity() {
                     soldAtMillis = System.currentTimeMillis(),
                     paymentMode = selectedMode,
                     paymentsJson = paymentsJson,
+                    partyId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId),
                 )
             )
             sold.forEach { (id, qty) -> dao.decrementStock(id, qty) }
 
             cart.clear()
             splitPayments = emptyList()
+            selectedCustomerId = null
+            selectedCustomerName = null
             cartView.lastId = null
             catalog = dao.products()
             showFiltered()
@@ -493,7 +510,7 @@ class MainActivity : AppCompatActivity() {
 
             SyncWorker.enqueue(this@MainActivity)
             refreshSyncStatus()
-            toast("Paid ₹${formatMoney(total)}")
+            toast(if (selectedMode == "credit") "Credit sale queued · ₹${formatMoney(total)}" else "Paid ₹${formatMoney(total)}")
             b.entry.requestFocus()
         }
     }
@@ -501,6 +518,12 @@ class MainActivity : AppCompatActivity() {
     private fun updatePaymentControls() {
         val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
         val isSplit = selectedMode == "split"
+        val isCredit = CreditSalePolicy.requiresCustomer(selectedMode)
+        b.customerSelector.isVisible = isCredit
+        if (isCredit) {
+            b.customerSelector.text = selectedCustomerName?.let { getString(R.string.credit_customer_selected, it) }
+                ?: getString(R.string.credit_customer_select)
+        }
         b.splitPayment.isVisible = isSplit
         if (isSplit) {
             val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
@@ -512,7 +535,46 @@ class MainActivity : AppCompatActivity() {
         }
         val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
         b.charge.isEnabled = cart.isNotEmpty() &&
-            (!isSplit || validSplitPayments(splitPayments, total))
+            (!isSplit || validSplitPayments(splitPayments, total)) &&
+            CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId) == null
+    }
+
+    private fun chooseCreditCustomer() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            toast(getString(R.string.credit_customer_unavailable))
+            return
+        }
+        toast(getString(R.string.credit_customer_loading))
+        lifecycleScope.launch {
+            val customers = withContext(Dispatchers.IO) {
+                PosApi.fetchParties()?.filter { it.partyType == "customer" }
+            }
+            if (customers == null) {
+                toast(getString(R.string.credit_customer_unavailable))
+                return@launch
+            }
+            if (customers.isEmpty()) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.credit_customer_title)
+                    .setMessage(R.string.credit_customer_empty)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val labels = customers.map { "${displayName(it.name)} · ${it.code}" }.toTypedArray()
+            val selected = customers.indexOfFirst { it.id == selectedCustomerId }.coerceAtLeast(0)
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle(R.string.credit_customer_title)
+                .setSingleChoiceItems(labels, selected) { dialog, which ->
+                    val party = customers[which]
+                    selectedCustomerId = party.id
+                    selectedCustomerName = party.name
+                    dialog.dismiss()
+                    updatePaymentControls()
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
     }
 
     private fun configureSplitPayment() {
@@ -709,6 +771,8 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_PAYMENT_MODE, paymentDraft.selectedMode)
         outState.putStringArrayList(KEY_PAYMENT_MODES, ArrayList(paymentDraft.paymentModes))
         outState.putIntegerArrayList(KEY_PAYMENT_AMOUNTS, ArrayList(paymentDraft.amountsPaise))
+        outState.putInt(KEY_CUSTOMER_ID, selectedCustomerId ?: 0)
+        outState.putString(KEY_CUSTOMER_NAME, selectedCustomerName)
         outState.putString(KEY_CART, cartSnapshot())
         outState.putString(KEY_PRICE_MODE, priceMode)
         outState.putBoolean(KEY_ROUND_OFF, roundOff)
@@ -733,6 +797,13 @@ class MainActivity : AppCompatActivity() {
             totalPaise = totalPaise(cart.values.toList(), priceMode, roundOff, registration),
         )
         splitPayments = paymentDraft.payments
+        selectedCustomerId = state.getInt(KEY_CUSTOMER_ID, 0).takeIf { it > 0 }
+        selectedCustomerName = state.getString(KEY_CUSTOMER_NAME)
+            ?.takeIf { selectedCustomerId != null }
+        if (!CreditSalePolicy.requiresCustomer(paymentDraft.selectedMode)) {
+            selectedCustomerId = null
+            selectedCustomerName = null
+        }
         return paymentDraft.selectedMode
     }
 
@@ -796,6 +867,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_PAYMENT_MODE = "payment_mode"
         private const val KEY_PAYMENT_MODES = "payment_modes"
         private const val KEY_PAYMENT_AMOUNTS = "payment_amounts_paise"
+        private const val KEY_CUSTOMER_ID = "credit_customer_id"
+        private const val KEY_CUSTOMER_NAME = "credit_customer_name"
         private const val KEY_CART = "cart_snapshot"
         private const val KEY_PRICE_MODE = "cart_price_mode"
         private const val KEY_ROUND_OFF = "cart_round_off"

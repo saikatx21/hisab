@@ -85,6 +85,8 @@ data class SaleEntity(
     @ColumnInfo(defaultValue = "cash") val paymentMode: String = "cash",
     /** JSON array of payment allocations for a split sale; null for legacy modes. */
     val paymentsJson: String? = null,
+    /** Customer party attribution for a credit sale; captured before offline queueing. */
+    val partyId: Int? = null,
 )
 
 @Dao
@@ -251,7 +253,16 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
     }
 }
 
-@Database(entities = [ProductEntity::class, SaleEntity::class], version = 3)
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Nullable so every existing cash/UPI/card/credit queue row remains valid.
+        // The selected customer is immutable once a sale is queued and is sent
+        // from this row during retry, never reconstructed from Activity state.
+        db.execSQL("ALTER TABLE sales ADD COLUMN partyId INTEGER")
+    }
+}
+
+@Database(entities = [ProductEntity::class, SaleEntity::class], version = 4)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -262,7 +273,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build().also { instance = it }
         }
     }
