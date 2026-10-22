@@ -43,8 +43,16 @@ object PosApi {
     // encrypted persistence would need androidx.security.crypto (a separately
     // approved dependency). On process death the user signs in again.
     @Volatile private var sessionToken: String? = null
+    @Volatile private var session: com.example.pos.auth.SessionAuthPolicy.Session? = null
 
     val signedIn: Boolean get() = sessionToken != null
+
+    /** True when the signed-in user carries admin privileges (owner/admin). */
+    val isAdmin: Boolean
+        get() = session?.let { com.example.pos.auth.SessionAuthPolicy.isAdmin(it.role) } == true
+
+    /** The signed-in username, or null. */
+    val currentUsername: String? get() = session?.username
 
     /**
      * Log in with a username/password. Returns the Session on success (and
@@ -62,7 +70,10 @@ object PosApi {
         return http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@use null
             val session = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
-            if (session != null) sessionToken = session.token
+            if (session != null) {
+                sessionToken = session.token
+                this.session = session
+            }
             session
         }
     }
@@ -77,6 +88,7 @@ object PosApi {
             .build()
         val ok = runCatching { http.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
         sessionToken = null
+        session = null
         return ok
     }
 
@@ -378,5 +390,215 @@ object PosApi {
                 payeeName = o.optString("payee_name", ""),
             )
         }
+    }
+
+    // --- session-authed feature calls (Phase 5/6) ---------------------------
+    // These use the in-memory session token, so the user must be signed in with
+    // a role the server permits (inventory.write / admin.all). They return a
+    // typed outcome so the UI can message precisely; they never silently
+    // succeed on a rejected write.
+
+    /** Outcome of a session-authed write, so the UI can tell apart the cases. */
+    sealed class WriteResult {
+        object Ok : WriteResult()
+        object NotSignedIn : WriteResult()
+        /** Server refused (e.g. 409 duplicate/compliance, 400 bad input, 403). */
+        data class Rejected(val code: Int, val message: String) : WriteResult()
+        object NetworkError : WriteResult()
+    }
+
+    private fun sessionPost(path: String, body: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    /**
+     * Post a stock-in/out adjustment. The server posts the ledger entry and
+     * updates FIFO lots; this client only builds a valid request. Requires a
+     * signed-in session with inventory.write (owner/admin have it).
+     */
+    fun addStockAdjustment(
+        productId: String,
+        direction: com.example.pos.stock.StockAdjustPolicy.Direction,
+        qty: Int,
+        reason: String,
+        costPaise: Int?,
+        clientRef: String,
+        narration: String = "",
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.stock.StockAdjustPolicy.requestBody(
+            productId, direction, qty, reason, costPaise, clientRef, narration,
+        )
+        return sessionPost("/stock-adjustments", body)
+    }
+
+    /** A party row as listed by GET /parties. */
+    data class Party(
+        val id: Int,
+        val code: String,
+        val name: String,
+        val partyType: String,
+        val gstin: String?,
+        val phone: String?,
+    )
+
+    /** List parties (admin.all). Returns null on failure/not-signed-in. */
+    fun fetchParties(): List<Party>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/parties")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    Party(
+                        id = o.optInt("id"),
+                        code = o.optString("code", ""),
+                        name = o.optString("name", ""),
+                        partyType = o.optString("party_type", ""),
+                        gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
+                        phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Create a party (admin.all). */
+    fun createParty(
+        code: String,
+        name: String,
+        type: com.example.pos.party.PartyPolicy.PartyType,
+        gstin: String = "",
+        phone: String = "",
+        email: String = "",
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.party.PartyPolicy.requestBody(code, name, type, gstin, phone, email)
+        return sessionPost("/parties", body)
+    }
+
+    /**
+     * Fetch a report as raw JSON (reports.view, which owner/admin carry via
+     * admin.all). Returns the response body string on success, or null. The
+     * caller renders it; shapes differ per report so the screen formats what it
+     * needs. `path` is e.g. "/reports/trial-balance".
+     */
+    fun fetchReport(path: String): String? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE$path")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    // --- Phase 3 service workspace reads ------------------------------------
+    // These are inventory.read calls. They expose captured master/time data to
+    // the service workspace and deliberately do not create or change ledger
+    // records. Each list is fetched independently so one unavailable endpoint
+    // does not hide the other service sections.
+
+    private fun serviceGet(path: String): String? {
+        if (!configured) return null
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .auth()
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) null else res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (isNull(key)) null else optString(key).trim().ifEmpty { null }
+
+    private fun <T> fetchServiceList(path: String, parse: (JSONObject) -> T): List<T>? {
+        val body = serviceGet(path) ?: return null
+        return runCatching {
+            val array = JSONArray(body)
+            List(array.length()) { index -> parse(array.getJSONObject(index)) }
+        }.getOrNull()
+    }
+
+    fun fetchServiceItems(): List<ServiceItem>? = fetchServiceList("/services") { o ->
+        ServiceItem(
+            id = o.getString("id"),
+            name = o.getString("name"),
+            pricePaise = o.getInt("price_paise"),
+            taxCode = o.optString("tax_code", ""),
+            gstRateBps = o.optInt("gst_rate_bps", 0),
+            unit = o.optString("unit", "NA"),
+            billingBasis = o.optNullableString("billing_basis"),
+            category = o.optNullableString("category"),
+            isActive = o.optInt("is_active", 1) == 1,
+        )
+    }
+
+    fun fetchServiceRateCards(): List<ServiceRateCard>? = fetchServiceList("/service-rate-cards") { o ->
+        ServiceRateCard(
+            id = o.getInt("id"),
+            productId = o.getString("product_id"),
+            clientTier = o.optNullableString("client_tier"),
+            ratePaise = o.getInt("rate_paise"),
+            rateUnit = o.getString("rate_unit"),
+            effectiveFrom = o.getString("effective_from"),
+            effectiveTo = o.optNullableString("effective_to"),
+            isActive = o.optInt("is_active", 1) == 1,
+        )
+    }
+
+    fun fetchServiceProjects(): List<ServiceProject>? = fetchServiceList("/projects") { o ->
+        ServiceProject(
+            id = o.getInt("id"),
+            code = o.getString("code"),
+            name = o.getString("name"),
+            clientRef = o.optNullableString("client_ref"),
+            engagementTypeCode = o.optNullableString("engagement_type_code"),
+            budgetPaise = if (o.isNull("budget_paise")) null else o.getInt("budget_paise"),
+            startDate = o.optNullableString("start_date"),
+            endDate = o.optNullableString("end_date"),
+            status = o.getString("status"),
+            costCenter = o.optNullableString("cost_center"),
+        )
+    }
+
+    fun fetchServiceTimesheets(): List<ServiceTimesheet>? = fetchServiceList("/timesheets") { o ->
+        ServiceTimesheet(
+            id = o.getInt("id"),
+            projectId = o.getInt("project_id"),
+            serviceItemId = o.optNullableString("service_item_id"),
+            actorId = o.optNullableString("actor_id"),
+            workDate = o.getString("work_date"),
+            minutes = o.getInt("minutes"),
+            billable = o.optInt("billable", 0) == 1,
+            ratePaise = if (o.isNull("rate_paise")) null else o.getInt("rate_paise"),
+            narration = o.optNullableString("narration"),
+            billed = o.optInt("billed", 0) == 1,
+        )
     }
 }

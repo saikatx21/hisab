@@ -3,13 +3,10 @@ package com.example.pos.ui.shell
 /**
  * Which access state each row of the service workspace is in.
  *
- * The service module's master data lives behind admin / inventory-write
- * permission on the server (the Slice A/B routes require `inventory.read` /
- * `inventory.write`). The till token shipped in the APK holds neither write
- * permission, and an admin credential must never be compiled into the app, so
- * managing service rate cards, projects or timesheets is a truthful
- * "secure sign-in required" state until server-side user sign-in exists —
- * exactly the boundary the Books tab already shows.
+ * The service module's read data is available through the configured
+ * `inventory.read` till token. This workspace only lists data; creating or
+ * editing rate cards, projects and timesheets remains a separate
+ * `inventory.write` flow and is not unlocked by this policy.
  *
  * The one thing a disconnected or till-only build CAN do is browse the cached
  * service items it already pulled into the Stock catalogue. That is a real,
@@ -19,7 +16,7 @@ enum class ServiceAccess {
     /** Available now with the current credential (e.g. browse cached services). */
     CAPABILITY,
 
-    /** Blocked until a server-side admin sign-in exists. Never a till capability. */
+    /** Reserved for a future write flow that needs server-side sign-in. */
     SECURE_SIGN_IN,
 
     /** Blocked first by a missing till API connection; configure before anything. */
@@ -31,24 +28,21 @@ enum class ServiceWorkspaceRow {
     /** Browse the service items cached from the catalogue. */
     CACHED_SERVICES,
 
-    /** Date-effective rate cards (Slice A). Server master data, admin-gated. */
+    /** Date-effective rate cards (Slice A). Server master data, read-only here. */
     RATE_CARDS,
 
-    /** Projects / engagements (Slice B). Server master data, admin-gated. */
+    /** Projects / engagements (Slice B). Server master data, read-only here. */
     PROJECTS,
 
-    /** Timesheet capture (Slice B). Server master data, admin-gated. */
+    /** Timesheet capture (Slice B). Captured time, read-only here. */
     TIMESHEETS,
 }
 
 /**
  * Pure access policy for the service workspace.
  *
- * @param signedIn whether a server-side admin/user session exists. This is
- *        always false today: the app has no user sign-in yet, only the two
- *        shared tokens. The parameter exists so the UI reads the real boundary
- *        rather than hard-coding "locked", and so the row flips to a capability
- *        automatically once sign-in ships — no copy change required.
+ * @param signedIn retained for callers that still pass the session state. Read
+ *        access does not depend on it; writes are outside this screen.
  * @param apiConfigured whether the till API base/token are configured.
  */
 fun serviceRowAccess(
@@ -60,22 +54,51 @@ fun serviceRowAccess(
     // offline and without sign-in. Nothing to configure, nothing to unlock.
     ServiceWorkspaceRow.CACHED_SERVICES -> ServiceAccess.CAPABILITY
 
-    // All management rows are server admin master data. A signed-in admin gets
-    // the capability; otherwise the first blocker is surfaced: a missing
-    // connection must be fixed before sign-in can even be attempted.
+    // All rows here are read-only. The configured till token has inventory.read;
+    // a missing connection is therefore the only blocker to listing them.
     ServiceWorkspaceRow.RATE_CARDS,
     ServiceWorkspaceRow.PROJECTS,
     ServiceWorkspaceRow.TIMESHEETS ->
         when {
-            signedIn -> ServiceAccess.CAPABILITY
-            !apiConfigured -> ServiceAccess.CONFIGURE
-            else -> ServiceAccess.SECURE_SIGN_IN
+            apiConfigured -> ServiceAccess.CAPABILITY
+            else -> ServiceAccess.CONFIGURE
         }
 }
 
 /**
- * True when the whole workspace is currently read-only — i.e. no management row
- * is a capability. Used to decide whether to show the top "secure sign-in"
- * banner. Browsing cached services does not count as management.
+ * True when server-backed service reads are unavailable because the API is not
+ * configured. Cached service items remain available independently.
  */
-fun serviceWorkspaceReadOnly(signedIn: Boolean): Boolean = !signedIn
+fun serviceWorkspaceReadOnly(apiConfigured: Boolean): Boolean = !apiConfigured
+
+/**
+ * Display integer paise without going through a floating-point value. The
+ * worker sends money in paise and the screen must not invent a rounding rule
+ * merely to render a rate card or project budget.
+ */
+fun formatServicePaise(paise: Int): String {
+    require(paise >= 0) { "paise must not be negative" }
+    val rupees = paise / 100
+    val remainder = (paise % 100).toString().padStart(2, '0')
+    return "₹$rupees.$remainder"
+}
+
+/** Render logged minutes as a compact, exact duration. */
+fun formatServiceMinutes(minutes: Int): String {
+    require(minutes >= 0) { "minutes must not be negative" }
+    val hours = minutes / 60
+    val remaining = minutes % 60
+    return when {
+        hours == 0 -> "${remaining}m"
+        remaining == 0 -> "${hours}h"
+        else -> "${hours}h ${remaining}m"
+    }
+}
+
+/** GST basis points are hundredths of a percent (1800 = 18%). */
+fun formatServiceGstRate(rateBps: Int): String {
+    require(rateBps >= 0) { "GST rate must not be negative" }
+    val whole = rateBps / 100
+    val fraction = (rateBps % 100).toString().padStart(2, '0').trimEnd('0')
+    return if (fraction.isEmpty()) "$whole%" else "$whole.$fraction%"
+}

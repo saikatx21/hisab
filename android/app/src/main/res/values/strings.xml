@@ -55,6 +55,30 @@
     <string name="stock_results">%1$d of %2$d cached items · Device quantities</string>
     <string name="stock_no_matches">No matching items</string>
     <string name="stock_adjust_search">Try a different search or select All items.</string>
+
+    <string name="stock_adjust_action">Adjust stock</string>
+    <string name="stock_adjust_requires_admin">Sign in as owner or admin to add or adjust stock.</string>
+    <string name="stock_adjust_requires_signin">Sign in (More → Account) to add or adjust stock.</string>
+    <string name="stock_adjust_not_configured">Configure the API connection before adjusting stock.</string>
+    <string name="stock_adjust_pick_item">Open an item, then choose Adjust stock.</string>
+    <string name="adjust_dialog_title">Adjust stock</string>
+    <string name="adjust_direction_in">Stock in</string>
+    <string name="adjust_direction_out">Stock out</string>
+    <string name="adjust_qty_hint">Quantity</string>
+    <string name="adjust_reason_hint">Reason</string>
+    <string name="adjust_cost_hint">Total cost (₹) for the quantity added</string>
+    <string name="adjust_action_post">Post adjustment</string>
+    <string name="adjust_in_progress">Posting the adjustment…</string>
+    <string name="adjust_success">Stock adjusted and posted to the ledger.</string>
+    <string name="adjust_failed">Could not post the adjustment: %1$s</string>
+    <string name="adjust_not_signed_in">Your session expired. Sign in again to adjust stock.</string>
+    <string name="adjust_network_error">Network error. The adjustment was not posted.</string>
+    <!-- Server reason codes (worker recordStockAdjustment); labels shown to the user. -->
+    <string name="adjust_reason_found">Found (uncounted stock)</string>
+    <string name="adjust_reason_recount_up">Recount — higher</string>
+    <string name="adjust_reason_production_in">Production / assembly in</string>
+    <string name="adjust_reason_recount_down">Recount — lower</string>
+    <string name="adjust_reason_shrinkage">Shrinkage</string>
     <string name="item_goods">Goods</string>
     <string name="item_service">Service</string>
     <string name="item_non_stock">Non-stock item</string>

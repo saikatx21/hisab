@@ -144,6 +144,16 @@ class ShellActivity : AppCompatActivity() {
             .commit()
     }
 
+    /** Push the party master over the shell, like the service workspace. */
+    fun openParties() {
+        if (supportFragmentManager.findFragmentByTag(TAG_PARTIES) != null) return
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, PartiesFragment(), TAG_PARTIES)
+            .addToBackStack(TAG_PARTIES)
+            .commit()
+    }
+
     private fun openTill() {
         openingTill = true
         startActivity(Intent(this, MainActivity::class.java))
@@ -267,5 +277,6 @@ class ShellActivity : AppCompatActivity() {
         const val KEY_DEST = "shell_destination"
         const val KEY_ROOT_WARNING_SHOWN = "root_warning_shown"
         const val TAG_SERVICES = "services_workspace"
+        const val TAG_PARTIES = "parties_workspace"
     }
 }

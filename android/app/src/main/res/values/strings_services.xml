@@ -2,21 +2,40 @@
 <resources>
     <string name="more_section_services">Services</string>
     <string name="services_title">Service workspace</string>
-    <string name="services_subtitle">Projects, rate cards and timesheets — read-only until secure sign-in.</string>
+    <string name="services_subtitle">Service master, projects and time capture — read-only from the ledger.</string>
 
     <string name="services_section_access">Access</string>
     <string name="services_section_catalogue">On this device</string>
     <string name="services_section_master">Server master data</string>
+    <string name="services_section_rate_cards">Rate cards</string>
+    <string name="services_section_projects">Projects &amp; engagements</string>
+    <string name="services_section_timesheets">Timesheets</string>
 
-    <string name="services_row_cached">Cached service items</string>
-    <string name="services_row_cached_hint">Browse the services saved from the catalogue on this device.</string>
-    <string name="services_row_rate_cards">Service rate cards</string>
-    <string name="services_row_rate_cards_hint">Date-effective rates per service and client tier.</string>
-    <string name="services_row_projects">Projects &amp; engagements</string>
-    <string name="services_row_projects_hint">Budgets, status and the client each engagement is for.</string>
-    <string name="services_row_timesheets">Timesheets</string>
-    <string name="services_row_timesheets_hint">Billable and non-billable time logged against a project.</string>
-
-    <string name="services_access_capability_body">This is available on this device now. It is read-only and does not create any accounting entry.</string>
-    <string name="services_access_configure_body">Configure the till API connection first. Even then, managing this requires secure sign-in, which this app does not yet provide.</string>
+    <string name="services_connection_title">Connect the service workspace</string>
+    <string name="services_connection_body">This build has no API connection. Cached service items remain visible, but server master data cannot be loaded.</string>
+    <string name="services_connected_title">Service workspace connected</string>
+    <string name="services_connected_body">Server data is read-only here. Billing, WIP and revenue recognition remain controlled by their own posting workflows.</string>
+    <string name="services_loading">Loading service data…</string>
+    <string name="services_cache_failed_title">Device cache unavailable</string>
+    <string name="services_cache_failed_body">The saved catalogue could not be read. Reopen this screen to try again; no records were changed.</string>
+    <string name="services_cache_empty_title">No cached services</string>
+    <string name="services_cache_empty_body">Refresh the catalogue from the Stock screen to save service items on this device.</string>
+    <string name="services_cache_item_subtitle">%1$s · saved price %2$s</string>
+    <string name="services_load_failed_title">Could not load this section</string>
+    <string name="services_load_failed_body">The server did not return this list. Check the connection or the service read permission; no accounting entry was created.</string>
+    <string name="services_server_empty_title">No service items yet</string>
+    <string name="services_server_empty_body">Create a service item in the secured master-data workflow before adding rate cards or timesheets.</string>
+    <string name="services_basis_unassigned">basis not set</string>
+    <string name="services_default_tier">Default tier</string>
+    <string name="services_rate_cards_empty_title">No rate cards yet</string>
+    <string name="services_rate_cards_empty_body">Date-effective service rates will appear here once they are configured.</string>
+    <string name="services_projects_empty_title">No projects yet</string>
+    <string name="services_projects_empty_body">Projects and engagement budgets will appear here after they are captured.</string>
+    <string name="services_timesheets_empty_title">No timesheets yet</string>
+    <string name="services_timesheets_empty_body">Logged billable and non-billable time will appear here.</string>
+    <string name="services_budget_not_set">budget not set</string>
+    <string name="services_billable">billable</string>
+    <string name="services_non_billable">non-billable</string>
+    <string name="services_billed">billed</string>
+    <string name="services_unbilled">unbilled</string>
 </resources>

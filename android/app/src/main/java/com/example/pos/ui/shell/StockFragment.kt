@@ -3,6 +3,7 @@ package com.example.pos.ui.shell
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import android.widget.ArrayAdapter
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -10,11 +11,14 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
+import com.example.pos.databinding.DialogStockAdjustBinding
 import com.example.pos.databinding.FragmentStockBinding
 import com.example.pos.net.PosApi
+import com.example.pos.stock.StockAdjustPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -153,11 +157,113 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             item.barcode?.let { append(getString(R.string.item_detail_barcode, it)).append("\n") }
             append("\n").append(getString(R.string.stock_cache_scope))
         }
-        MaterialAlertDialogBuilder(requireContext())
+        val builder = MaterialAlertDialogBuilder(requireContext())
             .setTitle(displayName(item.name))
             .setMessage(details)
             .setPositiveButton(R.string.close, null)
-            .show()
-            .window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        // Adjust stock is a real ledger-posting write, so it is offered only for
+        // a good (a service holds no stock) and only to a signed-in admin — the
+        // same boundary the server enforces (inventory.write via admin.all).
+        if (item.kind == "good" && PosApi.configured && PosApi.signedIn && PosApi.isAdmin) {
+            builder.setNeutralButton(R.string.stock_adjust_action) { _, _ -> showAdjust(item) }
+        }
+        builder.show().window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */
+    private fun showAdjust(item: ProductEntity) {
+        val content = DialogStockAdjustBinding.inflate(layoutInflater)
+        content.adjustItemName.text = displayName(item.name)
+
+        var direction = StockAdjustPolicy.Direction.IN
+        content.adjustIn.isChecked = true
+
+        fun reasonLabel(code: String): String = getString(
+            when (code) {
+                "found" -> R.string.adjust_reason_found
+                "recount_up" -> R.string.adjust_reason_recount_up
+                "production_in" -> R.string.adjust_reason_production_in
+                "recount_down" -> R.string.adjust_reason_recount_down
+                "shrinkage" -> R.string.adjust_reason_shrinkage
+                else -> R.string.adjust_reason_hint
+            }
+        )
+
+        fun applyDirection() {
+            // IN needs a cost; OUT derives it from FIFO, so hide the cost field.
+            content.adjustCostLayout.isVisible = direction == StockAdjustPolicy.Direction.IN
+            val codes = StockAdjustPolicy.reasonsFor(direction)
+            val labels = codes.map { reasonLabel(it) }
+            content.adjustReason.setAdapter(
+                ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, labels)
+            )
+            content.adjustReason.setText("", false)
+            content.adjustReason.tag = null
+        }
+
+        content.adjustReason.setOnItemClickListener { _, _, position, _ ->
+            content.adjustReason.tag = StockAdjustPolicy.reasonsFor(direction)[position]
+        }
+        content.adjustDirection.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            direction = if (checkedId == R.id.adjust_out) StockAdjustPolicy.Direction.OUT
+            else StockAdjustPolicy.Direction.IN
+            applyDirection()
+        }
+        applyDirection()
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.adjust_dialog_title)
+            .setView(content.root)
+            .setPositiveButton(R.string.adjust_action_post, null) // set below to keep open on error
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val qty = content.adjustQty.text?.toString()?.trim()?.toIntOrNull() ?: 0
+                val reason = content.adjustReason.tag as? String ?: ""
+                val costPaise = if (direction == StockAdjustPolicy.Direction.IN) {
+                    rupeesToPaise(content.adjustCost.text?.toString())
+                } else null
+
+                val problem = StockAdjustPolicy.validate(item.id, direction, qty, reason, costPaise)
+                if (problem != null) {
+                    content.adjustStatus.visibility = View.VISIBLE
+                    content.adjustStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.adjustStatus.visibility = View.VISIBLE
+                content.adjustStatus.setText(R.string.adjust_in_progress)
+                val clientRef = UUID.randomUUID().toString()
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.addStockAdjustment(item.id, direction, qty, reason, costPaise, clientRef)
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Snackbar.make(b.root, R.string.adjust_success, Snackbar.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            refreshCatalog() // reflect the new quantity from the server
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.adjustStatus.setText(R.string.adjust_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.adjustStatus.setText(R.string.adjust_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.adjustStatus.text = getString(R.string.adjust_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    /** Parse a rupee amount string into integer paise; null if blank/invalid. */
+    private fun rupeesToPaise(text: String?): Int? {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return null
+        val value = t.toBigDecimalOrNull() ?: return null
+        if (value.signum() < 0) return null
+        return value.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toInt()
     }
 }

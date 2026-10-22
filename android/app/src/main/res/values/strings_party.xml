@@ -8,6 +8,31 @@
     <string name="parties_dialog_boundary">Until you are signed in with an owner or admin account, no party records are shown and this screen cannot create, edit or delete a party.</string>
     <string name="parties_dialog_icon_description">Secure access required</string>
 
+    <!-- Party master screen (Phase 6 beta) -->
+    <string name="parties_screen_subtitle">Customers and suppliers saved on the server.</string>
+    <string name="parties_section_access">Party access</string>
+    <string name="parties_section_manage">Manage parties</string>
+    <string name="parties_section_list">Saved parties</string>
+    <string name="parties_requires_admin">Sign in as the owner or an admin to list or create parties.</string>
+    <string name="parties_new">New party</string>
+    <string name="parties_new_hint">Create a customer or supplier. Opening balances are added in a separate reviewed flow.</string>
+    <string name="parties_loading">Loading server parties…</string>
+    <string name="parties_empty_title">No parties yet</string>
+    <string name="parties_empty_body">Create your first customer or supplier to start tracking balances.</string>
+    <string name="parties_load_failed_title">Parties unavailable</string>
+    <string name="parties_load_failed_body">The server rejected the request or is unavailable. No local party data was changed.</string>
+    <string name="parties_creating">Creating party…</string>
+    <string name="parties_created">Party created.</string>
+    <string name="parties_not_signed_in">Your session expired. Sign in again as owner/admin.</string>
+    <string name="parties_network_error">Network error. The party was not created.</string>
+    <string name="parties_create_failed">Could not create party: %1$s</string>
+    <string name="party_code_hint">Party code</string>
+    <string name="party_name_hint">Customer or supplier name</string>
+    <string name="party_gstin_hint">GSTIN (optional)</string>
+    <string name="party_phone_hint">Phone (optional)</string>
+    <string name="party_type_customer">Customer</string>
+    <string name="party_type_supplier">Supplier</string>
+
     <!-- Account sign-in (Phase 5 session auth) -->
     <string name="more_section_account">Account</string>
     <string name="login_title">Account sign-in</string>

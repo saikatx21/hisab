@@ -81,7 +81,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             R.drawable.ic_lock,
             getString(R.string.parties_title),
             getString(R.string.parties_subtitle),
-        ) { showPartyAccess() }
+        ) { shell.openParties() }
 
         val services = Sections.section(b.pageBody, getString(R.string.more_section_services))
         Sections.row(

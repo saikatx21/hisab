@@ -4,6 +4,9 @@ import com.example.pos.ui.shell.ServiceAccess
 import com.example.pos.ui.shell.ServiceWorkspaceRow
 import com.example.pos.ui.shell.serviceRowAccess
 import com.example.pos.ui.shell.serviceWorkspaceReadOnly
+import com.example.pos.ui.shell.formatServiceGstRate
+import com.example.pos.ui.shell.formatServiceMinutes
+import com.example.pos.ui.shell.formatServicePaise
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -28,11 +31,11 @@ class ServiceWorkspacePolicyTest {
         }
     }
 
-    @Test fun `management rows need secure sign-in when configured but signed out`() {
+    @Test fun `management rows are readable with a configured till`() {
         for (row in management) {
             assertEquals(
                 "row $row",
-                ServiceAccess.SECURE_SIGN_IN,
+                ServiceAccess.CAPABILITY,
                 serviceRowAccess(row, signedIn = false, apiConfigured = true),
             )
         }
@@ -48,31 +51,51 @@ class ServiceWorkspacePolicyTest {
         }
     }
 
-    @Test fun `a signed-in admin gets the management capability`() {
+    @Test fun `session state does not change read access`() {
         for (row in management) {
-            for (configured in listOf(true, false)) {
+            for (signedIn in listOf(true, false)) {
                 assertEquals(
-                    "row $row configured=$configured",
+                    "row $row signedIn=$signedIn",
                     ServiceAccess.CAPABILITY,
-                    serviceRowAccess(row, signedIn = true, apiConfigured = configured),
+                    serviceRowAccess(row, signedIn = signedIn, apiConfigured = true),
                 )
             }
         }
     }
 
-    @Test fun `the till token never unlocks management by itself`() {
-        // The till is configured but not signed in: management must stay locked,
-        // never silently become a capability.
+    @Test fun `a configured till can browse but cannot imply write access`() {
+        // The rows are read-only capabilities. No create/edit action is exposed
+        // by this policy, so browsing does not imply inventory.write.
         for (row in management) {
-            assertFalse(
-                "row $row must not be a capability for a till-only build",
-                serviceRowAccess(row, signedIn = false, apiConfigured = true) == ServiceAccess.CAPABILITY,
+            assertEquals(
+                "row $row is readable",
+                ServiceAccess.CAPABILITY,
+                serviceRowAccess(row, signedIn = false, apiConfigured = true),
             )
         }
     }
 
-    @Test fun `the workspace is read-only exactly when signed out`() {
-        assertTrue(serviceWorkspaceReadOnly(signedIn = false))
-        assertFalse(serviceWorkspaceReadOnly(signedIn = true))
+    @Test fun `the workspace is unavailable exactly when API is not configured`() {
+        assertTrue(serviceWorkspaceReadOnly(apiConfigured = false))
+        assertFalse(serviceWorkspaceReadOnly(apiConfigured = true))
+    }
+
+    @Test fun `service money formatting keeps exact paise`() {
+        assertEquals("₹0.01", formatServicePaise(1))
+        assertEquals("₹12.05", formatServicePaise(1205))
+        assertEquals("₹1000000.00", formatServicePaise(100_000_000))
+    }
+
+    @Test fun `service duration formatting keeps whole minutes`() {
+        assertEquals("0m", formatServiceMinutes(0))
+        assertEquals("45m", formatServiceMinutes(45))
+        assertEquals("2h", formatServiceMinutes(120))
+        assertEquals("2h 5m", formatServiceMinutes(125))
+    }
+
+    @Test fun `service GST formatting keeps fractional percentage`() {
+        assertEquals("0%", formatServiceGstRate(0))
+        assertEquals("18%", formatServiceGstRate(1800))
+        assertEquals("0.25%", formatServiceGstRate(25))
     }
 }
