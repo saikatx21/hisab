@@ -16,6 +16,7 @@
     <string name="parties_requires_admin">Sign in as the owner or an admin to list or create parties.</string>
     <string name="parties_new">New party</string>
     <string name="parties_new_hint">Create a customer or supplier. Opening balances are added in a separate reviewed flow.</string>
+    <string name="parties_create_action">Create party</string>
     <string name="parties_loading">Loading server parties…</string>
     <string name="parties_empty_title">No parties yet</string>
     <string name="parties_empty_body">Create your first customer or supplier to start tracking balances.</string>
