@@ -497,6 +497,107 @@ object PosApi {
         return sessionPost("/parties", body)
     }
 
+    data class PartyLedgerEntry(
+        val type: String,
+        val date: String,
+        val amountPaise: Int,
+        val balancePaise: Int,
+        val narration: String,
+        val mode: String?,
+    )
+
+    data class PartyLedger(
+        val party: Party,
+        val outstandingPaise: Int,
+        val aging: Map<String, Int>,
+        val entries: List<PartyLedgerEntry>,
+        val asOf: String,
+    )
+
+    /** Read the server-computed party statement and aging buckets. */
+    fun fetchPartyLedger(partyId: Int, asOf: String? = null): PartyLedger? {
+        val t = sessionToken ?: return null
+        val suffix = asOf?.takeIf { it.isNotBlank() }?.let { "?as_of=${java.net.URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val req = Request.Builder().url("$BASE/parties/$partyId/ledger$suffix")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val root = JSONObject(res.body?.string().orEmpty())
+                val p = root.getJSONObject("party")
+                val entriesJson = root.optJSONArray("entries") ?: JSONArray()
+                val agingJson = root.optJSONObject("aging") ?: JSONObject()
+                PartyLedger(
+                    party = Party(
+                        id = p.optInt("id"),
+                        code = p.optString("code", ""),
+                        name = p.optString("name", ""),
+                        partyType = p.optString("party_type", ""),
+                        gstin = null,
+                        phone = null,
+                    ),
+                    outstandingPaise = root.optInt("outstanding_paise", 0),
+                    aging = mapOf(
+                        "0_30" to agingJson.optInt("0_30", 0),
+                        "31_60" to agingJson.optInt("31_60", 0),
+                        "61_90" to agingJson.optInt("61_90", 0),
+                        "90_plus" to agingJson.optInt("90_plus", 0),
+                    ),
+                    entries = List(entriesJson.length()) { i ->
+                        val e = entriesJson.getJSONObject(i)
+                        PartyLedgerEntry(
+                            type = e.optString("type", ""),
+                            date = e.optString("date", ""),
+                            amountPaise = e.optInt("amount_paise", 0),
+                            balancePaise = e.optInt("balance_paise", 0),
+                            narration = e.optString("narration", ""),
+                            mode = if (e.isNull("mode")) null else e.optString("mode").ifEmpty { null },
+                        )
+                    },
+                    asOf = root.optString("as_of", ""),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun recordPartyReceipt(
+        partyId: Int,
+        mode: com.example.pos.party.PartyTransactionPolicy.Mode,
+        amountPaise: Int,
+        date: String,
+        clientRef: String,
+        narration: String,
+    ): WriteResult = recordPartyTransaction(
+        "/parties/$partyId/receipts", mode, amountPaise, date, clientRef, narration,
+    )
+
+    fun recordPartyPayment(
+        partyId: Int,
+        mode: com.example.pos.party.PartyTransactionPolicy.Mode,
+        amountPaise: Int,
+        date: String,
+        clientRef: String,
+        narration: String,
+    ): WriteResult = recordPartyTransaction(
+        "/parties/$partyId/payments", mode, amountPaise, date, clientRef, narration,
+    )
+
+    private fun recordPartyTransaction(
+        path: String,
+        mode: com.example.pos.party.PartyTransactionPolicy.Mode,
+        amountPaise: Int,
+        date: String,
+        clientRef: String,
+        narration: String,
+    ): WriteResult = sessionPost(
+        path,
+        com.example.pos.party.PartyTransactionPolicy.requestBody(
+            if (path.endsWith("/receipts")) com.example.pos.party.PartyTransactionPolicy.Kind.RECEIPT
+            else com.example.pos.party.PartyTransactionPolicy.Kind.PAYMENT,
+            mode, amountPaise, date, clientRef, narration,
+        ),
+    )
+
     /**
      * Fetch a report as raw JSON (reports.view, which owner/admin carry via
      * admin.all). Returns the response body string on success, or null. The

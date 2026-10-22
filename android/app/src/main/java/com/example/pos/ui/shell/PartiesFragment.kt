@@ -6,11 +6,16 @@ import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.databinding.DialogPartyCreateBinding
+import com.example.pos.databinding.DialogPartyLedgerBinding
+import com.example.pos.databinding.DialogPartyTransactionBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
 import com.example.pos.party.PartyPolicy
+import com.example.pos.party.PartyTransactionPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.time.LocalDate
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,10 +88,12 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         append(p.code).append(" · ").append(typeLabel)
                         p.phone?.let { append(" · ").append(it) }
                     }
-                    Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle)
-                }
-            }
-        }
+                     Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle) {
+                         showLedger(p)
+                     }
+                 }
+             }
+         }
     }
 
     private fun showCreate() {
@@ -136,6 +143,128 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             content.partyStatus.setText(R.string.parties_network_error)
                         is PosApi.WriteResult.Rejected ->
                             content.partyStatus.text = getString(R.string.parties_create_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showLedger(party: PosApi.Party) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
+            if (!isAdded) return@launch
+            if (ledger == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.parties_ledger_title)
+                    .setMessage(R.string.parties_ledger_load_failed)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+
+            val content = DialogPartyLedgerBinding.inflate(layoutInflater)
+            val money = PartyTransactionPolicy::formatPaise
+            content.partyLedgerSummary.text = getString(
+                R.string.parties_ledger_summary,
+                displayName(ledger.party.name),
+                ledger.party.code,
+                money(ledger.outstandingPaise),
+                ledger.asOf,
+            )
+            content.partyLedgerAging.text = getString(
+                R.string.parties_ledger_aging,
+                money(ledger.aging["0_30"] ?: 0),
+                money(ledger.aging["31_60"] ?: 0),
+                money(ledger.aging["61_90"] ?: 0),
+                money(ledger.aging["90_plus"] ?: 0),
+            )
+            content.partyLedgerEntries.text = if (ledger.entries.isEmpty()) {
+                getString(R.string.parties_ledger_empty)
+            } else {
+                ledger.entries.joinToString("\n") { entry ->
+                    val mode = entry.mode?.let { " · $it" }.orEmpty()
+                    "${entry.date} · ${entry.type}$mode · ${money(entry.amountPaise)} → ${money(entry.balancePaise)}\n${entry.narration}"
+                }
+            }
+
+            val isCustomer = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire
+            val action = if (isCustomer) R.string.parties_record_receipt else R.string.parties_record_payment
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.parties_ledger_title)
+                .setView(content.root)
+                .setPositiveButton(R.string.close, null)
+                .setNeutralButton(action, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    dialog.dismiss()
+                    showTransaction(party)
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun showTransaction(party: PosApi.Party) {
+        val isCustomer = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire
+        val kind = if (isCustomer) PartyTransactionPolicy.Kind.RECEIPT else PartyTransactionPolicy.Kind.PAYMENT
+        val content = DialogPartyTransactionBinding.inflate(layoutInflater)
+        val today = LocalDate.now().toString()
+        var mode = PartyTransactionPolicy.Mode.CASH
+        content.partyModeCash.isChecked = true
+        content.partyTransactionDate.setText(today)
+        content.partyTransactionMode.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            mode = when (checkedId) {
+                R.id.party_mode_bank -> PartyTransactionPolicy.Mode.BANK
+                R.id.party_mode_upi -> PartyTransactionPolicy.Mode.UPI
+                R.id.party_mode_card -> PartyTransactionPolicy.Mode.CARD
+                else -> PartyTransactionPolicy.Mode.CASH
+            }
+        }
+
+        val clientRef = UUID.randomUUID().toString()
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(if (isCustomer) R.string.parties_record_receipt else R.string.parties_record_payment)
+            .setView(content.root)
+            .setPositiveButton(R.string.parties_post_transaction, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val amount = content.partyTransactionAmount.text?.toString().orEmpty()
+                val date = content.partyTransactionDate.text?.toString().orEmpty()
+                val narration = content.partyTransactionNarration.text?.toString().orEmpty()
+                val problem = PartyTransactionPolicy.validate(kind, amount, date, narration)
+                if (problem != null) {
+                    content.partyTransactionStatus.visibility = View.VISIBLE
+                    content.partyTransactionStatus.text = problem
+                    return@setOnClickListener
+                }
+                val amountPaise = PartyTransactionPolicy.amountToPaise(amount) ?: return@setOnClickListener
+                content.partyTransactionStatus.visibility = View.VISIBLE
+                content.partyTransactionStatus.setText(R.string.parties_posting_transaction)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        if (isCustomer) {
+                            PosApi.recordPartyReceipt(party.id, mode, amountPaise, date, clientRef, narration)
+                        } else {
+                            PosApi.recordPartyPayment(party.id, mode, amountPaise, date, clientRef, narration)
+                        }
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.parties_transaction_posted, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            showLedger(party)
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.partyTransactionStatus.setText(R.string.parties_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.partyTransactionStatus.setText(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.partyTransactionStatus.text = getString(R.string.parties_transaction_failed, result.message)
                     }
                 }
             }

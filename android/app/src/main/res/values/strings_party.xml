@@ -33,6 +33,24 @@
     <string name="party_phone_hint">Phone (optional)</string>
     <string name="party_type_customer">Customer</string>
     <string name="party_type_supplier">Supplier</string>
+    <string name="parties_ledger_title">Party ledger</string>
+    <string name="parties_ledger_load_failed">Could not load the server ledger. No financial data was changed.</string>
+    <string name="parties_ledger_summary">%1$s · %2$s\nOutstanding: %3$s\nAs of: %4$s</string>
+    <string name="parties_ledger_aging">Aging\n0–30: %1$s · 31–60: %2$s · 61–90: %3$s · 90+: %4$s</string>
+    <string name="parties_ledger_empty">No ledger movements yet.</string>
+    <string name="parties_record_receipt">Record receipt</string>
+    <string name="parties_record_payment">Record payment</string>
+    <string name="parties_post_transaction">Post transaction</string>
+    <string name="parties_posting_transaction">Posting transaction…</string>
+    <string name="parties_transaction_posted">Transaction posted.</string>
+    <string name="parties_transaction_failed">Could not post transaction: %1$s</string>
+    <string name="party_transaction_amount_hint">Amount (₹)</string>
+    <string name="party_transaction_date_hint">Transaction date (YYYY-MM-DD)</string>
+    <string name="party_transaction_narration_hint">Narration (optional)</string>
+    <string name="party_mode_cash">Cash</string>
+    <string name="party_mode_bank">Bank</string>
+    <string name="party_mode_upi">UPI</string>
+    <string name="party_mode_card">Card</string>
 
     <!-- Account sign-in (Phase 5 session auth) -->
     <string name="more_section_account">Account</string>
