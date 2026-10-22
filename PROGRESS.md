@@ -20,7 +20,7 @@ check the selected entity's lock before creating voucher evidence.
 - Remote schema checks confirm the entity-scoped `invoice_series` primary key,
   document-number indexes, and the 0035 lock/immutability triggers.
 - Worker `pos-api` was deployed as version
-  `20208596-184d-44af-907a-8f43b2c04f49` on 2026-10-17.
+  `3eb37954-207f-4a4c-adb6-565497489877` on 2026-10-17.
 - Production read-only smoke checks passed for login, entity selection,
   financial-year-lock listing, audit listing, and logout/session revocation.
   No financial records were created.
@@ -74,6 +74,9 @@ check the selected entity's lock before creating voucher evidence.
   controls when summing captured timesheet cost, returns the applied period,
   and rejects malformed or reversed periods. Targeted project HTTP tests cover
   in-range filtering, company isolation, and invalid dates.
+- Production unauthenticated smoke checks after the budget deployment returned
+  401 for catalog, Project Budgets, and Bank Book routes; `OPTIONS /auth/login`
+  returned 200. No production data was created or changed.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
