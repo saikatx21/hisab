@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
+import com.example.pos.data.SaleStockLine
 import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
 import com.example.pos.payment.PaymentAllocation
@@ -118,6 +119,7 @@ class MainActivity : AppCompatActivity() {
     private var splitPayments: List<PaymentAllocation> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        PosApi.initialize(this)
         themeManager = ThemeManager(this)
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
@@ -317,7 +319,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (failed.isNotEmpty()) {
                     append(getString(R.string.sync_queue_failed_heading, failed.size)).append("\n")
-                    failed.forEach { append("• ").append(it.clientRef).append("\n") }
+                    failed.forEach {
+                        append("• ").append(it.clientRef)
+                        it.failureCode?.let { code -> append(" (").append(code).append(")") }
+                        it.failureMessage?.let { detail -> append(" — ").append(detail) }
+                        append("\n")
+                    }
                     append("\n")
                 }
                 append(getString(R.string.sync_queue_scope))
@@ -462,12 +469,13 @@ class MainActivity : AppCompatActivity() {
             }
         }.toString()
 
-        val sold = lines.map { it.product.id to it.qty }
+        val sold = lines.filter { it.product.stock != null }
+            .map { SaleStockLine(it.product.id, it.qty) }
         val ref = UUID.randomUUID().toString()
 
         b.charge.isEnabled = false
         lifecycleScope.launch {
-            dao.queueSale(
+            dao.queueSaleAndReserveStock(
                 SaleEntity(
                     companyId = PosApi.cacheCompanyId,
                     clientRef = ref,
@@ -476,9 +484,9 @@ class MainActivity : AppCompatActivity() {
                     soldAtMillis = System.currentTimeMillis(),
                     paymentMode = selectedMode,
                     paymentsJson = paymentsJson,
-                )
+                ),
+                sold,
             )
-            sold.forEach { (id, qty) -> dao.decrementStock(PosApi.cacheCompanyId, id, qty) }
 
             cart.clear()
             splitPayments = emptyList()

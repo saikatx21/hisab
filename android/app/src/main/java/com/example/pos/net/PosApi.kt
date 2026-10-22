@@ -1,10 +1,14 @@
 package com.example.pos.net
 
+import android.content.Context
 import com.example.pos.BuildConfig
 import com.example.pos.auth.SessionAuthPolicy
+import com.example.pos.auth.SessionStore
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.update.ClientUpdate
+import com.example.pos.sync.SyncOutcome
+import com.example.pos.sync.syncOutcomeForHttpStatus
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -40,6 +44,20 @@ object PosApi {
 
     @Volatile private var sessionToken: String? = null
     @Volatile private var session: SessionAuthPolicy.Session? = null
+    @Volatile private var appContext: Context? = null
+
+    fun initialize(context: Context) {
+        if (appContext != null) return
+        synchronized(this) {
+            if (appContext == null) {
+                appContext = context.applicationContext
+                SessionStore.load(appContext!!)?.let {
+                    sessionToken = it.token
+                    session = it
+                }
+            }
+        }
+    }
 
     val signedIn: Boolean get() = sessionToken != null
     val currentUsername: String? get() = session?.username
@@ -82,6 +100,7 @@ object PosApi {
         }.getOrNull()?.also {
             sessionToken = it.token
             session = it
+            appContext?.let { context -> SessionStore.save(context, it) }
         }
     }
 
@@ -100,7 +119,10 @@ object PosApi {
             }
         }.getOrNull() ?: return null
         val activeSession = session ?: return null
-        return activeSession.withSelectedEntity(selected).also { session = it }
+        return activeSession.withSelectedEntity(selected).also {
+            session = it
+            appContext?.let { context -> SessionStore.save(context, it) }
+        }
     }
 
     /** Revoke the session server-side, then clear the local in-memory token. */
@@ -115,6 +137,7 @@ object PosApi {
             .getOrDefault(false)
         sessionToken = null
         session = null
+        appContext?.let { SessionStore.clear(it) }
         return result
     }
 
@@ -292,8 +315,10 @@ object PosApi {
      *   duplicate case: the API returns 200 with `duplicate: true` when this
      *   client_ref already exists, which means an earlier attempt succeeded
      *   and only its response was lost. Either way the local row is done.
-     *   Returns false for anything worth retrying (network down, 5xx).
-     * @throws PermanentRejection for 4xx, which retrying will never fix.
+     *   Returns false for anything worth retrying (network down, 408/425/429, 5xx).
+     * @throws AuthenticationRequired for an expired or revoked named session.
+     * @throws PermanentRejection for other 4xx responses, which retrying will
+     *   not fix without operator action.
      */
     fun pushSale(sale: SaleEntity): Boolean {
         val context = syncContext() ?: return false
@@ -322,16 +347,21 @@ object PosApi {
             .build()
 
         return http.newCall(req).execute().use { res ->
-            when {
-                res.isSuccessful -> true                 // 201 new, or 200 duplicate
-                res.code in 400..499 ->
-                    // Rejected payload or bad token. Retrying forever won't
-                    // fix it and would block every sale behind it.
-                    throw PermanentRejection("sale ${res.code}: ${res.body?.string()}")
-                else -> false                            // 5xx -> retry later
+            when (syncOutcomeForHttpStatus(res.code)) {
+                SyncOutcome.STORED -> true                // 201 new, or 200 duplicate
+                SyncOutcome.AUTH_REQUIRED -> throw AuthenticationRequired(
+                    res.code,
+                    "sale ${res.code}: session requires sign-in",
+                )
+                SyncOutcome.PERMANENT_REJECTION -> throw PermanentRejection(
+                    res.code,
+                    "sale ${res.code}: ${res.body?.string()?.take(240)}",
+                )
+                SyncOutcome.RETRY -> false               // temporary response
             }
         }
     }
 
-    class PermanentRejection(message: String) : Exception(message)
+    class PermanentRejection(val status: Int, message: String) : Exception(message)
+    class AuthenticationRequired(val status: Int, message: String) : Exception(message)
 }

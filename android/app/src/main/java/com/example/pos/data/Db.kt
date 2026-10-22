@@ -87,6 +87,16 @@ data class SaleEntity(
     @ColumnInfo(defaultValue = "cash") val paymentMode: String = "cash",
     /** JSON array of payment allocations for a split sale; null for legacy modes. */
     val paymentsJson: String? = null,
+    /** Bounded operator-facing evidence for a permanent sync rejection. */
+    val failureCode: String? = null,
+    val failureMessage: String? = null,
+    val lastAttemptMillis: Long? = null,
+    @ColumnInfo(defaultValue = "0") val attemptCount: Int = 0,
+)
+
+data class SaleStockLine(
+    val id: String,
+    val quantity: Int,
 )
 
 @Dao
@@ -127,8 +137,26 @@ interface PosDao {
      * and MAX(0, NULL - n) would write a 0, which every stock check reads as
      * "out of stock" — a service would become unsellable after being sold once.
      */
-    @Query("UPDATE products SET stock = MAX(0, stock - :qty) WHERE companyId = :companyId AND id = :id AND stock IS NOT NULL")
-    suspend fun decrementStock(companyId: String, id: String, qty: Int)
+    @Query("UPDATE products SET stock = stock - :qty WHERE companyId = :companyId AND id = :id AND stock IS NOT NULL AND stock >= :qty")
+    suspend fun decrementStockIfAvailable(companyId: String, id: String, qty: Int): Int
+
+    /**
+     * Capture the queue row and its local stock reservation as one unit.
+     *
+     * The server remains authoritative, but the local reservation must not be
+     * separated from the queued sale: a process death between two writes could
+     * otherwise leave a sale queued while the cached stock still appears
+     * available for another offline checkout.
+     */
+    @androidx.room.Transaction
+    suspend fun queueSaleAndReserveStock(sale: SaleEntity, stockLines: List<SaleStockLine>) {
+        queueSale(sale)
+        stockLines.forEach { line ->
+            if (decrementStockIfAvailable(sale.companyId, line.id, line.quantity) != 1) {
+                throw IllegalStateException("cached stock changed for ${line.id}")
+            }
+        }
+    }
 
     // No per-term lookup queries here on purpose. A catalog is hundreds of rows,
     // the till already holds all of them in memory to draw the tiles, and
@@ -157,11 +185,14 @@ interface PosDao {
     @Query("UPDATE sales SET synced = 1 WHERE companyId = :companyId AND clientRef = :ref")
     suspend fun markSynced(companyId: String, ref: String)
 
-    @Query("UPDATE sales SET failed = 1 WHERE companyId = :companyId AND clientRef = :ref")
-    suspend fun markFailed(companyId: String, ref: String)
+    @Query("UPDATE sales SET attemptCount = attemptCount + 1, lastAttemptMillis = :at WHERE companyId = :companyId AND clientRef = :ref")
+    suspend fun markAttempt(companyId: String, ref: String, at: Long)
+
+    @Query("UPDATE sales SET failed = 1, failureCode = :code, failureMessage = :message WHERE companyId = :companyId AND clientRef = :ref")
+    suspend fun markFailed(companyId: String, ref: String, code: String, message: String?)
 
     /** Put failed sales back in the queue, e.g. after fixing a bad token. */
-    @Query("UPDATE sales SET failed = 0 WHERE companyId = :companyId AND failed = 1")
+    @Query("UPDATE sales SET failed = 0, failureCode = NULL, failureMessage = NULL WHERE companyId = :companyId AND failed = 1")
     suspend fun retryFailed(companyId: String)
 }
 
@@ -308,7 +339,16 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [ProductEntity::class, SaleEntity::class], version = 4)
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sales ADD COLUMN failureCode TEXT")
+        db.execSQL("ALTER TABLE sales ADD COLUMN failureMessage TEXT")
+        db.execSQL("ALTER TABLE sales ADD COLUMN lastAttemptMillis INTEGER")
+        db.execSQL("ALTER TABLE sales ADD COLUMN attemptCount INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+@Database(entities = [ProductEntity::class, SaleEntity::class], version = 5)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -319,7 +359,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { instance = it }
         }
     }

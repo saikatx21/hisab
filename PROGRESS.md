@@ -54,16 +54,32 @@ check the selected entity's lock before creating voucher evidence.
 - The reports portal now exposes the entity-scoped Bank Book beside Cash Book,
   with the same IST period controls, receipt/payment/running-balance rows,
   opening and closing KPIs, and JSON download path.
+- Android offline-sync hardening now captures a queued sale and its cached stock
+  reservation in one Room transaction; goods decrement only when the scoped
+  cached quantity is available, while services remain stockless. Named sessions
+  and selected entities are encrypted at rest with an Android Keystore-backed
+  AES-GCM key so WorkManager can resume after process death without storing a
+  password or plaintext bearer.
+- Sync responses now distinguish stored/idempotent success, retryable
+  408/425/429/5xx responses, authentication recovery, and permanent 4xx
+  rejection. Entity-specific WorkManager names prevent one selected entity's
+  queue from being run under another entity. Permanent failures retain bounded
+  HTTP/message evidence, attempt count, and last-attempt time in Room migration
+  `4 -> 5`.
+- Added `SyncOutcomePolicyTest` coverage for those HTTP outcome classes. Android
+  build/test execution remains unavailable here because `android/gradlew`,
+  system `gradle`, and `kotlinc` are absent; Room schema version 5 must be
+  generated and verified by the cloud Android workflow.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.
 - Android cloud Gradle verification remains unavailable in this checkout; the
   deployed Worker and remote D1 have now been verified.
 
-**Next action:** review the remaining budgeting/variance surfaces. The current
-project-budget report is already read-only and timesheet-cost based; identify
-whether the next control should extend that report or add a different named
-variance report. Complete Android cloud verification separately.
+**Next action:** run the Android cloud workflow for the offline-sync slice,
+review its generated Room schema version 5, and then complete the remaining
+budgeting/variance review. The current project-budget report is read-only and
+timesheet-cost based.
 Keep the unrelated `ServiceApi.kt` and e-invoice contract changes unstaged.
 
 ## Phase 5 in-app entity and role workspace — 2026-10-15

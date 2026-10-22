@@ -13,6 +13,7 @@ import com.example.pos.databinding.ItemListRowBinding
 import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
+import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.ThemeDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
@@ -220,6 +221,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     if (result == null) {
                         android.widget.Toast.makeText(requireContext(), R.string.auth_entity_selection_failed, android.widget.Toast.LENGTH_LONG).show()
                     } else {
+                        SyncWorker.enqueue(requireContext())
                         requireActivity().recreate()
                     }
                 }
