@@ -12,7 +12,7 @@ entity-scoped, and audit-recorded. Voucher headers/lines and authentication
 audit events are database-protected against updates/deletes, and posting paths
 check the selected entity's lock before creating voucher evidence.
 
-- `cd worker && npm run test:unit`: **445/445 passed** after lock and
+- `cd worker && npm run test:unit`: **447/447 passed** after lock and
   immutability changes.
 - `node --check src/index.js` and `git diff --check` passed.
 - `npm run migrate` applied migration `0035` remotely; a second migration-list
@@ -70,6 +70,10 @@ check the selected entity's lock before creating voucher evidence.
   build/test execution remains unavailable here because `android/gradlew`,
   system `gradle`, and `kotlinc` are absent; Room schema version 5 must be
   generated and verified by the cloud Android workflow.
+- Project Budgets now honors the reports portal's `from`/`to` business-date
+  controls when summing captured timesheet cost, returns the applied period,
+  and rejects malformed or reversed periods. Targeted project HTTP tests cover
+  in-range filtering, company isolation, and invalid dates.
 - The test entity is persistent because no supported entity-delete route exists;
   do not use direct destructive D1 deletion without a separately approved
   cleanup plan.

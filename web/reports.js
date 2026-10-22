@@ -231,7 +231,7 @@ var Reports = (function () {
   async function loadProjectBudgets() {
     $('refresh').textContent = 'Loading…';
     try {
-      var res = await api('/reports/project-budgets');
+      var res = await api('/reports/project-budgets' + periodParams());
       if (!res.ok) return say('gate-msg', await errorText(res), 'bad');
       var body = await res.json();
       $('project-budget-rows').innerHTML = (body.projects || []).map(function (project) {

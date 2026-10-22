@@ -53,7 +53,8 @@ import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
 import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
   reportSalesRegister, reportPurchaseRegister, reportStockRegister,
-  reportStockIntegrity, reportCashBook, reportBankBook, reportDayBook, InvalidReportPeriod,
+  reportStockIntegrity, reportCashBook, reportBankBook, reportDayBook, periodBounds,
+  InvalidReportPeriod,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
@@ -4914,6 +4915,17 @@ async function reportProjectBudgets(url, env) {
   if (status !== null && !validStatuses.has(status)) {
     return json({ error: 'status must be active, on_hold, completed or cancelled' }, 400);
   }
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+  let period = null;
+  if (from !== null || to !== null) {
+    try {
+      period = periodBounds({ from: from ?? undefined, to: to ?? undefined });
+    } catch (err) {
+      if (err instanceof InvalidReportPeriod) return json({ error: err.message }, 400);
+      throw err;
+    }
+  }
   const companyId = companyIdFor(env);
   const where = ['p.company_id = ?'];
   const values = [companyId];
@@ -4930,10 +4942,11 @@ async function reportProjectBudgets(url, env) {
        FROM projects p
        LEFT JOIN timesheets t
          ON t.company_id = p.company_id AND t.project_id = p.id
-      WHERE ${where.join(' AND ')}
+        ${period ? 'AND t.work_date >= ? AND t.work_date < ?' : ''}
+       WHERE ${where.join(' AND ')}
       GROUP BY p.id
       ORDER BY p.name COLLATE NOCASE, p.id`,
-  ).bind(...values).all();
+   ).bind(...(period ? [period.from, period.to_exclusive, ...values] : values)).all();
   const projects = results.map(project => {
     const actual = Number(project.actual_cost_paise);
     const minutes = Number(project.minutes);
@@ -4970,6 +4983,12 @@ async function reportProjectBudgets(url, env) {
       variance_paise: totalBudget - totalActual,
     },
     status: status ?? null,
+    period: period ? {
+      timezone: period.timezone,
+      from: period.from,
+      to: period.to,
+      to_exclusive: period.to_exclusive,
+    } : null,
   });
 }
 

@@ -218,6 +218,39 @@ test('project budget report compares captured timesheet cost and stays company-s
   assert.deepEqual(otherReport.projects, []);
 });
 
+test('project budget report filters captured cost by the requested business dates', async t => {
+  const f = fixture(t, 'shop-a');
+  await makeProject(f, { budget_paise: 50000000 });
+  const id = projectId(f);
+  await f.call('/timesheets', {
+    method: 'POST',
+    body: { project_id: id, work_date: '2026-05-15', minutes: 90, rate_paise: 1200, billable: 1 },
+  });
+  await f.call('/timesheets', {
+    method: 'POST',
+    body: { project_id: id, work_date: '2026-06-15', minutes: 30, rate_paise: 1200, billable: 1 },
+  });
+
+  const report = await f.call('/reports/project-budgets?from=2026-05-01&to=2026-05-31');
+  const body = await report.json();
+  assert.equal(report.status, 200, JSON.stringify(body));
+  assert.equal(body.period.from, '2026-05-01');
+  assert.equal(body.period.to, '2026-05-31');
+  assert.equal(body.projects[0].actual_cost_paise, 108000);
+  assert.equal(body.projects[0].minutes, 90);
+});
+
+test('project budget report rejects malformed or reversed periods', async t => {
+  const f = fixture(t);
+  for (const query of [
+    '?from=2026-02-30&to=2026-03-01',
+    '?from=2026-05-02&to=2026-05-01',
+  ]) {
+    const response = await f.call(`/reports/project-budgets${query}`);
+    assert.equal(response.status, 400, await response.text());
+  }
+});
+
 // --- no posting ------------------------------------------------------------
 
 test('capturing projects and timesheets writes NO ledger entries', async t => {
