@@ -19,8 +19,8 @@ object PartyTransactionPolicy {
         return runCatching {
             amount.movePointRight(2)
                 .setScale(0, RoundingMode.UNNECESSARY)
-                .toBigIntegerExact()
-                .intValueExact()
+                .toString()
+                .toIntOrNull()
         }.getOrNull()
     }
 
