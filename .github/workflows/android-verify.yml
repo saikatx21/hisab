@@ -7,6 +7,7 @@ on:
       - feat/p2-client-foundation
       - feat/p3-service-foundation
       - feat/p4-einvoice-frontend
+      - feat/p4-einvoice-primitives
     paths:
       - "android/**"
       - ".github/workflows/android-verify.yml"
