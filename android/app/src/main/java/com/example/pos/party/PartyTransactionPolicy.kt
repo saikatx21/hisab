@@ -15,7 +15,10 @@ object PartyTransactionPolicy {
         val amount = value.trim().toBigDecimalOrNull() ?: return null
         if (amount <= BigDecimal.ZERO || amount.scale() > 2) return null
         return runCatching {
-            amount.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY).toIntExact()
+            amount.movePointRight(2)
+                .setScale(0, RoundingMode.UNNECESSARY)
+                .toBigIntegerExact()
+                .intValueExact()
         }.getOrNull()
     }
 
