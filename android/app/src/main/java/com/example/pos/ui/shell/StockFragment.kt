@@ -54,6 +54,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 catalog = PosDb.get(requireContext()).dao().products()
                 loaded = true
                 render()
+                if (catalogLoadAction(PosApi.configured) == CatalogLoadAction.CACHE_THEN_REFRESH) {
+                    // Stock is also an online catalogue screen. Load the Room
+                    // cache immediately, then refresh it without requiring the
+                    // operator to discover the button first. A successful load
+                    // seeds the same cache used by Sell, so the next offline
+                    // visit still has items.
+                    refreshCatalog()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
