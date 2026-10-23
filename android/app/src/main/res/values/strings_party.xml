@@ -1,10 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="more_section_parties">Parties</string>
-    <string name="parties_title">Parties</string>
-    <string name="parties_subtitle">Secure server sign-in required to view party records.</string>
-    <string name="parties_dialog_title">Secure server sign-in required</string>
-    <string name="parties_dialog_body">Party records are server-backed. Secure server sign-in and permission checks are not connected in this app yet, so no party records are loaded here.</string>
-    <string name="parties_dialog_boundary">No party records are shown, and this screen cannot create, edit or delete a party.</string>
+    <string name="parties_title">Customers</string>
+    <string name="parties_subtitle">View active customer names and codes for the selected entity. Online only.</string>
+    <string name="parties_dialog_title">Customers</string>
+    <string name="parties_dialog_body">Loading customers…</string>
+    <string name="parties_dialog_boundary">Read-only lookup. No customer is linked to a sale here. Customer creation, balances and payments are not available on this screen.</string>
     <string name="parties_dialog_icon_description">Secure access required</string>
+    <string name="customer_lookup_entity_title">Customers — %1$s</string>
+    <string name="customer_lookup_refresh">Refresh</string>
+    <string name="customer_lookup_empty">No active customers in this entity.</string>
+    <string name="customer_lookup_ready">Active customers for this entity. Names and codes only.</string>
+    <string name="customer_lookup_row">%1$s\n%2$s</string>
+    <string name="customer_lookup_sign_in">Sign in from More to view customers. Your session may have expired.</string>
+    <string name="customer_lookup_entity_required">Select an entity from More, then reopen Customers.</string>
+    <string name="customer_lookup_forbidden">Your current account cannot view customers in this entity. Ask an administrator to review access.</string>
+    <string name="customer_lookup_unavailable">Customer lookup is not available on the configured server yet.</string>
+    <string name="customer_lookup_connection">Could not connect. Customer lookup requires an internet connection. Refresh to retry.</string>
+    <string name="customer_lookup_server_error">The server could not load customers. Please retry later.</string>
+    <string name="customer_lookup_invalid_response">The server returned an invalid customer list. No records were displayed.</string>
+    <string name="customer_lookup_session_changed">The account or entity changed. Refresh to load its customer list.</string>
 </resources>

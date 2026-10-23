@@ -22,7 +22,16 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
         android:text="@string/parties_dialog_body"
+        android:accessibilityLiveRegion="polite"
         android:textAppearance="@style/TextAppearance.Hisab.Body" />
+
+    <ListView
+        android:id="@+id/party_dialog_customers"
+        android:layout_width="match_parent"
+        android:layout_height="240dp"
+        android:layout_marginTop="8dp"
+        android:saveEnabled="false"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/party_dialog_boundary"

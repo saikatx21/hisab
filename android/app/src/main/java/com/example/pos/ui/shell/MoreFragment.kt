@@ -3,12 +3,17 @@ package com.example.pos.ui.shell
 import android.os.Bundle
 import android.text.InputType
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
+import androidx.appcompat.app.AlertDialog
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.BuildConfig
 import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
+import com.example.pos.customer.CustomerLookupFailure
+import com.example.pos.customer.CustomerLookupResult
 import com.example.pos.databinding.ItemListRowBinding
 import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.FragmentPageBinding
@@ -17,11 +22,14 @@ import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.ThemeDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Settings and app information. Only the display preference is persisted here. */
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
+    private var customerDialog: AlertDialog? = null
+    private var customerJob: Job? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -96,12 +104,86 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     }
 
     private fun showPartyAccess() {
+        if (customerDialog?.isShowing == true) return
         val content = DialogPartyAccessBinding.inflate(layoutInflater)
-        MaterialAlertDialogBuilder(requireContext())
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.parties_dialog_title)
             .setView(content.root)
             .setPositiveButton(R.string.close, null)
-            .show()
+            .setNeutralButton(R.string.customer_lookup_refresh, null)
+            .create()
+
+        fun loadCustomers() {
+            if (customerJob?.isActive == true) return
+            val request = PosApi.customerLookupRequest()
+            dialog.setTitle(request.entityName?.let { getString(R.string.customer_lookup_entity_title, it) }
+                ?: getString(R.string.parties_dialog_title))
+            content.partyDialogCustomers.adapter = null
+            content.partyDialogCustomers.isVisible = false
+            content.partyDialogBody.setText(R.string.parties_dialog_body)
+            val refresh = dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
+            refresh.isEnabled = false
+            customerJob = viewLifecycleOwner.lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) { PosApi.fetchCustomers(request) }
+                if (!isAdded || !dialog.isShowing) return@launch
+                refresh.isEnabled = true
+                if (!PosApi.isCustomerLookupCurrent(request)) {
+                    content.partyDialogBody.setText(R.string.customer_lookup_session_changed)
+                    return@launch
+                }
+                when (result) {
+                    is CustomerLookupResult.Loaded -> {
+                        content.partyDialogBody.setText(if (result.customers.isEmpty())
+                            R.string.customer_lookup_empty else R.string.customer_lookup_ready)
+                        content.partyDialogCustomers.adapter = ArrayAdapter(
+                            requireContext(), android.R.layout.simple_list_item_1,
+                            result.customers.map { getString(R.string.customer_lookup_row, it.name, it.code) },
+                        )
+                        content.partyDialogCustomers.isVisible = result.customers.isNotEmpty()
+                    }
+                    is CustomerLookupResult.Failed -> content.partyDialogBody.setText(when (result.reason) {
+                        CustomerLookupFailure.SIGN_IN_REQUIRED -> R.string.customer_lookup_sign_in
+                        CustomerLookupFailure.ENTITY_REQUIRED -> R.string.customer_lookup_entity_required
+                        CustomerLookupFailure.FORBIDDEN -> R.string.customer_lookup_forbidden
+                        CustomerLookupFailure.UNAVAILABLE -> R.string.customer_lookup_unavailable
+                        CustomerLookupFailure.CONNECTION -> R.string.customer_lookup_connection
+                        CustomerLookupFailure.SERVER_ERROR -> R.string.customer_lookup_server_error
+                        CustomerLookupFailure.INVALID_RESPONSE -> R.string.customer_lookup_invalid_response
+                        CustomerLookupFailure.SESSION_CHANGED -> R.string.customer_lookup_session_changed
+                    })
+                }
+            }
+        }
+
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).setOnClickListener { loadCustomers() }
+            loadCustomers()
+        }
+        dialog.setOnDismissListener {
+            content.partyDialogCustomers.adapter = null
+            content.partyDialogBody.text = ""
+            if (customerDialog === dialog) {
+                customerJob?.cancel()
+                customerJob = null
+                customerDialog = null
+            }
+        }
+        customerDialog = dialog
+        dialog.show()
+    }
+
+    override fun onStop() {
+        // Do not retain customer rows behind logout/entity changes or in the
+        // background. Reopening always checks the current server session again.
+        customerDialog?.dismiss()
+        super.onStop()
+    }
+
+    override fun onDestroyView() {
+        customerDialog?.dismiss()
+        customerJob?.cancel()
+        customerJob = null
+        super.onDestroyView()
     }
 
     private fun showAccountAction(accountRow: ItemListRowBinding) {
@@ -220,6 +302,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     if (!isAdded) return@launch
                     if (result == null) {
                         android.widget.Toast.makeText(requireContext(), R.string.auth_entity_selection_failed, android.widget.Toast.LENGTH_LONG).show()
+                        // A lost response leaves the local context unselected;
+                        // do not keep displaying the previous entity's label.
+                        requireActivity().recreate()
                     } else {
                         SyncWorker.enqueue(requireContext())
                         requireActivity().recreate()

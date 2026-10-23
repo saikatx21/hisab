@@ -158,7 +158,7 @@
     <string name="more_selected_entity_hint">Active entity · tap to switch.</string>
     <string name="auth_no_entities">This account has no active entity membership yet.</string>
     <string name="auth_entity_picker_title">Choose an entity</string>
-    <string name="auth_entity_selection_failed">Entity selection failed. The previous workspace remains active.</string>
+    <string name="auth_entity_selection_failed">Entity selection could not be confirmed. Select an entity again before continuing.</string>
     <string name="auth_sign_out_title">Sign out?</string>
     <string name="auth_sign_out_body">This clears the device session and revokes it on the server.</string>
     <string name="auth_sign_out">Sign out</string>

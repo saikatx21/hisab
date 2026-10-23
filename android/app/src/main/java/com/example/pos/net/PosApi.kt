@@ -4,6 +4,12 @@ import android.content.Context
 import com.example.pos.BuildConfig
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.auth.SessionStore
+import com.example.pos.customer.Customer
+import com.example.pos.customer.CustomerLookupAccess
+import com.example.pos.customer.CustomerLookupFailure
+import com.example.pos.customer.CustomerLookupRequest
+import com.example.pos.customer.CustomerLookupResult
+import com.example.pos.customer.customerLookupFailureForHttpStatus
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.update.ClientUpdate
@@ -14,13 +20,14 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
  * Client for the POS Worker API (Cloudflare Workers + D1).
  *
- * Two endpoints, so no SDK and no JSON library: org.json ships with Android.
+ * No SDK or extra JSON library: org.json ships with Android.
  *
  * The compiled bearer token remains the restricted till credential. A named
  * user can sign in and then the same request wrapper uses that user's revocable
@@ -45,6 +52,7 @@ object PosApi {
     @Volatile private var sessionToken: String? = null
     @Volatile private var session: SessionAuthPolicy.Session? = null
     @Volatile private var appContext: Context? = null
+    private val customerAccess = CustomerLookupAccess { session }
 
     fun initialize(context: Context) {
         if (appContext != null) return
@@ -85,14 +93,14 @@ object PosApi {
     private fun Request.Builder.auth() = header("Authorization", "Bearer ${activeToken()}")
 
     /** Login sends the password only to the HTTPS login endpoint. */
-    fun login(username: String, password: String): SessionAuthPolicy.Session? {
-        if (BASE.isBlank() || SessionAuthPolicy.validate(username, password) != null) return null
+    fun login(username: String, password: String): SessionAuthPolicy.Session? = customerAccess.withSessionChange {
+        if (BASE.isBlank() || SessionAuthPolicy.validate(username, password) != null) return@withSessionChange null
         val request = Request.Builder()
             .url("$BASE/auth/login")
             .header("Content-Type", "application/json")
             .post(SessionAuthPolicy.credentialsBody(username, password).toRequestBody(JSON))
             .build()
-        return runCatching {
+        runCatching {
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
                 SessionAuthPolicy.parseLogin(response.body?.string().orEmpty())
@@ -105,11 +113,22 @@ object PosApi {
     }
 
     /** Select an entity for the active named session and retain its server context. */
-    fun selectEntity(entityId: Int): SessionAuthPolicy.Session? {
-        if (BASE.isBlank() || entityId <= 0 || sessionToken == null) return null
+    fun selectEntity(entityId: Int): SessionAuthPolicy.Session? = customerAccess.withSessionChange {
+        if (BASE.isBlank() || entityId <= 0) return@withSessionChange null
+        val original = session ?: return@withSessionChange null
+        // A lost response may mean the server DID switch entities. Persist an
+        // unselected context first, so failure/restart cannot reuse the old one.
+        val pending = original.copy(selectedEntity = null)
+        session = pending
+        appContext?.let {
+            // save() may fail (for example an unavailable Keystore). Do not
+            // leave a previously selected entity resumable in that case.
+            SessionStore.clear(it)
+            SessionStore.save(it, pending)
+        }
         val request = Request.Builder()
             .url("$BASE/entities/$entityId/select")
-            .auth()
+            .header("Authorization", "Bearer ${original.token}")
             .post("".toRequestBody(JSON))
             .build()
         val selected = runCatching {
@@ -117,28 +136,57 @@ object PosApi {
                 if (!response.isSuccessful) return@use null
                 SessionAuthPolicy.parseSelectionContext(response.body?.string().orEmpty())
             }
-        }.getOrNull() ?: return null
-        val activeSession = session ?: return null
-        return activeSession.withSelectedEntity(selected).also {
+        }.getOrNull() ?: return@withSessionChange null
+        if (session !== pending || selected.id != entityId || selected.companyId.isBlank()) return@withSessionChange null
+        pending.withSelectedEntity(selected).also {
             session = it
             appContext?.let { context -> SessionStore.save(context, it) }
         }
     }
 
-    /** Revoke the session server-side, then clear the local in-memory token. */
-    fun logout(): Boolean {
-        val token = sessionToken ?: return true
+    /** Clear local access even if the server cannot be reached to revoke it. */
+    fun logout(): Boolean = customerAccess.withSessionChange {
+        val token = sessionToken
+        sessionToken = null
+        session = null
+        appContext?.let { SessionStore.clear(it) }
+        if (token == null) return@withSessionChange true
         val request = Request.Builder()
             .url("$BASE/auth/logout")
             .header("Authorization", "Bearer $token")
             .post("".toRequestBody(JSON))
             .build()
-        val result = runCatching { http.newCall(request).execute().use { it.isSuccessful } }
+        runCatching { http.newCall(request).execute().use { it.isSuccessful } }
             .getOrDefault(false)
-        sessionToken = null
-        session = null
-        appContext?.let { SessionStore.clear(it) }
-        return result
+    }
+
+    fun customerLookupRequest(): CustomerLookupRequest = customerAccess.capture()
+
+    fun isCustomerLookupCurrent(request: CustomerLookupRequest): Boolean = customerAccess.isCurrent(request)
+
+    /** Online only. Never falls back to /parties, a default company, or the till token. */
+    fun fetchCustomers(request: CustomerLookupRequest): CustomerLookupResult = customerAccess.load(request) { bearer ->
+        if (BASE.isBlank()) return@load CustomerLookupResult.Failed(CustomerLookupFailure.UNAVAILABLE)
+        val httpRequest = Request.Builder()
+            .url("$BASE/customers")
+            .header("Authorization", "Bearer $bearer")
+            .header("Cache-Control", "no-store")
+            .build()
+        http.newCall(httpRequest).execute().use { response ->
+            val failure = customerLookupFailureForHttpStatus(response.code)
+            if (failure != null) return@use CustomerLookupResult.Failed(failure)
+            try {
+                val rows = JSONArray(response.body?.string().orEmpty())
+                CustomerLookupResult.Loaded(List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    Customer.fromFields(row.get("id"), row.get("code"), row.get("name"))
+                })
+            } catch (_: JSONException) {
+                CustomerLookupResult.Failed(CustomerLookupFailure.INVALID_RESPONSE)
+            } catch (_: IllegalArgumentException) {
+                CustomerLookupResult.Failed(CustomerLookupFailure.INVALID_RESPONSE)
+            }
+        }
     }
 
     /**
