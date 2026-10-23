@@ -41,7 +41,7 @@ test('session tokens are random hex and only their hash is deterministic', async
 
 test('roles map to server-side permission copies', () => {
   assert.deepEqual(permissionsForRole('owner'), ['admin.all']);
-  assert.deepEqual(permissionsForRole('sales'), ['inventory.read', 'sales.create', 'sales.print']);
+  assert.deepEqual(permissionsForRole('sales'), ['inventory.read', 'sales.create', 'sales.print', 'customers.read']);
   assert.ok(!permissionsForRole('sales').includes('admin.all'));
   assert.deepEqual(permissionsForRole('unknown'), []);
   for (const role of ROLES) assert.ok(Array.isArray(permissionsForRole(role)));

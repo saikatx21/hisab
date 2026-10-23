@@ -23,6 +23,7 @@ const migrations = [
   '0033_voucher_entity_scope.sql',
   '0034_invoice_series_entity_scope.sql',
   '0035_financial_year_lock_immutability.sql',
+  '0036_customer_lookup_permission.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {

@@ -31,7 +31,7 @@ export const ROLE_PERMISSIONS = {
     'inventory.read', 'sales.read', 'sales.print', 'reports.view', 'reports.gstr',
     'settings.read',
   ],
-  sales: ['inventory.read', 'sales.create', 'sales.print'],
+  sales: ['inventory.read', 'sales.create', 'sales.print', 'customers.read'],
   inventory: ['inventory.read', 'inventory.write'],
   auditor: ['reports.view', 'reports.gstr', 'sales.read', 'inventory.read', 'settings.read'],
 };
@@ -453,7 +453,7 @@ export async function resolveSession(db, token, nowMs = Date.now(), companyId = 
     ? `SELECT s.user_id, s.company_id, s.entity_id, s.expires_at, s.revoked_at,
               u.username, u.role, u.is_active,
               m.role_id, m.is_active AS membership_active,
-              r.name AS entity_role_name, r.role_key AS entity_role_key
+              r.name AS entity_role_name, r.role_key AS entity_role_key, r.is_active AS role_active
          FROM auth_sessions s
          JOIN auth_users u ON u.id = s.user_id
          LEFT JOIN auth_entity_memberships m
@@ -464,7 +464,7 @@ export async function resolveSession(db, token, nowMs = Date.now(), companyId = 
     : `SELECT s.user_id, s.company_id, s.entity_id, s.expires_at, s.revoked_at,
               u.username, u.role, u.is_active,
               m.role_id, m.is_active AS membership_active,
-              r.name AS entity_role_name, r.role_key AS entity_role_key
+              r.name AS entity_role_name, r.role_key AS entity_role_key, r.is_active AS role_active
          FROM auth_sessions s
          JOIN auth_users u ON u.id = s.user_id
          LEFT JOIN auth_entity_memberships m
@@ -478,7 +478,7 @@ export async function resolveSession(db, token, nowMs = Date.now(), companyId = 
   if (!row || row.revoked_at || row.is_active !== 1) return null;
   if (!row.expires_at || Date.parse(row.expires_at) <= nowMs) return null;
 
-  if (row.entity_id && (!row.membership_active || !row.role_id)) return null;
+  if (row.entity_id && (!row.membership_active || !row.role_id || row.role_active !== 1)) return null;
   const baseline = new Set(row.entity_id && !row.role_id ? permissionsForRole(row.role) : []);
   if (row.role_id) {
     const { results: rolePermissions } = await db.prepare(

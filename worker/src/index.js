@@ -166,6 +166,7 @@ export default {
         })) ??
         route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
+        route('/customers', 'GET', null, () => listCustomers(env, auth)) ??
         route('/compliance/e-invoices', 'GET', 'compliance.read', () => listEinvoiceDocuments(url, env)) ??
         routeId('/compliance/e-invoices/:id', 'GET', 'compliance.read', p => getEinvoiceDocument(p.id, env)) ??
         publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??
@@ -361,6 +362,28 @@ function requireNamedSession(auth) {
 function currentEntityId(auth) {
   if (!auth?.entityId || !auth.companyId) throw new AuthError('select an entity first', 409);
   return Number(auth.entityId);
+}
+
+/** Minimal projection for the selected entity; never accepts legacy till/admin credentials. */
+async function listCustomers(env, auth) {
+  if (auth.authType !== 'session') return json({ error: 'forbidden' }, 403);
+  const entityId = currentEntityId(auth);
+  const denied = requireAuth(auth, 'customers.read');
+  if (denied) return denied;
+  // Revalidate the entity itself: session resolution checks the membership and
+  // role, but a disabled entity or stale company binding must not expose rows.
+  const entity = await env.DB.prepare(
+    'SELECT id FROM auth_entities WHERE id = ? AND company_id = ? AND is_active = 1',
+  ).bind(entityId, auth.companyId).first();
+  if (!entity) return json({ error: 'forbidden' }, 403);
+  const { results } = await env.DB.prepare(
+    `SELECT id, code, name FROM parties
+      WHERE company_id = ? AND party_type = 'customer' AND is_active = 1
+      ORDER BY name, id`,
+  ).bind(auth.companyId).all();
+  const response = json(results);
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
 }
 
 async function sessionTokenHashFromRequest(request) {
