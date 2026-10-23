@@ -60,7 +60,10 @@
     <string name="credit_customer_title">Select customer</string>
     <string name="credit_customer_loading">Loading customers…</string>
     <string name="credit_customer_empty">No active customers found.</string>
-    <string name="credit_customer_unavailable">Customers require an owner/admin session and a working connection.</string>
+    <string name="credit_customer_unavailable">Could not load customers. Check the connection and try again.</string>
+    <string name="credit_customer_signin">Sign in again through More → Account to select customers.</string>
+    <string name="credit_customer_forbidden">Customer selection requires a sales, owner, or admin account for this company.</string>
+    <string name="credit_customer_api_unavailable">Customer lookup is not available on this server. Ask the administrator to update the API.</string>
     <string name="credit_customer_required">Select a customer before charging a credit sale.</string>
 
     <string name="stock_adjust_action">Adjust stock</string>

@@ -23,6 +23,8 @@ object SessionAuthPolicy {
         val username: String,
         val role: String,
         val displayName: String,
+        // Local, non-secret identity: a new login must not reuse a previous picker.
+        val lookupId: String = java.util.UUID.randomUUID().toString(),
     )
 
     /** JSON-escape a string value (quotes, backslash, control chars). */
@@ -95,4 +97,7 @@ object SessionAuthPolicy {
      * only owner/admin get admin.all.
      */
     fun isAdmin(role: String): Boolean = role == "owner" || role == "admin"
+
+    /** UI affordance only; GET /customers enforces the live permission on the server. */
+    fun canReadCustomers(role: String): Boolean = role == "sales" || isAdmin(role)
 }

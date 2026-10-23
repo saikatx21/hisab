@@ -206,6 +206,7 @@ export default {
         routeId('/projects/:id', 'PATCH', 'inventory.write', p => updateProject(p.id, request, env)) ??
         route('/timesheets', 'GET', 'inventory.read', () => listTimesheets(url, env)) ??
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
+        route('/customers', 'GET', null, () => listCustomers(env, auth)) ??
         route('/parties', 'GET', 'admin.all', () => listParties(url, env)) ??
         route('/party-groups', 'GET', 'admin.all', () => listPartyGroups(env)) ??
         route('/party-groups', 'POST', 'admin.all', () => createPartyGroup(request, env)) ??
@@ -1192,6 +1193,24 @@ const PARTY_COLUMNS = `id, company_id, code, name, party_type, gstin, phone, ema
   billing_address, state_code, credit_limit_paise, credit_days,
   opening_balance_paise, opening_balance_dir, opening_balance_as_on,
   is_active, actor_id, business_date, created_at, group_id`;
+
+/** Session-only cashier projection; legacy admin credentials are not sufficient. */
+async function listCustomers(env, auth) {
+  if (auth.authType !== 'session') return json({ error: 'forbidden' }, 403);
+  const authErr = requireAuth(auth, 'customers.read');
+  if (authErr) return authErr;
+  const companyId = companyIdFor(env);
+  if (auth.companyId !== companyId) return json({ error: 'forbidden' }, 403);
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, code, name FROM parties
+      WHERE company_id = ? AND party_type = 'customer' AND is_active = 1
+      ORDER BY name, id`
+  ).bind(companyId).all();
+  const response = json(results);
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
+}
 
 /** List party groups for this company. */
 async function listPartyGroups(env) {

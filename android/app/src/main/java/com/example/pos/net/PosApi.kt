@@ -3,6 +3,8 @@ package com.example.pos.net
 import com.example.pos.BuildConfig
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
+import com.example.pos.auth.SessionAuthPolicy
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.update.ClientUpdate
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -53,6 +55,10 @@ object PosApi {
 
     /** The signed-in username, or null. */
     val currentUsername: String? get() = session?.username
+
+    /** Non-credential scope for a picker/selection; never persisted as authentication. */
+    val customerLookupSessionId: String?
+        get() = session?.takeIf { signedIn && SessionAuthPolicy.canReadCustomers(it.role) }?.lookupId
 
     /**
      * Log in with a username/password. Returns the Session on success (and
@@ -448,6 +454,44 @@ object PosApi {
             productId, direction, qty, reason, costPaise, clientRef, narration,
         )
         return sessionPost("/stock-adjustments", body)
+    }
+
+    /** Minimal cashier projection. No contact, tax, supplier or financial fields. */
+    data class Customer(val id: Int, val code: String, val name: String)
+
+    sealed class CustomerLookupResult {
+        data class Loaded(val customers: List<Customer>, val sessionId: String) : CustomerLookupResult()
+        data class Failed(val reason: CustomerLookupPolicy.Failure) : CustomerLookupResult()
+    }
+
+    /** Session-only lookup. Never falls back to /parties or the compiled till token. */
+    fun fetchCustomers(): CustomerLookupResult {
+        val current = session
+            ?: return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+        if (!SessionAuthPolicy.canReadCustomers(current.role)) {
+            return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.FORBIDDEN)
+        }
+        return runCatching {
+            val req = Request.Builder().url("$BASE/customers")
+                .header("Authorization", "Bearer ${current.token}").build()
+            http.newCall(req).execute().use { res ->
+                if (!CustomerLookupPolicy.isCurrentSession(current.lookupId, customerLookupSessionId)) {
+                    return@use CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+                }
+                val failure = CustomerLookupPolicy.failureForStatus(res.code)
+                if (failure != null) {
+                    return@use CustomerLookupResult.Failed(failure)
+                }
+                val arr = JSONArray(res.body?.string().orEmpty())
+                val customers = List(arr.length()) { i ->
+                    val row = arr.getJSONObject(i)
+                    Customer(row.getInt("id"), row.getString("code"), row.getString("name")).also {
+                        require(it.id > 0 && it.code.isNotBlank() && it.name.isNotBlank())
+                    }
+                }
+                CustomerLookupResult.Loaded(customers, current.lookupId)
+            }
+        }.getOrElse { CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.CONNECTION) }
     }
 
     /** A party row as listed by GET /parties. */

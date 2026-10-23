@@ -55,4 +55,26 @@ class SessionAuthPolicyTest {
         assertFalse(SessionAuthPolicy.isAdmin("sales"))
         assertFalse(SessionAuthPolicy.isAdmin("accountant"))
     }
+
+    @Test fun customerLookupAllowsSalesWithoutGrantingAdmin() {
+        for (role in listOf("sales", "owner", "admin")) {
+            assertTrue(SessionAuthPolicy.canReadCustomers(role))
+        }
+        assertFalse(SessionAuthPolicy.isAdmin("sales"))
+    }
+
+    @Test fun customerLookupDeniesOtherAndUnknownRoles() {
+        for (role in listOf("accountant", "inventory", "auditor", "", "OWNER", "unknown")) {
+            assertFalse(SessionAuthPolicy.canReadCustomers(role))
+        }
+    }
+
+    @Test fun aNewLoginNeverReusesThePreviousCustomerSelectionScope() {
+        val json = """{"token":"test-token","user":{"id":1,"username":"cashier","role":"sales"}}"""
+        val first = SessionAuthPolicy.parseLogin(json)!!
+        val second = SessionAuthPolicy.parseLogin(json)!!
+        assertTrue(first.lookupId.isNotBlank())
+        assertFalse(first.lookupId == first.token)
+        assertFalse(first.lookupId == second.lookupId)
+    }
 }

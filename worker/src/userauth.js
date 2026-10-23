@@ -32,7 +32,7 @@ export const ROLE_PERMISSIONS = {
     'inventory.read', 'sales.read', 'sales.print', 'reports.view', 'reports.gstr',
     'settings.read',
   ],
-  sales: ['inventory.read', 'sales.create', 'sales.print'],
+  sales: ['inventory.read', 'sales.create', 'sales.print', 'customers.read'],
   inventory: ['inventory.read', 'inventory.write'],
   auditor: ['reports.view', 'reports.gstr', 'sales.read', 'inventory.read', 'settings.read'],
 };

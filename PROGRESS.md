@@ -1,6 +1,71 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-13
+**Last Updated:** 2026-10-23
+
+## Current resume card — restricted online cashier customer lookup — 2026-10-23
+
+**Branch:** `feat/p5-auth-foundation`, based on `8067a0f`.
+**Scope:** owner approved step 1 only: online customer lookup and Android picker
+(Phase 6 party workflow with Phase 5 RBAC; spec §§9.1, 9.3, 10.2).
+Offline caching, migrations and production deployment remain separate.
+
+### Implemented locally
+
+- `GET /customers`: named sales/owner/admin sessions only, exact `{id, code, name}`
+  projection, active customers only, name/id ordering, `Cache-Control: no-store`.
+- Sales gains only `customers.read`. Both legacy tokens and other named roles
+  are denied. Session company must match the server deployment company; SQL is
+  scoped to that company. Client-supplied scope/filter/permission overrides cannot
+  widen access. Existing party, ledger, settlement and write gates stay admin-only.
+- Android credit picker uses the restricted route, not `/parties`, with distinct
+  sign-in, forbidden, endpoint-unavailable, empty-list and connection states.
+- Lookup results and selections are bound to a non-secret per-login identity.
+  Old results/selections are rejected after logout/new login or process restart;
+  same-login Activity recreation retains selection. No session token is saved in
+  Activity state. The selected party ID is captured before asynchronous queueing.
+- No ledger/tax/numbering changes, schema changes, new dependencies or production
+  actions. Existing unrelated working-tree edits were preserved.
+
+### Verification actually run
+
+- Worker baseline: `npm run test:unit` **555/555**.
+- Tests first: focused Worker run had 20 expected failures before implementation;
+  Android policy tests initially failed compilation on the not-yet-added APIs.
+- `node --test test/customers-http.test.js test/userauth.test.js test/auth-session-http.test.js test/auth-legacy.test.js`:
+  **65/65** (includes 25 new lookup cases).
+- Final `npm run test:unit`: **580/580**, zero skipped/failed.
+- `node --check src/index.js`, `node --check src/userauth.js`, and
+  `node --check test/customers-http.test.js` passed from `worker/`.
+- Compiled the pure Kotlin policies/tests with cached Kotlin 2.0.20 (JVM target
+  17); JUnitCore ran `com.example.pos.SessionAuthPolicyTest`,
+  `com.example.pos.CustomerLookupPolicyTest`, and
+  `com.example.pos.CreditSalePolicyTest`: **15/15**.
+  The first standalone compiler attempt lacked its coroutine runtime dependency;
+  adding the already-cached runtime fixed that tooling error. No installs.
+- Scoped `git -c core.whitespace=cr-at-eol diff --check` passed. This setting
+  recognizes existing CRLF files without changing global Git configuration.
+
+### Remaining verification / next action
+
+- **No APK build, Android lint, device test or live API deployment was performed
+  for this change.** Gradle/Kotlinc are not on PATH and the checkout has no Gradle
+  wrapper. Standalone policy tests do not verify Activity/resources/HTTP wiring.
+- Owner approved commit/push and cloud verification on 2026-10-23. Run the existing Android verification workflow
+  (`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`) and inspect its
+  results before sharing a new APK. Do not claim an earlier APK includes this.
+- Before any production deployment, reconcile this beta branch with the separate
+  `feat/p4-einvoice-primitives` worktree/deployed Worker; do not overwrite newer
+  hardening. The older deployment notes below are historical, not current proof.
+- Device acceptance after an approved compatible API rollout: named sales user
+  selects a customer in Credit checkout; no suppliers/private fields; forbidden
+  roles cannot select; empty/failure messages are truthful; logout/login and
+  Activity recreation do not reuse another login's selection; cash/UPI remain
+  unattributed. Use disposable data for financial flow tests.
+- Offline customer cache and Room migration still require their own approved
+  step. No new compliance questions for this read-only lookup.
+
+## Historical checkpoints (preserved; resume from the card above)
+
 
 **Branch:** `feat/p3-over-time-billing` (local feature branch; not pushed)
 
@@ -26,9 +91,9 @@ below for each slice. Full session narrative is in `HANDOFF.md`.
 **Remote base:** `origin/feat/p3-service-foundation`. The Step 5 branch has not
 been pushed.
 
-## Current resume card — read this first
+## Historical deployment resume card — 2026-10-15
 
-### BACKEND DEPLOYED TO PRODUCTION — 2026-10-15 (CURRENT)
+### BACKEND DEPLOYED TO PRODUCTION — 2026-10-15 (HISTORICAL)
 
 The owner authorized the production deploy and the environment had an
 authenticated `wrangler` session (`saikat212567@gmail.com`, account
