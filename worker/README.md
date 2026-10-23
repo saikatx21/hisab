@@ -18,13 +18,62 @@ GET  /settings, PUT /settings  -> GST registration, state, pricing mode
 ```
 
 Money is integer **paise**. `POST /sales` returns 201 for a new sale, 200 with
-`duplicate: true` if that `client_ref` already exists, and 409 if stock cannot
-cover it.
+`duplicate: true` for a same-entity retry with unchanged customer attribution,
+and 409 for stock conflicts or attempts to change an existing customer link.
 
 A sale is one D1 `batch()` — one transaction. It consumes stock FIFO, computes
 GST, assigns an invoice number and posts a journal entry, all together. Stock
 decremented for a sale that was never recorded, or a sale with no matching
 ledger entry, is corruption no later pass could reconstruct.
+
+## Entity-scoped customers and credit attribution
+
+These additions require a **named user session with a selected entity**. Neither
+legacy token grants customer lookup or customer-credit attribution. The server
+derives company scope from the selected session, never request headers/body.
+
+- `GET /customers` requires `customers.read` and returns only active customer
+  `{id, code, name}` rows, with `Cache-Control: no-store`. It excludes suppliers,
+  inactive/other-company rows, balances, bank details and KYC fields.
+- `POST /sales` accepts an optional `party_id` (positive safe-integer JSON number)
+  for a fully credit sale. This requires both `sales.create` and `customers.read`.
+  Use `payment_mode: "credit"`, or a single credit entry in `payments`. Do not
+  include a customer link on cash/bank/card/UPI or mixed-settlement requests;
+  those are rejected rather than silently attributed as fully unpaid.
+- A new linked sale must reference an active customer in the selected active
+  entity. An unknown/foreign customer returns 404; a supplier/inactive customer
+  returns 409. Missing permissions or an invalid entity binding return 403.
+- Customer eligibility is checked again inside the sale transaction. The
+  `party_invoices` row attributes the existing Debtors debit; it creates no
+  additional voucher. Its amount is the positive server-computed total and its
+  invoice date comes from the posted voucher, not untrusted date/amount fields.
+- Attribution and its `sale.customer.attributed` audit event are in the same
+  D1 batch as numbering, stock, sale lines and the original journal. An error
+  rolls everything back. The audit actor is the authenticated user. Existing
+  financial-year locks and ledger immutability still apply (locked year: 423).
+
+Retries retain the original `client_ref` **and** `party_id`. Changing/removing a
+customer or attaching one retroactively to an unlinked sale returns 409, including
+when another request wins a write race. A committed linked sale can still be
+acknowledged after its customer is deactivated or its posting year is locked,
+provided the caller still has access. No new financial records are written.
+This is a customer-attribution check, not a new general payload-fingerprint API.
+
+Requests omitting/nulling `party_id` retain the existing unlinked-sale contract,
+including legacy till credit sales. This is compatibility, not an instruction for
+new checkout code to drop its selected customer. `client_ref` remains globally
+unique in the existing schema; clients must generate a fresh UUID per new sale.
+
+Prerequisites are the historical `0019_parties.sql` and
+`0021_party_invoices.sql` schemas (restored unchanged), plus the approved
+`0036_customer_lookup_permission.sql` permission data before new code is deployed.
+Inspect the target migration registry and allowlist reviewed migrations; do not
+blindly apply all files or the deferred `0006` draft. No production migration or
+deployment is implied by pushing this branch.
+
+The current Android screen is **lookup only**. Checkout attribution, a reviewed
+Room upgrade, and party create/ledger/settlement screens remain separate work.
+Focused disposable-SQLite checks: `node --test test/customer-credit-http.test.js`.
 
 ## Goods and services
 
@@ -182,7 +231,9 @@ likely to be broken by a well-meaning refactor.
 `sales.client_ref` is the PRIMARY KEY, and the device generates it before
 sending. If a sale is stored but the response is lost, the retry collides and
 the API returns `200 {duplicate: true}` instead of recording a second sale.
-The Android sync worker treats that as success.
+The Android sync worker treats that as success. Customer-linked sales must also
+retry the same customer attribution, as described above; a conflicting link is
+never treated as successful duplication.
 
 This is the whole reason offline queueing is safe. Don't remove that key.
 

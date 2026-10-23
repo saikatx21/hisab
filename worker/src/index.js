@@ -164,7 +164,7 @@ export default {
         route('/items', 'GET', 'inventory.read', () => listItems(env, {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
-        route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
+        route('/sales', 'POST', 'sales.create', () => recordSale(request, env, auth)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
         route('/customers', 'GET', null, () => listCustomers(env, auth)) ??
         route('/compliance/e-invoices', 'GET', 'compliance.read', () => listEinvoiceDocuments(url, env)) ??
@@ -364,8 +364,8 @@ function currentEntityId(auth) {
   return Number(auth.entityId);
 }
 
-/** Minimal projection for the selected entity; never accepts legacy till/admin credentials. */
-async function listCustomers(env, auth) {
+/** Shared customer boundary for lookup and new credit attribution. */
+async function requireCustomerAccess(env, auth) {
   if (auth.authType !== 'session') return json({ error: 'forbidden' }, 403);
   const entityId = currentEntityId(auth);
   const denied = requireAuth(auth, 'customers.read');
@@ -375,7 +375,13 @@ async function listCustomers(env, auth) {
   const entity = await env.DB.prepare(
     'SELECT id FROM auth_entities WHERE id = ? AND company_id = ? AND is_active = 1',
   ).bind(entityId, auth.companyId).first();
-  if (!entity) return json({ error: 'forbidden' }, 403);
+  return entity ? null : json({ error: 'forbidden' }, 403);
+}
+
+/** Minimal projection for the selected entity; never accepts legacy till/admin credentials. */
+async function listCustomers(env, auth) {
+  const denied = await requireCustomerAccess(env, auth);
+  if (denied) return denied;
   const { results } = await env.DB.prepare(
     `SELECT id, code, name FROM parties
       WHERE company_id = ? AND party_type = 'customer' AND is_active = 1
@@ -3194,6 +3200,19 @@ async function debitNoteFingerprint(input) {
   return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
 }
 
+/** The existing client_ref cannot be reused to relink, unlink or backfill a sale. */
+async function saleRetryResponse(env, clientRef, partyId) {
+  const attribution = (await hasTable(env.DB, 'party_invoices'))
+    ? await env.DB.prepare(
+      'SELECT party_id FROM party_invoices WHERE company_id = ? AND sale_ref = ?',
+    ).bind(companyIdFor(env), clientRef).first()
+    : null;
+  if ((attribution?.party_id ?? null) !== partyId) {
+    return json({ error: 'client_ref was already recorded with a different customer attribution' }, 409);
+  }
+  return json({ ok: true, duplicate: true }, 200);
+}
+
 /**
  * Record a sale: consume stock FIFO, compute GST, assign an invoice number and
  * post a journal entry — all in one D1 batch(), which is one transaction.
@@ -3206,7 +3225,7 @@ async function debitNoteFingerprint(input) {
  * settings and the item record, so an un-rebuilt till keeps selling and still
  * produces correct books.
  */
-async function recordSale(request, env) {
+async function recordSale(request, env, auth) {
   let body;
   try {
     body = await request.json();
@@ -3241,6 +3260,22 @@ async function recordSale(request, env) {
   }
   const src = source === 'android' ? 'android' : 'web';
 
+  // Attribution is opt-in for existing clients. Never silently discard a
+  // supplied customer, or attribute a partially paid invoice as fully unpaid.
+  const partyId = body.party_id ?? null;
+  if (partyId !== null) {
+    if (!Number.isSafeInteger(partyId) || partyId <= 0) {
+      return json({ error: 'party_id must be a positive safe integer' }, 400);
+    }
+    const denied = await requireCustomerAccess(env, auth);
+    if (denied) return denied;
+    const input = parseSalePayments(body);
+    if (input.error) return json({ error: input.error }, 400);
+    if (input.paymentMode !== 'credit') {
+      return json({ error: 'party_id is supported only for fully credit sales' }, 400);
+    }
+  }
+
   // Resolve an idempotent retry before planning stock or rebuilding the
   // invoice. A successful first sale may have consumed the last unit, and a
   // retry must still return the original success for this selected entity.
@@ -3248,7 +3283,19 @@ async function recordSale(request, env) {
   const existingSale = await env.DB.prepare(
     `SELECT 1 FROM sales s WHERE s.client_ref = ? AND ${existingSaleScope.sql}`
   ).bind(client_ref, ...existingSaleScope.binds).first();
-  if (existingSale) return json({ ok: true, duplicate: true }, 200);
+  if (existingSale) return saleRetryResponse(env, client_ref, partyId);
+
+  // Check current eligibility only for a NEW sale. A replay of an already
+  // committed invoice must still succeed after that customer is deactivated.
+  if (partyId !== null) {
+    const party = await env.DB.prepare(
+      'SELECT party_type, is_active FROM parties WHERE id = ? AND company_id = ?',
+    ).bind(partyId, companyIdFor(env)).first();
+    if (!party) return json({ error: 'unknown customer' }, 404);
+    if (party.is_active !== 1 || party.party_type !== 'customer') {
+      return json({ error: 'party must be an active customer' }, 409);
+    }
+  }
 
   // Validated rather than defaulted: settlementAccount() used to fall through to
   // Cash in Hand for anything it did not recognise, so a typo like "cheque"
@@ -3342,6 +3389,10 @@ async function recordSale(request, env) {
   const totals = invoiceTotals(lines, {
     roundOffEnabled: settings.round_off_enabled !== '0',
   });
+
+  if (partyId !== null && (!Number.isSafeInteger(totals.total) || totals.total <= 0)) {
+    return json({ error: 'customer credit total must be positive integer paise' }, 400);
+  }
 
   if (payments) {
     const settled = payments.reduce((sum, payment) => sum + payment.amountPaise, 0);
@@ -3483,12 +3534,40 @@ async function recordSale(request, env) {
       env,
       { type: 'sale', ref: client_ref, narration: `Sale ${client_ref}` },
        voucher.lines
-     )),
+      )),
+
+    // Attribute the existing Debtors debit; do not create another voucher.
+    // Recheck eligibility inside the transaction. A missing match yields NULL
+    // into the NOT NULL party_id column and rolls back ALL preceding statements,
+    // rather than INSERT ... SELECT silently inserting zero attribution rows.
+    ...(partyId !== null ? [
+      env.DB.prepare(
+        `INSERT INTO party_invoices (company_id, party_id, sale_ref, amount_paise, invoice_date)
+         VALUES (?, (SELECT p.id FROM parties p
+           JOIN auth_entities e ON e.company_id = p.company_id
+           WHERE p.id = ? AND p.company_id = ? AND p.party_type = 'customer'
+             AND p.is_active = 1 AND e.id = ? AND e.is_active = 1), ?, ?,
+           (SELECT date(v.date) FROM vouchers v
+             WHERE v.type = 'sale' AND v.ref = ? AND v.company_id = ?))`,
+      ).bind(companyIdFor(env), partyId, companyIdFor(env), auth.entityId,
+        client_ref, totals.total, client_ref, companyIdFor(env)),
+      authAuditStatement(env.DB, {
+        companyId: companyIdFor(env), actorUserId: auth.userId,
+        action: 'sale.customer.attributed',
+        after: { sale_ref: client_ref, party_id: partyId, amount_paise: totals.total },
+      }),
+    ] : []),
   ];
 
   try {
     await env.DB.batch(statements);
   } catch (err) {
+    if (partyId !== null && /financial year is locked/i.test(err.message ?? '')) {
+      return json({ error: 'financial year is locked' }, 423);
+    }
+    if (partyId !== null && /NOT NULL constraint failed: party_invoices\.party_id/i.test(err.message ?? '')) {
+      return json({ error: 'customer is no longer available; sale not recorded' }, 409);
+    }
     // A collision here means this sale is already recorded and only its
     // response was lost, so reporting success is what makes an offline retry
     // safe — the rollback means the books were not touched twice either.
@@ -3504,7 +3583,7 @@ async function recordSale(request, env) {
         .prepare(`SELECT 1 FROM sales s WHERE s.client_ref = ? AND ${salesScope.sql}`)
         .bind(client_ref, ...salesScope.binds)
         .first();
-      if (existing) return json({ ok: true, duplicate: true }, 200);
+      if (existing) return saleRetryResponse(env, client_ref, partyId);
       console.error('sale rolled back on a constraint other than client_ref', client_ref, err);
       return json({ error: 'sale not recorded' }, 500);
     }
