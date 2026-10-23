@@ -2,25 +2,28 @@
 
 **Last Updated:** 2026-10-23
 
-## Current resume card — entity-compatible customer lookup, Android read-only slice
+## Current resume card — customer lookup verified; backend credit attribution integrated
 
 **Branch:** `feat/p6-customer-integration`, isolated worktree
 `pos-hybrid-customer-integration`, based on `1e67d2a` from
 `feat/p4-einvoice-primitives`. Both earlier worktrees and their unrelated edits
-were left untouched. The owner has now authorized committing/pushing this branch
-and continuing the next bounded development step. Android cloud verification is
-being enabled for this branch; its result is pending. Nothing has been deployed
-or applied to remote D1. Push approval does not authorize production migration
-or deployment.
+were left untouched. The reviewed lookup/migration/Android slices are committed
+and pushed (`3c51d96`, `cbd3ce4`, `b41c2ba`, `c0f8626`). Android cloud verification
+passed. The subsequently approved backend credit-attribution slice is also
+pushed (`791c1f0`, `e65b854`). Nothing has been deployed or applied to remote D1.
+Push approval does not authorize production migration or deployment.
 
 **Approved scope:** local integration of the read-only customer lookup (Phase 6
 party master + Phase 5 RBAC, spec §§9.1 and 10.2). The owner explicitly approved
 restoring the unchanged historical party migration and writing/testing the new
 permission-data migration. The subsequent "do next" continues local Android
-entity/session integration as an online, read-only customer list. Checkout
-selection/credit posting, other party APIs, Room upgrades and offline customer
-caching remain separate. No new dependencies, journal entries, tax or numbering
-changes. Android scope also follows spec §10.1.
+entity/session integration as an online, read-only customer list. On "push and do
+next phase", the owner then explicitly chose **Approve backend slice**: restore
+historical 0021 and add entity-safe credit attribution in the existing sale
+transaction, test and push locally, without production actions. Phase 6/spec
+§§9.1–9.2 and existing ledger/security boundaries apply. Android scope also
+follows §10.1. No new dependencies or tax/numbering calculations. Android checkout,
+other party APIs, Room upgrades and offline customer caching remain separate.
 
 ### Completed in this worktree
 
@@ -47,7 +50,7 @@ changes. Android scope also follows spec §10.1.
   resolution now checks the joined role's active flag in both query variants.
   Disabled-role sessions fail authentication, including on `/auth/me`.
 
-### Verification
+### Lookup verification (before the credit-attribution slice)
 
 - Baseline `npm run test:unit` from `worker/`: **447/447**.
 - Tests first: new lookup suite initially **4 passed / 18 failed**, principally
@@ -67,7 +70,7 @@ changes. Android scope also follows spec §10.1.
 - The tests apply migration SQL only to disposable in-memory SQLite. They do not
   constitute a Wrangler/D1 migration smoke test or production acceptance.
 
-### Android read-only client — implemented locally, full build pending
+### Android read-only client — cloud build verified
 
 - `android/app/src/main/java/com/example/pos/customer/CustomerLookup.kt` adds the
   minimal customer model, strict ID/field validation, explicit failure outcomes,
@@ -114,38 +117,91 @@ changes. Android scope also follows spec §10.1.
   coordinator/model, not Android lifecycle, Keystore or OkHttp instrumentation.
 - XML validation: all **70** resource XML files parsed; base string names unique;
   referenced customer view IDs/string resources resolve. `git diff --check` passed.
-- **Not run:** full Gradle compilation/APK/lint, device UI, or live HTTP flow.
-  There is no project Gradle wrapper/compatible Gradle on PATH; a usable Linux
-  Android build setup was not established. Standalone tests and XML checks do
-  not prove the Android wrapper/Fragment compiles or works on a device.
+- Full Android verification subsequently **passed** on GitHub Actions run
+  **40024976499**, commit `c0f8626dcd73826083a41515406b47953a06f275`:
+  `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon`
+  (existing CI supplies its API configuration). No local APK build was claimed.
+- Artifact **hisab-ui-debug-62**, ID **12532327369**, contains the debug APK and
+  verification reports; retention is three days. Run:
+  https://github.com/saikatx21/hisab/actions/runs/40024976499
+  Artifact:
+  https://github.com/saikatx21/hisab/actions/runs/40024976499/artifacts/12532327369
+- **Not run:** device UI, live customer HTTP acceptance, or beta-61 queue upgrade.
+  Do not install APK 62 over beta 61 with pending sales: the divergent Room 4 → 5
+  upgrade still needs review/testing. Use a separate disposable test installation.
+  The production Worker still lacks this undeployed customer integration.
+
+### Backend credit attribution — approved, verified and pushed
+
+- `791c1f0` restores `worker/migrations/0021_party_invoices.sql` **byte-identical**
+  to the historical beta migration (Git blob equality verified). It was already
+  recorded in production according to the earlier read-only inspection. No
+  historical migration was rewritten, and no remote migration was executed.
+- `e65b854` updates `worker/src/index.js`, `worker/package.json`,
+  `worker/test/customer-credit-http.test.js`, and the API contract in
+  `worker/README.md`.
+- `POST /sales` accepts optional, strictly numeric safe-integer `party_id` only
+  on fully credit sales, with a named selected-entity session and both sales and
+  customer permissions. Supplier/inactive/foreign/default-company customer links,
+  legacy credentials and non-credit/mixed-settlement links are rejected.
+- Attribution uses the server-computed receivable and the posted voucher's date.
+  It shares the existing transaction with stock, numbering and the one original
+  journal, plus an authenticated `sale.customer.attributed` audit event. Customer
+  and entity eligibility are rechecked inside that transaction. Attribution or
+  audit failure rolls everything back, rather than posting an unlinked sale.
+- Existing sale journal accounts/amounts are unchanged: credit still debits
+  Debtors and credits the existing revenue/output-tax lines, with existing
+  COGS/stock/rounding treatment. There is **no second receivable journal**.
+- Both early and unique-conflict retry paths compare the committed attribution.
+  A retry cannot change/remove a customer or backfill an already unlinked sale.
+  An identical committed retry survives sold-out stock, customer deactivation
+  and a later FY lock, provided access remains valid. This does not introduce a
+  general payload fingerprint; existing non-customer retry semantics remain.
+- Missing/null `party_id` preserves old unlinked cash/credit behavior. Android
+  checkout has not been wired to send/persist the customer yet. The existing
+  globally unique sale reference remains unchanged; cross-entity collisions do
+  not report another entity's sale as a successful duplicate.
+
+**Checks:**
+- Baseline: `npm run test:unit` **472/472**.
+- Tests first: after correcting a fixture import to the existing `fyLabel`
+  export, the first **19** behavioral tests failed because the old handler
+  silently ignored customer attribution/validation. Those failures are fixed.
+- `node --check src/index.js` and
+  `node --check test/customer-credit-http.test.js`: passed.
+- `node --test --test-reporter=dot test/customer-credit-http.test.js`:
+  **50/50 passed**. Coverage includes goods, service-only/hybrid sales, intra-state
+  and inter-state tax invariants, exact journal/trial balance, audit identity and
+  immutability, entity isolation, permissions, retries/write races, FY-lock races,
+  eligibility changes, rollback, gap-free numbering after failure and legacy use.
+- Final `npm run test:unit`: **522/522**, no failures/skips. Tests use disposable
+  in-memory SQLite/D1 adapters, not production writes or native remote D1 smoke.
+- `git diff --check` passed. No Android sources changed after the green cloud run.
 
 ### Next steps / rollout gates
 
-1. Commit/push the reviewed slices under the owner's authorization, with
-   migrations in their own commit. Do not merge or deploy the older beta Worker
-   over the hardened branch. Record the Android cloud build result before
-   claiming a usable APK.
+1. Next bounded development step: review and plan the Android customer checkout
+   and Room upgrade together. Preserve beta queued `partyId` plus the hardened
+   company-scoped queue/stock reservation; do not blindly copy the beta schema
+   version or silently drop customer links. Obtain the specific schema/posting
+   approval before implementation. Do not jump to Phase 7 AI.
 2. Before deployment, review and explicitly approve applying **0036 before the
    new Worker code**: new-entity role seeding references the permission catalogue.
    Do not blindly apply all migrations or include the forbidden 0006 draft.
-3. Run `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` with the existing
-   Gradle 8.9/Android CI toolchain after authorized commit/push/workflow setup, or
-   in a suitable local environment. No new APK exists yet. Then test More → sign
-   in → select A → Customers; close, switch to B, reopen; verify empty/forbidden/
-   offline/expired-session cases, background/rotation, and failed selection.
-   APK 61 does not contain this integration and is not production-compatible.
-4. Plan customer-credit attribution against the hardened posting path separately;
-   retain lock, numbering, audit, idempotency and tenant-isolation invariants.
-   Party create/ledger/settlement APIs are also not yet ported to this branch.
-   Only after that plan, wire checkout customer selection and review a safe Room
-   upgrade from the released beta schema; do not silently drop queued party IDs.
+3. Device acceptance remains: More → sign in → select A → Customers; close,
+   switch to B, reopen; verify empty/forbidden/offline/expired-session cases,
+   background/rotation and failed selection. Use an approved disposable fixture
+   backend or a separately approved rollout, not production financial test sales.
+4. Party create/ledger/settlement APIs and customer credit-note/refund statement
+   reconciliation are not ported to this branch. Do not advertise complete party
+   balances, credit checkout, or Phase 6 completion from this attribution slice.
 5. Remote inspection in the preceding reconciliation confirmed version
    `3eb37954-207f-4a4c-adb6-565497489877` at 100% traffic, deployed **2026-10-22**
    (the older October 17 date below is historical/inaccurate). Remote D1 already
    recorded 0019 and the other beta party migrations, but lacked customers.read.
    That was a read-only check, not authorization to migrate or deploy now.
 
-**Compliance questions:** none new for this read-only slice. The whole Android
+**Compliance questions:** none new; existing tax/posting calculations were retained. The whole Android
 credit-sale integration and production rollout remain incomplete.
 
 ## Historical resume card — Phase 5 audit/lock hardening

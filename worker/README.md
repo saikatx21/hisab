@@ -193,18 +193,17 @@ npm run dev:test        # shell 1
 npm test                # shell 2
 ```
 
-73 tests. The tax and FIFO arithmetic needs no server or database:
+The serverless suite needs no running Worker or persistent D1 database:
 
 ```bash
-npm run test:unit       # gst.test.js + fifo.test.js, one shell, instant
+npm run test:unit       # engines, auth, reports and disposable-SQLite HTTP tests
 ```
 
-Those cover inclusive/exclusive splits, CGST/SGST/IGST by place of supply, all
-three registration types, rounding, FIFO ordering and the paisa invariant below.
-`npm test` adds the API tests, which check what only a real D1 can show: that a
-sale is atomic, that overselling is refused, that goods and service revenue
-reach different accounts, that the trial balance nets to zero, and that a retry
-posts neither a second voucher nor a second stock movement.
+Those cover tax/rounding and FIFO engines, auth/tenant isolation, reports and
+handler transactions against disposable in-memory SQLite adapters, including
+customer-credit rollback and retry checks. `npm test` also runs HTTP tests
+against the separate test Worker. Adapter tests are useful regression evidence,
+not a substitute for an explicitly approved native D1/production acceptance run.
 
 ## Money is integer paise
 
