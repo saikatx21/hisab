@@ -4,12 +4,12 @@
 
 ## Current resume card — restricted online cashier customer lookup — 2026-10-23
 
-**Branch:** `feat/p5-auth-foundation`, based on `8067a0f`.
+**Branch:** `feat/p5-auth-foundation`; implementation committed/pushed as `6c1bba0`.
 **Scope:** owner approved step 1 only: online customer lookup and Android picker
 (Phase 6 party workflow with Phase 5 RBAC; spec §§9.1, 9.3, 10.2).
 Offline caching, migrations and production deployment remain separate.
 
-### Implemented locally
+### Implemented and cloud-build verified
 
 - `GET /customers`: named sales/owner/admin sessions only, exact `{id, code, name}`
   projection, active customers only, name/id ordering, `Cache-Control: no-store`.
@@ -44,15 +44,27 @@ Offline caching, migrations and production deployment remain separate.
   adding the already-cached runtime fixed that tooling error. No installs.
 - Scoped `git -c core.whitespace=cr-at-eol diff --check` passed. This setting
   recognizes existing CRLF files without changing global Git configuration.
+- Owner approved commit/push and cloud verification on 2026-10-23. Worker
+  `npm run test:unit` was rerun before commit: **580/580**. Only the intended
+  implementation/tests and this checkpoint were committed; the earlier unrelated
+  Phase 3 progress note remains unstaged along with other pre-existing edits.
+- GitHub Android run **40014538895**, commit
+  `6c1bba0fbd688f971ffce8d4937439dce2159fb9`, completed **successfully**:
+  `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` passed.
+  The workflow's existing `/items` authentication smoke returned **HTTP 200**;
+  that check does not exercise or deploy the new `/customers` endpoint.
+- APK/report artifact: **hisab-ui-debug-61**, ID **12527418068**.
+  Run: https://github.com/saikatx21/hisab/actions/runs/40014538895
+  Artifact: https://github.com/saikatx21/hisab/actions/runs/40014538895/artifacts/12527418068
+  The workflow retains artifacts for three days. No physical-device test was run.
 
 ### Remaining verification / next action
 
-- **No APK build, Android lint, device test or live API deployment was performed
-  for this change.** Gradle/Kotlinc are not on PATH and the checkout has no Gradle
-  wrapper. Standalone policy tests do not verify Activity/resources/HTTP wiring.
-- Owner approved commit/push and cloud verification on 2026-10-23. Run the existing Android verification workflow
-  (`:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`) and inspect its
-  results before sharing a new APK. Do not claim an earlier APK includes this.
+- **Production Worker was not deployed.** The new APK needs a compatible
+  `/customers` endpoint before online selection works; it shows an explicit
+  API-update message on 404 rather than falling back to the admin-only party API.
+- Local Gradle/Kotlinc remain unavailable on PATH and the checkout has no Gradle
+  wrapper; full Android verification was performed by the cloud workflow above.
 - Before any production deployment, reconcile this beta branch with the separate
   `feat/p4-einvoice-primitives` worktree/deployed Worker; do not overwrite newer
   hardening. The older deployment notes below are historical, not current proof.
