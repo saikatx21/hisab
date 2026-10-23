@@ -1,8 +1,154 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-22
+**Last Updated:** 2026-10-23
 
-## Current resume card — Phase 5 audit/lock hardening
+## Current resume card — entity-compatible customer lookup, Android read-only slice
+
+**Branch:** `feat/p6-customer-integration`, isolated worktree
+`pos-hybrid-customer-integration`, based on `1e67d2a` from
+`feat/p4-einvoice-primitives`. Both earlier worktrees and their unrelated edits
+were left untouched. The owner has now authorized committing/pushing this branch
+and continuing the next bounded development step. Android cloud verification is
+being enabled for this branch; its result is pending. Nothing has been deployed
+or applied to remote D1. Push approval does not authorize production migration
+or deployment.
+
+**Approved scope:** local integration of the read-only customer lookup (Phase 6
+party master + Phase 5 RBAC, spec §§9.1 and 10.2). The owner explicitly approved
+restoring the unchanged historical party migration and writing/testing the new
+permission-data migration. The subsequent "do next" continues local Android
+entity/session integration as an online, read-only customer list. Checkout
+selection/credit posting, other party APIs, Room upgrades and offline customer
+caching remain separate. No new dependencies, journal entries, tax or numbering
+changes. Android scope also follows spec §10.1.
+
+### Completed in this worktree
+
+- Restored `worker/migrations/0019_parties.sql` byte-for-byte from the beta
+  branch. Its Git blob matches `feat/p5-auth-foundation` exactly. This supplies
+  the existing party-master schema for clean local fixtures, not the complete
+  historical beta migration set. The original file is not edited/re-numbered.
+- Added `worker/migrations/0036_customer_lookup_permission.sql`: registers
+  `customers.read` and grants it only to existing system Sales roles. Custom
+  roles are not silently widened, and per-user revocations remain unchanged.
+  Backfilled grants get entity-scoped migration audit events with a null actor,
+  before/after permission evidence, and migration name. Repeat execution does
+  not duplicate the grants or audit events. No financial rows are written.
+- `worker/src/userauth.js` gives future system Sales roles the same permission;
+  the permission catalogue also allows an administrator to explicitly grant it
+  through the existing audited custom-role flow.
+- `GET /customers` in `worker/src/index.js` requires a named session and selected
+  entity, checks the resolved permission and active entity/company binding, and
+  returns only active customer `{id, code, name}` rows with `Cache-Control:
+  no-store`. Legacy tokens are rejected. Default-company rows, suppliers and
+  private party fields are not exposed. No party write endpoint was added.
+- Regression tests exposed an existing disabled-role session bug: the membership
+  still supplied a role ID even when the active-role join failed. Session
+  resolution now checks the joined role's active flag in both query variants.
+  Disabled-role sessions fail authentication, including on `/auth/me`.
+
+### Verification
+
+- Baseline `npm run test:unit` from `worker/`: **447/447**.
+- Tests first: new lookup suite initially **4 passed / 18 failed**, principally
+  missing-route 404 responses and absent migration grants. A subsequent test
+  fixture mistake read a role response without its `{role}` wrapper; corrected
+  the fixture to match the unchanged API contract.
+- `node --test --test-reporter=dot test/customers-entity-http.test.js test/userauth.test.js test/auth-session-http.test.js`:
+  **57/57 passed**.
+- Final `npm run test:unit`: **472/472**, zero failures/skips (25 new tests).
+- `node --check src/index.js`, `node --check src/userauth.js`, and
+  `node --check test/customers-entity-http.test.js` passed.
+- Coverage includes Entity A → B → A, forged company filters, inactive entity,
+  mismatched company binding, inactive user/membership/role, expired/revoked
+  sessions, custom-role access, per-entity revocation, minimal fields, read-only
+  behavior, existing/new Sales roles, repeatable migration and rollback on
+  permission-grant or audit failure. SQLite fixtures enforce foreign keys.
+- The tests apply migration SQL only to disposable in-memory SQLite. They do not
+  constitute a Wrangler/D1 migration smoke test or production acceptance.
+
+### Android read-only client — implemented locally, full build pending
+
+- `android/app/src/main/java/com/example/pos/customer/CustomerLookup.kt` adds the
+  minimal customer model, strict ID/field validation, explicit failure outcomes,
+  and a session-bound request handle. No customer data or handles are persisted.
+- `android/app/src/main/java/com/example/pos/net/PosApi.kt` uses only the captured
+  named-session bearer for `/customers`; no till-token, `/parties`, or default
+  entity fallback. Server permissions remain authoritative, including explicitly
+  granted custom roles. Missing/denied/unavailable/network/malformed responses
+  are not silently represented as an empty list.
+- Lookup calls and login/logout/entity-selection operations share a lock on IO
+  threads. This matters because the server stores entity selection on the bearer
+  session: capturing the bearer alone does not isolate concurrent selection.
+  UI-side request capture/identity checks never wait for that network lock.
+- Entity selection now clears the old selected context (including old encrypted
+  saved context) before sending the request. A failed/lost response leaves it
+  unselected until the operator retries. The old "previous workspace remains
+  active" message was incorrect for an ambiguous network outcome and is updated.
+  Logout clears local access before attempting remote revocation.
+- `android/app/src/main/java/com/example/pos/ui/shell/MoreFragment.kt` replaces
+  the Parties placeholder with **More → Customers**: active names/codes for the
+  selected entity, a Refresh action, and distinct loading/empty/access/error
+  states. Rows are read-only, not a checkout selection. The dialog drops its rows
+  and cancels its UI job on dismissal/background/view destruction; late results
+  from a different session or entity are rejected.
+- UI resources: `dialog_party_access.xml`, `strings_party.xml`, and the entity
+  selection failure message in `strings.xml`, under `android/app/src/main/res/`.
+- Room remains version 5. No database, queue, stock-reservation, sale payload,
+  signing, package ID, encrypted-session format or build dependency was changed.
+
+**Actual checks (2026-10-23):**
+
+- `worker/`: `npm run test:unit` passed **472/472**, both baseline and final.
+- Tests-first boundary run: **23 tests / 9 expected failures** against the initial
+  pass-through lookup scaffold (missing guards/serialization/error handling).
+- Final standalone Kotlin 2.0.20/JVM 17 compilation + JUnit 4.13.2:
+  `org.junit.runner.JUnitCore com.example.pos.SessionAuthPolicyTest com.example.pos.CustomerLookupTest`
+  passed **33/33** (6 existing auth + 27 new customer tests). Used cached compiler
+  and test dependencies; no installation. Output is ignored
+  `android/build/customer-integration-tests.jar`.
+- New tests cover no-session/unselected/invalid context, token isolation,
+  A → B → A, same-valued replacement sessions, stale responses, server denial,
+  refresh after revocation, interrupted selection, serialized requests, strict
+  IDs, duplicate rows, empty results and Unicode. They exercise the pure request
+  coordinator/model, not Android lifecycle, Keystore or OkHttp instrumentation.
+- XML validation: all **70** resource XML files parsed; base string names unique;
+  referenced customer view IDs/string resources resolve. `git diff --check` passed.
+- **Not run:** full Gradle compilation/APK/lint, device UI, or live HTTP flow.
+  There is no project Gradle wrapper/compatible Gradle on PATH; a usable Linux
+  Android build setup was not established. Standalone tests and XML checks do
+  not prove the Android wrapper/Fragment compiles or works on a device.
+
+### Next steps / rollout gates
+
+1. Commit/push the reviewed slices under the owner's authorization, with
+   migrations in their own commit. Do not merge or deploy the older beta Worker
+   over the hardened branch. Record the Android cloud build result before
+   claiming a usable APK.
+2. Before deployment, review and explicitly approve applying **0036 before the
+   new Worker code**: new-entity role seeding references the permission catalogue.
+   Do not blindly apply all migrations or include the forbidden 0006 draft.
+3. Run `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` with the existing
+   Gradle 8.9/Android CI toolchain after authorized commit/push/workflow setup, or
+   in a suitable local environment. No new APK exists yet. Then test More → sign
+   in → select A → Customers; close, switch to B, reopen; verify empty/forbidden/
+   offline/expired-session cases, background/rotation, and failed selection.
+   APK 61 does not contain this integration and is not production-compatible.
+4. Plan customer-credit attribution against the hardened posting path separately;
+   retain lock, numbering, audit, idempotency and tenant-isolation invariants.
+   Party create/ledger/settlement APIs are also not yet ported to this branch.
+   Only after that plan, wire checkout customer selection and review a safe Room
+   upgrade from the released beta schema; do not silently drop queued party IDs.
+5. Remote inspection in the preceding reconciliation confirmed version
+   `3eb37954-207f-4a4c-adb6-565497489877` at 100% traffic, deployed **2026-10-22**
+   (the older October 17 date below is historical/inaccurate). Remote D1 already
+   recorded 0019 and the other beta party migrations, but lacked customers.read.
+   That was a read-only check, not authorization to migrate or deploy now.
+
+**Compliance questions:** none new for this read-only slice. The whole Android
+credit-sale integration and production rollout remain incomplete.
+
+## Historical resume card — Phase 5 audit/lock hardening
 
 The entity-scoped numbering change remains live. Phase 5 now also has additive
 financial-year locking and posted-ledger immutability in migration
