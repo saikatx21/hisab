@@ -1,8 +1,8 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-23
+**Last Updated:** 2026-10-24
 
-## Current resume card — customer lookup verified; backend credit attribution integrated
+## Current resume card — customer lookup, credit attribution, and Android checkout integrated
 
 **Branch:** `feat/p6-customer-integration`, isolated worktree
 `pos-hybrid-customer-integration`, based on `1e67d2a` from
@@ -10,7 +10,9 @@
 were left untouched. The reviewed lookup/migration/Android slices are committed
 and pushed (`3c51d96`, `cbd3ce4`, `b41c2ba`, `c0f8626`). Android cloud verification
 passed. The subsequently approved backend credit-attribution slice is also
-pushed (`791c1f0`, `e65b854`). Nothing has been deployed or applied to remote D1.
+pushed (`791c1f0`, `e65b854`). The approved Android checkout/Room slice is pushed
+as `8701d79` plus schema evidence `a87417b`. Nothing has been deployed or
+applied to remote D1.
 Push approval does not authorize production migration or deployment.
 
 **Approved scope:** local integration of the read-only customer lookup (Phase 6
@@ -22,8 +24,8 @@ next phase", the owner then explicitly chose **Approve backend slice**: restore
 historical 0021 and add entity-safe credit attribution in the existing sale
 transaction, test and push locally, without production actions. Phase 6/spec
 §§9.1–9.2 and existing ledger/security boundaries apply. Android scope also
-follows §10.1. No new dependencies or tax/numbering calculations. Android checkout,
-other party APIs, Room upgrades and offline customer caching remain separate.
+follows §10.1. No new dependencies or tax/numbering calculations. Other party
+APIs, Room cache refresh and offline customer caching remain separate.
 
 ### Completed in this worktree
 
@@ -97,8 +99,9 @@ other party APIs, Room upgrades and offline customer caching remain separate.
   from a different session or entity are rejected.
 - UI resources: `dialog_party_access.xml`, `strings_party.xml`, and the entity
   selection failure message in `strings.xml`, under `android/app/src/main/res/`.
-- Room remains version 5. No database, queue, stock-reservation, sale payload,
-  signing, package ID, encrypted-session format or build dependency was changed.
+- At the read-only slice, Room remained version 5; the later approved checkout
+  slice raises it safely to version 6 below. No signing, package ID or build
+  dependency changed.
 
 **Actual checks (2026-10-23):**
 
@@ -157,10 +160,11 @@ other party APIs, Room upgrades and offline customer caching remain separate.
   An identical committed retry survives sold-out stock, customer deactivation
   and a later FY lock, provided access remains valid. This does not introduce a
   general payload fingerprint; existing non-customer retry semantics remain.
-- Missing/null `party_id` preserves old unlinked cash/credit behavior. Android
-  checkout has not been wired to send/persist the customer yet. The existing
-  globally unique sale reference remains unchanged; cross-entity collisions do
-  not report another entity's sale as a successful duplicate.
+- Missing/null `party_id` preserves old unlinked cash/credit behavior. The
+  Android checkout wiring is described and verified in the later Room 5→6
+  section below. The existing globally unique sale reference remains unchanged;
+  cross-entity collisions do not report another entity's sale as a successful
+  duplicate.
 
 **Checks:**
 - Baseline: `npm run test:unit` **472/472**.
@@ -178,20 +182,78 @@ other party APIs, Room upgrades and offline customer caching remain separate.
   in-memory SQLite/D1 adapters, not production writes or native remote D1 smoke.
 - `git diff --check` passed. No Android sources changed after the green cloud run.
 
+### Android customer checkout — Room 5→6, implemented and cloud-verified
+
+- `android/app/src/main/java/com/example/pos/data/Db.kt` adds nullable
+  `SaleEntity.partyId` and `MIGRATION_5_6`, registered after the hardened
+  `MIGRATION_4_5`. The migration is a single additive nullable column, so all
+  existing entity-scoped pending/failed/synced rows retain company, payment,
+  retry, stock-reservation and failure evidence. No destructive fallback or
+  queue rewrite is used.
+- `android/app/src/main/java/com/example/pos/MainActivity.kt` adds a credit-only
+  customer selector. Credit checkout requires a positive customer; cash, bank,
+  card, UPI and split modes clear stale attribution. The selected customer is
+  captured into `SaleEntity` before asynchronous queue insertion and is cleared
+  after checkout. The picker is bound to a non-secret session/entity scope key;
+  logout, login, entity switching, expired access and stale lookup responses
+  invalidate it. Activity recreation can retain the ID/name only when that scope
+  still matches; no bearer token is saved in instance state.
+- `SessionAuthPolicy`/`SessionStore` persist a random non-secret lookup identity
+  inside the existing encrypted session blob. Older blobs without it receive a
+  new identity. This is UI invalidation metadata, not a credential or server
+  authorization decision.
+- `android/app/src/main/java/com/example/pos/net/PosApi.kt` sends `party_id` only
+  when the queued row is a credit sale with a customer ID. Retries use the same
+  durable row; non-credit modes cannot accidentally carry a stale customer.
+- `CreditSalePolicy.kt` and its tests keep the client boundary explicit. The
+  Worker remains authoritative for active customer, entity, permission, ledger,
+  tax, numbering, idempotency and FY-lock checks.
+- Checked-in Room schema evidence:
+  `android/app/schemas/com.example.pos.data.PosDb/6.json`. It matches the
+  CI-generated schema JSON from the verification artifact exactly. The older
+  repository has historical schema files for versions 2 and 3; versions 4/5
+  were not previously checked in, so the 5→6 migration was additionally checked
+  against the actual current entity definitions and a queue-preservation SQLite
+  fixture. The Android CI build validates the current Room model and migration
+  registration at compile/test time; a physical device upgrade remains open.
+
+**Android checkout checks (2026-10-24):**
+
+- Standalone Kotlin/JUnit 4.13.2: **38/38 passed** across session identity,
+  entity-scoped lookup and credit-sale policy tests.
+- XML/resource validation: all **70** resource XML files parse, string/view
+  references resolve, and `git diff --check` passes.
+- SQLite migration fixture preserved pending credit and failed cash rows,
+  including entity scope, payment mode, failure code and attempt count, after
+  `ALTER TABLE sales ADD COLUMN partyId INTEGER`.
+- Worker regression after the Android changes: `npm run test:unit` **522/522**.
+- GitHub Actions run **40089747382** on `8701d79` passed
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+- Final GitHub Actions run **40090371349** on `a87417b` (including checked-in
+  schema 6 and schema artifact upload) passed the same commands. Artifact
+  **hisab-ui-debug-64**, ID **12559290153**, contains the debug APK, reports and
+  generated Room schemas. Run:
+  https://github.com/saikatx21/hisab/actions/runs/40090371349
+  Artifact:
+  https://github.com/saikatx21/hisab/actions/runs/40090371349/artifacts/12559290153
+- **Not run:** physical device UI, real customer HTTP acceptance, or a live
+  financial sale. APK 64 is not production-compatible until the Worker migration
+  0036/party history rollout is separately approved and applied in order.
+
 ### Next steps / rollout gates
 
-1. Next bounded development step: review and plan the Android customer checkout
-   and Room upgrade together. Preserve beta queued `partyId` plus the hardened
-   company-scoped queue/stock reservation; do not blindly copy the beta schema
-   version or silently drop customer links. Obtain the specific schema/posting
-   approval before implementation. Do not jump to Phase 7 AI.
+1. Next bounded step: perform disposable **device UI acceptance** of More →
+   Customers and Sell → Credit → Select customer using a reviewed fixture API;
+   verify A → B switching, logout/re-login, Activity recreation, failed lookup,
+   failed entity selection, queue persistence and customer-required checkout.
+   Do not make a production financial sale for this acceptance.
 2. Before deployment, review and explicitly approve applying **0036 before the
    new Worker code**: new-entity role seeding references the permission catalogue.
    Do not blindly apply all migrations or include the forbidden 0006 draft.
-3. Device acceptance remains: More → sign in → select A → Customers; close,
-   switch to B, reopen; verify empty/forbidden/offline/expired-session cases,
-   background/rotation and failed selection. Use an approved disposable fixture
-   backend or a separately approved rollout, not production financial test sales.
+3. Before production rollout, review and explicitly approve migration ordering:
+   ensure the target D1 registry contains the historical party tables and apply
+   only the reviewed permission data before code that depends on `customers.read`.
+   No remote migration/deployment has occurred in this session.
 4. Party create/ledger/settlement APIs and customer credit-note/refund statement
    reconciliation are not ported to this branch. Do not advertise complete party
    balances, credit checkout, or Phase 6 completion from this attribution slice.
