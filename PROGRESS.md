@@ -240,6 +240,35 @@ APIs, Room cache refresh and offline customer caching remain separate.
   financial sale. APK 64 is not production-compatible until the Worker migration
   0036/party history rollout is separately approved and applied in order.
 
+### Disposable device acceptance attempt (2026-10-24)
+
+- Downloaded final artifact **hisab-ui-debug-64** locally from run
+  `40090371349`. The archive contains `app-debug.apk` (8,074,661 bytes), unit
+  test reports, lint output and Room schemas 2, 3 and 6. The APK is a debug
+  build only; it is not a production release or a migration authorization.
+- Physical acceptance could not run in this Linux workspace: `adb`, `emulator`,
+  `sdkmanager`, Gradle on PATH and an attached Android device/emulator are all
+  unavailable. OmniRush computer discovery also reports no controllable screen
+  or running app. I did not install, uninstall, or attempt a financial sale.
+- Required disposable acceptance sequence remains:
+  1. Install APK 64 on a separate `com.hisab.pos.debug` test installation; do
+     not replace beta 61 when pending queued sales exist.
+  2. Sign in, select Entity A, open More → Customers, then select Credit in Sell
+     and choose an active customer. Rotate/recreate the Activity and confirm the
+     same selected customer remains only for the same session/entity.
+  3. Switch A → B and confirm the customer is cleared; verify B’s customer list
+     cannot expose A’s rows. Log out/re-login and confirm the old selection is
+     cleared. Test no entity, forbidden, offline, expired-session and failed
+     entity-selection states.
+  4. Queue one credit sale without network and inspect the local queue: customer
+     ID remains with the row. Change the mode to cash/UPI/split and confirm no
+     stale `party_id` is sent. Reconnect only to an approved fixture API and
+     verify one successful upload/retry; do not create a production financial
+     record.
+- **Decision needed:** provide an authorized Android device/emulator with ADB,
+  or run this checklist externally and return the results. No code or rollout
+  decision is blocked beyond that environment requirement.
+
 ### Next steps / rollout gates
 
 1. Next bounded step: perform disposable **device UI acceptance** of More →
