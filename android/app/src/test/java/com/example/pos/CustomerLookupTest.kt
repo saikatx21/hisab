@@ -65,6 +65,7 @@ class CustomerLookupTest {
             loaded
         })
         assertTrue(access.isCurrent(request))
+        assertTrue(request.scopeKey?.contains("company-a") == true)
     }
 
     @Test fun customRoleIsNotDeniedLocallyBeforeServerPermissionCheck() {
@@ -91,6 +92,7 @@ class CustomerLookupTest {
         access.withSessionChange { session = session.withSelectedEntity(entityB) }
         access.withSessionChange { session = session.withSelectedEntity(entityA) }
         assertFalse(access.isCurrent(request))
+        assertTrue(access.capture().scopeKey?.contains("company-a") == true)
     }
 
     @Test fun sameAccountNewLoginAndRestoredSessionInvalidateOldResults() {

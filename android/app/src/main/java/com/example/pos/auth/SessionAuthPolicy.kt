@@ -22,6 +22,8 @@ object SessionAuthPolicy {
         val displayName: String,
         val entities: List<EntityMembership> = emptyList(),
         val selectedEntity: EntityMembership? = null,
+        /** Non-secret identity for invalidating UI selections after login/logout. */
+        val lookupId: String = java.util.UUID.randomUUID().toString(),
     ) {
         val selectedEntityId: Int? get() = selectedEntity?.id
         val selectedCompanyId: String? get() = selectedEntity?.companyId
@@ -76,6 +78,9 @@ object SessionAuthPolicy {
     /** Parses the selected entity returned by POST /entities/{id}/select. */
     fun parseSelectionContext(json: String): EntityMembership? =
         objectField(json, "entity")?.let(::parseEntityMembership)
+
+    fun withLookupId(session: Session, lookupId: String?): Session =
+        if (lookupId.isNullOrBlank()) session else session.copy(lookupId = lookupId)
 
     private fun parseEntities(json: String): List<EntityMembership>? {
         val array = arrayField(json, "entities") ?: return emptyList()

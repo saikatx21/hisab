@@ -99,3 +99,4 @@ jobs:
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/reports/tests/testDebugUnitTest/
             android/app/build/reports/lint-results-debug.html
+            android/app/schemas/com.example.pos.data.PosDb/

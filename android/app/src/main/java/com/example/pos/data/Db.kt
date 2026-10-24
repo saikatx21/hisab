@@ -92,6 +92,8 @@ data class SaleEntity(
     val failureMessage: String? = null,
     val lastAttemptMillis: Long? = null,
     @ColumnInfo(defaultValue = "0") val attemptCount: Int = 0,
+    /** Customer attribution captured before queue insertion; null for non-credit sales. */
+    val partyId: Int? = null,
 )
 
 data class SaleStockLine(
@@ -348,7 +350,21 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
-@Database(entities = [ProductEntity::class, SaleEntity::class], version = 5)
+/**
+ * Schema version 6: retain the selected customer on the durable sale queue.
+ *
+ * Nullable is intentional: every historical cash, card, UPI, bank, split and
+ * unlinked credit sale remains valid. The server only accepts this value for a
+ * fully credit sale, and the sync payload reads it from this immutable queue row
+ * rather than from current Activity state.
+ */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sales ADD COLUMN partyId INTEGER")
+    }
+}
+
+@Database(entities = [ProductEntity::class, SaleEntity::class], version = 6)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -359,7 +375,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { instance = it }
         }
     }

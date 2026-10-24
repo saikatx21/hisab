@@ -37,6 +37,7 @@ object SessionStore {
                     put("role", session.role)
                     put("display_name", session.displayName)
                 })
+                put("lookup_id", session.lookupId)
                 put("entities", JSONArray().apply {
                     session.entities.forEach { entity ->
                         put(JSONObject().apply {
@@ -85,7 +86,10 @@ object SessionStore {
                 StandardCharsets.UTF_8,
             ),
         )
-        val session = SessionAuthPolicy.parseLogin(root.toString()) ?: return null
+        val session = SessionAuthPolicy.withLookupId(
+            SessionAuthPolicy.parseLogin(root.toString()) ?: return null,
+            root.optString("lookup_id", null),
+        )
         val selected = root.optJSONObject("selected_entity") ?: return session
         val selection = SessionAuthPolicy.parseSelectionContext(
             JSONObject().put("entity", selected).toString(),

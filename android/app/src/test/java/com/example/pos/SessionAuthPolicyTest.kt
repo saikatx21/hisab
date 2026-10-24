@@ -60,6 +60,16 @@ class SessionAuthPolicyTest {
         assertEquals("sales", session?.entities?.last()?.roleKey)
         assertNull(session?.selectedEntityId)
         assertNull(session?.selectedCompanyId)
+        assertTrue(session?.lookupId?.isNotBlank() == true)
+    }
+
+    @Test
+    fun restoredLookupIdentityCanBeReappliedWithoutChangingSessionScope() {
+        val session = SessionAuthPolicy.Session("a".repeat(64), 7, "owner", "owner", "Owner")
+        val restored = SessionAuthPolicy.withLookupId(session, "restored-session")
+        assertEquals("restored-session", restored.lookupId)
+        assertEquals(session.token, restored.token)
+        assertEquals(session.userId, restored.userId)
     }
 
     @Test

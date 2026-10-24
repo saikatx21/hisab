@@ -26,7 +26,10 @@ import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.data.SaleStockLine
 import com.example.pos.databinding.ActivityMainBinding
+import com.example.pos.customer.CustomerLookupFailure
+import com.example.pos.customer.CustomerLookupResult
 import com.example.pos.net.PosApi
+import com.example.pos.payment.CreditSalePolicy
 import com.example.pos.payment.PaymentAllocation
 import com.example.pos.payment.SINGLE_PAYMENT_MODES
 import com.example.pos.payment.SplitPaymentEvaluation
@@ -117,6 +120,10 @@ class MainActivity : AppCompatActivity() {
     private val payModes = SINGLE_PAYMENT_MODES + "split"
     private val formats = listOf("58mm", "80mm", "a4")
     private var splitPayments: List<PaymentAllocation> = emptyList()
+    private var selectedCustomerId: Int? = null
+    private var selectedCustomerName: String? = null
+    private var selectedCustomerScope: String? = null
+    private var customerLookupLoading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         PosApi.initialize(this)
@@ -150,13 +157,16 @@ class MainActivity : AppCompatActivity() {
         b.format.adapter = spinner(listOf("58mm roll", "80mm roll", "A4 invoice"))
         b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
-                if (payModes.getOrNull(position) != "split") splitPayments = emptyList()
+                val mode = payModes.getOrNull(position) ?: "cash"
+                if (mode != "split") splitPayments = emptyList()
+                if (!CreditSalePolicy.requiresCustomer(mode)) clearCreditCustomer()
                 updatePaymentControls()
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = updatePaymentControls()
         }
         b.splitPayment.setOnClickListener { configureSplitPayment() }
+        b.customerSelector.setOnClickListener { chooseCreditCustomer() }
 
         b.charge.setOnClickListener { charge() }
         b.print.setOnClickListener { bill(share = false) }
@@ -435,10 +445,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun charge() {
         if (cart.isEmpty()) return
+        discardStaleCreditCustomer()
 
         val lines = cart.values.toList()
         val total = totalPaise(lines, priceMode, roundOff, registration)
         val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
+        CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId)?.let {
+            toast(it)
+            updatePaymentControls()
+            return
+        }
         val paymentsJson = if (selectedMode == "split") {
             if (!validSplitPayments(splitPayments, total)) {
                 toast("Set split payments equal to ₹${formatMoney(total)}")
@@ -472,6 +488,7 @@ class MainActivity : AppCompatActivity() {
         val sold = lines.filter { it.product.stock != null }
             .map { SaleStockLine(it.product.id, it.qty) }
         val ref = UUID.randomUUID().toString()
+        val customerId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId)
 
         b.charge.isEnabled = false
         lifecycleScope.launch {
@@ -484,12 +501,14 @@ class MainActivity : AppCompatActivity() {
                     soldAtMillis = System.currentTimeMillis(),
                     paymentMode = selectedMode,
                     paymentsJson = paymentsJson,
+                    partyId = customerId,
                 ),
                 sold,
             )
 
             cart.clear()
             splitPayments = emptyList()
+            clearCreditCustomer()
             cartView.lastId = null
             catalog = dao.products(PosApi.cacheCompanyId)
             showFiltered()
@@ -502,14 +521,27 @@ class MainActivity : AppCompatActivity() {
 
             SyncWorker.enqueue(this@MainActivity)
             refreshSyncStatus()
-            toast("Paid ₹${formatMoney(total)}")
+            toast(if (selectedMode == "credit") {
+                "Credit sale queued · ₹${formatMoney(total)}"
+            } else {
+                "Paid ₹${formatMoney(total)}"
+            })
             b.entry.requestFocus()
         }
     }
 
     private fun updatePaymentControls() {
+        discardStaleCreditCustomer()
         val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
         val isSplit = selectedMode == "split"
+        val isCredit = CreditSalePolicy.requiresCustomer(selectedMode)
+        b.customerSelector.isVisible = isCredit
+        b.customerSelector.isEnabled = !customerLookupLoading
+        if (isCredit) {
+            b.customerSelector.text = selectedCustomerName?.let {
+                getString(R.string.credit_customer_selected, it)
+            } ?: getString(R.string.credit_customer_select)
+        }
         b.splitPayment.isVisible = isSplit
         if (isSplit) {
             val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
@@ -521,7 +553,89 @@ class MainActivity : AppCompatActivity() {
         }
         val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
         b.charge.isEnabled = cart.isNotEmpty() &&
-            (!isSplit || validSplitPayments(splitPayments, total))
+            (!isSplit || validSplitPayments(splitPayments, total)) &&
+            CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId) == null
+    }
+
+    private fun clearCreditCustomer() {
+        selectedCustomerId = null
+        selectedCustomerName = null
+        selectedCustomerScope = null
+    }
+
+    private fun discardStaleCreditCustomer() {
+        val currentScope = PosApi.customerLookupRequest().scopeKey
+        if (selectedCustomerScope != null && selectedCustomerScope != currentScope) {
+            clearCreditCustomer()
+        }
+    }
+
+    private fun showCustomerLookupFailure(reason: CustomerLookupFailure) {
+        clearCreditCustomer()
+        updatePaymentControls()
+        toast(getString(when (reason) {
+            CustomerLookupFailure.SIGN_IN_REQUIRED -> R.string.credit_customer_signin
+            CustomerLookupFailure.ENTITY_REQUIRED -> R.string.credit_customer_entity_required
+            CustomerLookupFailure.FORBIDDEN -> R.string.credit_customer_forbidden
+            CustomerLookupFailure.UNAVAILABLE -> R.string.credit_customer_api_unavailable
+            CustomerLookupFailure.CONNECTION -> R.string.credit_customer_unavailable
+            CustomerLookupFailure.SERVER_ERROR,
+            CustomerLookupFailure.INVALID_RESPONSE,
+            CustomerLookupFailure.SESSION_CHANGED -> R.string.credit_customer_unavailable
+        }))
+    }
+
+    private fun chooseCreditCustomer() {
+        if (customerLookupLoading) return
+        val request = PosApi.customerLookupRequest()
+        customerLookupLoading = true
+        updatePaymentControls()
+        toast(getString(R.string.credit_customer_loading))
+        lifecycleScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) { PosApi.fetchCustomers(request) }
+            } finally {
+                customerLookupLoading = false
+                updatePaymentControls()
+            }
+            if (!CreditSalePolicy.requiresCustomer(payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash")) return@launch
+            if (!PosApi.isCustomerLookupCurrent(request)) {
+                showCustomerLookupFailure(CustomerLookupFailure.SESSION_CHANGED)
+                return@launch
+            }
+            if (result is CustomerLookupResult.Failed) {
+                showCustomerLookupFailure(result.reason)
+                return@launch
+            }
+            val loaded = result as CustomerLookupResult.Loaded
+            if (loaded.customers.isEmpty()) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.credit_customer_title)
+                    .setMessage(R.string.credit_customer_empty)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val labels = loaded.customers.map { "${displayName(it.name)} · ${it.code}" }.toTypedArray()
+            val selected = loaded.customers.indexOfFirst { it.id == selectedCustomerId }
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle(R.string.credit_customer_title)
+                .setSingleChoiceItems(labels, selected) { dialog, which ->
+                    dialog.dismiss()
+                    if (!PosApi.isCustomerLookupCurrent(request)) {
+                        showCustomerLookupFailure(CustomerLookupFailure.SESSION_CHANGED)
+                        return@setSingleChoiceItems
+                    }
+                    if (!CreditSalePolicy.requiresCustomer(payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash")) return@setSingleChoiceItems
+                    val customer = loaded.customers[which]
+                    selectedCustomerId = customer.id
+                    selectedCustomerName = customer.name
+                    selectedCustomerScope = request.scopeKey
+                    updatePaymentControls()
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
     }
 
     private fun configureSplitPayment() {
@@ -718,6 +832,9 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_PAYMENT_MODE, paymentDraft.selectedMode)
         outState.putStringArrayList(KEY_PAYMENT_MODES, ArrayList(paymentDraft.paymentModes))
         outState.putIntegerArrayList(KEY_PAYMENT_AMOUNTS, ArrayList(paymentDraft.amountsPaise))
+        outState.putInt(KEY_CUSTOMER_ID, selectedCustomerId ?: 0)
+        outState.putString(KEY_CUSTOMER_NAME, selectedCustomerName)
+        outState.putString(KEY_CUSTOMER_SCOPE, selectedCustomerScope)
         outState.putString(KEY_CART, cartSnapshot())
         outState.putString(KEY_PRICE_MODE, priceMode)
         outState.putBoolean(KEY_ROUND_OFF, roundOff)
@@ -742,6 +859,11 @@ class MainActivity : AppCompatActivity() {
             totalPaise = totalPaise(cart.values.toList(), priceMode, roundOff, registration),
         )
         splitPayments = paymentDraft.payments
+        selectedCustomerId = state.getInt(KEY_CUSTOMER_ID, 0).takeIf { it > 0 }
+        selectedCustomerName = state.getString(KEY_CUSTOMER_NAME)?.takeIf { selectedCustomerId != null }
+        selectedCustomerScope = state.getString(KEY_CUSTOMER_SCOPE)
+        discardStaleCreditCustomer()
+        if (!CreditSalePolicy.requiresCustomer(paymentDraft.selectedMode)) clearCreditCustomer()
         return paymentDraft.selectedMode
     }
 
@@ -806,6 +928,9 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_PAYMENT_MODE = "payment_mode"
         private const val KEY_PAYMENT_MODES = "payment_modes"
         private const val KEY_PAYMENT_AMOUNTS = "payment_amounts_paise"
+        private const val KEY_CUSTOMER_ID = "credit_customer_id"
+        private const val KEY_CUSTOMER_NAME = "credit_customer_name"
+        private const val KEY_CUSTOMER_SCOPE = "credit_customer_scope"
         private const val KEY_CART = "cart_snapshot"
         private const val KEY_PRICE_MODE = "cart_price_mode"
         private const val KEY_ROUND_OFF = "cart_round_off"

@@ -43,6 +43,10 @@ fun customerLookupFailureForHttpStatus(status: Int): CustomerLookupFailure? = wh
 /** In-memory handle only: never put it or its session into a Bundle or log. */
 class CustomerLookupRequest internal constructor(internal val session: SessionAuthPolicy.Session?) {
     val entityName: String? get() = session?.selectedEntity?.legalName
+    val lookupId: String? get() = session?.lookupId
+    val scopeKey: String? get() = session?.let { selected ->
+        "${selected.lookupId}:${selected.selectedEntityId ?: 0}:${selected.selectedCompanyId.orEmpty()}"
+    }
 }
 
 class CustomerLookupAccess(private val currentSession: () -> SessionAuthPolicy.Session?) {

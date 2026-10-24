@@ -384,6 +384,7 @@ object PosApi {
             .apply {
                 if (sale.paymentsJson == null) put("payment_mode", sale.paymentMode)
                 else put("payments", JSONArray(sale.paymentsJson))
+                if (sale.partyId != null && sale.paymentMode == "credit") put("party_id", sale.partyId)
             }
             .toString()
 

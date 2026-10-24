@@ -123,6 +123,17 @@
     <string name="workspace_credit_notes_hint">Linked returns require server permissions. GST-adjusted notes remain pending compliance review.</string>
     <string name="workspace_debit_notes">Purchase returns &amp; debit notes</string>
     <string name="workspace_debit_notes_hint">Linked supplier returns require secure admin access. This till cannot post a debit note.</string>
+    <string name="credit_customer_select">Select customer for credit sale</string>
+    <string name="credit_customer_selected">Customer: %1$s</string>
+    <string name="credit_customer_title">Select customer</string>
+    <string name="credit_customer_loading">Loading customers…</string>
+    <string name="credit_customer_empty">No active customers found for this entity.</string>
+    <string name="credit_customer_unavailable">Could not load customers. Check the connection and try again.</string>
+    <string name="credit_customer_signin">Sign in again through More → Account to select customers.</string>
+    <string name="credit_customer_entity_required">Select an entity through More before selecting a customer.</string>
+    <string name="credit_customer_forbidden">Your account cannot select customers in this entity.</string>
+    <string name="credit_customer_api_unavailable">Customer lookup is not available on this server yet.</string>
+    <string name="credit_customer_required">Select a customer before charging a credit sale.</string>
     <string name="report_gstr1">GSTR-1</string>
     <string name="report_gstr1_hint">Review outward-supply reporting from posted documents.</string>
     <string name="report_gstr3b">GSTR-3B</string>
