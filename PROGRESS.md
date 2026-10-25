@@ -202,6 +202,20 @@ server branch before login, Books reports, item creation, party groups and the
 Company popup can be accepted against the real API. Production deployment is a
 separate approved action; no production migration or deploy was performed here.
 
+**Verification for the repair:**
+
+- Worker `npm run test:unit`: **580/580 passed**; Worker syntax checks passed.
+- Local Windows Gradle 8.9/JDK 17: `:app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` passed after fixing the popup/build issues.
+- GitHub Android run **40232416639** passed the same checks and the configured
+  `/items` API authentication smoke (**HTTP 200**). Manual-test artifact:
+  `.cloud-verification/hisab-ui-debug-66/outputs/apk/debug/app-debug.apk`;
+  package `com.hisab.pos.debug`, version `1.1.1-debug.66`.
+- Unauthenticated probes against the currently deployed Worker returned HTTP
+  **403** for `/auth/login`, `/reports/trial-balance`, `/party-groups` and
+  `/items`, so production compatibility with the current session-auth contract
+  is not yet confirmed. No production data was changed.
+
 ## Historical checkpoints (preserved; resume from the card above)
 
 ## Main-phase frontend checkpoint — Phase 3 service workspace — 2026-10-15
