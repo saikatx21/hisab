@@ -74,6 +74,23 @@ export function validateRole(role) {
   return role;
 }
 
+/** Company codes are human-entered tenant selectors, not arbitrary IDs. */
+export function validateCompanyCode(code) {
+  if (typeof code !== 'string') throw new AuthError('company_code must be a string');
+  const value = code.trim().toLowerCase();
+  if (value.length < 3 || value.length > 32 || !/^[a-z0-9][a-z0-9-]*$/.test(value)) {
+    throw new AuthError('company_code must be 3-32 lowercase letters, digits or hyphens');
+  }
+  return value;
+}
+
+export function validateCompanyName(name) {
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 120) {
+    throw new AuthError('legal_name is required and must be at most 120 characters');
+  }
+  return name.trim();
+}
+
 // ---------------------------------------------------------------------------
 // Password hashing (PBKDF2-SHA-256 via Web Crypto)
 // ---------------------------------------------------------------------------
@@ -185,6 +202,43 @@ export async function createUser(db, { companyId = 'default', username, password
 
   const id = Number(result?.lastInsertRowid ?? result?.meta?.last_row_id ?? 0);
   return { id, companyId, username: u, role: finalRole, displayName: String(displayName ?? ''), isFirst };
+}
+
+/** Create a company and its first owner atomically. */
+export async function createCompanyAndOwner(db, {
+  companyCode,
+  legalName,
+  username,
+  password,
+  displayName = '',
+}) {
+  const code = validateCompanyCode(companyCode);
+  const name = validateCompanyName(legalName);
+  const u = validateUsername(username);
+  validatePassword(password);
+  const companyId = crypto.randomUUID();
+  const passwordHash = await hashPassword(password);
+  await db.batch([
+    db.prepare(
+      'INSERT INTO companies (id, code, legal_name) VALUES (?, ?, ?)',
+    ).bind(companyId, code, name),
+    db.prepare(
+      `INSERT INTO auth_users
+         (company_id, username, password_hash, role, display_name)
+       VALUES (?, ?, ?, 'owner', ?)`,
+    ).bind(companyId, u, passwordHash, String(displayName ?? '')),
+  ]);
+  const owner = await db.prepare(
+    'SELECT id FROM auth_users WHERE company_id = ? AND username = ?',
+  ).bind(companyId, u).first();
+  return { id: companyId, code, legalName: name, username: u, userId: owner?.id ?? null };
+}
+
+export async function findCompanyByCode(db, companyCode) {
+  const code = validateCompanyCode(companyCode);
+  return db.prepare(
+    'SELECT id, code, legal_name, is_active FROM companies WHERE code = ?',
+  ).bind(code).first();
 }
 
 /**

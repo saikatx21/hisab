@@ -71,7 +71,8 @@ import {
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
-  createUser, authenticateLogin, createSession, resolveSession, revokeSession,
+  createUser, createCompanyAndOwner, findCompanyByCode,
+  authenticateLogin, createSession, resolveSession, revokeSession,
   AuthError,
 } from './userauth.js';
 import { planReturn, RefundRejection } from './refunds.js';
@@ -108,6 +109,15 @@ export default {
         const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
         const session = await resolveSession(env.DB, bearer);
         if (session) auth = session;
+      }
+      // A named session is the server-owned tenant boundary. Legacy shared
+      // tokens retain the deployment's historical COMPANY_ID behavior.
+      const deploymentCompanyId = companyIdFor(env);
+      if (auth?.authType === 'session' && auth.companyId) {
+        env = Object.assign(Object.create(env), {
+          COMPANY_ID: auth.companyId,
+          __DEPLOYMENT_COMPANY_ID: deploymentCompanyId,
+        });
       }
       const queryToken = pathname.startsWith('/images/') ? url.searchParams.get('t') : null;
       if (!auth && queryToken !== null) {
@@ -189,8 +199,9 @@ export default {
         route('/client-update', 'GET', null, () => json(clientUpdateManifest(env))) ??
         publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??
         publicRoute('/auth/login', 'POST', () => authLogin(request, env)) ??
-        route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
-        route('/auth/me', 'GET', null, () => authMe(auth)) ??
+         route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
+         route('/auth/me', 'GET', null, () => authMe(auth)) ??
+         publicRoute('/companies', 'POST', () => authCreateCompany(request, env)) ??
         route('/items', 'POST', 'inventory.write', () => createItem(request, env)) ??
         routeId('/items/:id', 'PATCH', 'inventory.write', p => updateItem(p.id, request, env)) ??
         routeId('/items/:id', 'DELETE', 'inventory.write', p => deactivateItem(p.id, env)) ??
@@ -390,11 +401,70 @@ async function authRegister(request, env, auth) {
   }
 }
 
-/** Verify credentials and issue a session token (shown once). */
-async function authLogin(request, env) {
-  const companyId = env.COMPANY_ID || 'default';
+/**
+ * Create a company and its first owner, then issue the first session. This is
+ * the client onboarding boundary; the client never chooses a raw company_id.
+ */
+async function authCreateCompany(request, env) {
   try {
     const body = await readJson(request);
+    const company = await createCompanyAndOwner(env.DB, {
+      companyCode: body?.company_code,
+      legalName: body?.legal_name,
+      username: body?.username,
+      password: body?.password,
+      displayName: body?.display_name ?? '',
+    });
+    if (!company.userId) throw new AuthError('company owner could not be created', 500);
+    const meta = clientMeta(request);
+    const session = await createSession(env.DB, {
+      userId: company.userId,
+      companyId: company.id,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    return json({
+      token: session.token,
+      expires_at: session.expiresAt,
+      company: {
+        id: company.id,
+        code: company.code,
+        legal_name: company.legalName,
+      },
+      user: {
+        id: company.userId,
+        username: company.username,
+        role: 'owner',
+        display_name: body?.display_name ?? '',
+        company_id: company.id,
+        company_code: company.code,
+      },
+    }, 201);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    if (/UNIQUE constraint failed.*companies\.code/i.test(err?.message ?? '')) {
+      return json({ error: 'company_code already exists' }, 409);
+    }
+    if (/UNIQUE constraint failed.*auth_users/i.test(err?.message ?? '')) {
+      return json({ error: 'owner username already exists' }, 409);
+    }
+    throw err;
+  }
+}
+
+/** Verify credentials and issue a session token (shown once). */
+async function authLogin(request, env) {
+  try {
+    const body = await readJson(request);
+    let companyId = env.COMPANY_ID || 'default';
+    let company = null;
+    if (body?.company_code !== undefined) {
+      company = await findCompanyByCode(env.DB, body.company_code);
+      if (!company || company.is_active !== 1) {
+        throw new AuthError('invalid company code or username/password', 401);
+      }
+      companyId = company.id;
+    }
     const user = await authenticateLogin(env.DB, {
       companyId, username: body?.username, password: body?.password,
     });
@@ -411,6 +481,8 @@ async function authLogin(request, env) {
         role: user.role,
         display_name: user.displayName,
         company_id: companyId,
+        company_code: company?.code ?? null,
+        company_name: company?.legal_name ?? null,
       },
     });
   } catch (err) {
@@ -1206,7 +1278,22 @@ async function listCustomers(env, auth) {
   const authErr = requireAuth(auth, 'customers.read');
   if (authErr) return authErr;
   const companyId = companyIdFor(env);
+  const deploymentCompanyId = env.__DEPLOYMENT_COMPANY_ID ?? companyId;
   if (auth.companyId !== companyId) return json({ error: 'forbidden' }, 403);
+  if (auth.companyId !== deploymentCompanyId) {
+    // A multi-company session is allowed only after the company registry exists
+    // and contains the requested tenant. Older fixtures/deployments retain the
+    // historical single-company boundary.
+    let registered = false;
+    try {
+      registered = Boolean(await env.DB.prepare(
+        'SELECT 1 FROM companies WHERE id = ?',
+      ).bind(auth.companyId).first());
+    } catch {
+      registered = false;
+    }
+    if (!registered) return json({ error: 'forbidden' }, 403);
+  }
 
   const { results } = await env.DB.prepare(
     `SELECT id, code, name FROM parties

@@ -25,7 +25,7 @@ const migrations = [
   '0012_service_billing_gating.sql', '0013_service_invoices.sql',
   '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
   '0016_service_wip.sql', '0017_service_over_time.sql',
-  '0018_auth_users_sessions.sql',
+  '0018_auth_users_sessions.sql', '0024_companies.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
@@ -66,7 +66,51 @@ function fixture(t, { companyId = 'default' } = {}) {
 }
 
 const register = (f, body, token) => f.call('/auth/register', { method: 'POST', body, token });
+const createCompany = (f, body) => f.call('/companies', { method: 'POST', body });
 const login = (f, body) => f.call('/auth/login', { method: 'POST', body });
+
+test('client company creation creates the first owner and returns a session', async t => {
+  const f = fixture(t);
+  const r = await createCompany(f, {
+    company_code: 'acme-books',
+    legal_name: 'Acme Books Pvt Ltd',
+    username: 'founder',
+    password: 'hunter2hunter',
+    display_name: 'Founder',
+  });
+  const body = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(body));
+  assert.equal(body.company.code, 'acme-books');
+  assert.equal(body.company.legal_name, 'Acme Books Pvt Ltd');
+  assert.equal(body.user.role, 'owner');
+  assert.match(body.token, /^[0-9a-f]{64}$/);
+
+  const me = await f.call('/auth/me', { token: body.token });
+  assert.equal(me.status, 200);
+  assert.equal((await me.json()).company_id, body.company.id);
+});
+
+test('company-code login selects the requested isolated company account', async t => {
+  const f = fixture(t);
+  await createCompany(f, {
+    company_code: 'blue-shop',
+    legal_name: 'Blue Shop',
+    username: 'owner',
+    password: 'hunter2hunter',
+  });
+  const good = await login(f, {
+    company_code: 'blue-shop', username: 'owner', password: 'hunter2hunter',
+  });
+  const goodBody = await good.json();
+  assert.equal(good.status, 200, JSON.stringify(goodBody));
+  assert.equal(goodBody.user.company_code, 'blue-shop');
+  assert.equal(goodBody.user.company_name, 'Blue Shop');
+
+  const bad = await login(f, {
+    company_code: 'wrong-shop', username: 'owner', password: 'hunter2hunter',
+  });
+  assert.equal(bad.status, 401);
+});
 
 test('first registration bootstraps an owner even if another role is requested', async t => {
   const f = fixture(t);
