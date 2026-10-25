@@ -131,6 +131,7 @@ class MainActivity : AppCompatActivity() {
         themeManager = ThemeManager(this)
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
+        PosApi.restoreSession(this)
         // The till renders financial information. Prevent OS screenshots and
         // screen-recording captures without affecting bill sharing intents.
         window.setFlags(
@@ -140,6 +141,7 @@ class MainActivity : AppCompatActivity() {
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
         b.syncStatus.setOnClickListener { showSyncQueue() }
+        b.clearSale.setOnClickListener { confirmClearSale() }
         inactivityLock = InactivityLockController(this)
         inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
         inactivityLock.install()
@@ -414,6 +416,23 @@ class MainActivity : AppCompatActivity() {
             else -> line.qty = qty
         }
         renderCart()
+    }
+
+    private fun confirmClearSale() {
+        if (cart.isEmpty()) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Clear current sale?")
+            .setMessage("Remove all items and payment selections from this checkout?")
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton("Clear") { _, _ ->
+                cart.clear()
+                splitPayments = emptyList()
+                clearCreditCustomer()
+                cartView.lastId = null
+                renderCart()
+                b.entry.requestFocus()
+            }
+            .show()
     }
 
     private fun renderCart() {

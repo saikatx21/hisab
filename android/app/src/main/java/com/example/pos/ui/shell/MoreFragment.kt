@@ -21,7 +21,6 @@ import kotlinx.coroutines.withContext
 /** Settings and app information. Only the display preference is persisted here. */
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
-    private var signedInUser: String? = null
     private var merchantUpiVpa: String? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -45,7 +44,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         ) { ThemeDialog(requireContext(), themeManager).show() }
 
         val account = Sections.section(b.pageBody, getString(R.string.more_section_account))
-        val user = signedInUser
+        val user = PosApi.currentUsername
         Sections.row(
             account,
             R.drawable.ic_lock,
@@ -53,6 +52,15 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             if (user != null) getString(R.string.login_signed_in, user, "session")
             else getString(R.string.login_signed_out),
         ) { if (user != null) confirmSignOut() else showLogin() }
+
+        val company = Sections.section(b.pageBody, getString(R.string.more_section_company))
+        Sections.row(
+            company,
+            R.drawable.ic_cloud,
+            getString(R.string.company_title),
+            PosApi.currentCompanyId?.let { "Server company · $it" }
+                ?: getString(R.string.company_signed_out),
+        ) { showCompany() }
 
         val business = Sections.section(b.pageBody, getString(R.string.more_section_business))
         val vpa = merchantUpiVpa
@@ -132,7 +140,6 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 viewLifecycleOwner.lifecycleScope.launch {
                     val session = withContext(Dispatchers.IO) { PosApi.login(username, password) }
                     if (session != null) {
-                        signedInUser = session.username
                         Toast.makeText(
                             requireContext(),
                             getString(R.string.login_success, session.username),
@@ -177,11 +184,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     private fun confirmSignOut() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.login_title)
-            .setMessage(getString(R.string.login_signed_in, signedInUser ?: "", "session"))
+            .setMessage(getString(R.string.login_signed_in, PosApi.currentUsername ?: "", "session"))
             .setPositiveButton(R.string.login_signout_action) { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
                     withContext(Dispatchers.IO) { PosApi.logout() }
-                    signedInUser = null
                     Toast.makeText(requireContext(), R.string.login_signed_out_toast, Toast.LENGTH_SHORT).show()
                     render()
                 }
@@ -190,10 +196,40 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .show()
     }
 
+    private fun showCompany() {
+        if (!PosApi.signedIn) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.company_title)
+                .setMessage(R.string.company_signed_out)
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_title)
+            .setMessage(R.string.company_loading)
+            .setPositiveButton(R.string.close, null)
+            .create()
+        dialog.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+            if (!isAdded || !dialog.isShowing) return@launch
+            dialog.setMessage(
+                profile?.let {
+                    getString(
+                        R.string.company_details,
+                        it.legalName.ifBlank { "Unnamed company" },
+                        it.companyId,
+                    )
+                } ?: getString(R.string.company_unavailable),
+            )
+        }
+    }
+
     private val vpaShape = Regex("^[A-Za-z0-9][A-Za-z0-9._-]+@[A-Za-z0-9]{2,}$")
 
     private fun showUpiSettings() {
-        if (signedInUser == null) {
+        if (!PosApi.signedIn) {
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.business_upi_dialog_title)
                 .setMessage(R.string.business_upi_requires_signin)

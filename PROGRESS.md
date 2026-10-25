@@ -177,6 +177,31 @@ configuration. No physical-device acceptance has been run.
   was not visible yet; no release APK is claimed until `com.hisab.pos` is built
   with the protected `hisab-upload-key`.
 
+### Android popup/account/POS repair — 2026-10-25
+
+- Added encrypted Android Keystore session persistence. Account login now
+  survives process death and fragment recreation; logout clears the encrypted
+  credential and server session. The More screen reads the live `PosApi` session
+  instead of a fragment-local flag.
+- Added a server-backed Company popup showing the current company ID and legal
+  name. Company switching is intentionally not invented: this deployment binds
+  one company per server `COMPANY_ID`.
+- Books now calls the server report endpoints for owner/admin sessions and shows
+  the response in scrollable report popups instead of leaving every report
+  permanently locked after login.
+- Stock now includes an owner/admin Add item popup that posts `POST /items` to
+  the Worker with integer-paise prices, GST rate, HSN/SAC, unit, code and
+  barcode; refreshes remain server-backed.
+- POS entry now includes quantity guidance (`2*item`), a confirmation popup to
+  clear the current sale, and clearer server-posted versus pending-sale states.
+- Bumped the Android release version to `1.1.1` / base version code `3` for the
+  next APK.
+
+**Release dependency:** the production Worker must be deployed from the reviewed
+server branch before login, Books reports, item creation, party groups and the
+Company popup can be accepted against the real API. Production deployment is a
+separate approved action; no production migration or deploy was performed here.
+
 ## Historical checkpoints (preserved; resume from the card above)
 
 ## Main-phase frontend checkpoint — Phase 3 service workspace — 2026-10-15

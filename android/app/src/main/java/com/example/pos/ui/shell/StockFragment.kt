@@ -11,6 +11,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
+import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.databinding.DialogStockAdjustBinding
 import com.example.pos.databinding.FragmentStockBinding
 import com.example.pos.net.PosApi
@@ -41,6 +42,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueSearch.doAfterTextChanged { render() }
         b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
+        b.createItem.setOnClickListener { showCreateItem() }
         b.empty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
     }
 
@@ -168,6 +170,82 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             builder.setNeutralButton(R.string.stock_adjust_action) { _, _ -> showAdjust(item) }
         }
         builder.show().window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun showCreateItem() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.item_create_requires_admin, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val content = DialogItemCreateBinding.inflate(layoutInflater)
+        val kinds = listOf("good", "service")
+        val gstRates = listOf(0, 25, 300, 500, 1200, 1800, 2800)
+        val gstLabels = listOf("0%", "0.25%", "3%", "5%", "12%", "18%", "28%")
+        val units = listOf("PCS", "KGS", "GMS", "LTR", "MLT", "MTR", "BOX", "PAC", "BAG", "DOZ", "BTL", "TUB", "SET", "PRS", "NOS", "NA")
+        content.itemKind.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, kinds))
+        content.itemGstRate.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, gstLabels))
+        content.itemUnit.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, units))
+        content.itemKind.setText(kinds.first(), false)
+        content.itemGstRate.setText(gstLabels.first(), false)
+        content.itemUnit.setText(units.first(), false)
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.item_create)
+            .setView(content.root)
+            .setPositiveButton(R.string.item_create_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val id = content.itemId.text?.toString().orEmpty().trim()
+                val name = content.itemName.text?.toString().orEmpty().trim()
+                val pricePaise = rupeesToPaise(content.itemPrice.text?.toString())
+                val kind = content.itemKind.text?.toString().orEmpty()
+                val gstIndex = gstLabels.indexOf(content.itemGstRate.text?.toString().orEmpty())
+                val gstRateBps = gstRates.getOrNull(gstIndex)
+                val unit = content.itemUnit.text?.toString().orEmpty()
+                val taxCode = content.itemTaxCode.text?.toString().orEmpty().trim()
+                if (!Regex("^[a-z0-9][a-z0-9_-]{0,62}$").matches(id) || name.isBlank() ||
+                    pricePaise == null || pricePaise < 0 || kind !in kinds ||
+                    gstRateBps == null || unit !in units
+                ) {
+                    content.itemStatus.visibility = View.VISIBLE
+                    content.itemStatus.setText(R.string.item_create_invalid)
+                    return@setOnClickListener
+                }
+                content.itemStatus.visibility = View.VISIBLE
+                content.itemStatus.setText(R.string.item_create_working)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createItem(
+                            id = id,
+                            name = name,
+                            kind = kind,
+                            pricePaise = pricePaise,
+                            gstRateBps = gstRateBps,
+                            unit = unit,
+                            taxCode = taxCode,
+                            code = content.itemCode.text?.toString().orEmpty(),
+                            barcode = content.itemBarcode.text?.toString().orEmpty(),
+                        )
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Snackbar.make(b.root, R.string.item_create_success, Snackbar.LENGTH_SHORT).show()
+                            refreshCatalog()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.itemStatus.text = getString(R.string.item_create_requires_admin)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.itemStatus.text = getString(R.string.stock_refresh_failed)
+                        is PosApi.WriteResult.Rejected ->
+                            content.itemStatus.text = getString(R.string.item_create_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */

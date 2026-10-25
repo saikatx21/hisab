@@ -76,6 +76,12 @@
 
     <!-- Account sign-in (Phase 5 session auth) -->
     <string name="more_section_account">Account</string>
+    <string name="more_section_company">Company</string>
+    <string name="company_title">Current company</string>
+    <string name="company_signed_out">Sign in to view the server company.</string>
+    <string name="company_loading">Loading company details…</string>
+    <string name="company_unavailable">Company details could not be loaded from the server.</string>
+    <string name="company_details">Company: %1$s\nServer company ID: %2$s\n\nCompany selection is controlled by the server deployment.</string>
     <string name="login_title">Account sign-in</string>
     <string name="login_signed_out">Not signed in</string>
     <string name="login_signed_in">Signed in as %1$s (%2$s)</string>

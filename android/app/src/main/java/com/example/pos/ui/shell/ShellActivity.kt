@@ -53,6 +53,7 @@ class ShellActivity : AppCompatActivity() {
         themeManager = ThemeManager(this)
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
+        PosApi.restoreSession(this)
         // Every tab can show business figures; block screenshots and recordings.
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,

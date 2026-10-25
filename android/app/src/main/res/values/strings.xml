@@ -46,6 +46,13 @@
     <string name="stock_refresh_success">Catalogue refreshed on this device.</string>
     <string name="stock_refresh_failed">Refresh failed. The saved catalogue is unchanged.</string>
     <string name="stock_refresh_not_configured">Configure the API connection before refreshing the catalogue.</string>
+    <string name="item_create">Add item</string>
+    <string name="item_create_requires_admin">Sign in as owner or admin to add an item.</string>
+    <string name="item_create_action">Create item</string>
+    <string name="item_create_working">Creating item on the server…</string>
+    <string name="item_create_success">Item created on the server.</string>
+    <string name="item_create_failed">Could not create item: %1$s</string>
+    <string name="item_create_invalid">Enter an ID, name, price and the required HSN/SAC fields.</string>
     <string name="stock_search_hint">Search name, code, barcode or HSN/SAC</string>
     <string name="stock_filter_all">All items</string>
     <string name="stock_filter_goods">Goods</string>
@@ -127,6 +134,7 @@
     <string name="books_section_access">Accounting access</string>
     <string name="signin_required_title">Secure sign-in required</string>
     <string name="signin_required_body">Books and reports will be available when server-side sign-in and permissions are connected. This app does not yet provide accountant sign-in.</string>
+    <string name="report_load_failed">The server did not return this report. Check the connection and permissions.</string>
     <string name="books_section_boundary">Current access boundary</string>
     <string name="books_boundary_sell">Counter sales</string>
     <string name="books_boundary_sell_hint">Sell uses the till connection when online and saves the checkout locally first.</string>

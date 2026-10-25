@@ -1,9 +1,11 @@
 package com.example.pos.net
 
+import android.content.Context
 import com.example.pos.BuildConfig
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.auth.SessionAuthPolicy
+import com.example.pos.auth.SessionCredentialStore
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.update.ClientUpdate
 import okhttp3.MediaType.Companion.toMediaType
@@ -46,6 +48,7 @@ object PosApi {
     // approved dependency). On process death the user signs in again.
     @Volatile private var sessionToken: String? = null
     @Volatile private var session: com.example.pos.auth.SessionAuthPolicy.Session? = null
+    @Volatile private var persistenceContext: Context? = null
     /**
      * Fast session-scoped customer cache. The durable cache is tenant-scoped in
      * Room; this copy avoids a database hop when the same login opens the picker
@@ -62,6 +65,9 @@ object PosApi {
 
     /** The signed-in username, or null. */
     val currentUsername: String? get() = session?.username
+
+    /** Server-authoritative company scope for the current account. */
+    val currentCompanyId: String? get() = session?.companyId
 
     /** Non-credential scope for a picker/selection; never persisted as authentication. */
     val customerLookupSessionId: String?
@@ -90,9 +96,39 @@ object PosApi {
             if (session != null) {
                 sessionToken = session.token
                 this.session = session
+                persistenceContext?.let { context ->
+                    SessionCredentialStore(context).save(
+                        SessionCredentialStore.SavedSession(
+                            token = session.token,
+                            userId = session.userId,
+                            username = session.username,
+                            role = session.role,
+                            displayName = session.displayName,
+                            companyId = session.companyId,
+                        ),
+                    )
+                }
             }
             session
         }
+    }
+
+    /** Restore an encrypted session after process death, if one exists. */
+    fun restoreSession(context: Context) {
+        persistenceContext = context.applicationContext
+        if (sessionToken != null) return
+        val saved = SessionCredentialStore(context).load() ?: return
+        if (saved.token.isBlank() || saved.username.isBlank() || saved.role.isBlank()) return
+        val restored = SessionAuthPolicy.Session(
+            token = saved.token,
+            userId = saved.userId,
+            username = saved.username,
+            role = saved.role,
+            displayName = saved.displayName,
+            companyId = saved.companyId,
+        )
+        sessionToken = restored.token
+        session = restored
     }
 
     /** Revoke the current session server-side and clear it locally. */
@@ -107,6 +143,7 @@ object PosApi {
         sessionToken = null
         session = null
         synchronized(customerCache) { customerCache.clear() }
+        persistenceContext?.let { SessionCredentialStore(it).clear() }
         return ok
     }
 
@@ -244,6 +281,7 @@ object PosApi {
                 roundOff = o.optBoolean("round_off_enabled", true),
                 registration = o.optString("gst_registration", "regular"),
                 billFormat = o.optString("bill_format", "58mm"),
+                legalName = o.optString("legal_name", ""),
             )
         }
     }
@@ -310,7 +348,16 @@ object PosApi {
         val roundOff: Boolean,
         val billFormat: String,
         val registration: String = "regular",
+        val legalName: String = "",
     )
+
+    data class CompanyProfile(val companyId: String, val legalName: String)
+
+    /** The current server-selected company; this deployment does not allow client-side switching. */
+    fun fetchCompanyProfile(): CompanyProfile? =
+        currentCompanyId?.let { companyId ->
+            fetchShop()?.let { CompanyProfile(companyId, it.legalName) }
+        }
 
     /** A rendered bill, plus the invoice number to name the file after. */
     data class Bill(val html: String, val invoiceNo: String?)
@@ -487,6 +534,35 @@ object PosApi {
             productId, direction, qty, reason, costPaise, clientRef, narration,
         )
         return sessionPost("/stock-adjustments", body)
+    }
+
+    /** Create an item through the admin-gated server route. */
+    fun createItem(
+        id: String,
+        name: String,
+        kind: String,
+        pricePaise: Int,
+        gstRateBps: Int,
+        unit: String,
+        taxCode: String,
+        code: String,
+        barcode: String,
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = JSONObject()
+            .put("id", id.trim())
+            .put("name", name.trim())
+            .put("kind", kind)
+            .put("price", pricePaise)
+            .put("gst_rate_bps", gstRateBps)
+            .put("unit", unit)
+            .put("tax_code", taxCode.trim())
+            .apply {
+                if (code.trim().isNotEmpty()) put("code", code.trim())
+                if (barcode.trim().isNotEmpty()) put("barcode", barcode.trim())
+            }
+            .toString()
+        return sessionPost("/items", body)
     }
 
     /** Minimal cashier projection. No contact, tax, supplier or financial fields. */
