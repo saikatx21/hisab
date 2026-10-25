@@ -4,7 +4,8 @@
 
 ## Current resume card — Phase 6 Android customer/party continuation — 2026-10-24
 
-**Branch:** `feat/p5-auth-foundation`; based on pushed commit `6c1bba0`.
+**Branch:** `feat/p5-auth-foundation`; pushed release-prep commit `719fcec` and
+tag `v1.1.0`.
 **Scope:** the online customer lookup checkpoint is extended with a
 tenant-scoped Room customer cache, owner/admin party-master editing, party
 groups, and server-first Android checkout behavior (Phase 6 party workflow with
@@ -166,6 +167,15 @@ configuration. No physical-device acceptance has been run.
 - Local unsigned release assembly reached `packageRelease` but correctly
   stopped because the protected `hisab` signing config has no local keystore.
   Run Codemagic `android-fast-verify` for the signed `com.hisab.pos` APK.
+- GitHub Android run **40228228831** for commit `719fcec` passed the debug unit
+  tests, debug assembly, lint, stable debug signing setup and API `/items`
+  authentication check (**HTTP 200**). Downloaded artifact:
+  `.cloud-verification/hisab-ui-debug-65/outputs/apk/debug/app-debug.apk`;
+  it is package `com.hisab.pos.debug`, version `1.1.0-debug.65`, and is a
+  manual-test APK, not the signed release package.
+- The `v1.1.0` tag is pushed. A Codemagic signed-release result/GitHub release
+  was not visible yet; no release APK is claimed until `com.hisab.pos` is built
+  with the protected `hisab-upload-key`.
 
 ## Historical checkpoints (preserved; resume from the card above)
 
