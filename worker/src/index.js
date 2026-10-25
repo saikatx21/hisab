@@ -405,7 +405,13 @@ async function authLogin(request, env) {
     return json({
       token: session.token,
       expires_at: session.expiresAt,
-      user: { id: user.id, username: user.username, role: user.role, display_name: user.displayName },
+      user: {
+        id: user.id,
+        username: user.username,
+        role: user.role,
+        display_name: user.displayName,
+        company_id: companyId,
+      },
     });
   } catch (err) {
     if (err instanceof AuthError) return json({ error: err.message }, err.status);

@@ -1,13 +1,15 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-23
+**Last Updated:** 2026-10-25
 
-## Current resume card — restricted online cashier customer lookup — 2026-10-23
+## Current resume card — Phase 6 Android customer/party continuation — 2026-10-24
 
-**Branch:** `feat/p5-auth-foundation`; implementation committed/pushed as `6c1bba0`.
-**Scope:** owner approved step 1 only: online customer lookup and Android picker
-(Phase 6 party workflow with Phase 5 RBAC; spec §§9.1, 9.3, 10.2).
-Offline caching, migrations and production deployment remain separate.
+**Branch:** `feat/p5-auth-foundation`; based on pushed commit `6c1bba0`.
+**Scope:** the online customer lookup checkpoint is extended with a
+tenant-scoped Room customer cache, owner/admin party-master editing, party
+groups, and server-first Android checkout behavior (Phase 6 party workflow with
+Phase 5 RBAC; spec §§9.1, 9.3, 10.2). Cloud signed-release verification and
+device acceptance remain pending; production deployment remains separate.
 
 ### Implemented and cloud-build verified
 
@@ -73,11 +75,127 @@ Offline caching, migrations and production deployment remain separate.
   roles cannot select; empty/failure messages are truthful; logout/login and
   Activity recreation do not reuse another login's selection; cash/UPI remain
   unattributed. Use disposable data for financial flow tests.
-- Offline customer cache and Room migration still require their own approved
-  step. No new compliance questions for this read-only lookup.
+- Persistent customer cache and its Room migration are now implemented in the
+  next bounded app slice below. No new compliance questions for this read-only
+  lookup.
+
+### Phase 6 app-side continuation — session-scoped offline customer lookup — 2026-10-24
+
+- Added a bounded app-only cache for the customer picker. After one successful
+  `/customers` lookup, the Credit picker can open the last successful list
+  immediately when the network is unavailable, then refreshes in the background.
+- Cache entries are keyed by the non-secret live-login identity already used by
+  the picker. Logout clears the cache; a different login cannot reuse the old
+  party IDs. Cash, UPI, card and split modes still clear customer attribution.
+- This slice intentionally does **not** add a Room table or migration. The
+  persisted offline customer cache remains a separate reviewed schema step; the
+  current cache is process-memory only and is discarded on logout/process death.
+- Added pure policy coverage for same-session/non-empty cache use and cross-login
+  rejection in `CustomerCachePolicyTest.kt`.
+- No Worker route, ledger entry, tax calculation, numbering rule, or production
+  deployment changed.
+
+### Phase 6 app-side continuation — tenant-scoped Room customer cache — 2026-10-24
+
+- Added Room schema version 5 with `CustomerEntity` keyed by server-provided
+  `company_id` plus party ID. Only the cashier-safe `{id, code, name}` projection
+  is cached; GSTIN, contacts, credit terms, balances and supplier rows are not.
+- Added atomic `replaceCustomerCache(scope, rows)` DAO behavior and
+  `MIGRATION_4_5`. Existing catalog and unsynced-sale data are preserved; the
+  migration only creates the new cache table and index.
+- `/auth/login` now returns `user.company_id`, and the Android session parser
+  records it. Missing older responses safely use the `default` scope.
+- The credit picker reads the fast same-login cache first, then the tenant-scoped
+  Room cache, and refreshes successful server results atomically in the
+  background. A queued credit sale still captures the selected party ID before
+  leaving the screen.
+- Added session-company parser tests. No financial posting, tax, numbering,
+  Worker migration or production deployment changed.
+
+**Verification status:** Worker checks are run below. The local Windows Android
+toolchain verified `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`;
+the signed release still requires the protected Codemagic keystore/API
+configuration. No physical-device acceptance has been run.
+
+### Phase 6 app-side continuation — party master edit — 2026-10-24
+
+- Added an owner/admin-only edit action to the Android party ledger dialog. It
+  edits code, name, customer/supplier type, GSTIN and phone through the existing
+  `PATCH /parties/:id` route, then reloads the party list.
+- Empty GSTIN/phone values are sent intentionally so the server can clear old
+  optional fields. Opening-balance fields are never sent; their posted ledger
+  entry remains immutable.
+- Added `sessionPatch` and `PosApi.updateParty`, plus pure request-body coverage
+  in `PartyPolicyTest.kt`. No new migration, ledger posting, tax calculation,
+  numbering rule or dependency was added.
+
+### Phase 6 app-side continuation — party groups — 2026-10-24
+
+- Added an owner/admin-only Party groups action to the Android party screen.
+  It lists the server-backed groups and opens an in-app create form for name,
+  label and description.
+- Added `PartyGroupPolicy`, `PosApi.fetchPartyGroups` and
+  `PosApi.createPartyGroup`. Group creation uses the existing admin session and
+  does not create a voucher or journal entry.
+- Added pure validation/body tests and the group-create layout. Assignment of a
+  party to a group is now available from the existing party edit dialog. The
+  same control also sends an explicit `group_id: null` when an owner/admin
+  chooses “No group”.
+
+### Stable APK preparation — 2026-10-25
+
+- Changed Android checkout behavior so a sale is never presented as complete
+  from local storage alone. The client first persists an idempotent sale intent,
+  immediately posts it through `PosApi` to the Worker, and marks it posted only
+  after a successful server response. Network/5xx failures remain explicitly
+  pending for WorkManager retry; 4xx server rejections remain visible as failed
+  and the checkout is not cleared.
+- Cached catalog data is display-only until the current session has successfully
+  fetched the server catalog. Charging is disabled when the API is not configured
+  or the server catalog has not loaded.
+- Party, group, ledger, stock-adjustment, customer lookup, report, UPI and sale
+  actions continue to use `PosApi`; Room is limited to cache and durable retry
+  state. No mock or local-only financial posting path is used.
+
+**Verification for this slice:**
+
+- Worker focused auth/customer run: **65/65 passed**.
+- `node --check src/index.js`, `node --check test/customers-http.test.js`: passed.
+- Local Android verification passed through the Windows Gradle 8.9/JDK 17
+  toolchain: `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+- Local unsigned release assembly reached `packageRelease` but correctly
+  stopped because the protected `hisab` signing config has no local keystore.
+  Run Codemagic `android-fast-verify` for the signed `com.hisab.pos` APK.
 
 ## Historical checkpoints (preserved; resume from the card above)
 
+## Main-phase frontend checkpoint — Phase 3 service workspace — 2026-10-15
+
+The beta track is being developed separately, so this session resumed the main
+Phase 3 frontend. The Android service workspace is now a **read-only API-backed
+view** of the existing service master/capture routes: services, date-effective
+rate cards, projects, and timesheets. It also keeps device-cached service items
+visible when the API is unavailable. No create/edit action, billing action, WIP
+action, revenue recognition, or journal posting was added.
+
+The current checkout is still `feat/p5-auth-foundation` with unrelated beta
+changes already present; these Phase 3 frontend edits are intentionally not
+mixed into or removed from that work.
+
+- Added typed service DTOs and read-only `PosApi` calls using the existing
+  `inventory.read` till token; this does not depend on the beta session-auth
+  flow.
+- Replaced the placeholder `ServicesFragment` dialogs with loading, empty,
+  connection, per-section failure, cached-data, and list states.
+- Added exact integer-paise, minute, and GST-rate display helpers with JVM tests.
+- Worker baseline after the frontend change: `npm run test:unit` = **555/555**.
+- Android verification is **blocked locally**: this WSL checkout has no Linux
+  Android SDK/AAPT; the ignored `local.properties` points to a Windows SDK and
+  Gradle reports Build Tools 34.0.0 as missing/corrupted. Run the cloud Android
+  workflow for `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+
+**Next main-phase action:** run the Android cloud build, then perform the manual
+device check for More → Services with a configured API and a read-capable till.
 
 **Branch:** `feat/p3-over-time-billing` (local feature branch; not pushed)
 

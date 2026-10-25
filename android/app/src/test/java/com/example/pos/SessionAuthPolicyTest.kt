@@ -77,4 +77,16 @@ class SessionAuthPolicyTest {
         assertFalse(first.lookupId == first.token)
         assertFalse(first.lookupId == second.lookupId)
     }
+
+    @Test fun parsesTheServerCompanyForTenantScopedOfflineCache() {
+        val json = """{"token":"test-token","user":{"id":1,"username":"cashier","role":"sales","company_id":"entity-b"}}"""
+        val session = SessionAuthPolicy.parseLogin(json)!!
+        assertEquals("entity-b", session.companyId)
+    }
+
+    @Test fun oldLoginResponsesUseTheSafeDefaultCompanyScope() {
+        val json = """{"token":"test-token","user":{"id":1,"username":"cashier","role":"sales"}}"""
+        val session = SessionAuthPolicy.parseLogin(json)!!
+        assertEquals("default", session.companyId)
+    }
 }

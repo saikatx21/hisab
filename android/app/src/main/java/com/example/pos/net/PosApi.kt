@@ -46,6 +46,13 @@ object PosApi {
     // approved dependency). On process death the user signs in again.
     @Volatile private var sessionToken: String? = null
     @Volatile private var session: com.example.pos.auth.SessionAuthPolicy.Session? = null
+    /**
+     * Fast session-scoped customer cache. The durable cache is tenant-scoped in
+     * Room; this copy avoids a database hop when the same login opens the picker
+     * repeatedly. A customer ID from one login must never be reused by another
+     * login through this fast path.
+     */
+    private val customerCache = mutableMapOf<String, List<Customer>>()
 
     val signedIn: Boolean get() = sessionToken != null
 
@@ -59,6 +66,10 @@ object PosApi {
     /** Non-credential scope for a picker/selection; never persisted as authentication. */
     val customerLookupSessionId: String?
         get() = session?.takeIf { signedIn && SessionAuthPolicy.canReadCustomers(it.role) }?.lookupId
+
+    /** Server-authoritative tenant scope for the minimal local customer cache. */
+    val customerCacheScope: String?
+        get() = session?.takeIf { signedIn && SessionAuthPolicy.canReadCustomers(it.role) }?.companyId
 
     /**
      * Log in with a username/password. Returns the Session on success (and
@@ -95,6 +106,7 @@ object PosApi {
         val ok = runCatching { http.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
         sessionToken = null
         session = null
+        synchronized(customerCache) { customerCache.clear() }
         return ok
     }
 
@@ -435,6 +447,27 @@ object PosApi {
         }.getOrDefault(WriteResult.NetworkError)
     }
 
+    private fun sessionPatch(path: String, body: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .patch(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
     /**
      * Post a stock-in/out adjustment. The server posts the ledger entry and
      * updates FIFO lots; this client only builds a valid request. Requires a
@@ -489,9 +522,22 @@ object PosApi {
                         require(it.id > 0 && it.code.isNotBlank() && it.name.isNotBlank())
                     }
                 }
+                synchronized(customerCache) { customerCache[current.lookupId] = customers }
                 CustomerLookupResult.Loaded(customers, current.lookupId)
             }
         }.getOrElse { CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.CONNECTION) }
+    }
+
+    /** Return the last successful customer lookup for this live login, if any. */
+    fun cachedCustomers(): CustomerLookupResult {
+        val current = session
+            ?: return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+        if (!SessionAuthPolicy.canReadCustomers(current.role)) {
+            return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.FORBIDDEN)
+        }
+        val customers = synchronized(customerCache) { customerCache[current.lookupId] }
+            ?: return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.CONNECTION)
+        return CustomerLookupResult.Loaded(customers, current.lookupId)
     }
 
     /** A party row as listed by GET /parties. */
@@ -502,6 +548,14 @@ object PosApi {
         val partyType: String,
         val gstin: String?,
         val phone: String?,
+        val groupId: Int? = null,
+    )
+
+    data class PartyGroup(
+        val id: Int,
+        val name: String,
+        val label: String?,
+        val description: String?,
     )
 
     /** List parties (admin.all). Returns null on failure/not-signed-in. */
@@ -522,6 +576,29 @@ object PosApi {
                         partyType = o.optString("party_type", ""),
                         gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
                         phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
+                        groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** List party groups for the signed-in owner/admin. */
+    fun fetchPartyGroups(): List<PartyGroup>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/party-groups")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    PartyGroup(
+                        id = o.optInt("id"),
+                        name = o.optString("name", ""),
+                        label = if (o.isNull("label")) null else o.optString("label").ifEmpty { null },
+                        description = if (o.isNull("description")) null else o.optString("description").ifEmpty { null },
                     )
                 }
             }
@@ -540,6 +617,28 @@ object PosApi {
         if (sessionToken == null) return WriteResult.NotSignedIn
         val body = com.example.pos.party.PartyPolicy.requestBody(code, name, type, gstin, phone, email)
         return sessionPost("/parties", body)
+    }
+
+    /** Update editable party master fields; opening balances are never sent. */
+    fun updateParty(
+        partyId: Int,
+        code: String,
+        name: String,
+        type: com.example.pos.party.PartyPolicy.PartyType,
+        gstin: String,
+        phone: String,
+        groupId: Int? = null,
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.party.PartyPolicy.patchRequestBody(code, name, type, gstin, phone, groupId)
+        return sessionPatch("/parties/$partyId", body)
+    }
+
+    /** Create a party group without posting any financial entry. */
+    fun createPartyGroup(name: String, label: String, description: String): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.party.PartyGroupPolicy.requestBody(name, label, description)
+        return sessionPost("/party-groups", body)
     }
 
     data class PartyLedgerEntry(
@@ -580,6 +679,7 @@ object PosApi {
                         partyType = p.optString("party_type", ""),
                         gstin = null,
                         phone = null,
+                        groupId = null,
                     ),
                     outstandingPaise = root.optInt("outstanding_paise", 0),
                     aging = mapOf(

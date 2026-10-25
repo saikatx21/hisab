@@ -104,6 +104,7 @@ test('login issues a usable session token; /auth/me reflects the identity', asyn
   assert.equal(lr.status, 200, JSON.stringify(body));
   assert.match(body.token, /^[0-9a-f]{64}$/);
   assert.equal(body.user.role, 'owner');
+  assert.equal(body.user.company_id, 'default');
 
   const me = await f.call('/auth/me', { token: body.token });
   const meBody = await me.json();

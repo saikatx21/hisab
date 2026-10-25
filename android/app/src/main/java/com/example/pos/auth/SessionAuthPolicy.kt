@@ -23,6 +23,8 @@ object SessionAuthPolicy {
         val username: String,
         val role: String,
         val displayName: String,
+        /** Server-authoritative tenant scope used for local cache isolation. */
+        val companyId: String = "default",
         // Local, non-secret identity: a new login must not reuse a previous picker.
         val lookupId: String = java.util.UUID.randomUUID().toString(),
     )
@@ -63,7 +65,8 @@ object SessionAuthPolicy {
      *
      * A small hand parser, not org.json: the response shape is fixed and known
      * (`{"token":"...","user":{"id":..,"username":"..","role":"..",
-     * "display_name":".."}}`), and this must run on the plain JVM in tests.
+     * "display_name":"..","company_id":".."}}`), and this must run on the
+     * plain JVM in tests.
      */
     fun parseLogin(json: String): Session? {
         val token = stringField(json, "token") ?: return null
@@ -74,7 +77,8 @@ object SessionAuthPolicy {
         val username = stringField(json, "username") ?: ""
         val role = stringField(json, "role") ?: ""
         val displayName = stringField(json, "display_name") ?: ""
-        return Session(token, userId, username, role, displayName)
+        val companyId = stringField(json, "company_id")?.takeIf { it.isNotBlank() } ?: "default"
+        return Session(token, userId, username, role, displayName, companyId)
     }
 
     private fun stringField(json: String, key: String): String? {

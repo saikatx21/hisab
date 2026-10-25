@@ -2,14 +2,17 @@ package com.example.pos.ui.shell
 
 import android.os.Bundle
 import android.view.View
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.databinding.DialogPartyCreateBinding
+import com.example.pos.databinding.DialogPartyGroupCreateBinding
 import com.example.pos.databinding.DialogPartyLedgerBinding
 import com.example.pos.databinding.DialogPartyTransactionBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
+import com.example.pos.party.PartyGroupPolicy
 import com.example.pos.party.PartyPolicy
 import com.example.pos.party.PartyTransactionPolicy
 import com.example.pos.ui.displayName
@@ -63,6 +66,12 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             getString(R.string.parties_new),
             getString(R.string.parties_new_hint),
         ) { showCreate() }
+        Sections.row(
+            actions,
+            R.drawable.ic_nav_stock,
+            getString(R.string.parties_groups),
+            getString(R.string.parties_groups_hint),
+        ) { showGroups() }
 
         val list = Sections.section(b.pageBody, getString(R.string.parties_section_list))
         Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
@@ -95,11 +104,95 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                      }
                  }
              }
-         }
+          }
+     }
+
+    private fun showGroups() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
+            if (!isAdded) return@launch
+            if (groups == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.party_groups_title)
+                    .setMessage(R.string.party_groups_failed)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val message = if (groups.isEmpty()) {
+                getString(R.string.party_groups_empty)
+            } else {
+                groups.joinToString("\n\n") { group ->
+                    buildString {
+                        append(group.name)
+                        group.label?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                        group.description?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
+                    }
+                }
+            }
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.party_groups_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.party_group_new, null)
+                .setNegativeButton(R.string.close, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    dialog.dismiss()
+                    showCreateGroup()
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun showCreateGroup() {
+        val content = DialogPartyGroupCreateBinding.inflate(layoutInflater)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_group_new)
+            .setView(content.root)
+            .setPositiveButton(R.string.party_group_create_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = content.partyGroupName.text?.toString().orEmpty()
+                val label = content.partyGroupLabel.text?.toString().orEmpty()
+                val description = content.partyGroupDescription.text?.toString().orEmpty()
+                val problem = PartyGroupPolicy.validate(name, label, description)
+                if (problem != null) {
+                    content.partyGroupStatus.visibility = View.VISIBLE
+                    content.partyGroupStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.partyGroupStatus.visibility = View.VISIBLE
+                content.partyGroupStatus.setText(R.string.party_group_creating)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createPartyGroup(name, label, description)
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.party_group_created, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            showGroups()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.partyGroupStatus.setText(R.string.parties_edit_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.partyGroupStatus.setText(R.string.parties_edit_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.partyGroupStatus.text = getString(R.string.party_group_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showCreate() {
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
+        content.partyGroupLayout.visibility = View.GONE
         var type = PartyPolicy.PartyType.CUSTOMER
         content.partyCustomer.isChecked = true
         content.partyType.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -197,15 +290,112 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 .setView(content.root)
                 .setPositiveButton(R.string.close, null)
                 .setNeutralButton(action, null)
+                .setNegativeButton(R.string.parties_edit, null)
                 .create()
             dialog.setOnShowListener {
                 dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                     dialog.dismiss()
                     showTransaction(party)
                 }
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                    dialog.dismiss()
+                    showEdit(party)
+                }
             }
             dialog.show()
         }
+    }
+
+    private fun showEdit(party: PosApi.Party) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
+            if (!isAdded) return@launch
+            showEditDialog(party, groups)
+        }
+    }
+
+    private fun showEditDialog(party: PosApi.Party, groups: List<PosApi.PartyGroup>?) {
+        val content = DialogPartyCreateBinding.inflate(layoutInflater)
+        var type = if (party.partyType == PartyPolicy.PartyType.SUPPLIER.wire) {
+            PartyPolicy.PartyType.SUPPLIER
+        } else {
+            PartyPolicy.PartyType.CUSTOMER
+        }
+        content.partyCustomer.isChecked = type == PartyPolicy.PartyType.CUSTOMER
+        content.partySupplier.isChecked = type == PartyPolicy.PartyType.SUPPLIER
+        content.partyCode.setText(party.code)
+        content.partyName.setText(party.name)
+        content.partyGstin.setText(party.gstin.orEmpty())
+        content.partyPhone.setText(party.phone.orEmpty())
+        var selectedGroupId = party.groupId
+        val groupLabels = buildList {
+            add(getString(R.string.party_group_none))
+            groups.orEmpty().forEach { add(it.name) }
+        }
+        content.partyGroup.setAdapter(
+            ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, groupLabels)
+        )
+        val selectedGroupIndex = groups.orEmpty().indexOfFirst { it.id == party.groupId }
+        content.partyGroup.setText(
+            if (selectedGroupIndex >= 0) groupLabels[selectedGroupIndex + 1]
+            else groupLabels.first(),
+            false,
+        )
+        content.partyGroup.setOnItemClickListener { _, _, position, _ ->
+            selectedGroupId = groups.orEmpty().getOrNull(position - 1)?.id
+        }
+        if (groups == null) {
+            // Keep the current group unchanged when the auxiliary groups read
+            // is unavailable; editing the core party fields remains possible.
+            content.partyGroup.isEnabled = false
+        }
+        content.partyType.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            type = if (checkedId == R.id.party_supplier) PartyPolicy.PartyType.SUPPLIER
+            else PartyPolicy.PartyType.CUSTOMER
+        }
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.parties_edit)
+            .setView(content.root)
+            .setPositiveButton(R.string.parties_edit_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = content.partyCode.text?.toString().orEmpty()
+                val name = content.partyName.text?.toString().orEmpty()
+                val gstin = content.partyGstin.text?.toString().orEmpty()
+                val phone = content.partyPhone.text?.toString().orEmpty()
+                val problem = PartyPolicy.validate(code, name, gstin)
+                if (problem != null) {
+                    content.partyStatus.visibility = View.VISIBLE
+                    content.partyStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.partyStatus.visibility = View.VISIBLE
+                content.partyStatus.setText(R.string.parties_editing)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.updateParty(party.id, code, name, type, gstin, phone, selectedGroupId)
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.parties_updated, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            render()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.partyStatus.setText(R.string.parties_edit_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.partyStatus.setText(R.string.parties_edit_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.partyStatus.text = getString(R.string.parties_edit_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showTransaction(party: PosApi.Party) {

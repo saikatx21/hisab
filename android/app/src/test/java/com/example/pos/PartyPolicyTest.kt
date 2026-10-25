@@ -38,4 +38,20 @@ class PartyPolicyTest {
         assertTrue(body.contains("\"phone\":\"9999999999\""))
         assertTrue(body.contains("\"email\":\"a@b.com\""))
     }
+
+    @Test fun patchBodyIncludesEmptyOptionalFieldsSoTheServerCanClearThem() {
+        val body = PartyPolicy.patchRequestBody("C1", "Acme Updated", PartyType.CUSTOMER, "", "")
+        assertTrue(body.contains("\"code\":\"C1\""))
+        assertTrue(body.contains("\"name\":\"Acme Updated\""))
+        assertTrue(body.contains("\"party_type\":\"customer\""))
+        assertTrue(body.contains("\"gstin\":\"\""))
+        assertTrue(body.contains("\"phone\":\"\""))
+    }
+
+    @Test fun patchBodyCarriesGroupAssignmentOrExplicitClear() {
+        val assigned = PartyPolicy.patchRequestBody("C1", "Acme", PartyType.CUSTOMER, "", "", 7)
+        val cleared = PartyPolicy.patchRequestBody("C1", "Acme", PartyType.CUSTOMER, "", "", null)
+        assertTrue(assigned.contains("\"group_id\":7"))
+        assertTrue(cleared.contains("\"group_id\":null"))
+    }
 }

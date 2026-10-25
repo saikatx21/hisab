@@ -64,4 +64,30 @@ object PartyPolicy {
         sb.append('}')
         return sb.toString()
     }
+
+    /**
+     * Build the editable master-data projection for PATCH /parties/:id.
+     * Empty optional values are intentional: the server treats them as null,
+     * which lets an owner/admin clear an old GSTIN or phone number.
+     * Opening-balance fields are never included because they are immutable once
+     * the server has posted the creation-time voucher.
+     */
+    fun patchRequestBody(
+        code: String,
+        name: String,
+        type: PartyType,
+        gstin: String,
+        phone: String,
+        groupId: Int? = null,
+    ): String = buildString {
+        append('{')
+        append("\"code\":\"").append(esc(code.trim())).append("\",")
+        append("\"name\":\"").append(esc(name.trim())).append("\",")
+        append("\"party_type\":\"").append(type.wire).append("\",")
+        append("\"gstin\":\"").append(esc(gstin.trim().uppercase())).append("\",")
+        append("\"phone\":\"").append(esc(phone.trim())).append("\",")
+        if (groupId == null) append("\"group_id\":null")
+        else append("\"group_id\":").append(groupId)
+        append('}')
+    }
 }

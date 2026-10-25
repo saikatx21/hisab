@@ -5,6 +5,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -89,12 +90,47 @@ data class SaleEntity(
     val partyId: Int? = null,
 )
 
+/**
+ * Tenant-scoped customer lookup cache. It contains only the fields the till is
+ * allowed to see; private party details and balances never enter the device
+ * cache. The server-provided company scope is part of the primary key so a
+ * later login cannot read another entity's customer IDs.
+ */
+@Entity(
+    tableName = "customers",
+    primaryKeys = ["scope", "id"],
+    indices = [Index(value = ["scope"])],
+)
+data class CustomerEntity(
+    val scope: String,
+    val id: Int,
+    val code: String,
+    val name: String,
+)
+
 @Dao
 interface PosDao {
 
     // --- catalog -----------------------------------------------------------
     @Query("SELECT * FROM products ORDER BY name")
     suspend fun products(): List<ProductEntity>
+
+    // --- customer lookup cache ---------------------------------------------
+    @Query("SELECT * FROM customers WHERE scope = :scope ORDER BY name, id")
+    suspend fun customers(scope: String): List<CustomerEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertCustomers(customers: List<CustomerEntity>)
+
+    @Query("DELETE FROM customers WHERE scope = :scope")
+    suspend fun clearCustomers(scope: String)
+
+    /** Replace one entity's minimal customer projection atomically. */
+    @androidx.room.Transaction
+    suspend fun replaceCustomerCache(scope: String, customers: List<CustomerEntity>) {
+        clearCustomers(scope)
+        upsertCustomers(customers)
+    }
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertProducts(products: List<ProductEntity>)
@@ -262,7 +298,23 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [ProductEntity::class, SaleEntity::class], version = 4)
+/** Schema version 5 adds the tenant-scoped, minimal customer lookup cache. */
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE customers (
+                 scope TEXT NOT NULL,
+                 id INTEGER NOT NULL,
+                 code TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 PRIMARY KEY (scope, id)
+               )"""
+        )
+        db.execSQL("CREATE INDEX index_customers_scope ON customers (scope)")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, SaleEntity::class], version = 5)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -273,7 +325,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { instance = it }
         }
     }
