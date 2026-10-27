@@ -179,6 +179,9 @@ device acceptance remain pending; production deployment remains separate.
 - Added a cross-company regression test for that default-period behavior.
 - Focused report verification: **17/17 passed**. Final `npm run test:unit`
   verification passed **591/591**.
+- Report hardening checkpoint committed as `25be31b` and pushed to
+  `feat/p5-auth-foundation`; the previously prepared Android release tag remains
+  `v1.1.2`.
 
 ### Phase 6 app-side continuation — session-scoped offline customer lookup — 2026-10-24
 
