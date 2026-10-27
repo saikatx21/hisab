@@ -8,6 +8,7 @@ import com.example.pos.BuildConfig
 import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.databinding.DialogLoginBinding
+import com.example.pos.databinding.DialogCompanyCreateBinding
 import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.DialogUpiSettingsBinding
 import com.example.pos.databinding.FragmentPageBinding
@@ -127,9 +128,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val companyCode = content.loginCompanyCode.text?.toString()?.trim().orEmpty()
                 val username = content.loginUsername.text?.toString()?.trim().orEmpty()
                 val password = content.loginPassword.text?.toString().orEmpty()
-                val problem = SessionAuthPolicy.validate(username, password)
+                val problem = SessionAuthPolicy.validateCompanyCode(companyCode)
+                    ?: SessionAuthPolicy.validate(username, password)
                 if (problem != null) {
                     content.loginStatus.visibility = View.VISIBLE
                     content.loginStatus.text = problem
@@ -138,7 +141,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 content.loginStatus.visibility = View.VISIBLE
                 content.loginStatus.setText(R.string.login_in_progress)
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val session = withContext(Dispatchers.IO) { PosApi.login(username, password) }
+                    val session = withContext(Dispatchers.IO) {
+                        PosApi.login(companyCode, username, password)
+                    }
                     if (session != null) {
                         Toast.makeText(
                             requireContext(),
@@ -152,29 +157,55 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                 }
             }
-            // Create account (first owner bootstrap). Validates, registers, then
-            // leaves the dialog open so the user can sign in with the new creds.
+            // Company creation has a separate form because the server requires a
+            // legal name and returns the first owner session immediately.
             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                val username = content.loginUsername.text?.toString()?.trim().orEmpty()
-                val password = content.loginPassword.text?.toString().orEmpty()
-                val problem = SessionAuthPolicy.validate(username, password)
+                dialog.dismiss()
+                showCreateCompany()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showCreateCompany() {
+        val content = DialogCompanyCreateBinding.inflate(layoutInflater)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_create_title)
+            .setView(content.root)
+            .setPositiveButton(R.string.company_create_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = content.companyCode.text?.toString()?.trim().orEmpty()
+                val legalName = content.companyLegalName.text?.toString()?.trim().orEmpty()
+                val username = content.companyUsername.text?.toString()?.trim().orEmpty()
+                val password = content.companyPassword.text?.toString().orEmpty()
+                val problem = SessionAuthPolicy.validateCompanyCode(code)
+                    ?: SessionAuthPolicy.validateCompanyName(legalName)
+                    ?: SessionAuthPolicy.validate(username, password)
                 if (problem != null) {
-                    content.loginStatus.visibility = View.VISIBLE
-                    content.loginStatus.text = problem
+                    content.companyStatus.visibility = View.VISIBLE
+                    content.companyStatus.text = problem
                     return@setOnClickListener
                 }
-                content.loginStatus.visibility = View.VISIBLE
-                content.loginStatus.setText(R.string.login_in_progress)
+                content.companyStatus.visibility = View.VISIBLE
+                content.companyStatus.setText(R.string.company_create_in_progress)
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val outcome = withContext(Dispatchers.IO) { PosApi.register(username, password) }
-                    content.loginStatus.setText(
-                        when (outcome) {
-                            PosApi.RegisterOutcome.CREATED -> R.string.login_register_created
-                            PosApi.RegisterOutcome.NEEDS_ADMIN -> R.string.login_register_needs_admin
-                            PosApi.RegisterOutcome.NOT_CONFIGURED -> R.string.login_not_configured
-                            PosApi.RegisterOutcome.FAILED -> R.string.login_register_failed
-                        }
-                    )
+                    val session = withContext(Dispatchers.IO) {
+                        PosApi.createCompany(code, legalName, username, password)
+                    }
+                    if (session != null) {
+                        Toast.makeText(
+                            requireContext(),
+                            getString(R.string.login_success, session.username),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        dialog.dismiss()
+                        render()
+                    } else {
+                        content.companyStatus.setText(R.string.login_register_failed)
+                    }
                 }
             }
         }

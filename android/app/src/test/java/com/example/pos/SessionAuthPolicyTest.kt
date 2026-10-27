@@ -21,6 +21,19 @@ class SessionAuthPolicyTest {
         assertTrue(body.contains("p\\\\ass"))
     }
 
+    @Test fun buildsCompanyScopedLoginBody() {
+        val body = SessionAuthPolicy.loginBody("Acme-Shop", "owner", "longpass")
+        assertTrue(body.contains("\"company_code\":\"acme-shop\""))
+        assertTrue(body.contains("\"username\":\"owner\""))
+    }
+
+    @Test fun validatesCompanyCodeAndLegalName() {
+        assertNull(SessionAuthPolicy.validateCompanyCode("acme-shop"))
+        assertTrue(SessionAuthPolicy.validateCompanyCode("bad code") != null)
+        assertNull(SessionAuthPolicy.validateCompanyName("Acme Retail"))
+        assertTrue(SessionAuthPolicy.validateCompanyName("   ") != null)
+    }
+
     @Test fun validateAcceptsGoodCredentials() {
         assertNull(SessionAuthPolicy.validate("owner", "longenough"))
         assertNull(SessionAuthPolicy.validate("Owner", "longenough"))          // uppercase allowed

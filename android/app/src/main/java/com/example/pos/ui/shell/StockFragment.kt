@@ -1,9 +1,11 @@
 package com.example.pos.ui.shell
 
 import android.os.Bundle
+import android.net.Uri
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -32,6 +34,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private val adapter = CatalogAdapter(::showDetails)
     private var loaded = false
 
+    private val importItemsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let { importCsv(it) }
+    }
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         loaded = false
@@ -43,6 +51,13 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
+        b.importItems.setOnClickListener {
+            if (!PosApi.signedIn || !PosApi.isAdmin) {
+                Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
+            } else {
+                importItemsLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+            }
+        }
         b.empty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
     }
 
@@ -94,7 +109,13 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         if (shown.isEmpty()) {
             empty(
                 getString(if (catalog.isEmpty()) R.string.stock_empty_title else R.string.stock_no_matches),
-                getString(if (catalog.isEmpty()) R.string.stock_empty_body else R.string.stock_adjust_search),
+                getString(
+                    when {
+                        catalog.isNotEmpty() -> R.string.stock_adjust_search
+                        PosApi.signedIn && PosApi.isAdmin -> R.string.stock_empty_body_admin
+                        else -> R.string.stock_empty_body
+                    },
+                ),
             )
         } else {
             b.empty.root.isVisible = false
@@ -246,6 +267,54 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             }
         }
         dialog.show()
+    }
+
+    private fun importCsv(uri: Uri) {
+        b.importItems.isEnabled = false
+        Snackbar.make(b.root, R.string.item_import_working, Snackbar.LENGTH_SHORT).show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val csv = requireContext().contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader().readText()
+                    }.orEmpty()
+                    if (csv.length > 2_000_000) {
+                        throw IllegalArgumentException("CSV file is too large")
+                    }
+                    if (csv.isBlank()) {
+                        throw IllegalArgumentException(getString(R.string.item_import_empty))
+                    }
+                    PosApi.importItems(csv)
+                }
+                when (result) {
+                    is PosApi.ItemImportResult.Ok -> {
+                        Snackbar.make(
+                            b.root,
+                            getString(
+                                R.string.item_import_success,
+                                result.created,
+                                result.totalRows,
+                                result.errors,
+                            ),
+                            Snackbar.LENGTH_LONG,
+                        ).show()
+                        refreshCatalog()
+                    }
+                    PosApi.ItemImportResult.NotSignedIn ->
+                        Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
+                    PosApi.ItemImportResult.NetworkError ->
+                        Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                    is PosApi.ItemImportResult.Rejected ->
+                        Snackbar.make(b.root, getString(R.string.item_import_failed, result.message), Snackbar.LENGTH_LONG).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Snackbar.make(b.root, getString(R.string.item_import_failed, e.message ?: "could not read file"), Snackbar.LENGTH_LONG).show()
+            } finally {
+                b.importItems.isEnabled = true
+            }
+        }
     }
 
     /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */

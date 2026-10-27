@@ -82,9 +82,9 @@ object PosApi {
      * stores its token in memory for subsequent session-authed calls), or null
      * on bad credentials / failure.
      */
-    fun login(username: String, password: String): com.example.pos.auth.SessionAuthPolicy.Session? {
+    fun login(companyCode: String, username: String, password: String): com.example.pos.auth.SessionAuthPolicy.Session? {
         if (!configured) return null
-        val body = com.example.pos.auth.SessionAuthPolicy.credentialsBody(username, password)
+        val body = com.example.pos.auth.SessionAuthPolicy.loginBody(companyCode, username, password)
         val req = Request.Builder()
             .url("$BASE/auth/login")
             .header("Content-Type", "application/json")
@@ -110,6 +110,45 @@ object PosApi {
                 }
             }
             session
+        }
+    }
+
+    /** Create a company and its first owner; the Worker returns the first session. */
+    fun createCompany(
+        companyCode: String,
+        legalName: String,
+        username: String,
+        password: String,
+    ): com.example.pos.auth.SessionAuthPolicy.Session? {
+        if (!configured) return null
+        val body = com.example.pos.auth.SessionAuthPolicy.createCompanyBody(
+            companyCode, legalName, username, password,
+        )
+        val req = Request.Builder()
+            .url("$BASE/companies")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val created = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
+            if (created != null) {
+                sessionToken = created.token
+                session = created
+                persistenceContext?.let { context ->
+                    SessionCredentialStore(context).save(
+                        SessionCredentialStore.SavedSession(
+                            token = created.token,
+                            userId = created.userId,
+                            username = created.username,
+                            role = created.role,
+                            displayName = created.displayName,
+                            companyId = created.companyId,
+                        ),
+                    )
+                }
+            }
+            created
         }
     }
 
@@ -563,6 +602,41 @@ object PosApi {
             }
             .toString()
         return sessionPost("/items", body)
+    }
+
+    sealed class ItemImportResult {
+        data class Ok(val totalRows: Int, val created: Int, val errors: Int) : ItemImportResult()
+        object NotSignedIn : ItemImportResult()
+        object NetworkError : ItemImportResult()
+        data class Rejected(val code: Int, val message: String) : ItemImportResult()
+    }
+
+    /** Import validated catalogue rows; the Worker returns a per-row report. */
+    fun importItems(csv: String): ItemImportResult {
+        val t = sessionToken ?: return ItemImportResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE/items/import")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "text/csv")
+            .post(csv.toRequestBody("text/csv".toMediaType()))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val body = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful) {
+                    val message = body?.optString("error", "")?.ifBlank { null }
+                        ?: body?.optJSONArray("errors")?.optJSONObject(0)?.optString("error", "")?.ifBlank { null }
+                        ?: "server error ${res.code}"
+                    return@use ItemImportResult.Rejected(res.code, message)
+                }
+                ItemImportResult.Ok(
+                    totalRows = body?.optInt("total_rows", 0) ?: 0,
+                    created = body?.optInt("created", 0) ?: 0,
+                    errors = body?.optJSONArray("errors")?.length() ?: 0,
+                )
+            }
+        }.getOrDefault(ItemImportResult.NetworkError)
     }
 
     /** Minimal cashier projection. No contact, tax, supplier or financial fields. */

@@ -80,6 +80,106 @@ device acceptance remain pending; production deployment remains separate.
   next bounded app slice below. No new compliance questions for this read-only
   lookup.
 
+### Company-scoped catalogue/FIFO slice — 2026-10-27
+
+- Verified the partial catalogue tenancy migration (`0025_core_catalog_company_scope.sql`).
+- Product and stock-lot reads/writes, sale item resolution, FIFO consumption,
+  stock adjustments, opening stock, purchases, supplier returns, credit-note
+  lot restoration, and stock reports now carry the server company boundary where
+  the migrated tables support it.
+- Updated Worker fixtures to apply migration 0025 and seed products in their
+  fixture company. Added a cross-company catalogue/sale regression test.
+- Verification: `npm run test:unit` **583/583**; syntax checks for `src/index.js`,
+  `src/fifo.js`, and `src/reports.js` passed.
+- `npm run migrate:local` remains blocked by Wrangler/local runtime memory
+  failure (`write EPIPE`, tcmalloc allocation failure); no migration was applied.
+- The remaining core financial-table tenancy work requires a new reviewed schema
+  migration and corresponding posting/report query changes.
+
+### Core financial company-scope slice — 2026-10-27
+
+- Added un-applied migration `worker/migrations/0026_core_financial_company_scope.sql`.
+  It scopes sales, sale lines, COGS allocations, sale payments, vouchers,
+  voucher lines, invoice series, and settings; it also rebuilds the settings and
+  numbering keys so two companies can use the same setting names and invoice
+  number independently.
+- Updated server-side settings reads/writes, company onboarding settings copy,
+  voucher posting, trial balance, sale numbering, sale history/reprint, FIFO
+  allocation provenance, and the main accounting reports.
+- Added a regression test proving two companies can post the same invoice number
+  independently while sales, vouchers, catalogue lookups, and trial balances do
+  not cross company boundaries.
+- Verification: `npm run test:unit` **584/584**; syntax checks for
+  `src/index.js`, `src/ledger.js`, `src/reports.js`, and `src/userauth.js` passed.
+- Production deployment was not performed. Local migration execution remains
+  blocked by Wrangler's observed `write EPIPE`/tcmalloc allocation failure.
+- Credit-note tables and GSTR query scoping remain in the next financial-table
+  slice; they were deliberately not claimed as complete here.
+
+### Credit-note and GST-report company scope — 2026-10-27
+
+- Added un-applied migration `worker/migrations/0027_credit_note_company_scope.sql`
+  for credit notes, credit-note lines, and return allocations. Credit-note
+  numbering is now unique per company.
+- Scoped the atomic credit-note writer, return allocation planner, original-sale
+  lookup, sale-line snapshots, credit-note idempotency, and stock-return
+  provenance to the server company context.
+- Scoped sales-register credit notes, historical stock-return events, GSTR-1
+  preflight/B2B/B2C/HSN/document-range/CDNR queries, and GSTR-3B voucher totals.
+- Added a cross-company credit-note regression test.
+- Verification: `npm run test:unit` **585/585**; syntax checks for
+  `src/index.js`, `src/refunds.js`, `src/reports.js`, and `src/gstr.js` passed.
+- No production migration or Worker deployment was performed. Local Wrangler
+  migration execution remains blocked by the previously observed EPIPE/tcmalloc
+  allocation failure.
+
+### Android company onboarding — 2026-10-27
+
+- Replaced the More-screen username-only sign-in path with company-code login
+  against `POST /auth/login`.
+- Added a real Create Company form for company code, legal name, owner username,
+  and password. It calls `POST /companies`; the first owner session is stored in
+  the existing encrypted session store and immediately opens the signed-in app.
+- Added client-side validation and clear server/network failure states. The app
+  continues to display the server-authoritative company ID and restores the
+  encrypted session after process restart.
+- Added pure policy tests for company-code login body and onboarding validation.
+- Android verification: local Windows Gradle completed
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` successfully in
+  `company-onboarding-gradle.log` (56 actionable tasks; existing deprecation
+  warnings only).
+- Production API compatibility and physical-device acceptance remain pending.
+
+### Empty-company item setup and CSV import — 2026-10-27
+
+- Added `POST /items/import` for owner/admin catalogue setup. It accepts CSV or
+  JSON `{ "csv": "..." }`, reuses the single-item validator, keeps prices and
+  GST as integer paise/basis-point cells, and returns created IDs plus line-level
+  validation/duplicate errors without partially valid rows being lost.
+- Item import remains company-scoped and creates no stock or ledger entry;
+  opening stock remains a separate FIFO/ledger operation.
+- Added Android Stock-screen CSV file picking, server validation, result counts,
+  error feedback, and an empty-company message that points an admin to create or
+  import the first catalogue items.
+- Added pure planner coverage, HTTP coverage for validation/duplicates/company
+  isolation/permissions, and Android integration compilation coverage.
+- Verification: `npm run test:unit` passed **590/590**; Android Windows Gradle
+  passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` in
+  `company-item-import-gradle.log`.
+
+### Stable release attempt and report tenancy hardening — 2026-10-27
+
+- Release compilation reached Kotlin/Java compilation, R8 shrinking, release
+  unit tests, and lint successfully. Packaging was blocked because the protected
+  release signing config has no local `CM_KEYSTORE_PATH`; no unsigned/debug APK
+  is being presented as the stable `com.hisab.pos` release.
+- Fixed the remaining report-settings tenant edge: when a report omits `from`,
+  its financial-year default now reads `fy_start` from the server-selected
+  company instead of an unscoped settings row.
+- Added a cross-company regression test for that default-period behavior.
+- Focused report verification: **17/17 passed**. Final `npm run test:unit`
+  verification passed **591/591**.
+
 ### Phase 6 app-side continuation — session-scoped offline customer lookup — 2026-10-24
 
 - Added a bounded app-only cache for the customer picker. After one successful

@@ -53,6 +53,13 @@
     <string name="item_create_success">Item created on the server.</string>
     <string name="item_create_failed">Could not create item: %1$s</string>
     <string name="item_create_invalid">Enter an ID, name, price and the required HSN/SAC fields.</string>
+    <string name="item_import">Import items from CSV</string>
+    <string name="item_import_requires_admin">Sign in as owner or admin to import items.</string>
+    <string name="item_import_empty">The CSV file is empty.</string>
+    <string name="item_import_working">Validating items on the server…</string>
+    <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.</string>
+    <string name="item_import_failed">Could not import items: %1$s</string>
+    <string name="stock_empty_body_admin">This company has no items yet. Create one or import a CSV catalogue, then refresh.</string>
     <string name="stock_search_hint">Search name, code, barcode or HSN/SAC</string>
     <string name="stock_filter_all">All items</string>
     <string name="stock_filter_goods">Goods</string>

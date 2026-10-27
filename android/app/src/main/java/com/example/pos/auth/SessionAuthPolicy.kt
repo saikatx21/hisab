@@ -45,9 +45,20 @@ object SessionAuthPolicy {
         return sb.toString()
     }
 
-    /** Build the JSON body for POST /auth/login or /auth/register. */
+    /** Build the legacy body for the compatibility account route. */
     fun credentialsBody(username: String, password: String): String =
         """{"username":"${esc(username)}","password":"${esc(password)}"}"""
+
+    fun loginBody(companyCode: String, username: String, password: String): String =
+        """{"company_code":"${esc(companyCode.trim().lowercase())}","username":"${esc(username)}","password":"${esc(password)}"}"""
+
+    fun createCompanyBody(
+        companyCode: String,
+        legalName: String,
+        username: String,
+        password: String,
+    ): String =
+        """{"company_code":"${esc(companyCode.trim().lowercase())}","legal_name":"${esc(legalName.trim())}","username":"${esc(username)}","password":"${esc(password)}"}"""
 
     /** Validate credentials client-side before a network call (fast feedback). */
     fun validate(username: String, password: String): String? {
@@ -57,6 +68,19 @@ object SessionAuthPolicy {
         if (password.length < 8 || password.length > 200) return "password must be 8-200 characters"
         return null
     }
+
+    fun validateCompanyCode(companyCode: String): String? {
+        val code = companyCode.trim().lowercase()
+        if (code.length !in 3..32 || !Regex("^[a-z0-9][a-z0-9-]*$").matches(code)) {
+            return "company code must be 3-32 letters, digits or hyphens"
+        }
+        return null
+    }
+
+    fun validateCompanyName(legalName: String): String? =
+        if (legalName.trim().isEmpty() || legalName.trim().length > 120) {
+            "legal name is required and must be at most 120 characters"
+        } else null
 
     /**
      * Parse a successful /auth/login response into a Session. Returns null if
