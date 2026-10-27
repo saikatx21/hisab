@@ -183,6 +183,25 @@ device acceptance remain pending; production deployment remains separate.
   `feat/p5-auth-foundation`; the previously prepared Android release tag remains
   `v1.1.2`.
 
+### Production onboarding repair — 2026-10-27
+
+- Reproduced the installed-app failure against the configured Worker: production
+  was serving the old auth route (`POST /companies` returned 401 and login used
+  the old error contract), so the Android session never became admin-scoped.
+- Backed up remote D1 to `/tmp/opencode/pos-deploy/pos-before-company-scope.sql`.
+- Applied `0024_companies.sql` and new compatibility migration
+  `0036_company_settings_compat.sql`. The remote database already had the later
+  entity-scope migrations `0030–0034`, so local `0025–0027` were deliberately not
+  replayed; forbidden draft `0006` remains unapplied and restored in the repo.
+- Deployed Worker version `bb1d53d9-866d-40c8-bc43-254aa31cb6e5` to
+  `https://pos-api.saikat212567.workers.dev`.
+- Post-deploy probes: `/auth/login` now returns the company-code error contract
+  (`401` for invalid credentials), `/companies` is public and validates input
+  (`400` for missing company code), and `/items` remains correctly protected
+  (`401` without a token). No test company or financial data was created.
+- A real owner login and item-creation smoke test still needs the user's actual
+  credentials on the device; no credentials were logged or invented.
+
 ### Phase 6 app-side continuation — session-scoped offline customer lookup — 2026-10-24
 
 - Added a bounded app-only cache for the customer picker. After one successful
