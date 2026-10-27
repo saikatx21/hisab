@@ -1,16 +1,52 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-25
+**Last Updated:** 2026-10-27
 
-## Current resume card — Phase 6 Android customer/party continuation — 2026-10-24
+## Current resume card — Phase 6 Android usability and device acceptance — 2026-10-27
 
-**Branch:** `feat/p5-auth-foundation`; pushed release-prep commit `719fcec` and
-tag `v1.1.0`.
-**Scope:** the online customer lookup checkpoint is extended with a
-tenant-scoped Room customer cache, owner/admin party-master editing, party
-groups, and server-first Android checkout behavior (Phase 6 party workflow with
-Phase 5 RBAC; spec §§9.1, 9.3, 10.2). Cloud signed-release verification and
- device acceptance remain pending; production deployment remains separate.
+**Branch:** `feat/p5-auth-foundation`; HEAD `8d742cd`; tag `v1.1.3` pushed.
+**Scope:** Phase 6 Android auth, catalogue/stock setup, party lookup and
+credit-sale usability, with the production Worker already repaired and deployed.
+Older sections below are historical checkpoints unless this card says otherwise.
+
+### Completed in the current checkpoint
+
+- Production Worker deployed at `https://pos-api.saikat212567.workers.dev`;
+  current deployed version is recorded in the production repair section below.
+- Existing `default` company data was inspected without destructive cleanup:
+  10 products, 8 stock lots containing 573 units, and 1 active customer.
+- Android Stock now has visible **Adjust stock** and **Import opening stock CSV**
+  actions. Item CSV import explains that catalogue rows start with zero stock.
+- Books boundary rows navigate to their workspaces; report dialogs format labels
+  and INR amounts instead of showing raw JSON; sale rejection shows the server
+  reason.
+- Commit `8d742cd` and tag `v1.1.3` are pushed. Codemagic signed-release build
+  is expected from the tag; artifact success and device installation are not yet
+  verified in this workspace.
+- Worker verification: `cd worker && npm run test:unit` **592/592 passed**.
+
+### Remaining work / next actions
+
+1. Check Codemagic tag `v1.1.3`, download the signed `app-release.apk`, and
+   verify package `com.hisab.pos`, version `1.1.3`, and the signing certificate.
+2. On a disposable device, verify end to end with real owner credentials:
+   login using company code `default`; refresh catalogue; import items; import
+   opening stock; create/select the existing customer; post a credit sale; open
+   Books and each report. Confirm stock and party ledger changes server-side.
+3. Decide whether the existing default catalogue/sales are intentional demo data.
+   Deleting or resetting them is destructive and has not been performed.
+4. If the device flow exposes a new failure, capture the exact screen message or
+   response and add a focused regression test before changing production.
+5. Android local verification remains blocked by the WSL SDK's missing Linux
+   `aapt`; use Codemagic for the signed build. Do not claim device acceptance
+   until the signed APK is installed and tested.
+
+### Later scope, not current acceptance work
+
+- Item-master edit UI is not yet exposed in Android; the server PATCH route
+  exists. Add it only if item editing is required after stock/device acceptance.
+- Full POS-layout redesign and Phase 7 geofencing/DPDP consent remain future
+  work; geofencing is not part of the current Phase 6 acceptance.
 
 ### Android usability repair — 2026-10-27
 
