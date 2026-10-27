@@ -201,6 +201,10 @@ device acceptance remain pending; production deployment remains separate.
   (`401` without a token). No test company or financial data was created.
 - A real owner login and item-creation smoke test still needs the user's actual
   credentials on the device; no credentials were logged or invented.
+- Production follow-up deployed version `1ebbe7ef-1a54-4146-aec8-807f767328d9`
+  with a narrow bridge for the existing historical entity-scoped owner account
+  to log into the `default` company; focused auth verification passed **17/17**
+  and the final Worker suite passed **592/592**.
 
 ### Phase 6 app-side continuation — session-scoped offline customer lookup — 2026-10-24
 
