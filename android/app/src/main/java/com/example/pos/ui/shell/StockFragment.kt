@@ -40,6 +40,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         uri?.let { importCsv(it) }
     }
 
+    private val importStockLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let { importStockCsv(it) }
+    }
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         loaded = false
@@ -55,9 +61,21 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             if (!PosApi.signedIn || !PosApi.isAdmin) {
                 Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
-                importItemsLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                showCsvHelp(R.string.item_import, R.string.item_import_format) {
+                    importItemsLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                }
             }
         }
+        b.importStock.setOnClickListener {
+            if (!PosApi.signedIn || !PosApi.isAdmin) {
+                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+            } else {
+                showCsvHelp(R.string.stock_import, R.string.stock_import_format) {
+                    importStockLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                }
+            }
+        }
+        b.adjustStock.setOnClickListener { showAdjustPicker() }
         b.empty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
     }
 
@@ -124,7 +142,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     /** Refreshes the device cache without making the Stock screen a valuation report. */
-    private fun refreshCatalog() {
+    private fun refreshCatalog(showSuccess: Boolean = true) {
         if (!PosApi.configured) {
             Snackbar.make(b.root, R.string.stock_refresh_not_configured, Snackbar.LENGTH_LONG).show()
             return
@@ -141,7 +159,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 catalog = fresh
                 loaded = true
                 render()
-                Snackbar.make(b.root, R.string.stock_refresh_success, Snackbar.LENGTH_SHORT).show()
+                if (showSuccess) {
+                    Snackbar.make(b.root, R.string.stock_refresh_success, Snackbar.LENGTH_SHORT).show()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -298,7 +318,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             ),
                             Snackbar.LENGTH_LONG,
                         ).show()
-                        refreshCatalog()
+                        refreshCatalog(showSuccess = false)
                     }
                     PosApi.ItemImportResult.NotSignedIn ->
                         Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
@@ -315,6 +335,71 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 b.importItems.isEnabled = true
             }
         }
+    }
+
+    private fun importStockCsv(uri: Uri) {
+        b.importStock.isEnabled = false
+        Snackbar.make(b.root, R.string.stock_import_working, Snackbar.LENGTH_SHORT).show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val csv = requireContext().contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader().readText()
+                    }.orEmpty()
+                    if (csv.length > 2_000_000) throw IllegalArgumentException("CSV file is too large")
+                    if (csv.isBlank()) throw IllegalArgumentException(getString(R.string.item_import_empty))
+                    PosApi.importStock(csv)
+                }
+                when (result) {
+                    is PosApi.StockImportResult.Ok -> {
+                        Snackbar.make(
+                            b.root,
+                            getString(R.string.stock_import_success, result.added, result.totalRows, result.errors),
+                            Snackbar.LENGTH_LONG,
+                        ).show()
+                        refreshCatalog(showSuccess = false)
+                    }
+                    PosApi.StockImportResult.NotSignedIn ->
+                        Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+                    PosApi.StockImportResult.NetworkError ->
+                        Snackbar.make(b.root, R.string.stock_import_failed_network, Snackbar.LENGTH_LONG).show()
+                    is PosApi.StockImportResult.Rejected ->
+                        Snackbar.make(b.root, getString(R.string.stock_import_failed, result.message), Snackbar.LENGTH_LONG).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Snackbar.make(b.root, getString(R.string.stock_import_failed, e.message ?: "could not read file"), Snackbar.LENGTH_LONG).show()
+            } finally {
+                b.importStock.isEnabled = true
+            }
+        }
+    }
+
+    private fun showAdjustPicker() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val goods = catalog.filter { it.kind == "good" }
+        if (goods.isEmpty()) {
+            Snackbar.make(b.root, R.string.stock_adjust_no_goods, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.stock_adjust_pick_item)
+            .setItems(goods.map { displayName(it.name) }.toTypedArray()) { _, which -> showAdjust(goods[which]) }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showCsvHelp(title: Int, body: Int, choose: () -> Unit) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(title)
+            .setMessage(body)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.choose_file) { _, _ -> choose() }
+            .show()
     }
 
     /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */

@@ -59,6 +59,14 @@
     <string name="item_import_working">Validating items on the server…</string>
     <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.</string>
     <string name="item_import_failed">Could not import items: %1$s</string>
+    <string name="item_import_format">Use these exact headers: id,name,kind,price_paise,gst_rate_bps,unit,tax_code. Example: rice,Rice,good,5000,500,PCS,1001. This creates catalogue items with zero stock; use opening stock import next.</string>
+    <string name="stock_import">Import opening stock CSV</string>
+    <string name="stock_import_working">Posting opening stock…</string>
+    <string name="stock_import_success">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
+    <string name="stock_import_failed">Could not import stock: %1$s</string>
+    <string name="stock_import_failed_network">Network error. No stock was changed.</string>
+    <string name="stock_import_format">Use these exact headers: product_id,qty,cost_paise. Example: rice,20,8000. product_id must match the item ID; cost_paise is the total purchase/opening cost for that quantity.</string>
+    <string name="choose_file">Choose file</string>
     <string name="stock_empty_body_admin">This company has no items yet. Create one or import a CSV catalogue, then refresh.</string>
     <string name="stock_search_hint">Search name, code, barcode or HSN/SAC</string>
     <string name="stock_filter_all">All items</string>
@@ -84,7 +92,8 @@
     <string name="stock_adjust_requires_admin">Sign in as owner or admin to add or adjust stock.</string>
     <string name="stock_adjust_requires_signin">Sign in (More → Account) to add or adjust stock.</string>
     <string name="stock_adjust_not_configured">Configure the API connection before adjusting stock.</string>
-    <string name="stock_adjust_pick_item">Open an item, then choose Adjust stock.</string>
+    <string name="stock_adjust_pick_item">Choose an item to adjust</string>
+    <string name="stock_adjust_no_goods">No goods are available. Create or import an item first.</string>
     <string name="adjust_dialog_title">Adjust stock</string>
     <string name="adjust_direction_in">Stock in</string>
     <string name="adjust_direction_out">Stock out</string>

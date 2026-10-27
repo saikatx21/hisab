@@ -10,7 +10,25 @@ tag `v1.1.0`.
 tenant-scoped Room customer cache, owner/admin party-master editing, party
 groups, and server-first Android checkout behavior (Phase 6 party workflow with
 Phase 5 RBAC; spec §§9.1, 9.3, 10.2). Cloud signed-release verification and
-device acceptance remain pending; production deployment remains separate.
+ device acceptance remain pending; production deployment remains separate.
+
+### Android usability repair — 2026-10-27
+
+- Added a visible Stock-screen opening-stock CSV action using the existing
+  server-side `/stock/import` ledger route. Item catalogue CSV import now shows
+  the exact required headers and explains that catalogue creation starts at zero
+  stock; opening stock is a separate costed posting.
+- Added a visible item picker for stock adjustments, so stock-in/out is not
+  hidden behind an individual item detail dialog.
+- Books boundary rows now navigate to the relevant workspace, report dialogs
+  render readable labels and rupee amounts instead of raw JSON, and rejected
+  credit sales show the server's actual reason (for example insufficient stock).
+- Remote default-company inspection confirms the current data is in `default`:
+  10 products, 8 stock lots / 573 units, and one active customer. No production
+  rows were deleted or altered.
+- Worker verification after these changes: `npm run test:unit` **592/592**.
+- Android local build was attempted but WSL's SDK has Windows-only/corrupt
+  Build Tools (`aapt` missing); Codemagic remains the Android verification path.
 
 ### Implemented and cloud-build verified
 

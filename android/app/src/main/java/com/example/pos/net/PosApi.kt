@@ -460,13 +460,17 @@ object PosApi {
                 res.code in 400..499 ->
                     // Rejected payload or bad token. Retrying forever won't
                     // fix it and would block every sale behind it.
-                    throw PermanentRejection("sale ${res.code}: ${res.body?.string()}")
+                    throw PermanentRejection(res.code, res.body?.string().orEmpty())
                 else -> false                            // 5xx -> retry later
             }
         }
     }
 
-    class PermanentRejection(message: String) : Exception(message)
+    class PermanentRejection(val code: Int, rawBody: String) : Exception(
+        runCatching { JSONObject(rawBody).optString("error", "") }
+            .getOrDefault("")
+            .ifBlank { "server error $code" },
+    )
 
     /** The merchant's UPI payment link for an amount, plus the payee shown. */
     data class UpiPayment(val uri: String, val amountPaise: Int, val vpa: String, val payeeName: String)
@@ -637,6 +641,41 @@ object PosApi {
                 )
             }
         }.getOrDefault(ItemImportResult.NetworkError)
+    }
+
+    sealed class StockImportResult {
+        data class Ok(val totalRows: Int, val added: Int, val errors: Int) : StockImportResult()
+        object NotSignedIn : StockImportResult()
+        object NetworkError : StockImportResult()
+        data class Rejected(val code: Int, val message: String) : StockImportResult()
+    }
+
+    /** Import opening stock; the Worker posts the FIFO lot and ledger entry. */
+    fun importStock(csv: String): StockImportResult {
+        val t = sessionToken ?: return StockImportResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE/stock/import")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "text/csv")
+            .post(csv.toRequestBody("text/csv".toMediaType()))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val body = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful) {
+                    val message = body?.optString("error", "")?.ifBlank { null }
+                        ?: body?.optJSONArray("errors")?.optJSONObject(0)?.optString("error", "")?.ifBlank { null }
+                        ?: "server error ${res.code}"
+                    return@use StockImportResult.Rejected(res.code, message)
+                }
+                StockImportResult.Ok(
+                    totalRows = body?.optInt("total_rows", 0) ?: 0,
+                    added = body?.optInt("added", 0) ?: 0,
+                    errors = body?.optJSONArray("errors")?.length() ?: 0,
+                )
+            }
+        }.getOrDefault(StockImportResult.NetworkError)
     }
 
     /** Minimal cashier projection. No contact, tax, supplier or financial fields. */

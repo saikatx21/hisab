@@ -522,6 +522,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         b.charge.isEnabled = false
+        lastSaleRejection = null
         lifecycleScope.launch {
             // Persist the intent before the network call so an app/process crash
             // cannot lose a sale between the button tap and the HTTP request.
@@ -535,6 +536,7 @@ class MainActivity : AppCompatActivity() {
                         SaleSubmission.PENDING
                     }
                 } catch (e: PosApi.PermanentRejection) {
+                    lastSaleRejection = e.message
                     dao.markFailed(sale.clientRef)
                     SaleSubmission.REJECTED
                 } catch (_: Exception) {
@@ -545,7 +547,7 @@ class MainActivity : AppCompatActivity() {
             if (submission == SaleSubmission.REJECTED) {
                 b.charge.isEnabled = true
                 refreshSyncStatus()
-                toast("The server rejected this sale; the checkout was not cleared")
+                toast("Sale rejected: ${lastSaleRejection ?: "check the pending sales queue"}")
                 return@launch
             }
 
@@ -577,6 +579,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private enum class SaleSubmission { POSTED, PENDING, REJECTED }
+    private var lastSaleRejection: String? = null
 
     private fun updatePaymentControls() {
         discardStaleCreditCustomer()

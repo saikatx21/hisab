@@ -12,6 +12,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** Server-backed books and reports. No report is calculated or cached locally. */
@@ -40,9 +41,15 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         }
 
         val boundary = Sections.section(b.pageBody, getString(R.string.books_section_boundary))
-        Sections.row(boundary, R.drawable.ic_nav_sell, getString(R.string.books_boundary_sell), getString(R.string.books_boundary_sell_hint))
-        Sections.row(boundary, R.drawable.ic_nav_stock, getString(R.string.books_boundary_stock), getString(R.string.books_boundary_stock_hint))
-        Sections.row(boundary, R.drawable.ic_cloud, getString(R.string.books_boundary_queue), getString(R.string.books_boundary_queue_hint))
+        Sections.row(boundary, R.drawable.ic_nav_sell, getString(R.string.books_boundary_sell), getString(R.string.books_boundary_sell_hint)) {
+            (activity as? ShellActivity)?.navigateTo(ShellDestination.SELL)
+        }
+        Sections.row(boundary, R.drawable.ic_nav_stock, getString(R.string.books_boundary_stock), getString(R.string.books_boundary_stock_hint)) {
+            (activity as? ShellActivity)?.navigateTo(ShellDestination.STOCK)
+        }
+        Sections.row(boundary, R.drawable.ic_cloud, getString(R.string.books_boundary_queue), getString(R.string.books_boundary_queue_hint)) {
+            (activity as? ShellActivity)?.navigateTo(ShellDestination.SELL)
+        }
 
         val financial = Sections.section(b.pageBody, getString(R.string.books_section_financial))
         reportRow(financial, R.string.report_trial_balance, R.string.report_trial_balance_hint, "/reports/trial-balance")
@@ -95,8 +102,45 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
     }
 
     private fun prettyReport(body: String): String = runCatching {
-        JSONObject(body).toString(2)
-    }.getOrElse { body }
+        readableJson(JSONObject(body), 0).trim()
+    }.getOrElse { getString(R.string.report_load_failed) }
+
+    private fun readableJson(value: Any, depth: Int): String {
+        val pad = "  ".repeat(depth)
+        return when (value) {
+            is JSONObject -> buildString {
+                value.keys().forEach { key ->
+                    val child = value.opt(key)
+                    if (child == JSONObject.NULL) return@forEach
+                    append(pad).append(humanLabel(key)).append(": ")
+                    if (child is JSONObject || child is JSONArray) {
+                        append("\n").append(readableJson(child, depth + 1))
+                    } else {
+                        append(displayReportValue(key, child)).append("\n")
+                    }
+                }
+            }
+            is JSONArray -> buildString {
+                for (i in 0 until value.length()) {
+                    append(pad).append("• ")
+                    val child = value.opt(i)
+                    if (child is JSONObject || child is JSONArray) {
+                        append("\n").append(readableJson(child, depth + 1))
+                    } else append(child).append("\n")
+                }
+            }
+            else -> value.toString()
+        }
+    }
+
+    private fun humanLabel(key: String): String = key
+        .replace('_', ' ')
+        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+
+    private fun displayReportValue(key: String, value: Any): String =
+        if (key.endsWith("_paise") && value is Number) {
+            "₹" + java.math.BigDecimal.valueOf(value.toLong(), 2).toPlainString()
+        } else value.toString()
 
     private fun lockedRow(container: android.widget.LinearLayout, title: Int, description: Int) {
         Sections.row(container, R.drawable.ic_lock, getString(title), getString(description)) {
