@@ -225,8 +225,12 @@ export async function createCompanyAndOwner(db, {
     db.prepare(
       `INSERT INTO auth_users
          (company_id, username, password_hash, role, display_name)
-       VALUES (?, ?, ?, 'owner', ?)`,
+        VALUES (?, ?, ?, 'owner', ?)`,
     ).bind(companyId, u, passwordHash, String(displayName ?? '')),
+    db.prepare(
+      `INSERT INTO settings (company_id, key, value)
+       SELECT ?, key, value FROM settings WHERE company_id = 'default'`,
+    ).bind(companyId),
   ]);
   const owner = await db.prepare(
     'SELECT id FROM auth_users WHERE company_id = ? AND username = ?',
@@ -253,9 +257,20 @@ export async function authenticateLogin(db, { companyId = 'default', username, p
   const unauthorized = () => new AuthError('invalid username or password', 401);
   if (typeof username !== 'string' || typeof password !== 'string') throw unauthorized();
 
-  const user = await db
+  let user = await db
     .prepare('SELECT * FROM auth_users WHERE company_id = ? AND username = ?')
     .bind(companyId, username.trim()).first();
+  // Older production deployments stored the historical default account under
+  // an entity UUID, while the company-session contract uses `default` for the
+  // same legacy catalogue. Only bridge an unambiguous username here; newly
+  // created companies never fall back across tenants.
+  if (!user && companyId === 'default') {
+    const legacy = await db.prepare(
+      'SELECT * FROM auth_users WHERE company_id <> ? AND username = ?',
+    ).bind(companyId, username.trim()).all();
+    const matches = legacy.results ?? [];
+    if (matches.length === 1) user = matches[0];
+  }
   if (!user) throw unauthorized();
   if (user.is_active !== 1) throw new AuthError('account is disabled', 403);
 

@@ -18,14 +18,26 @@ import worker from '../src/index.js';
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
-  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
-  '0008_supplier_returns.sql', '0009_service_rate_cards.sql',
-  '0010_projects_timesheets.sql', '0011_service_posting_foundation.sql',
-  '0012_service_billing_gating.sql', '0013_service_invoices.sql',
-  '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
-  '0016_service_wip.sql', '0017_service_over_time.sql',
-  '0018_auth_users_sessions.sql', '0024_companies.sql',
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+  '0009_service_rate_cards.sql',
+  '0010_projects_timesheets.sql',
+  '0011_service_posting_foundation.sql',
+  '0012_service_billing_gating.sql',
+  '0013_service_invoices.sql',
+  '0014_service_receipts.sql',
+  '0015_tds_receipts_26as.sql',
+  '0016_service_wip.sql',
+  '0017_service_over_time.sql',
+  '0018_auth_users_sessions.sql',
+  '0024_companies.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
@@ -84,6 +96,10 @@ test('client company creation creates the first owner and returns a session', as
   assert.equal(body.company.legal_name, 'Acme Books Pvt Ltd');
   assert.equal(body.user.role, 'owner');
   assert.match(body.token, /^[0-9a-f]{64}$/);
+
+  const emptyItems = await f.call('/items', { token: body.token });
+  assert.equal(emptyItems.status, 200);
+  assert.deepEqual(await emptyItems.json(), []);
 
   const me = await f.call('/auth/me', { token: body.token });
   assert.equal(me.status, 200);
@@ -156,6 +172,20 @@ test('login issues a usable session token; /auth/me reflects the identity', asyn
   assert.equal(meBody.username, 'founder');
   assert.equal(meBody.auth_type, 'session');
   assert.deepEqual(meBody.permissions, ['admin.all']);
+});
+
+test('default company login bridges one historical entity-scoped owner', async t => {
+  const f = fixture(t, { companyId: 'legacy-entity-id' });
+  await register(f, { username: 'legacy-owner', password: 'hunter2hunter' });
+  f.env.COMPANY_ID = 'default';
+
+  const response = await login(f, {
+    company_code: 'default', username: 'legacy-owner', password: 'hunter2hunter',
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.user.company_id, 'default');
+  assert.equal(body.user.role, 'owner');
 });
 
 test('an owner session authorizes an admin-only route (settings write)', async t => {
