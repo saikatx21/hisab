@@ -74,6 +74,11 @@ Older sections below are historical checkpoints unless this card says otherwise.
 - Worker full suite passed **593/593** and `wrangler deploy --dry-run` passed.
 - Android cloud verification is required for the signed APK; local Gradle is
   using the cached WSL toolchain and its result is recorded after completion.
+- Worker version `0906553f-7ae8-40cb-9c31-10020a867e0e` was deployed after
+  approval. Unauthenticated `/shop` returns `401`, and remote counts remain
+  unchanged (`2` companies, `2` users, `10` products and `1` party under
+  `default`; no rows were added to the new company).
+- The final Worker suite passed **594/594** after the registry fallback test.
 
 ### Later scope, not current acceptance work
 
