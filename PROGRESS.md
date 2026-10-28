@@ -61,6 +61,20 @@ Older sections below are historical checkpoints unless this card says otherwise.
   are unchanged (`1/1/10`), and malformed `POST /companies` still returns the
   expected validation response. No test company was created.
 
+### Company identity and Android catalogue isolation — 2026-10-28
+
+- Android More, Books, and Home now show the company legal name and company code
+  instead of the internal server company ID.
+- `/shop` now returns the company registry name/code and falls back correctly
+  when copied settings contain a blank or stale legal name.
+- New-company onboarding writes its legal name into that company's settings.
+- Android clears only the replaceable local product cache when the signed-in
+  company changes or the user signs out; queued sales are preserved.
+- Added Worker profile regression coverage (**19/19** focused auth tests).
+- Worker full suite passed **593/593** and `wrangler deploy --dry-run` passed.
+- Android cloud verification is required for the signed APK; local Gradle is
+  using the cached WSL toolchain and its result is recorded after completion.
+
 ### Later scope, not current acceptance work
 
 - Item-master edit UI is not yet exposed in Android; the server PATCH route

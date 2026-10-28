@@ -18,8 +18,16 @@ import org.json.JSONObject
 /** Server-backed books and reports. No report is calculated or cached locally. */
 class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBinding>(com.example.pos.databinding.FragmentPageBinding::inflate) {
 
+    private var companyProfile: PosApi.CompanyProfile? = null
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        render()
+        loadCompanyProfile()
+    }
+
+    private fun render() {
+        b.pageBody.removeAllViews()
         b.header.headerTitle.setText(R.string.books_title)
         b.header.headerSubtitle.setText(R.string.books_subtitle)
 
@@ -35,8 +43,11 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             Sections.row(
                 access,
                 R.drawable.ic_cloud,
-                getString(R.string.company_title),
-                "Server company · ${PosApi.currentCompanyId ?: "unknown"}",
+                companyProfile?.legalName?.takeIf { it.isNotBlank() } ?: getString(R.string.company_title),
+                companyProfile?.let {
+                    it.companyCode?.let { code -> "Company code · $code" }
+                        ?: getString(R.string.company_loading)
+                } ?: getString(R.string.company_loading),
             )
         }
 
@@ -68,6 +79,14 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         val tax = Sections.section(b.pageBody, getString(R.string.books_section_tax))
         reportRow(tax, R.string.report_gstr1, R.string.report_gstr1_hint, "/reports/gstr1")
         reportRow(tax, R.string.report_gstr3b, R.string.report_gstr3b_hint, "/reports/gstr3b")
+    }
+
+    private fun loadCompanyProfile() {
+        if (!PosApi.signedIn) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            companyProfile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+            if (isAdded) render()
+        }
     }
 
     private fun reportRow(container: android.widget.LinearLayout, title: Int, description: Int, path: String) {

@@ -12,6 +12,7 @@ import com.example.pos.databinding.DialogCompanyCreateBinding
 import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.DialogUpiSettingsBinding
 import com.example.pos.databinding.FragmentPageBinding
+import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
 import com.example.pos.ui.ThemeDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -23,12 +24,14 @@ import kotlinx.coroutines.withContext
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
     private var merchantUpiVpa: String? = null
+    private var companyProfile: PosApi.CompanyProfile? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         b.header.headerTitle.setText(R.string.more_title)
         b.header.headerSubtitle.setText(R.string.more_subtitle)
         render()
+        loadCompanyProfile()
     }
 
     /** Rebuild the page body so the account row reflects the current state. */
@@ -58,9 +61,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         Sections.row(
             company,
             R.drawable.ic_cloud,
-            getString(R.string.company_title),
-            PosApi.currentCompanyId?.let { "Server company · $it" }
-                ?: getString(R.string.company_signed_out),
+            companyProfile?.legalName?.takeIf { it.isNotBlank() } ?: getString(R.string.company_title),
+            companyProfile?.let {
+                it.companyCode?.let { code -> "Company code · $code" }
+                    ?: getString(R.string.company_loading)
+            } ?: if (PosApi.signedIn) getString(R.string.company_loading)
+            else getString(R.string.company_signed_out),
         ) { showCompany() }
 
         val business = Sections.section(b.pageBody, getString(R.string.more_section_business))
@@ -151,7 +157,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             Toast.LENGTH_SHORT,
                         ).show()
                         dialog.dismiss()
-                        render()
+                        onCompanyChanged(session.companyId)
                     } else {
                         content.loginStatus.setText(R.string.login_failed)
                     }
@@ -202,7 +208,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             Toast.LENGTH_SHORT,
                         ).show()
                         dialog.dismiss()
-                        render()
+                        onCompanyChanged(session.companyId)
                     } else {
                         content.companyStatus.setText(R.string.login_register_failed)
                     }
@@ -219,6 +225,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setPositiveButton(R.string.login_signout_action) { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
                     withContext(Dispatchers.IO) { PosApi.logout() }
+                    withContext(Dispatchers.IO) {
+                        PosDb.switchCatalogScope(requireContext(), null)
+                    }
+                    companyProfile = null
                     Toast.makeText(requireContext(), R.string.login_signed_out_toast, Toast.LENGTH_SHORT).show()
                     render()
                 }
@@ -250,10 +260,30 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     getString(
                         R.string.company_details,
                         it.legalName.ifBlank { "Unnamed company" },
-                        it.companyId,
+                        it.companyCode ?: "—",
+                        PosApi.currentUsername ?: "—",
                     )
                 } ?: getString(R.string.company_unavailable),
             )
+        }
+    }
+
+    private fun loadCompanyProfile() {
+        if (!PosApi.signedIn) return
+        viewLifecycleOwner.lifecycleScope.launch {
+            companyProfile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+            if (isAdded) render()
+        }
+    }
+
+    private fun onCompanyChanged(companyId: String) {
+        companyProfile = null
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                PosDb.switchCatalogScope(requireContext(), companyId)
+            }
+            loadCompanyProfile()
+            render()
         }
     }
 

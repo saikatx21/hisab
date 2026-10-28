@@ -321,6 +321,7 @@ object PosApi {
                 registration = o.optString("gst_registration", "regular"),
                 billFormat = o.optString("bill_format", "58mm"),
                 legalName = o.optString("legal_name", ""),
+                companyCode = o.optStringOrNull("company_code"),
             )
         }
     }
@@ -388,14 +389,15 @@ object PosApi {
         val billFormat: String,
         val registration: String = "regular",
         val legalName: String = "",
+        val companyCode: String? = null,
     )
 
-    data class CompanyProfile(val companyId: String, val legalName: String)
+    data class CompanyProfile(val companyId: String, val legalName: String, val companyCode: String?)
 
     /** The current server-selected company; this deployment does not allow client-side switching. */
     fun fetchCompanyProfile(): CompanyProfile? =
         currentCompanyId?.let { companyId ->
-            fetchShop()?.let { CompanyProfile(companyId, it.legalName) }
+            fetchShop()?.let { CompanyProfile(companyId, it.legalName, it.companyCode) }
         }
 
     /** A rendered bill, plus the invoice number to name the file after. */

@@ -48,6 +48,17 @@
                 android:alpha="0.8"
                 android:textColor="@color/color_text_on_brand"
                 android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/company_identity"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:alpha="0.9"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textAppearance="@style/TextAppearance.Hisab.Label"
+                android:textColor="@color/color_text_on_brand" />
         </LinearLayout>
 
         <LinearLayout

@@ -90,7 +90,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         empty(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                catalog = PosDb.get(requireContext()).dao().products()
+                val db = PosDb.get(requireContext())
+                withContext(Dispatchers.IO) {
+                    PosDb.switchCatalogScope(requireContext(), PosApi.currentCompanyId)
+                }
+                catalog = db.dao().products()
                 loaded = true
                 render()
                 if (catalogLoadAction(PosApi.configured) == CatalogLoadAction.CACHE_THEN_REFRESH) {

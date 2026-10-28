@@ -11,11 +11,14 @@ import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.databinding.FragmentHomeBinding
 import com.example.pos.databinding.ViewQuickActionBinding
+import com.example.pos.net.PosApi
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /** A device workspace, not a substitute for company-wide ledger reports. */
 class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::inflate) {
@@ -24,6 +27,9 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
         super.onViewCreated(view, savedInstanceState)
         b.greeting.text = greetingFor(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
         b.today.text = DateFormat.getDateInstance(DateFormat.FULL).format(Date())
+        b.companyIdentity.text = getString(
+            if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
+        )
 
         quickAction(b.qaSell, R.drawable.ic_nav_sell, R.string.qa_sell, R.string.qa_sell_hint, ShellDestination.SELL)
         quickAction(b.qaStock, R.drawable.ic_nav_stock, R.string.qa_stock, R.string.qa_stock_hint, ShellDestination.STOCK)
@@ -43,6 +49,19 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
     override fun onResume() {
         super.onResume()
         renderSnapshotLoading()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+            if (!isAdded) return@launch
+            b.companyIdentity.text = profile?.let {
+                getString(
+                    R.string.home_company_identity,
+                    it.legalName.ifBlank { getString(R.string.company_title) },
+                    it.companyCode ?: getString(R.string.company_loading),
+                )
+            } ?: getString(
+                if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
+            )
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val db = PosDb.get(requireContext())

@@ -321,12 +321,34 @@ abstract class PosDb : RoomDatabase() {
     companion object {
         @Volatile private var instance: PosDb? = null
 
+        private const val CATALOG_SCOPE_PREFS = "hisab.catalog_scope"
+        private const val CATALOG_SCOPE_KEY = "company_id"
+
         /** Single shared instance; Room is thread-safe once built. */
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
             ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build().also { instance = it }
+        }
+
+        /**
+         * Products are a replaceable cache, unlike the offline sales queue.
+         * Clear only that cache when the server session changes company so a new
+         * tenant never sees another tenant's catalogue on the device.
+         */
+        suspend fun switchCatalogScope(context: Context, companyId: String?) {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences(CATALOG_SCOPE_PREFS, Context.MODE_PRIVATE)
+            val previous = prefs.getString(CATALOG_SCOPE_KEY, null)
+            val current = CatalogScopePolicy.normalize(companyId)
+            if (!CatalogScopePolicy.shouldClear(previous, current)) return
+
+            get(app).dao().clearProducts()
+            prefs.edit().apply {
+                if (current == null) remove(CATALOG_SCOPE_KEY)
+                else putString(CATALOG_SCOPE_KEY, current)
+            }.apply()
         }
     }
 }

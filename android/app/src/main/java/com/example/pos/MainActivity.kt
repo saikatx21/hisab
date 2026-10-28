@@ -256,6 +256,9 @@ class MainActivity : AppCompatActivity() {
     // refresh if the network happens to be up.
     // -----------------------------------------------------------------------
     private fun loadCatalog() = lifecycleScope.launch {
+        withContext(Dispatchers.IO) {
+            PosDb.switchCatalogScope(this@MainActivity, PosApi.currentCompanyId)
+        }
         catalog = dao.products()
         // A recreated Activity can restore a sale before Room has returned the
         // cache. Keep those snapshot products available for the cart and tiles.
