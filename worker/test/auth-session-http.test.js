@@ -102,6 +102,12 @@ test('client company creation creates the first owner and returns a session', as
   assert.equal(emptyItems.status, 200);
   assert.deepEqual(await emptyItems.json(), []);
 
+  const shop = await f.call('/shop', { token: body.token });
+  const shopBody = await shop.json();
+  assert.equal(shop.status, 200, JSON.stringify(shopBody));
+  assert.equal(shopBody.company_code, 'acme-books');
+  assert.equal(shopBody.legal_name, 'Acme Books Pvt Ltd');
+
   const me = await f.call('/auth/me', { token: body.token });
   assert.equal(me.status, 200);
   assert.equal((await me.json()).company_id, body.company.id);
@@ -133,6 +139,27 @@ test('the same owner username can create a second isolated company', async t => 
   ).all('owner');
   assert.equal(users.length, 2);
   assert.notEqual(users[0].company_id, users[1].company_id);
+});
+
+test('company profile falls back to the registry when copied settings are blank', async t => {
+  const f = fixture(t);
+  const created = await createCompany(f, {
+    company_code: 'named-shop',
+    legal_name: 'Named Shop Private Limited',
+    username: 'owner',
+    password: 'hunter2hunter',
+  });
+  const body = await created.json();
+  assert.equal(created.status, 201, JSON.stringify(body));
+  f.sqlite.prepare(
+    "UPDATE settings SET value = '' WHERE company_id = ? AND key = 'legal_name'",
+  ).run(body.company.id);
+
+  const shop = await f.call('/shop', { token: body.token });
+  const shopBody = await shop.json();
+  assert.equal(shop.status, 200, JSON.stringify(shopBody));
+  assert.equal(shopBody.legal_name, 'Named Shop Private Limited');
+  assert.equal(shopBody.company_code, 'named-shop');
 });
 
 test('company-code login selects the requested isolated company account', async t => {

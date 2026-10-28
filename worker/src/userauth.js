@@ -231,6 +231,10 @@ export async function createCompanyAndOwner(db, {
       `INSERT INTO settings (company_id, key, value)
        SELECT ?, key, value FROM settings WHERE company_id = 'default'`,
     ).bind(companyId),
+    db.prepare(
+      `INSERT INTO settings (company_id, key, value) VALUES (?, 'legal_name', ?)
+       ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value`,
+    ).bind(companyId, name),
   ]);
   const owner = await db.prepare(
     'SELECT id FROM auth_users WHERE company_id = ? AND username = ?',

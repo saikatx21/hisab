@@ -260,6 +260,18 @@ export default {
 // Settings
 // ===========================================================================
 
+async function companyMetadata(db, companyId) {
+  try {
+    return await db.prepare(
+      'SELECT id, code, legal_name FROM companies WHERE id = ? AND is_active = 1',
+    ).bind(companyId).first();
+  } catch (err) {
+    // Legacy databases may not have the company registry yet.
+    if (/no such table: companies/i.test(err?.message ?? '')) return null;
+    throw err;
+  }
+}
+
 /** Every setting as a plain object. One row per knob, so this is a small read. */
 async function loadSettings(env) {
   const { results } = await env.DB.prepare('SELECT key, value FROM settings').all();
@@ -286,8 +298,14 @@ async function getSettings(env) {
  */
 async function getShop(env) {
   const s = await loadSettings(env);
+  const companyId = companyIdFor(env);
+  const company = await companyMetadata(env.DB, companyId);
   return json({
-    legal_name: s.legal_name ?? '',
+    legal_name: company?.id && company.id !== 'default'
+      ? company.legal_name
+      : (s.legal_name ?? company?.legal_name ?? ''),
+    company_id: company?.id ?? companyId,
+    company_code: company?.code ?? null,
     gst_registration: s.gst_registration ?? 'regular',
     price_mode: s.price_mode ?? 'inclusive',
     round_off_enabled: s.round_off_enabled !== '0',
