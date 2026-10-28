@@ -1,10 +1,10 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-27
+**Last Updated:** 2026-10-28
 
-## Current resume card — Phase 6 Android usability and device acceptance — 2026-10-27
+## Current resume card — Phase 6 Android usability and device acceptance — 2026-10-28
 
-**Branch:** `feat/p5-auth-foundation`; HEAD `8d742cd`; tag `v1.1.3` pushed.
+**Branch:** `feat/p5-auth-foundation`; HEAD `f6b78f3`; tag `v1.1.5` points to the Android fix commit `a8786b4`.
 **Scope:** Phase 6 Android auth, catalogue/stock setup, party lookup and
 credit-sale usability, with the production Worker already repaired and deployed.
 Older sections below are historical checkpoints unless this card says otherwise.
@@ -20,15 +20,15 @@ Older sections below are historical checkpoints unless this card says otherwise.
 - Books boundary rows navigate to their workspaces; report dialogs format labels
   and INR amounts instead of showing raw JSON; sale rejection shows the server
   reason.
-- Commit `8d742cd` and tag `v1.1.3` are pushed. Codemagic signed-release build
-  is expected from the tag; artifact success and device installation are not yet
-  verified in this workspace.
-- Worker verification: `cd worker && npm run test:unit` **592/592 passed**.
+- Android fix commit `a8786b4` and tag `v1.1.5` are pushed for Codemagic.
+- Worker identity fix commit `f6b78f3` is pushed and deployed as version
+  `0906553f-7ae8-40cb-9c31-10020a867e0e`.
+- Worker verification: `cd worker && npm run test:unit` **594/594 passed**.
 
 ### Remaining work / next actions
 
-1. Check Codemagic tag `v1.1.3`, download the signed `app-release.apk`, and
-   verify package `com.hisab.pos`, version `1.1.3`, and the signing certificate.
+1. Check Codemagic tag `v1.1.5`, download the signed `app-release.apk`, and
+   verify package `com.hisab.pos`, version `1.1.5`, and the signing certificate.
 2. On a disposable device, verify end to end with real owner credentials:
    login using company code `default`; refresh catalogue; import items; import
    opening stock; create/select the existing customer; post a credit sale; open
@@ -37,8 +37,8 @@ Older sections below are historical checkpoints unless this card says otherwise.
    Deleting or resetting them is destructive and has not been performed.
 4. If the device flow exposes a new failure, capture the exact screen message or
    response and add a focused regression test before changing production.
-5. Android local verification remains blocked by the WSL SDK's missing Linux
-   `aapt`; use Codemagic for the signed build. Do not claim device acceptance
+5. Android local verification remains blocked by the WSL SDK location/memory
+   failure; use Codemagic for the signed build. Do not claim device acceptance
    until the signed APK is installed and tested.
 
 ### Company creation repair — 2026-10-28
