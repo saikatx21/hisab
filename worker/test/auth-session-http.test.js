@@ -38,6 +38,7 @@ const migrations = [
   '0024_companies.sql',
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0037_remove_global_username_unique.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
@@ -104,6 +105,34 @@ test('client company creation creates the first owner and returns a session', as
   const me = await f.call('/auth/me', { token: body.token });
   assert.equal(me.status, 200);
   assert.equal((await me.json()).company_id, body.company.id);
+});
+
+test('the same owner username can create a second isolated company', async t => {
+  const f = fixture(t);
+  const first = await createCompany(f, {
+    company_code: 'first-books',
+    legal_name: 'First Books',
+    username: 'owner',
+    password: 'hunter2hunter',
+  });
+  assert.equal(first.status, 201, await first.text());
+
+  const second = await createCompany(f, {
+    company_code: 'second-books',
+    legal_name: 'Second Books',
+    username: 'owner',
+    password: 'hunter2hunter',
+  });
+  const body = await second.json();
+  assert.equal(second.status, 201, JSON.stringify(body));
+  assert.equal(body.company.code, 'second-books');
+  assert.equal(body.user.username, 'owner');
+
+  const users = f.sqlite.prepare(
+    'SELECT company_id, username FROM auth_users WHERE username = ? ORDER BY company_id',
+  ).all('owner');
+  assert.equal(users.length, 2);
+  assert.notEqual(users[0].company_id, users[1].company_id);
 });
 
 test('company-code login selects the requested isolated company account', async t => {

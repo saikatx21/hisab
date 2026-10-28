@@ -41,6 +41,26 @@ Older sections below are historical checkpoints unless this card says otherwise.
    `aapt`; use Codemagic for the signed build. Do not claim device acceptance
    until the signed APK is installed and tested.
 
+### Company creation repair — 2026-10-28
+
+- Root cause confirmed in production: `auth_users` had an extra global unique
+  index on `username`, contradicting the intended per-company uniqueness and
+  blocking reuse of an owner username in a new company.
+- Added migration `0037_remove_global_username_unique.sql`, which drops only
+  `auth_users_username_global_idx`; the composite per-company unique indexes
+  remain in place.
+- Added a regression test proving the same owner username can create two
+  isolated companies. Focused auth verification passed **18/18**; full Worker
+  verification passed **593/593**.
+- Backed up remote D1 to
+  `/tmp/opencode/pos-deploy/company-username-fix/pos-before-0037.sql` before
+  applying the migration.
+- Applied migration `0037` and deployed Worker version
+  `3e286513-b8e9-4954-887d-7194bbd04ed3`.
+- Post-deploy checks show the global index is gone, company/user/product counts
+  are unchanged (`1/1/10`), and malformed `POST /companies` still returns the
+  expected validation response. No test company was created.
+
 ### Later scope, not current acceptance work
 
 - Item-master edit UI is not yet exposed in Android; the server PATCH route
