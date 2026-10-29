@@ -29,4 +29,13 @@
         android:maxHeight="280dp"
         android:scrollbars="vertical"
         android:textAppearance="@style/TextAppearance.Hisab.Body" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/party_view_details"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="@string/parties_view_details"
+        android:textAllCaps="false" />
 </LinearLayout>

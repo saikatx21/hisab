@@ -13,6 +13,21 @@ object PartyPolicy {
 
     enum class PartyType(val wire: String) { CUSTOMER("customer"), SUPPLIER("supplier") }
 
+    /** Filters only rows already returned by the authorized party-list endpoint. */
+    fun matchesListFilter(
+        name: String,
+        code: String,
+        phone: String?,
+        partyType: String,
+        query: String,
+        type: PartyType?,
+    ): Boolean {
+        if (type != null && partyType != type.wire) return false
+        val term = query.trim()
+        return term.isEmpty() || name.contains(term, ignoreCase = true) ||
+            code.contains(term, ignoreCase = true) || phone?.contains(term, ignoreCase = true) == true
+    }
+
     private val CODE_RE = Regex("^[A-Za-z0-9][A-Za-z0-9_\\-/]{0,39}$")
     private val GSTIN_RE = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 

@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.databinding.DialogPartyCreateBinding
@@ -11,6 +12,7 @@ import com.example.pos.databinding.DialogPartyGroupCreateBinding
 import com.example.pos.databinding.DialogPartyLedgerBinding
 import com.example.pos.databinding.DialogPartyTransactionBinding
 import com.example.pos.databinding.FragmentPageBinding
+import com.example.pos.databinding.ViewPartyFiltersBinding
 import com.example.pos.net.PosApi
 import com.example.pos.party.PartyGroupPolicy
 import com.example.pos.party.PartyPolicy
@@ -22,6 +24,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -33,19 +36,51 @@ import kotlinx.coroutines.withContext
  */
 class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
+    private var searchQuery = ""
+    private var selectedType: PartyPolicy.PartyType? = null
+    private var filterSessionId: String? = null
+    private var loadJob: Job? = null
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         b.header.headerTitle.setText(R.string.parties_title)
         b.header.headerSubtitle.setText(R.string.parties_screen_subtitle)
-        render()
+        val currentSessionId = PosApi.customerLookupSessionId
+        if (savedInstanceState != null && currentSessionId != null &&
+            savedInstanceState.getString("party_filter_session") == currentSessionId) {
+            filterSessionId = currentSessionId
+            searchQuery = savedInstanceState.getString("party_search").orEmpty()
+            selectedType = PartyPolicy.PartyType.entries.firstOrNull {
+                it.wire == savedInstanceState.getString("party_filter_type")
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        if (filterSessionId != PosApi.customerLookupSessionId) {
+            searchQuery = ""
+            selectedType = null
+            filterSessionId = PosApi.customerLookupSessionId
+        }
         render()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("party_search", searchQuery)
+        outState.putString("party_filter_type", selectedType?.wire)
+        outState.putString("party_filter_session", filterSessionId)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroyView() {
+        loadJob?.cancel()
+        loadJob = null
+        super.onDestroyView()
+    }
+
     private fun render() {
+        loadJob?.cancel()
         b.pageBody.removeAllViews()
 
         if (!PosApi.configured || !PosApi.signedIn || !PosApi.isAdmin) {
@@ -73,24 +108,42 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             getString(R.string.parties_groups_hint),
         ) { showGroups() }
 
+        val requestSessionId = PosApi.customerLookupSessionId
+        val filters = ViewPartyFiltersBinding.inflate(layoutInflater, b.pageBody, false)
+        b.pageBody.addView(filters.root)
+        filters.partySearch.setText(searchQuery)
+        filters.partyFilters.check(when (selectedType) {
+            PartyPolicy.PartyType.CUSTOMER -> R.id.party_filter_customers
+            PartyPolicy.PartyType.SUPPLIER -> R.id.party_filter_suppliers
+            null -> R.id.party_filter_all
+        })
         val list = Sections.section(b.pageBody, getString(R.string.parties_section_list))
-        Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
-        viewLifecycleOwner.lifecycleScope.launch {
-            val parties = withContext(Dispatchers.IO) { PosApi.fetchParties() }
-            if (!isAdded) return@launch
+        var parties: List<PosApi.Party>? = null
+        fun showFilteredParties() {
+            val loaded = parties ?: return
+            if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                render()
+                return
+            }
             list.removeAllViews()
+            val shown = loaded.filter { p ->
+                PartyPolicy.matchesListFilter(p.name, p.code, p.phone, p.partyType, searchQuery, selectedType)
+            }
+            filters.partyResults.text = resources.getQuantityString(
+                R.plurals.parties_results, loaded.size, shown.size, loaded.size,
+            )
             when {
-                parties == null -> Sections.empty(
-                    list, R.drawable.ic_cloud,
-                    getString(R.string.parties_load_failed_title),
-                    getString(R.string.parties_load_failed_body),
-                )
-                parties.isEmpty() -> Sections.empty(
+                loaded.isEmpty() -> Sections.empty(
                     list, R.drawable.ic_nav_stock,
                     getString(R.string.parties_empty_title),
                     getString(R.string.parties_empty_body),
                 )
-                else -> parties.forEach { p ->
+                shown.isEmpty() -> Sections.empty(
+                    list, R.drawable.ic_nav_stock,
+                    getString(R.string.parties_no_matches_title),
+                    getString(R.string.parties_no_matches_body),
+                )
+                else -> shown.forEach { p ->
                     val typeLabel = getString(
                         if (p.partyType == "supplier") R.string.party_type_supplier
                         else R.string.party_type_customer
@@ -99,13 +152,46 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         append(p.code).append(" · ").append(typeLabel)
                         p.phone?.let { append(" · ").append(it) }
                     }
-                     Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle) {
-                         showLedger(p)
-                     }
-                 }
-             }
-          }
-     }
+                    Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle) {
+                        if (requestSessionId == PosApi.customerLookupSessionId && PosApi.isAdmin) showLedger(p)
+                        else render()
+                    }
+                }
+            }
+        }
+        filters.partySearch.doAfterTextChanged {
+            searchQuery = it?.toString().orEmpty()
+            showFilteredParties()
+        }
+        filters.partyFilters.setOnCheckedStateChangeListener { _, _ ->
+            selectedType = when (filters.partyFilters.checkedChipId) {
+                R.id.party_filter_customers -> PartyPolicy.PartyType.CUSTOMER
+                R.id.party_filter_suppliers -> PartyPolicy.PartyType.SUPPLIER
+                else -> null
+            }
+            showFilteredParties()
+        }
+        filters.refreshParties.setOnClickListener { render() }
+        filters.partyResults.setText(R.string.parties_loading)
+        Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
+        loadJob = viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+            if (!isAdded) return@launch
+            if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                render()
+                return@launch
+            }
+            if (loaded == null) {
+                list.removeAllViews()
+                filters.partyResults.setText(R.string.parties_load_failed_title)
+                Sections.empty(list, R.drawable.ic_cloud,
+                    getString(R.string.parties_load_failed_title), getString(R.string.parties_load_failed_body))
+            } else {
+                parties = loaded
+                showFilteredParties()
+            }
+        }
+    }
 
     private fun showGroups() {
         viewLifecycleOwner.lifecycleScope.launch {
@@ -293,6 +379,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 .setNegativeButton(R.string.parties_edit, null)
                 .create()
             dialog.setOnShowListener {
+                content.partyViewDetails.setOnClickListener {
+                    dialog.dismiss()
+                    shell.openPartyDetails(party)
+                }
                 dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                     dialog.dismiss()
                     showTransaction(party)

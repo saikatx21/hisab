@@ -155,6 +155,15 @@ class ShellActivity : AppCompatActivity() {
             .commit()
     }
 
+    /** Push a server-backed party profile and statement over the party list. */
+    fun openPartyDetails(party: PosApi.Party) {
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, PartyDetailsFragment.newInstance(party), TAG_PARTY_DETAILS)
+            .addToBackStack(TAG_PARTY_DETAILS)
+            .commit()
+    }
+
     private fun openTill() {
         openingTill = true
         startActivity(Intent(this, MainActivity::class.java))
@@ -279,5 +288,6 @@ class ShellActivity : AppCompatActivity() {
         const val KEY_ROOT_WARNING_SHOWN = "root_warning_shown"
         const val TAG_SERVICES = "services_workspace"
         const val TAG_PARTIES = "parties_workspace"
+        const val TAG_PARTY_DETAILS = "party_details_workspace"
     }
 }

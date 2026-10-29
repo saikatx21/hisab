@@ -2,11 +2,39 @@ package com.example.pos
 
 import com.example.pos.party.PartyPolicy
 import com.example.pos.party.PartyPolicy.PartyType
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PartyPolicyTest {
+
+    @Test fun listSearchMatchesTrimmedNameCodeAndPhoneIgnoringCase() {
+        assertTrue(PartyPolicy.matchesListFilter("किराना Acme", "CUST-1", "9991234567", "customer", "  ACME  ", null))
+        assertTrue(PartyPolicy.matchesListFilter("किराना Acme", "CUST-1", null, "customer", "cust-1", null))
+        assertTrue(PartyPolicy.matchesListFilter("किराना Acme", "CUST-1", null, "customer", "किराना", null))
+        assertTrue(PartyPolicy.matchesListFilter("Acme", "C1", "9991234567", "customer", "12345", null))
+        assertFalse(PartyPolicy.matchesListFilter("Acme", "C1", null, "customer", "12345", null))
+    }
+
+    @Test fun listSearchAndTypeFilterMustBothMatch() {
+        assertTrue(PartyPolicy.matchesListFilter("Acme", "S1", null, "supplier", "acme", PartyType.SUPPLIER))
+        assertFalse(PartyPolicy.matchesListFilter("Acme", "S1", null, "supplier", "acme", PartyType.CUSTOMER))
+        assertFalse(PartyPolicy.matchesListFilter("Acme", "S1", null, "supplier", "different", PartyType.SUPPLIER))
+        assertFalse(PartyPolicy.matchesListFilter("Acme", "S1", null, "other", "", PartyType.CUSTOMER))
+    }
+
+    @Test fun clearingListFiltersRestoresEveryRowWithoutChangingInput() {
+        val names = listOf("Acme", "Beta", "Acme")
+        val types = listOf("supplier", "customer", "customer")
+        fun shown(query: String, type: PartyType?) = names.indices.filter {
+            PartyPolicy.matchesListFilter(names[it], "P$it", null, types[it], query, type)
+        }
+        assertTrue(shown("acme", PartyType.CUSTOMER) == listOf(2))
+        assertTrue(shown("missing", null).isEmpty())
+        assertTrue(shown(" \t ", null) == listOf(0, 1, 2))
+        assertTrue(names == listOf("Acme", "Beta", "Acme"))
+    }
 
     @Test fun validPartyPasses() {
         assertNull(PartyPolicy.validate("CUST-1", "Acme Traders", ""))

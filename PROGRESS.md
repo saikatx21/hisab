@@ -1,13 +1,93 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-28
+**Last Updated:** 2026-10-29
 
 ## Current resume card — Phase 6 Android usability and device acceptance — 2026-10-28
 
-**Branch:** `feat/p5-auth-foundation`; HEAD `f6b78f3`; tag `v1.1.5` points to the Android fix commit `a8786b4`.
+**Branch:** `feat/p5-auth-foundation`; session baseline `4b31889`; tag `v1.1.5` points to the Android fix commit `a8786b4`.
 **Scope:** Phase 6 Android auth, catalogue/stock setup, party lookup and
 credit-sale usability, with the production Worker already repaired and deployed.
 Older sections below are historical checkpoints unless this card says otherwise.
+
+### User-requested reference APK reconnaissance
+
+- Located `apk/Vyapar v31.0.1 (Premium).apk`; REA 6.8.0 archive/signing readers
+  completed. User approved the local JADX headless MCP 0.7.1 provider install;
+  release JAR checksum was verified and the scoped provider doctor is healthy.
+- REA decoded package `in.android.vyapar`, version `31.0.1` / code `728`:
+  37,807 classes and 345 declared components. These are static observations,
+  not runtime screen or official-publisher verification.
+- Direct local REA stdio MCP inspection completed for Home, Party Details,
+  Item Details and Reports class inventories (40/21/18/5 methods). Raw evidence
+  stays under `/tmp/opencode/vyapar-mcp/`; the REA analysis jobs finished.
+- Handler decompilation remains unresolved: Home `onCreate` exceeded a 1,536 MiB
+  heap; Reports `onCreate` failed disassembly with a 2,048 MiB heap. Neither is
+  claimed as recovered behavior. Packaged resources and metadata support the
+  preliminary feature map, not complete runtime workflow reconstruction.
+- User approved **all discovered modules, staged**, including later-phase
+  candidates. `docs/feature-parity-log.md` records 44 groups, acceptance gates,
+  dependencies and next actions. This does not waive posting/schema/API review.
+- Exported `docs/reference-apk-inventory.csv`: 1,425 rows (345 manifest components,
+  1,032 layout variants and 48 menus). All 124 module-register anchors were checked
+  against the exact manifest/archive. Static inventory is not runtime parity.
+- Implemented the first Phase 6 slice (F04): Parties name/code/phone search,
+  All/Customers/Suppliers filters, counts, distinct no-party/no-match/load-failure
+  states, refresh, same-login state restoration and stale-result/selection guards.
+  Existing party create/group/ledger/payment actions remain linked.
+- Tests first: the new filter tests failed compilation because the API did not
+  exist. `python3 /tmp/opencode/run-party-policy-tests.py` now passes **9/9**.
+- Baseline and post-change `cd worker && npm run test:unit`: **594/594**. No
+  financial logic, migrations, public APIs or production data changed.
+- REA `list-adb-devices` with the existing Windows SDK adb found **zero devices**.
+  Reference walkthroughs and Hisab device acceptance remain blocked on a device.
+- Android verification now works through native Windows Gradle 8.9/JDK 17/SDK,
+  using file-redirection to resolve the WSL stdout-console failure. The full
+  final unit/build/lint run succeeded in **6m 28s**: **139 tests / 21 suites**, no
+  failures/errors/skips; debug APK assembled; lint had no errors (94 app-wide
+  warnings). A new result-count warning was fixed with native quantity resources.
+- F04 is **build-verified**, not device-accepted. No verification jobs remain
+  running. Next: connect a disposable reference/Hisab test device, confirm the
+  reference flow, and exercise F04's empty/failure/rotation/login-change cases.
+- Existing whole-tree whitespace failure: functional specification line 248.
+  The unrelated protected file was preserved.
+
+### Paused reference-code extraction handoff — 2026-10-28
+
+- User asked to pause and continue the APK-assisted parity work later.
+- The reference APK remains at `apk/Vyapar v31.0.1 (Premium).apk`; its pinned
+  SHA-256 is `0689182b2d5a0e5a5db8bb67a4c103da69037fefe96020c5b5cdf5630b4b9de7`.
+- Local reference resources were extracted and decoded for the next Party/Item
+  slices: party listing/search, party details/statement, item details/pricing,
+  and the Party/Item menus. They are under the ignored directory
+  `apk/build/reference-code-20261028T215129Z/resources/`; `index.json` records
+  member hashes and the aapt2 decoder.
+- A focused REA method export was attempted using the pinned JADX provider. The
+  output is under `apk/build/reference-code-20261028T215129Z/`. The three
+  PartyDetails method probes returned provider errors, so no decompiled source
+  is claimed from that attempt and no unchanged retry was made. This is partial
+  evidence, not the original app source or a complete source export.
+- The next extraction should use the existing successful class inventories and
+  smaller, focused method probes only after reviewing the retained provider error;
+  do not assume the reference APK contains backend source.
+- Current working tree contains substantial pre-existing Worker/spec/migration
+  modifications. Preserve them; do not reset or clean the tree. The current
+  Android Parties changes are also uncommitted and build-verified but not
+  device-accepted.
+- Resumed APK-assisted work on 2026-10-29. Focused REA class inventories
+  completed for Party Details (21 methods, evidence
+  `ev_10338993b6cb224f8d9b14d637d9ee4ff17f8f40f9fc014e1946b35d0adf6d40`) and
+  Item Details (18 methods, evidence
+  `ev_e80aca43b35ea81feed580ffb75a20f4567f3e9d609e2f22541dd98ea6c2a736`).
+  JSON is retained at `/tmp/opencode/reference-resume-20261029/`.
+- Implemented F06 Party profile and statement presentation. A new
+  `PartyDetailsFragment` is reached from the existing party ledger dialog and
+  displays server-computed outstanding, aging and statement entries. No new
+  accounting write or endpoint was added; receipt/payment/edit remain in the
+  existing flow.
+- Final Android verification for F06 passed: **141 tests / 22 suites**, zero
+  failures/errors/skips, debug APK assembled, and lint had zero errors with 94
+  app-wide warnings. The final rerun after stale-session protection completed in
+  **4m 30s**. F06 is build-verified, not device-accepted.
 
 ### Completed in the current checkpoint
 
@@ -27,19 +107,23 @@ Older sections below are historical checkpoints unless this card says otherwise.
 
 ### Remaining work / next actions
 
-1. Check Codemagic tag `v1.1.5`, download the signed `app-release.apk`, and
+1. Compare F06 on a device against the extracted Party Details resource tree,
+   then inspect the retained Item Details evidence and begin the next bounded
+   F08 item-detail slice; do not copy obfuscated reference code directly into
+   Hisab.
+2. Check Codemagic tag `v1.1.5`, download the signed `app-release.apk`, and
    verify package `com.hisab.pos`, version `1.1.5`, and the signing certificate.
-2. On a disposable device, verify end to end with real owner credentials:
+3. On a disposable device, verify end to end with real owner credentials:
    login using company code `default`; refresh catalogue; import items; import
    opening stock; create/select the existing customer; post a credit sale; open
    Books and each report. Confirm stock and party ledger changes server-side.
-3. Decide whether the existing default catalogue/sales are intentional demo data.
+4. Decide whether the existing default catalogue/sales are intentional demo data.
    Deleting or resetting them is destructive and has not been performed.
-4. If the device flow exposes a new failure, capture the exact screen message or
+5. If the device flow exposes a new failure, capture the exact screen message or
    response and add a focused regression test before changing production.
-5. Android local verification remains blocked by the WSL SDK location/memory
-   failure; use Codemagic for the signed build. Do not claim device acceptance
-   until the signed APK is installed and tested.
+6. Windows local debug verification now passes via the launcher recorded in
+   `docs/feature-parity-log.md`; use Codemagic for the permanently signed release.
+   Do not claim device acceptance until the signed APK is installed and tested.
 
 ### Company creation repair — 2026-10-28
 

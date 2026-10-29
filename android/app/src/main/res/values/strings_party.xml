@@ -13,6 +13,17 @@
     <string name="parties_section_access">Party access</string>
     <string name="parties_section_manage">Manage parties</string>
     <string name="parties_section_list">Saved parties</string>
+    <string name="parties_search_hint">Search name, code or phone</string>
+    <string name="parties_filter_all">All</string>
+    <string name="parties_filter_customers">Customers</string>
+    <string name="parties_filter_suppliers">Suppliers</string>
+    <plurals name="parties_results">
+        <item quantity="one">%1$d of %2$d party</item>
+        <item quantity="other">%1$d of %2$d parties</item>
+    </plurals>
+    <string name="parties_refresh">Refresh parties</string>
+    <string name="parties_no_matches_title">No matching parties</string>
+    <string name="parties_no_matches_body">Clear the search or select All to see more parties.</string>
     <string name="parties_groups">Party groups</string>
     <string name="parties_groups_hint">Review or create region, industry or sales-zone groups.</string>
     <string name="party_groups_title">Party groups</string>
@@ -60,6 +71,15 @@
     <string name="parties_ledger_summary">%1$s · %2$s\nOutstanding: %3$s\nAs of: %4$s</string>
     <string name="parties_ledger_aging">Aging\n0–30: %1$s · 31–60: %2$s · 61–90: %3$s · 90+: %4$s</string>
     <string name="parties_ledger_empty">No ledger movements yet.</string>
+    <string name="parties_view_details">View party details</string>
+    <string name="parties_details_title">Party details</string>
+    <string name="parties_details_summary">Outstanding: %1$s\nAs of: %2$s</string>
+    <string name="parties_details_profile">Party profile</string>
+    <string name="parties_details_aging">Aging</string>
+    <string name="parties_details_statement">Statement</string>
+    <string name="parties_details_loading">Loading party details…</string>
+    <string name="parties_details_failed">Could not load the server party statement. No financial data was changed.</string>
+    <string name="parties_details_no_entries">No ledger movements yet.</string>
     <string name="parties_record_receipt">Record receipt</string>
     <string name="parties_record_payment">Record payment</string>
     <string name="parties_post_transaction">Post transaction</string>
