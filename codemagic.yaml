@@ -134,6 +134,28 @@ workflows:
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
 
+      - name: Validate and name signed Hisab APK
+        working_directory: android
+        script: |
+          set -eu
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK" || { echo "Release APK missing: $APK"; exit 1; }
+          AAPT="$(command -v aapt || true)"
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$AAPT" ]; then
+            AAPT="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name aapt | sort | tail -1)"
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            APKSIGNER="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name apksigner | sort | tail -1)"
+          fi
+          test -x "$AAPT" || { echo "Android aapt was not found"; exit 1; }
+          test -x "$APKSIGNER" || { echo "Android apksigner was not found"; exit 1; }
+          "$AAPT" dump badging "$APK" | tee /tmp/hisab-release-badging.txt
+          grep -F "package: name='com.hisab.pos'" /tmp/hisab-release-badging.txt
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          mkdir -p app/build/outputs/hisab
+          cp "$APK" "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+
     artifacts:
       - android/app/build/outputs/**/*.apk
       - android/app/build/reports/tests/**
@@ -201,6 +223,28 @@ workflows:
           gradle assembleRelease \
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
+
+      - name: Validate and name signed Hisab APK
+        working_directory: android
+        script: |
+          set -eu
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK" || { echo "Release APK missing: $APK"; exit 1; }
+          AAPT="$(command -v aapt || true)"
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$AAPT" ]; then
+            AAPT="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name aapt | sort | tail -1)"
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            APKSIGNER="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name apksigner | sort | tail -1)"
+          fi
+          test -x "$AAPT" || { echo "Android aapt was not found"; exit 1; }
+          test -x "$APKSIGNER" || { echo "Android apksigner was not found"; exit 1; }
+          "$AAPT" dump badging "$APK" | tee /tmp/hisab-release-badging.txt
+          grep -F "package: name='com.hisab.pos'" /tmp/hisab-release-badging.txt
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          mkdir -p app/build/outputs/hisab
+          cp "$APK" "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
 
       - name: Publish to GitHub Releases (tag builds only)
         script: |

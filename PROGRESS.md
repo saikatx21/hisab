@@ -88,6 +88,11 @@ Older sections below are historical checkpoints unless this card says otherwise.
   failures/errors/skips, debug APK assembled, and lint had zero errors with 94
   app-wide warnings. The final rerun after stale-session protection completed in
   **4m 30s**. F06 is build-verified, not device-accepted.
+- After the first `v1.1.6` delivery, the user reported Android “package invalid”.
+  The local debug APK is a valid ZIP with an Android manifest and package
+  `com.hisab.pos.debug`; the exact downloaded Codemagic APK was not available for
+  direct inspection. Codemagic now validates the release package name and
+  `apksigner` result, then emits a clearly named `hisab-v*-release.apk` artifact.
 
 ### Completed in the current checkpoint
 
@@ -107,7 +112,10 @@ Older sections below are historical checkpoints unless this card says otherwise.
 
 ### Remaining work / next actions
 
-1. Compare F06 on a device against the extracted Party Details resource tree,
+1. Download the next validated `hisab-v*-release.apk` Codemagic artifact and
+   verify installation on the user's device; if it still fails, provide the exact
+   Android installer message and the APK file for direct `aapt`/`apksigner` checks.
+2. Compare F06 on a device against the extracted Party Details resource tree,
    then inspect the retained Item Details evidence and begin the next bounded
    F08 item-detail slice; do not copy obfuscated reference code directly into
    Hisab.
