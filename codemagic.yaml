@@ -150,14 +150,33 @@ workflows:
           fi
           test -x "$AAPT" || { echo "Android aapt was not found"; exit 1; }
           test -x "$APKSIGNER" || { echo "Android apksigner was not found"; exit 1; }
-          "$AAPT" dump badging "$APK" | tee /tmp/hisab-release-badging.txt
-          grep -F "package: name='com.hisab.pos'" /tmp/hisab-release-badging.txt
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          BADGING="/tmp/hisab-release-badging.txt"
+          SIGNING="/tmp/hisab-release-signing.txt"
+          "$AAPT" dump badging "$APK" | tee "$BADGING"
+          grep -F "package: name='com.hisab.pos'" "$BADGING"
+          ! grep -F "testOnly='true'" "$BADGING"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$SIGNING"
+          grep -Eq 'Verified using v(2|3)(\.1)? scheme \(APK Signature Scheme v(2|3)(\.1)?\): true' "$SIGNING"
+          if zipalign -h 2>&1 | grep -q -- '-P'; then
+            zipalign -c -P 16 -v 4 "$APK"
+          else
+            zipalign -c -p -v 4 "$APK"
+          fi
+          unzip -t "$APK" >/dev/null
+          unzip -lv "$APK" | awk '$8 == "resources.arsc" { found=1; if ($2 != "Stored") exit 1 } END { exit found ? 0 : 1 }'
           mkdir -p app/build/outputs/hisab
-          cp "$APK" "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+          OUT="app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+          cp "$APK" "$OUT"
+          {
+            echo "package=com.hisab.pos"
+            grep -F "package: name='com.hisab.pos'" "$BADGING"
+            grep -E 'Verified using v(2|3)' "$SIGNING"
+            shasum -a 256 "$OUT"
+          } > "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release-manifest.txt"
 
     artifacts:
-      - android/app/build/outputs/**/*.apk
+      - android/app/build/outputs/hisab/hisab-*.apk
+      - android/app/build/outputs/hisab/hisab-*-manifest.txt
       - android/app/build/reports/tests/**
 
     publishing:
@@ -191,12 +210,8 @@ workflows:
     triggering:
       events:
         - push          # every push to main -> build + email
-        - tag           # a v* tag -> build + publish to GitHub Releases
       branch_patterns:
         - pattern: main
-          include: true
-      tag_patterns:
-        - pattern: 'v*'
           include: true
       # Codemagic also needs the webhook added in the UI for this to fire.
       cancel_previous_builds: true
@@ -240,11 +255,29 @@ workflows:
           fi
           test -x "$AAPT" || { echo "Android aapt was not found"; exit 1; }
           test -x "$APKSIGNER" || { echo "Android apksigner was not found"; exit 1; }
-          "$AAPT" dump badging "$APK" | tee /tmp/hisab-release-badging.txt
-          grep -F "package: name='com.hisab.pos'" /tmp/hisab-release-badging.txt
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          BADGING="/tmp/hisab-release-badging.txt"
+          SIGNING="/tmp/hisab-release-signing.txt"
+          "$AAPT" dump badging "$APK" | tee "$BADGING"
+          grep -F "package: name='com.hisab.pos'" "$BADGING"
+          ! grep -F "testOnly='true'" "$BADGING"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$SIGNING"
+          grep -Eq 'Verified using v(2|3)(\.1)? scheme \(APK Signature Scheme v(2|3)(\.1)?\): true' "$SIGNING"
+          if zipalign -h 2>&1 | grep -q -- '-P'; then
+            zipalign -c -P 16 -v 4 "$APK"
+          else
+            zipalign -c -p -v 4 "$APK"
+          fi
+          unzip -t "$APK" >/dev/null
+          unzip -lv "$APK" | awk '$8 == "resources.arsc" { found=1; if ($2 != "Stored") exit 1 } END { exit found ? 0 : 1 }'
           mkdir -p app/build/outputs/hisab
-          cp "$APK" "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+          OUT="app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+          cp "$APK" "$OUT"
+          {
+            echo "package=com.hisab.pos"
+            grep -F "package: name='com.hisab.pos'" "$BADGING"
+            grep -E 'Verified using v(2|3)' "$SIGNING"
+            shasum -a 256 "$OUT"
+          } > "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release-manifest.txt"
 
       - name: Publish to GitHub Releases (tag builds only)
         script: |
@@ -289,7 +322,8 @@ workflows:
           echo "Published: https://github.com/saikatx21/hisab/releases/tag/$CM_TAG"
 
     artifacts:
-      - android/app/build/outputs/**/*.apk
+      - android/app/build/outputs/hisab/hisab-*.apk
+      - android/app/build/outputs/hisab/hisab-*-manifest.txt
       # Test reports, so a failed run tells you which assertion broke.
       - android/app/build/reports/tests/**
 

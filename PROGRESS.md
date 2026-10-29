@@ -93,6 +93,11 @@ Older sections below are historical checkpoints unless this card says otherwise.
   `com.hisab.pos.debug`; the exact downloaded Codemagic APK was not available for
   direct inspection. Codemagic now validates the release package name and
   `apksigner` result, then emits a clearly named `hisab-v*-release.apk` artifact.
+- The user reported the same install failure after `v1.1.7`. Tag builds could
+  also expose duplicate generic APKs from two release workflows. The Codemagic
+  config now triggers tagged releases only through `android-fast-verify`, exposes
+  only the validated `hisab-v*-release.apk`, and records package/signature/
+  alignment/archive checks beside it.
 
 ### Completed in the current checkpoint
 

@@ -76,11 +76,12 @@ the same Codemagic keystore. Setup:
    Android tests and assembles a signed Hisab release APK; it does not publish an
    app-store release. The workflow fails closed if API or signing values are
    missing.
-5. Download the clearly named `hisab-v*-release.apk` artifact from Codemagic
-   (not a debug APK or the artifact ZIP), install alongside the old POS app, and
-   use the new Hisab keystore for every future Hisab update. The release workflow
-   now fails if the package is not `com.hisab.pos` or the APK signature check
-   fails.
+5. Download the only APK artifact named `hisab-v*-release.apk` from the tagged
+   `android-fast-verify` build (not a debug APK or the artifact ZIP), install
+   alongside the old POS app, and use the new Hisab keystore for every future
+   Hisab update. Tag builds now expose only this validated APK and a manifest
+   report; the workflow fails if the package, signature, alignment or archive is
+   invalid.
 
 The existing `android-debug` workflow is an opt-in release path for tagged builds:
 
