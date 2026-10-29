@@ -98,6 +98,13 @@ Older sections below are historical checkpoints unless this card says otherwise.
   config now triggers tagged releases only through `android-fast-verify`, exposes
   only the validated `hisab-v*-release.apk`, and records package/signature/
   alignment/archive checks beside it.
+- Started F08 from the local REA evidence. Item Details (18 methods, evidence
+  `ev_b4687a30ec8bffad89a4700b188314524a278333586bccb71f2ed99929c30e2b`) and
+  Item Adjustment (19 methods, evidence
+  `ev_dfa5c92ef1c098a2d751d1a33e5239d793765cff1edc2de0f188d6032fe96073`) were
+  inspected. A read-only `ItemDetailsFragment` now presents the existing
+  tenant-scoped catalogue cache; adjustment and editing contracts remain
+  separate.
 
 ### Completed in the current checkpoint
 
@@ -120,10 +127,9 @@ Older sections below are historical checkpoints unless this card says otherwise.
 1. Download the next validated `hisab-v*-release.apk` Codemagic artifact and
    verify installation on the user's device; if it still fails, provide the exact
    Android installer message and the APK file for direct `aapt`/`apksigner` checks.
-2. Compare F06 on a device against the extracted Party Details resource tree,
-   then inspect the retained Item Details evidence and begin the next bounded
-   F08 item-detail slice; do not copy obfuscated reference code directly into
-   Hisab.
+2. Verify F08 on a device, then inspect the Item Adjustment contract before
+   adding any new stock-writing UI; do not copy obfuscated reference code
+   directly into Hisab.
 2. Check Codemagic tag `v1.1.5`, download the signed `app-release.apk`, and
    verify package `com.hisab.pos`, version `1.1.5`, and the signing certificate.
 3. On a disposable device, verify end to end with real owner credentials:

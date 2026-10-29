@@ -71,7 +71,7 @@ Unless noted, status is **catalogued; exact behavior and Hisab parity unaudited*
 | F05 | Party master/edit/grouping | `ui.party.party.ui.party.PartyActivity`, `AddPartiesToGroupsActivity`, `PartyGroupDetailActivity` | Audit existing master/group APIs |
 | F06 | Party details, ledger, statements and outstanding | `newDesign.partyDetails.PartyDetailsActivity`, `reports.partyStatement.presentation.PartyStatementReportActivity`, `ReceivablePayableDashboardActivity` | **Party profile/statement slice implemented; build-verified; date-range and device acceptance remain** |
 | F07 | Reminders, message templates and WhatsApp sharing | `PaymentReminderActivity`, `activities.MultiplePartyReminderActivity`, `MessageToSendToParty` | Separate user-initiated sharing from scheduled delivery |
-| F08 | Items, pricing, stock detail and adjustments | `item.activities.TrendingItemDetailActivity`, `item.activities.TrendingItemAdjustmentActivity` | Catalogue session/cache acceptance, then item detail |
+| F08 | Items, pricing, stock detail and adjustments | `item.activities.TrendingItemDetailActivity`, `item.activities.TrendingItemAdjustmentActivity` | **Read-only item detail slice implemented; build verification pending; adjustment parity remains** |
 | F09 | Categories, units/conversions and custom fields | `item.activities.TrendingItemUnitConversion`, `item.activities.TrendingItemCategoryDetail`, `itemCustomFields.ItemCustomFieldSettingsActivity` | Map supported data before schema changes |
 | F10 | Barcode lookup and continuous/device scanning | `barcode.SingleBarcodeScanningActivity`, `barcode.ContinuousBarcodeScanningActivity`, `barcode.ContinuousScanningWithDeviceActivity` | Camera/device behavior and item lookup |
 | F11 | Item/party Excel and CSV import/export, item library | `importItems.ImportItemsActivity`, `ItemImportConfirmationActivity`, `importparty.ImportPartyActivity`, `ExportItemsActivity` | Confirm preview, validation, duplicate and partial-error semantics |
@@ -275,3 +275,22 @@ The complete JSON evidence is retained outside the repository at
 `/tmp/opencode/reference-resume-20261029/`. Method-body probes for the same
 obfuscated classes still fail in JADX; the class inventories and extracted
 resource trees are therefore the reliable evidence for this slice.
+
+## F08 implementation slice — Cached item details
+
+REA class inventories and the extracted `add_edit_item_pricing_details.xml`
+resource identify a separate item detail surface. Hisab now opens a dedicated
+read-only `ItemDetailsFragment` from the existing Stock item dialog. It shows
+the cached item summary, price, price basis, GST rate, stock/unit status and
+available identifiers (ID, code, barcode and HSN/SAC).
+
+The screen reads the existing tenant-scoped `ProductEntity` cache. It does not
+edit catalogue data or post stock changes. The existing admin-only stock
+adjustment action remains separate and continues through the server ledger path.
+
+Focused REA evidence:
+
+| Reference class | Methods | Evidence ID |
+|---|---:|---|
+| `in.android.vyapar.item.activities.TrendingItemDetailActivity` | 18 | `ev_b4687a30ec8bffad89a4700b188314524a278333586bccb71f2ed99929c30e2b` |
+| `in.android.vyapar.item.activities.TrendingItemAdjustmentActivity` | 19 | `ev_dfa5c92ef1c098a2d751d1a33e5239d793765cff1edc2de0f188d6032fe96073` |

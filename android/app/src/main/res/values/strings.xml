@@ -127,6 +127,16 @@
     <string name="item_detail_stock">Stock: %1$s</string>
     <string name="item_detail_tax_code">HSN / SAC: %1$s</string>
     <string name="item_detail_barcode">Barcode: %1$s</string>
+    <string name="item_view_details">View item details</string>
+    <string name="item_details_title">Item details</string>
+    <string name="item_details_summary">Item summary</string>
+    <string name="item_details_inventory">Inventory and pricing</string>
+    <string name="item_details_stock_label">Stock</string>
+    <string name="item_details_price_basis">Price basis</string>
+    <string name="item_details_gst">GST rate</string>
+    <string name="item_details_identifiers">Identifiers</string>
+    <string name="item_details_code">Item code: %1$s</string>
+    <string name="item_details_cache_note">Catalogue source</string>
     <string name="split_payment_remaining">Remaining: ₹%1$s</string>
     <string name="split_payment_over">Over by: ₹%1$s</string>
     <string name="split_payment_exact">Payment total matches the sale.</string>

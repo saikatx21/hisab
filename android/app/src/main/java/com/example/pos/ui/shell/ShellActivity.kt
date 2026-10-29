@@ -164,6 +164,15 @@ class ShellActivity : AppCompatActivity() {
             .commit()
     }
 
+    /** Push a read-only cached catalogue item detail page over Stock. */
+    fun openItemDetails(item: com.example.pos.data.ProductEntity) {
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, ItemDetailsFragment.newInstance(item), TAG_ITEM_DETAILS)
+            .addToBackStack(TAG_ITEM_DETAILS)
+            .commit()
+    }
+
     private fun openTill() {
         openingTill = true
         startActivity(Intent(this, MainActivity::class.java))
@@ -289,5 +298,6 @@ class ShellActivity : AppCompatActivity() {
         const val TAG_SERVICES = "services_workspace"
         const val TAG_PARTIES = "parties_workspace"
         const val TAG_PARTY_DETAILS = "party_details_workspace"
+        const val TAG_ITEM_DETAILS = "item_details_workspace"
     }
 }

@@ -207,7 +207,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val builder = MaterialAlertDialogBuilder(requireContext())
             .setTitle(displayName(item.name))
             .setMessage(details)
-            .setPositiveButton(R.string.close, null)
+            .setPositiveButton(R.string.item_view_details) { _, _ ->
+                (activity as? ShellActivity)?.openItemDetails(item)
+            }
+            .setNegativeButton(R.string.close, null)
         // Adjust stock is a real ledger-posting write, so it is offered only for
         // a good (a service holds no stock) and only to a signed-in admin — the
         // same boundary the server enforces (inventory.write via admin.all).
