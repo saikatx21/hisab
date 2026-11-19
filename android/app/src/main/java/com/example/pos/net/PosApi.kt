@@ -39,7 +39,11 @@ object PosApi {
 
     private val JSON = "application/json".toMediaType()
 
-    private fun Request.Builder.auth() = header("Authorization", "Bearer $TOKEN")
+    /** Session requests must stay in the signed-in company; legacy calls use the till token. */
+    private fun Request.Builder.auth() = header(
+        "Authorization",
+        "Bearer ${SessionAuthPolicy.preferredBearerToken(sessionToken, TOKEN)}",
+    )
 
     // --- session auth (Phase 5) ---------------------------------------------
     // A real login session token, held in memory for the app session only. It
@@ -394,11 +398,195 @@ object PosApi {
 
     data class CompanyProfile(val companyId: String, val legalName: String, val companyCode: String?)
 
+    /** Invoice/document numbering prefixes (admin-only to read/write, same gate as settings). */
+    data class InvoiceNumbering(val invoiceSeries: String, val serviceInvoiceSeries: String)
+
+    fun fetchInvoiceNumbering(): InvoiceNumbering? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/settings")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val o = JSONObject(res.body?.string().orEmpty())
+                InvoiceNumbering(
+                    invoiceSeries = o.optString("invoice_series", ""),
+                    serviceInvoiceSeries = o.optString("service_invoice_series", ""),
+                )
+            }
+        }.getOrNull()
+    }
+
+    /** Server validates 1-5 chars of letters/digits/-// ; this just forwards the write. */
+    fun updateInvoiceNumbering(invoiceSeries: String, serviceInvoiceSeries: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val body = JSONObject()
+            .put("invoice_series", invoiceSeries)
+            .put("service_invoice_series", serviceInvoiceSeries)
+            .toString()
+        val req = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    // --- recycle bin (inactive parties) --------------------------------------
+
+    /** Deactivated parties, admin-only. Mirrors fetchParties but with active=0. */
+    fun fetchInactiveParties(): List<Party>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/parties?active=0")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    Party(
+                        id = o.optInt("id"),
+                        code = o.optString("code", ""),
+                        name = o.optString("name", ""),
+                        partyType = o.optString("party_type", ""),
+                        gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
+                        phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
+                        groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Restore a deactivated party. Reuses PATCH /parties/:id is_active, same gate as everything else there. */
+    fun restoreParty(id: Int): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        return sessionPatch("/parties/$id", JSONObject().put("is_active", true).toString())
+    }
+
     /** The current server-selected company; this deployment does not allow client-side switching. */
     fun fetchCompanyProfile(): CompanyProfile? =
         currentCompanyId?.let { companyId ->
             fetchShop()?.let { CompanyProfile(companyId, it.legalName, it.companyCode) }
         }
+
+    // --- multi-firm (F44) ----------------------------------------------------
+
+    data class LinkedCompany(
+        val companyId: String,
+        val companyCode: String?,
+        val companyName: String?,
+        val username: String,
+        val role: String?,
+        val current: Boolean,
+    )
+
+    /** Companies this signed-in identity can switch into without re-entering a password. */
+    fun fetchLinkedCompanies(): List<LinkedCompany>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/auth/linked-companies")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    LinkedCompany(
+                        companyId = o.optString("company_id", ""),
+                        companyCode = o.optStringOrNull("company_code"),
+                        companyName = o.optStringOrNull("company_name"),
+                        username = o.optString("username", ""),
+                        role = o.optStringOrNull("role"),
+                        current = o.optBoolean("current", false),
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Link another company's account to this signed-in identity. Requires THAT
+     * company's own password — the server never trusts the current session as
+     * proof of a second company's credential.
+     */
+    fun linkCompany(companyCode: String, username: String, password: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val body = JSONObject().apply {
+            put("company_code", companyCode)
+            put("username", username)
+            put("password", password)
+        }.toString()
+        return sessionPostAuthed("/auth/link-company", body, t)
+    }
+
+    /** Switch the active session to a linked company. Replaces the stored session on success. */
+    fun switchCompany(companyId: String): com.example.pos.auth.SessionAuthPolicy.Session? {
+        val t = sessionToken ?: return null
+        val body = JSONObject().put("company_id", companyId).toString()
+        val req = Request.Builder()
+            .url("$BASE/auth/switch-company")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val switched = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
+                if (switched != null) {
+                    sessionToken = switched.token
+                    session = switched
+                    persistenceContext?.let { context ->
+                        SessionCredentialStore(context).save(
+                            SessionCredentialStore.SavedSession(
+                                token = switched.token,
+                                userId = switched.userId,
+                                username = switched.username,
+                                role = switched.role,
+                                displayName = switched.displayName,
+                                companyId = switched.companyId,
+                            ),
+                        )
+                    }
+                }
+                switched
+            }
+        }.getOrNull()
+    }
+
+    /** Shared with linkCompany/other same-shape posts: same WriteResult mapping as sessionPost, explicit token. */
+    private fun sessionPostAuthed(path: String, body: String, token: String): WriteResult {
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
 
     /** A rendered bill, plus the invoice number to name the file after. */
     data class Bill(val html: String, val invoiceNo: String?)

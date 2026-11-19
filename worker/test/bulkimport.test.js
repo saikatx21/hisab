@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsv, planPartyImport, planStockImport } from '../src/bulkimport.js';
+import { parseCsv, planPartyImport, planStockImport, planItemImport } from '../src/bulkimport.js';
 
 // --- parseCsv ---------------------------------------------------------------
 
@@ -97,4 +97,22 @@ test('stock import rejects non-integer qty/cost', () => {
   const plan = planStockImport(rows);
   assert.equal(plan.valid.length, 0);
   assert.equal(plan.errors.length, 2);
+});
+
+// --- planItemImport ----------------------------------------------------------
+
+test('item import plan coerces integer cells and preserves row numbers', () => {
+  const rows = parseCsv([
+    'id,name,kind,price_paise,gst_rate_bps,unit,tax_code,billing_basis',
+    'soap,Hand Soap,good,12500,500,PCS,3401,',
+    'consult,Consulting,service,250000,1800,NA,998314,fixed',
+    'bad,Bad Price,good,10.5,500,PCS,3401,',
+  ].join('\n'));
+  const plan = planItemImport(rows);
+  assert.equal(plan.valid.length, 2);
+  assert.equal(plan.valid[0].item.price, 12500);
+  assert.equal(plan.valid[1].billing_basis, 'fixed');
+  assert.equal(plan.errors.length, 1);
+  assert.equal(plan.errors[0].line, 3);
+  assert.match(plan.errors[0].error, /price/);
 });

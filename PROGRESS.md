@@ -2,6 +2,34 @@
 
 **Last Updated:** 2026-10-29
 
+## Paused — Vyapar-wide search parity — 2026-11-17
+
+User wants a Home-level search covering **everything Vyapar has** (items,
+parties, transactions — not just the per-tab filters already in
+`StockFragment`/`PartiesFragment`), explicitly deferred to a later session.
+
+Evidence gathered (static resource inventory only, no JADX decompile this
+session — JADX/adb providers aren't configured on this machine):
+- Vyapar has one Home search bar (`res/layout/home_search_layout.xml`,
+  `vyapar_search_bar.xml`) wired to Android `SearchManager`
+  (`res/xml/searchable.xml`) that routes into a dedicated results screen
+  (`activity_searchresults.xml`), fanning into three typed lists — items,
+  parties, transactions — each with its own bottom-sheet filters and empty
+  state.
+- Hisab already has the *local* half of this per-tab: `PartiesFragment.kt`
+  (name/code/phone search + customer/supplier chips, `PartyPolicy`) and
+  `StockFragment.kt` (name/code/barcode/taxCode/id search + kind chips),
+  both filtering already-fetched/cached lists. Books and Services have no
+  search at all.
+- The actual gap vs Vyapar is the **cross-entity Home entry point** — nothing
+  today searches parties + items (+ transactions) from one place.
+
+**Next when resumed:** scope exactly what "transactions" means server-side
+(sales/receipts/payments — check if `/parties/:id/ledger` or an existing
+endpoint already returns enough, or if a new read endpoint is needed), then
+design the Home search bar → combined-results screen → existing detail
+screens (reuse `openPartyDetails`/`openItemDetails`, don't build new ones).
+
 ## Current resume card — Phase 6 Android usability and device acceptance — 2026-10-28
 
 **Branch:** `feat/p5-auth-foundation`; session baseline `4b31889`; tag `v1.1.5` points to the Android fix commit `a8786b4`.
@@ -105,6 +133,12 @@ Older sections below are historical checkpoints unless this card says otherwise.
   inspected. A read-only `ItemDetailsFragment` now presents the existing
   tenant-scoped catalogue cache; adjustment and editing contracts remain
   separate.
+- Resumed company-isolation debugging. Found that `PosApi` sent the legacy
+  deployment till token for `/shop` and `/items` even after a company session
+  had been created. That made the Home/More identity show `default` and caused
+  the delayed catalogue refresh to load default-company dummy items. The client
+  now prefers the active session token and falls back to the legacy token only
+  before sign-in; a regression test covers the precedence.
 
 ### Completed in the current checkpoint
 

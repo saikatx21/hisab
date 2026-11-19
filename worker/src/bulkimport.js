@@ -15,6 +15,7 @@
  */
 
 import { validateParty, Invalid as InvalidParty } from './parties.js';
+import { validateItem, Invalid as InvalidItem } from './items.js';
 
 /**
  * Parse CSV text into an array of header-keyed row objects.
@@ -142,6 +143,41 @@ export function planStockImport(rows) {
     if (!Number.isInteger(qty) || qty <= 0) { errors.push({ line, error: 'qty must be a positive integer' }); return; }
     if (!Number.isInteger(cost) || cost < 0) { errors.push({ line, error: 'cost_paise must be a non-negative integer' }); return; }
     valid.push({ product_id: productId, qty, cost_paise: cost });
+  });
+  return { valid, errors };
+}
+
+/**
+ * Build an item-import plan. Numeric fields are integer cells: prices are
+ * paise and GST is basis points, so CSV import cannot introduce floating-point
+ * money or an unrecognised tax rate. The route validates billing_basis because
+ * that service rule is shared with the single-item route and needs no DB here.
+ */
+export function planItemImport(rows, { registration = 'regular' } = {}) {
+  const valid = [];
+  const errors = [];
+  rows.forEach((row, idx) => {
+    const line = idx + 1;
+    const input = {
+      id: row.id,
+      name: row.name,
+      kind: row.kind || undefined,
+      price: intCell(row.price_paise),
+      gst_rate_bps: intCell(row.gst_rate_bps),
+      unit: row.unit || undefined,
+      tax_code: row.tax_code,
+      code: row.code || undefined,
+      barcode: row.barcode || undefined,
+      price_mode: row.price_mode || undefined,
+      category: row.category || undefined,
+    };
+    try {
+      const item = validateItem(input, { registration });
+      valid.push({ line, item, billing_basis: row.billing_basis || undefined });
+    } catch (err) {
+      if (err instanceof InvalidItem) errors.push({ line, id: row.id || '', error: err.message });
+      else throw err;
+    }
   });
   return { valid, errors };
 }

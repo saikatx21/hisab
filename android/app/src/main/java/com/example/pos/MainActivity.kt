@@ -15,6 +15,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.zxing.integration.android.IntentIntegrator
+import com.google.zxing.integration.android.IntentResult
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
@@ -86,6 +88,14 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         if (::inactivityLock.isInitialized) inactivityLock.onUnlockResult(result.resultCode)
+    }
+    // Barcode scanning (F10). IntentIntegrator owns the camera permission
+    // request and the whole scan UI; we only read the decoded text back.
+    private val scanLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val scan = IntentIntegrator.parseActivityResult(result.resultCode, result.data)
+        scan?.contents?.let { b.entry.setText(it); submitEntry() }
     }
     private val dao by lazy { PosDb.get(this).dao() }
 
@@ -205,6 +215,7 @@ class MainActivity : AppCompatActivity() {
                 true
             } else false
         }
+        b.entryLayout.setEndIconOnClickListener { launchScan() }
 
         // Filter the tiles as the counter types, so a partial name narrows the
         // grid instead of requiring an exact match.
@@ -229,6 +240,11 @@ class MainActivity : AppCompatActivity() {
 
         addToCart(item, qty)
         b.entry.setText("")
+    }
+
+    private fun launchScan() {
+        val intent = IntentIntegrator(this).createScanIntent()
+        scanLauncher.launch(intent)
     }
 
     /** Tiles matching what has been typed; everything when the field is empty. */

@@ -148,6 +148,10 @@ dependencies {
     // HTTP to the POS Worker API. JSON handled by org.json, which is in the platform.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Barcode scanning (F10). IntentIntegrator launches a complete scan Activity
+    // and hands back the decoded text — no CameraX/MLKit pipeline to own.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+
     // Tile images. Coil handles the memory and disk caching, which is what makes
     // a photo load once per device and then show offline. Writing that by hand
     // against OkHttp would be a cache implementation nobody needs to own.

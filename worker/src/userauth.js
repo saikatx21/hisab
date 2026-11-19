@@ -356,3 +356,78 @@ export async function revokeSession(db, token, nowMs = Date.now()) {
   const changes = Number(result?.meta?.changes ?? result?.changes ?? 0);
   return changes > 0;
 }
+
+// ---------------------------------------------------------------------------
+// F44: multi-firm membership.
+//
+// One auth_users row is still scoped to exactly one company_id — linking does
+// not merge or widen that. A link just records "the same person proved both
+// passwords," so switchCompany() can later issue a session for the other side
+// without asking for its password again. See 0038_user_company_links.sql for
+// why username-text matching is not acceptable proof.
+// ---------------------------------------------------------------------------
+
+/**
+ * Prove and record that the caller (authenticated as fromUserId) also owns
+ * the account identified by companyCode/username/password in another
+ * company. Throws the same unauthorized() shape as authenticateLogin on a
+ * bad credential, so this never confirms or denies that a company/username
+ * combination exists to an unproven caller.
+ */
+export async function linkCompany(db, { fromUserId, companyCode, username, password, nowMs = Date.now() }) {
+  const company = await findCompanyByCode(db, companyCode);
+  if (!company || company.is_active !== 1) {
+    throw new AuthError('invalid company code or username/password', 401);
+  }
+  // authenticateLogin() already enforces active/lockout and bumps
+  // failed_attempts on a wrong password — reuse it rather than re-check here.
+  const linked = await authenticateLogin(db, { companyId: company.id, username, password, nowMs });
+  if (linked.id === fromUserId) {
+    throw new AuthError('cannot link an account to itself', 400);
+  }
+
+  // Store the pair in one canonical order so the same two accounts can only
+  // ever produce one row, regardless of which side initiates the link.
+  const [a, b] = fromUserId < linked.id ? [fromUserId, linked.id] : [linked.id, fromUserId];
+  await db.prepare(
+    `INSERT INTO user_company_links (owner_user_id, linked_user_id) VALUES (?, ?)
+     ON CONFLICT(owner_user_id, linked_user_id) DO NOTHING`,
+  ).bind(a, b).run();
+
+  return { companyId: company.id, companyCode: company.code, companyName: company.legal_name, username: linked.username };
+}
+
+/**
+ * List every company the given user can switch to without re-entering a
+ * password: itself, plus every account linked to it in either direction.
+ */
+export async function listLinkedCompanies(db, userId) {
+  const { results } = await db.prepare(
+    `SELECT u.id AS user_id, u.company_id, u.username, u.role, c.code AS company_code, c.legal_name
+       FROM auth_users u
+       JOIN companies c ON c.id = u.company_id
+      WHERE u.id = ?
+         OR u.id IN (SELECT linked_user_id FROM user_company_links WHERE owner_user_id = ?)
+         OR u.id IN (SELECT owner_user_id FROM user_company_links WHERE linked_user_id = ?)
+      ORDER BY u.company_id`,
+  ).bind(userId, userId, userId).all();
+  return results.map(r => ({
+    userId: r.user_id, companyId: r.company_id, companyCode: r.company_code,
+    companyName: r.legal_name, username: r.username, role: r.role,
+  }));
+}
+
+/**
+ * Switch the caller's session to a linked company's account. Requires the
+ * caller's current session's user to appear in listLinkedCompanies(target) —
+ * never trust a client-supplied userId/companyId pair without that check, or
+ * any session holder could switch into an unrelated company.
+ */
+export async function switchCompany(db, { currentUserId, targetCompanyId, ipAddress = null, userAgent = null, nowMs = Date.now() }) {
+  const linked = await listLinkedCompanies(db, currentUserId);
+  const target = linked.find(l => l.companyId === targetCompanyId);
+  if (!target) throw new AuthError('that company is not linked to your account', 403);
+  return createSession(db, {
+    userId: target.userId, companyId: target.companyId, ipAddress, userAgent, nowMs,
+  });
+}

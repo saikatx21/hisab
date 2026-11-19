@@ -31,6 +31,8 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
             if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
         )
 
+        b.homeSearchEntry.root.setOnClickListener { shell.openSearch() }
+
         quickAction(b.qaSell, R.drawable.ic_nav_sell, R.string.qa_sell, R.string.qa_sell_hint, ShellDestination.SELL)
         quickAction(b.qaStock, R.drawable.ic_nav_stock, R.string.qa_stock, R.string.qa_stock_hint, ShellDestination.STOCK)
         quickAction(b.qaBooks, R.drawable.ic_nav_books, R.string.qa_books, R.string.qa_books_hint, ShellDestination.BOOKS)

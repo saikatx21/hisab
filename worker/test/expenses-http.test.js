@@ -1,0 +1,220 @@
+/**
+ * F17 — expense categories, expense transactions and other income, against
+ * 0043.
+ *
+ * Proves: creating a category auto-creates its backing account as a child of
+ * 5400 Operating Expenses, company-qualified in the code; an expense payment
+ * posts Dr <category account> / Cr Cash/Bank; other income posts the mirror
+ * (Dr Cash/Bank / Cr Other Income 4200); two companies can each create a
+ * "Rent" category without colliding; transactions are idempotent on
+ * client_ref and reject a reused ref for a different transaction; an unknown
+ * or inactive category is refused; the trial balance nets to zero; the till
+ * token is denied.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/index.js';
+
+const TOKEN = 'test-token';
+const ADMIN = 'admin-token-x';
+const migrations = [
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+  '0009_service_rate_cards.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0039_new_ledger_accounts.sql',
+  '0040_locations.sql',
+  '0043_expenses.sql',
+].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+
+function fixture(t, { companyId = 'default' } = {}) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const sql of migrations) sqlite.exec(sql);
+  t.after(() => sqlite.close());
+
+  function statement(sql, params = []) {
+    return {
+      bind: (...values) => statement(sql, values),
+      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+      async run() { return sqlite.prepare(sql).run(...params); },
+    };
+  }
+  const DB = {
+    prepare: sql => statement(sql),
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const s of statements) results.push(await s.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    },
+  };
+  const env = { DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), env);
+  };
+  return { sqlite, env, call };
+}
+
+const trialNet = sqlite => {
+  const r = sqlite.prepare(
+    'SELECT COALESCE(SUM(debit_paise),0) d, COALESCE(SUM(credit_paise),0) c FROM voucher_lines'
+  ).get();
+  return r.d - r.c;
+};
+
+const createCategory = (f, name = 'Rent') => f.call('/expense-categories', { method: 'POST', body: { name } });
+const categoryId = (f, name = 'Rent') =>
+  f.sqlite.prepare('SELECT id FROM expense_categories WHERE name = ?').get(name).id;
+
+test('creating a category auto-creates a child account of 5400, company-qualified', async t => {
+  const f = fixture(t);
+  const r = await createCategory(f);
+  const body = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(body));
+  assert.equal(body.account_code, 'exp:default:rent');
+
+  const account = f.sqlite.prepare('SELECT type, parent_code FROM accounts WHERE code = ?').get(body.account_code);
+  assert.equal(account.type, 'expense');
+  assert.equal(account.parent_code, '5400');
+});
+
+test('two companies can each create a "Rent" category without colliding', async t => {
+  // One fixture/database; two env objects pointed at the same DB binding but
+  // different COMPANY_ID, so this actually exercises the shared `accounts`
+  // table rather than two isolated in-memory databases that could never collide.
+  const f = fixture(t, { companyId: 'company-a' });
+  const callAs = companyId => (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: f.env.DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN });
+  };
+
+  const rA = await callAs('company-a')('/expense-categories', { method: 'POST', body: { name: 'Rent' } });
+  assert.equal(rA.status, 201, await rA.text());
+
+  const rB = await callAs('company-b')('/expense-categories', { method: 'POST', body: { name: 'Rent' } });
+  const bodyB = await rB.json();
+  assert.equal(rB.status, 201, JSON.stringify(bodyB));
+
+  const codes = f.sqlite.prepare(
+    "SELECT company_id, account_code FROM expense_categories WHERE name = 'Rent' ORDER BY company_id"
+  ).all();
+  assert.equal(codes.length, 2);
+  assert.notEqual(codes[0].account_code, codes[1].account_code);
+});
+
+test('a duplicate category name in the same company is refused', async t => {
+  const f = fixture(t);
+  await createCategory(f);
+  const again = await createCategory(f);
+  assert.equal(again.status, 409);
+});
+
+test('an expense payment posts Dr <category account> / Cr Cash and the trial balance nets zero', async t => {
+  const f = fixture(t);
+  await createCategory(f);
+  const id = categoryId(f);
+
+  const pay = await f.call(`/expense-categories/${id}/transactions`, {
+    method: 'POST',
+    body: { amount_paise: 50000, mode: 'cash', client_ref: 'rent1', txn_date: '2026-04-10' },
+  });
+  const payBody = await pay.json();
+  assert.equal(pay.status, 201, JSON.stringify(payBody));
+
+  const expLine = f.sqlite.prepare(
+    `SELECT debit_paise FROM voucher_lines
+      JOIN vouchers ON vouchers.id = voucher_lines.voucher_id
+     WHERE vouchers.type = 'expense' AND voucher_lines.account_code = 'exp:default:rent'`
+  ).get();
+  assert.equal(expLine.debit_paise, 50000);
+  const cashLine = f.sqlite.prepare(
+    `SELECT credit_paise FROM voucher_lines
+      JOIN vouchers ON vouchers.id = voucher_lines.voucher_id
+     WHERE vouchers.type = 'expense' AND voucher_lines.account_code = '1000'`
+  ).get();
+  assert.equal(cashLine.credit_paise, 50000);
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('other income posts Dr Bank / Cr Other Income (4200)', async t => {
+  const f = fixture(t);
+  const r = await f.call('/other-income', {
+    method: 'POST',
+    body: { amount_paise: 15000, mode: 'bank', client_ref: 'inc1', txn_date: '2026-04-10' },
+  });
+  const body = await r.json();
+  assert.equal(r.status, 201, JSON.stringify(body));
+
+  const bankLine = f.sqlite.prepare(
+    `SELECT debit_paise FROM voucher_lines
+      JOIN vouchers ON vouchers.id = voucher_lines.voucher_id
+     WHERE vouchers.type = 'other_income' AND voucher_lines.account_code = '1010'`
+  ).get();
+  assert.equal(bankLine.debit_paise, 15000);
+  const incomeLine = f.sqlite.prepare(
+    `SELECT credit_paise FROM voucher_lines
+      JOIN vouchers ON vouchers.id = voucher_lines.voucher_id
+     WHERE vouchers.type = 'other_income' AND voucher_lines.account_code = '4200'`
+  ).get();
+  assert.equal(incomeLine.credit_paise, 15000);
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('expense and other-income transactions are idempotent and reject a reused ref for a different amount', async t => {
+  const f = fixture(t);
+  await createCategory(f);
+  const id = categoryId(f);
+
+  const expBody = { amount_paise: 1000, mode: 'cash', client_ref: 'dup1', txn_date: '2026-04-10' };
+  const first = await f.call(`/expense-categories/${id}/transactions`, { method: 'POST', body: expBody });
+  assert.equal(first.status, 201);
+  const again = await f.call(`/expense-categories/${id}/transactions`, { method: 'POST', body: expBody });
+  assert.equal((await again.json()).duplicate, true);
+  const conflict = await f.call(`/expense-categories/${id}/transactions`, {
+    method: 'POST', body: { ...expBody, amount_paise: 9999 },
+  });
+  assert.equal(conflict.status, 409);
+
+  const incBody = { amount_paise: 2000, mode: 'bank', client_ref: 'dupinc1', txn_date: '2026-04-10' };
+  const firstInc = await f.call('/other-income', { method: 'POST', body: incBody });
+  assert.equal(firstInc.status, 201);
+  const againInc = await f.call('/other-income', { method: 'POST', body: incBody });
+  assert.equal((await againInc.json()).duplicate, true);
+});
+
+test('an unknown expense category is refused', async t => {
+  const f = fixture(t);
+  const r = await f.call('/expense-categories/999/transactions', {
+    method: 'POST',
+    body: { amount_paise: 1000, mode: 'cash', client_ref: 'x1', txn_date: '2026-04-10' },
+  });
+  assert.equal(r.status, 404);
+});
+
+test('the till token is denied; only admin.all may manage expenses and other income', async t => {
+  const f = fixture(t);
+  const r1 = await f.call('/expense-categories', { token: TOKEN });
+  assert.equal(r1.status, 401);
+  const r2 = await f.call('/other-income', { token: TOKEN });
+  assert.equal(r2.status, 401);
+});

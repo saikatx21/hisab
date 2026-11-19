@@ -9,12 +9,22 @@ import { trialBalance } from '../src/ledger.js';
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
-  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
-  '0008_supplier_returns.sql', '0009_service_rate_cards.sql',
-  '0010_projects_timesheets.sql', '0011_service_posting_foundation.sql',
-  '0012_service_billing_gating.sql', '0013_service_invoices.sql',
-  '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+  '0009_service_rate_cards.sql',
+  '0010_projects_timesheets.sql',
+  '0011_service_posting_foundation.sql',
+  '0012_service_billing_gating.sql',
+  '0013_service_invoices.sql',
+  '0014_service_receipts.sql',
+  '0015_tds_receipts_26as.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {

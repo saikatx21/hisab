@@ -7,6 +7,7 @@ import android.view.WindowManager
 import android.widget.ArrayAdapter
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
+import com.google.zxing.integration.android.IntentIntegrator
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -44,6 +45,15 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         uri?.let { importStockCsv(it) }
+    }
+
+    // Barcode scanning (F10). Decoded text fills the same search box the
+    // existing name/code/barcode filter already reads.
+    private val scanLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val scan = IntentIntegrator.parseActivityResult(result.resultCode, result.data)
+        scan?.contents?.let { b.catalogueSearch.setText(it) }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {

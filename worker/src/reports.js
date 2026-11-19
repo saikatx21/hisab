@@ -578,6 +578,123 @@ export async function reportCashBook(db, options = {}) {
     totals: { receipts_paise: sum(entries, 'receipt_paise'), payments_paise: sum(entries, 'payment_paise') } };
 }
 
+/**
+ * Register across every one of this company's bank accounts: the account's
+ * own metadata plus its net movement/closing position in the period, read
+ * straight from bank_transactions — not from voucher_lines, since a transfer
+ * posts no voucher (fifo-style cost carry, see 0041's design note) and would
+ * be invisible to a voucher-based report.
+ */
+export async function reportBankRegister(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const company = options.companyId == null ? '' : ' AND company_id = ?';
+  const binds = options.companyId == null ? [] : [options.companyId];
+  const { results: accounts } = await db.prepare(
+    `SELECT id, account_name, bank_name, is_active FROM bank_accounts
+      WHERE 1=1${company} ORDER BY account_name`
+  ).bind(...binds).all();
+
+  const rows = [];
+  for (const account of accounts) {
+    const movementBinds = options.companyId == null
+      ? [account.id, period.from_utc, period.to_exclusive_utc]
+      : [account.id, period.from_utc, period.to_exclusive_utc, options.companyId];
+    const movement = await db.prepare(
+      `SELECT
+          COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount_paise ELSE -amount_paise END), 0) AS net_paise,
+          COUNT(*) AS txn_count
+         FROM bank_transactions
+        WHERE bank_account_id = ? AND txn_date >= ? AND txn_date < ?${company}`
+    ).bind(...movementBinds).first();
+    rows.push({
+      bank_account_id: account.id, account_name: account.account_name,
+      bank_name: account.bank_name, is_active: account.is_active === 1,
+      net_movement_paise: money(movement?.net_paise), transaction_count: movement?.txn_count ?? 0,
+    });
+  }
+  return { ...reportMeta(period), accounts: rows,
+    total_net_movement_paise: sum(rows, 'net_movement_paise') };
+}
+
+/**
+ * Every active loan with its EMI and current outstanding principal. Not
+ * period-scoped like the other reports — "what is currently owed" is a
+ * point-in-time fact, and an as-of filter would need the same amortization
+ * replay recordLoanPayment already does, which belongs in loans.js, not
+ * duplicated here. emi_paise mirrors the GET /loan-accounts projection.
+ */
+export async function reportLoanSummary(db, options = {}) {
+  const company = options.companyId == null ? '' : ' AND company_id = ?';
+  const binds = options.companyId == null ? [] : [options.companyId];
+  const { results } = await db.prepare(
+    `SELECT id, lender_name, principal_paise, annual_rate_bps, tenure_months,
+            outstanding_principal_paise, is_active
+       FROM loan_accounts WHERE 1=1${company} ORDER BY lender_name`
+  ).bind(...binds).all();
+  const loans = results.map(row => ({
+    loan_account_id: row.id, lender_name: row.lender_name,
+    principal_paise: money(row.principal_paise), annual_rate_bps: row.annual_rate_bps,
+    tenure_months: row.tenure_months, outstanding_principal_paise: money(row.outstanding_principal_paise),
+    is_active: row.is_active === 1,
+  }));
+  return { currency: 'INR', unit: 'paise', loans,
+    total_outstanding_paise: sum(loans.filter(l => l.is_active), 'outstanding_principal_paise') };
+}
+
+/** Expense total per category for the period, plus other income — the
+ * closest thing to a P&L breakdown for these two new subsystems. */
+export async function reportExpenseSummary(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const company = options.companyId == null ? '' : ' AND et.company_id = ?';
+  const binds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId];
+  const { results: categories } = await db.prepare(
+    `SELECT ec.id, ec.name, COALESCE(SUM(et.amount_paise), 0) AS total_paise, COUNT(et.id) AS txn_count
+       FROM expense_categories ec
+       LEFT JOIN expense_transactions et
+         ON et.expense_category_id = ec.id AND et.txn_date >= ? AND et.txn_date < ?${company}
+      GROUP BY ec.id, ec.name
+      ORDER BY ec.name`
+  ).bind(...binds).all();
+  const incomeCompany = options.companyId == null ? '' : ' AND company_id = ?';
+  const incomeBinds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId];
+  const otherIncome = await db.prepare(
+    `SELECT COALESCE(SUM(amount_paise), 0) AS total_paise FROM other_income_transactions
+      WHERE txn_date >= ? AND txn_date < ?${incomeCompany}`
+  ).bind(...incomeBinds).first();
+  const rows = categories.map(row => ({
+    expense_category_id: row.id, name: row.name,
+    total_paise: money(row.total_paise), transaction_count: row.txn_count,
+  }));
+  return { ...reportMeta(period), categories: rows,
+    total_expense_paise: sum(rows, 'total_paise'),
+    other_income_paise: money(otherIncome?.total_paise) };
+}
+
+/** Fixed-asset register: cost, accumulated depreciation, and net book value
+ * (the figure that actually belongs on a balance sheet) per asset. */
+export async function reportFixedAssetRegister(db, options = {}) {
+  const company = options.companyId == null ? '' : ' AND company_id = ?';
+  const binds = options.companyId == null ? [] : [options.companyId];
+  const { results } = await db.prepare(
+    `SELECT id, asset_name, category, cost_paise, depreciable_paise,
+            accumulated_depreciation_paise, purchased_on, is_active
+       FROM fixed_assets WHERE 1=1${company} ORDER BY asset_name`
+  ).bind(...binds).all();
+  const assets = results.map(row => ({
+    fixed_asset_id: row.id, asset_name: row.asset_name, category: row.category,
+    cost_paise: money(row.cost_paise), accumulated_depreciation_paise: money(row.accumulated_depreciation_paise),
+    net_book_value_paise: money(row.cost_paise) - money(row.accumulated_depreciation_paise),
+    purchased_on: row.purchased_on, is_active: row.is_active === 1,
+  }));
+  return { currency: 'INR', unit: 'paise', assets,
+    total_cost_paise: sum(assets, 'cost_paise'),
+    total_net_book_value_paise: sum(assets, 'net_book_value_paise') };
+}
+
 export async function reportDayBook(db, options = {}) {
   const period = await reportPeriod(db, options);
   const { results } = await db.prepare(

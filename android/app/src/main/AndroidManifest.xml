@@ -3,6 +3,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Barcode scanning (F10). IntentIntegrator requests this at runtime. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -20,6 +23,14 @@
             android:name=".MainActivity"
             android:exported="false"
             android:launchMode="singleTop" />
+
+        <!-- zxing-android-embedded's scan Activity (barcode scanning, F10). -->
+        <activity
+            android:name="com.journeyapps.barcodescanner.CaptureActivity"
+            android:screenOrientation="portrait"
+            android:exported="false"
+            tools:replace="screenOrientation"
+            xmlns:tools="http://schemas.android.com/tools" />
 
         <activity
             android:name=".ui.shell.ShellActivity"

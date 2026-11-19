@@ -27,6 +27,12 @@ class SessionAuthPolicyTest {
         assertTrue(body.contains("\"username\":\"owner\""))
     }
 
+    @Test fun activeSessionTokenTakesPrecedenceOverLegacyTillToken() {
+        assertEquals("company-session", SessionAuthPolicy.preferredBearerToken("company-session", "legacy-till"))
+        assertEquals("legacy-till", SessionAuthPolicy.preferredBearerToken(null, "legacy-till"))
+        assertEquals("legacy-till", SessionAuthPolicy.preferredBearerToken("  ", "legacy-till"))
+    }
+
     @Test fun validatesCompanyCodeAndLegalName() {
         assertNull(SessionAuthPolicy.validateCompanyCode("acme-shop"))
         assertTrue(SessionAuthPolicy.validateCompanyCode("bad code") != null)

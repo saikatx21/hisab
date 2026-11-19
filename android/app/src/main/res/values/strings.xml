@@ -6,6 +6,8 @@
     <string name="close">Close</string>
     <string name="theme_button_content_description">Change display theme</string>
     <string name="search_content_description">Search catalog or scan a code</string>
+    <string name="scan_barcode_action">Scan a barcode</string>
+    <string name="scan_barcode_prompt">Point the camera at a barcode</string>
     <string name="product_catalog_content_description">Product catalog</string>
     <string name="current_sale_content_description">Current sale</string>
     <string name="payment_mode_content_description">Payment mode</string>
@@ -26,6 +28,18 @@
     <string name="nav_stock">Stock</string>
     <string name="nav_books">Books</string>
     <string name="nav_more">More</string>
+
+    <string name="home_search_hint">Search items or parties</string>
+    <string name="search_title">Search</string>
+    <string name="search_subtitle">Items in your cached catalogue and, if signed in, server parties.</string>
+    <string name="search_hint">Search name, code, barcode or phone</string>
+    <string name="search_results">Results</string>
+    <string name="search_prompt_title">Start typing</string>
+    <string name="search_prompt_body">Search matches item name, code, barcode or HSN/SAC, and party name, code or phone.</string>
+    <string name="search_section_items">Items</string>
+    <string name="search_section_parties">Parties</string>
+    <string name="search_no_matches_title">No matches</string>
+    <string name="search_no_matches_body">Try a different name, code or number.</string>
 
     <string name="home_quick_actions">Your workspace</string>
     <string name="qa_sell">New sale</string>
@@ -207,6 +221,50 @@
     <string name="more_connection_not_configured_body">This build has no API credentials. It can still browse data already saved on this device, but it cannot refresh the catalogue or sync new sales. Use a configured build for connected checks.</string>
     <string name="more_section_about">About Hisab</string>
     <string name="more_version">Version %1$s · Build %2$d</string>
+
+    <!-- F44/F36: firm switching, invoice numbering, recycle bin -->
+    <string name="more_section_firm">Firm &amp; data</string>
+    <string name="firm_switch_title">Switch company</string>
+    <string name="firm_switch_subtitle">Move between linked companies or link another one.</string>
+    <string name="firm_switch_dialog_title">Linked companies</string>
+    <string name="firm_switch_loading">Loading linked companies…</string>
+    <string name="firm_switch_load_failed">Could not load linked companies.</string>
+    <string name="firm_switch_current">Current</string>
+    <string name="firm_switch_action">Switch</string>
+    <string name="firm_switch_switching">Switching company…</string>
+    <string name="firm_switch_failed">Could not switch company: %1$s</string>
+    <string name="firm_link_action">Link another company</string>
+    <string name="firm_link_dialog_title">Link another company</string>
+    <string name="firm_link_company_code_hint">Company code</string>
+    <string name="firm_link_username_hint">Username</string>
+    <string name="firm_link_password_hint">That company\'s password</string>
+    <string name="firm_link_help">Enter the OTHER company\'s own username and password to link it. Your current session\'s password is not used for this.</string>
+    <string name="firm_link_linking">Linking…</string>
+    <string name="firm_link_success">Company linked.</string>
+    <string name="firm_link_failed">Could not link company: %1$s</string>
+    <string name="firm_link_invalid">Enter a company code, username and password.</string>
+
+    <string name="invoice_numbering_title">Invoice numbering</string>
+    <string name="invoice_numbering_subtitle">Sale and service invoice prefixes.</string>
+    <string name="invoice_numbering_dialog_title">Invoice numbering</string>
+    <string name="invoice_series_hint">Sale invoice series (e.g. INV)</string>
+    <string name="service_invoice_series_hint">Service invoice series (e.g. SV)</string>
+    <string name="invoice_numbering_loading">Loading…</string>
+    <string name="invoice_numbering_invalid">Each series must be 1-5 letters, digits, - or /.</string>
+    <string name="invoice_numbering_saving">Saving…</string>
+    <string name="invoice_numbering_saved">Invoice numbering updated.</string>
+    <string name="invoice_numbering_failed">Could not save: %1$s</string>
+
+    <string name="recycle_bin_title">Recycle bin</string>
+    <string name="recycle_bin_subtitle">Deactivated parties.</string>
+    <string name="recycle_bin_dialog_title">Deactivated parties</string>
+    <string name="recycle_bin_loading">Loading…</string>
+    <string name="recycle_bin_load_failed">Could not load deactivated parties.</string>
+    <string name="recycle_bin_empty">Nothing in the recycle bin.</string>
+    <string name="recycle_bin_restore_action">Restore</string>
+    <string name="recycle_bin_restoring">Restoring…</string>
+    <string name="recycle_bin_restored">Party restored.</string>
+    <string name="recycle_bin_restore_failed">Could not restore: %1$s</string>
 
     <string name="inactivity_lock_title">Hisab is locked</string>
     <string name="inactivity_lock_body">Unlock with the device screen lock to continue. Do not share your device credential.</string>

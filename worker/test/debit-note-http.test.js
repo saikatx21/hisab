@@ -8,9 +8,17 @@ import worker from '../src/index.js';
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
-  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
-  '0008_supplier_returns.sql', '0009_service_rate_cards.sql',
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+  '0009_service_rate_cards.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0040_locations.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'shop-a') {
@@ -96,10 +104,10 @@ async function purchase(f, {
   };
 }
 
-function seedProduct(f, id = 'return-good') {
+function seedProduct(f, id = 'return-good', companyId = 'shop-a') {
   f.sqlite.prepare(`INSERT INTO products
-    (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
-    VALUES (?, 'Return good', 500, 'returns', 'good', '2106', 1800, 'PCS')`).run(id);
+    (id, company_id, name, price, category, kind, tax_code, gst_rate_bps, unit)
+    VALUES (?, ?, 'Return good', 500, 'returns', 'good', '2106', 1800, 'PCS')`).run(id, companyId);
 }
 
 function journal(f, ref) {
@@ -276,7 +284,8 @@ test('invalid, sold, standalone and cross-company returns write nothing', async 
   assert.deepEqual(snapshot(f), beforeSold);
 
   f.env.COMPANY_ID = 'shop-b';
-  const other = await purchase(f, { companyId: 'shop-b' });
+  seedProduct(f, 'other-return-good', 'shop-b');
+  const other = await purchase(f, { companyId: 'shop-b', productId: 'other-return-good' });
   f.env.COMPANY_ID = 'shop-a';
   const crossCompany = await f.call('/debit-notes', { method: 'POST', body: {
     client_ref: 'debit-note-cross-company-1', original_purchase_id: other.purchase.id,

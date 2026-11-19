@@ -45,6 +45,17 @@ export const ACC = {
   // opening balances post against; it nets against Capital once all opening
   // balances are entered.
   OPENING_BALANCE_EQUITY: '3200',
+  // Vyapar-parity new accounts (migration 0039). See that migration for why
+  // each exists; named here so posting functions never spell out a raw code.
+  FIXED_ASSETS: '1400',
+  ACCUMULATED_DEPRECIATION: '1410', // contra-asset, netted against 1400
+  LOANS_PAYABLE: '2200',
+  TDS_PAYABLE: '2300',   // TDS Hisab deducts when paying a vendor (mirror of TDS_RECEIVABLE)
+  TCS_PAYABLE: '2310',   // TCS Hisab collects from a buyer under s.206C
+  OTHER_INCOME: '4200',
+  DEPRECIATION_EXPENSE: '5200',
+  INTEREST_EXPENSE: '5300',
+  OPERATING_EXPENSES: '5400', // parent for user-named expense categories
 };
 
 /** Where the money lands (or is owed from) for a given payment mode. */
@@ -527,6 +538,220 @@ export function partyReceiptPaymentVoucherLines({ kind, mode, amountPaise }) {
 }
 
 /**
+ * Journal entry for a bank account deposit/withdrawal (F18).
+ *
+ * A bank account is a sub-ledger of the single control account 1010; moving
+ * money into or out of it never touches a different top-level account per
+ * bank, so adding a tenth bank account changes nothing here.
+ *
+ *   deposit,  counterparty cash:     Dr Bank / Cr Cash
+ *   withdrawal, counterparty cash:   Dr Cash / Cr Bank
+ *   deposit,  counterparty transfer: Dr Bank (this account) / Cr Bank (source)
+ *   withdrawal, counterparty transfer: Dr Bank (destination) / Cr Bank (this account)
+ *
+ * A transfer between two of a company's own bank accounts both debits and
+ * credits account 1010 — the control-account total is unchanged, exactly as
+ * a real transfer between two of a company's own accounts should read: no
+ * money entered or left the business, it only moved shelf.
+ *
+ * @param kind         'deposit' | 'withdrawal'
+ * @param counterparty 'cash' | 'transfer'
+ * @param amountPaise  positive integer magnitude
+ */
+export function bankTransactionVoucherLines({ kind, counterparty, amountPaise }) {
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('bank transaction amount must be a positive integer in paise');
+  }
+  if (kind !== 'deposit' && kind !== 'withdrawal') {
+    throw new UnbalancedVoucher(`unknown bank transaction kind: ${kind}`);
+  }
+  // A transfer is Bank-to-Bank on both sides; buildVoucher's balance check is
+  // what actually enforces this is a real movement, not special-cased here.
+  const other = counterparty === 'cash' ? ACC.CASH : ACC.BANK;
+  if (kind === 'deposit') {
+    return buildVoucher([dr(ACC.BANK, amountPaise), cr(other, amountPaise)]);
+  }
+  return buildVoucher([dr(other, amountPaise), cr(ACC.BANK, amountPaise)]);
+}
+
+/**
+ * Journal entry for taking a loan (F20): the lender pays the business, which
+ * owes it back.
+ *
+ *   Dr Cash/Bank / Cr Loans Payable
+ *
+ * mode here is the account the disbursement landed in — only cash/bank, same
+ * as every other direct money-movement voucher (never 'credit' — a loan
+ * taken is not itself a receivable/payable on top of another one).
+ */
+export function loanDisbursementVoucherLines({ mode, principalPaise }) {
+  if (!Number.isSafeInteger(principalPaise) || principalPaise <= 0) {
+    throw new UnbalancedVoucher('loan principal must be a positive integer in paise');
+  }
+  const settlement = settlementAccount(mode);
+  return buildVoucher([dr(settlement, principalPaise), cr(ACC.LOANS_PAYABLE, principalPaise)]);
+}
+
+/**
+ * Journal entry for one EMI payment (F20): reducing-balance interest means
+ * each payment splits into a principal portion (reduces what is owed) and an
+ * interest portion (a real, period-specific expense) — these are computed by
+ * emiSchedule() in loans.js, not here; this function only posts the already-
+ * split amounts.
+ *
+ *   Dr Loans Payable (principal portion)
+ *   Dr Interest Expense (interest portion)
+ *   Cr Cash/Bank (principal + interest)
+ *
+ * A pure principal-only prepayment (interestPaise = 0) still balances: the
+ * second debit line is simply absent (buildVoucher drops zero-value lines).
+ */
+export function loanPaymentVoucherLines({ mode, principalPaise, interestPaise }) {
+  if (!Number.isSafeInteger(principalPaise) || principalPaise < 0) {
+    throw new UnbalancedVoucher('loan payment principal portion must be a non-negative integer in paise');
+  }
+  if (!Number.isSafeInteger(interestPaise) || interestPaise < 0) {
+    throw new UnbalancedVoucher('loan payment interest portion must be a non-negative integer in paise');
+  }
+  if (principalPaise + interestPaise <= 0) {
+    throw new UnbalancedVoucher('loan payment must move a positive amount');
+  }
+  const settlement = settlementAccount(mode);
+  return buildVoucher([
+    dr(ACC.LOANS_PAYABLE, principalPaise),
+    dr(ACC.INTEREST_EXPENSE, interestPaise),
+    cr(settlement, principalPaise + interestPaise),
+  ]);
+}
+
+/**
+ * Journal entry for an expense payment (F17): money paid out for a
+ * user-named expense category.
+ *
+ *   Dr <category account>  (a child of Operating Expenses)
+ *   Cr Cash/Bank
+ *
+ * categoryAccountCode is the account the category was created against
+ * (accounts.code), not validated here for existence — the route already
+ * confirms the category row exists before calling this, and accounts has no
+ * company_id for this function to re-check against.
+ */
+export function expenseVoucherLines({ mode, categoryAccountCode, amountPaise }) {
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('expense amount must be a positive integer in paise');
+  }
+  const settlement = settlementAccount(mode);
+  return buildVoucher([dr(categoryAccountCode, amountPaise), cr(settlement, amountPaise)]);
+}
+
+/**
+ * Journal entry for other income (F17): money received that is not a sale —
+ * mirrors expenseVoucherLines with sides swapped and a single shared account
+ * (4200 Other Income) rather than a per-category account, since this slice
+ * has no user-named income categories (see 0043's design note).
+ *
+ *   Dr Cash/Bank
+ *   Cr Other Income
+ */
+export function otherIncomeVoucherLines({ mode, amountPaise }) {
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('other income amount must be a positive integer in paise');
+  }
+  const settlement = settlementAccount(mode);
+  return buildVoucher([dr(settlement, amountPaise), cr(ACC.OTHER_INCOME, amountPaise)]);
+}
+
+/**
+ * Journal entry for buying a fixed asset (F21).
+ *
+ *   Dr Fixed Assets / Cr Cash/Bank
+ *
+ * Mirrors loanDisbursementVoucherLines exactly — buying an asset for cash is
+ * the same shape as taking a loan, just with a different debit account.
+ */
+export function fixedAssetPurchaseVoucherLines({ mode, costPaise }) {
+  if (!Number.isSafeInteger(costPaise) || costPaise <= 0) {
+    throw new UnbalancedVoucher('fixed asset cost must be a positive integer in paise');
+  }
+  const settlement = settlementAccount(mode);
+  return buildVoucher([dr(ACC.FIXED_ASSETS, costPaise), cr(settlement, costPaise)]);
+}
+
+/**
+ * Journal entry for one depreciation run (F21), straight-line:
+ *
+ *   Dr Depreciation Expense / Cr Accumulated Depreciation
+ *
+ * No cash moves — this never touches Cash/Bank, unlike every other voucher
+ * function in this file. amountPaise is computed by the route from
+ * depreciable_paise / useful_life_years (months in the period / 12), never
+ * here — this function only posts an already-computed figure.
+ */
+export function fixedAssetDepreciationVoucherLines({ amountPaise }) {
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('depreciation amount must be a positive integer in paise');
+  }
+  return buildVoucher([dr(ACC.DEPRECIATION_EXPENSE, amountPaise), cr(ACC.ACCUMULATED_DEPRECIATION, amountPaise)]);
+}
+
+/**
+ * Journal entry for a supplier payment where Hisab deducts TDS before
+ * remitting (F26) — the mirror of tdsReceiptVoucherLines, with sides
+ * swapped: there, a client's deduction reduces what Hisab RECEIVES; here,
+ * Hisab's own deduction reduces what the VENDOR receives, and the withheld
+ * amount becomes something Hisab owes the government, not an asset Hisab
+ * can claim.
+ *
+ *   Dr Sundry Creditors    gross amount settled (extinguishes the full payable)
+ *      Cr Cash/Bank        net amount actually paid to the vendor
+ *      Cr TDS Payable      amount withheld, owed to the government
+ *
+ * Same "accept the actual figure, don't recompute" stance as the receipt
+ * side: tdsPaise is resolveTds()'s output already applied by the caller,
+ * not re-derived here.
+ */
+export function vendorPaymentTdsVoucherLines({ mode, netPaise, tdsPaise, grossPaise }) {
+  if (!Number.isSafeInteger(netPaise) || netPaise <= 0) {
+    throw new UnbalancedVoucher('vendor payment net amount must be positive');
+  }
+  if (!Number.isSafeInteger(tdsPaise) || tdsPaise < 0) {
+    throw new UnbalancedVoucher('vendor TDS deduction must be a non-negative integer');
+  }
+  if (!Number.isSafeInteger(grossPaise) || grossPaise <= 0 || netPaise + tdsPaise !== grossPaise) {
+    throw new UnbalancedVoucher('vendor payment amounts do not reconcile');
+  }
+  const settlement = settlementAccount(mode);
+  return buildVoucher([
+    dr(ACC.CREDITORS, grossPaise),
+    cr(settlement, netPaise),
+    cr(ACC.TDS_PAYABLE, tdsPaise),
+  ]);
+}
+
+/**
+ * Journal entry for a credit sale where Hisab collects TCS from the buyer
+ * (F26, s.206C) — the mirror of Output GST: tax collected on the
+ * government's behalf is a liability, never income, same reasoning the
+ * existing GST accounts already apply.
+ *
+ *   Dr Sundry Debtors   gross amount owed by the buyer (sale value + TCS)
+ *      Cr Sales          the sale itself (unchanged by TCS)
+ *      Cr TCS Payable    amount collected, owed to the government
+ *
+ * Posted alongside the normal sale voucher, not instead of it — this
+ * function only adds the TCS line; the caller still posts saleVoucherLines
+ * for the sale itself. Kept separate because TCS applies to only the
+ * narrow subset of credit sales that cross a buyer's annual threshold
+ * (see 0047), not every sale this POS records.
+ */
+export function salesTcsVoucherLines({ tcsPaise }) {
+  if (!Number.isSafeInteger(tcsPaise) || tcsPaise <= 0) {
+    throw new UnbalancedVoucher('TCS amount must be a positive integer in paise');
+  }
+  return buildVoucher([dr(ACC.DEBTORS, tcsPaise), cr(ACC.TCS_PAYABLE, tcsPaise)]);
+}
+
+/**
  * Journal entry for a credit note.
  *
  * Mirrors saleVoucherLines with sides swapped, then drops zero-value lines
@@ -632,20 +857,29 @@ export function creditNoteVoucherLines({
  * (sales.client_ref) plus the (type, ref) unique index on the voucher INSERT
  * itself, neither of which this touches.
  */
-export function voucherStatements(db, { type, ref, narration, date }, lines) {
-  const vid = `(SELECT MAX(id) FROM vouchers)`;
+export function voucherStatements(db, { type, ref, narration, date }, lines, companyId = null) {
+  const companyColumn = companyId === null ? '' : ', company_id';
+  const companyValue = companyId === null ? '' : ', ?';
+  const voucherBinds = companyId === null
+    ? [type, ref ?? null, narration ?? '', date ?? null]
+    : [type, ref ?? null, narration ?? '', date ?? null, companyId];
+  const vid = companyId === null
+    ? '(SELECT MAX(id) FROM vouchers)'
+    : '(SELECT MAX(id) FROM vouchers WHERE company_id = ?)';
 
   return [
     db.prepare(
-      `INSERT INTO vouchers (type, ref, narration, date)
-       VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`
-    ).bind(type, ref ?? null, narration ?? '', date ?? null),
+      `INSERT INTO vouchers (type, ref, narration, date${companyColumn})
+       VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP)${companyValue})`
+    ).bind(...voucherBinds),
 
     ...lines.map(l =>
       db.prepare(
-        `INSERT INTO voucher_lines (voucher_id, account_code, debit_paise, credit_paise)
-         VALUES (${vid}, ?, ?, ?)`
-      ).bind(l.account, l.debit, l.credit)
+        `INSERT INTO voucher_lines (voucher_id, account_code, debit_paise, credit_paise${companyColumn})
+         VALUES (${vid}, ?, ?, ?${companyValue})`
+      ).bind(...(companyId === null
+        ? [l.account, l.debit, l.credit]
+        : [companyId, l.account, l.debit, l.credit, companyId]))
     ),
   ];
 }
@@ -659,12 +893,13 @@ export function voucherStatements(db, { type, ref, narration, date }, lines) {
  */
 // Calendar-date reports supply to_exclusive; `to` retains the inclusive raw
 // timestamp contract used by legacy callers. Neither path changes postings.
-export async function trialBalance(db, { from = null, to = null, to_exclusive = null } = {}) {
+export async function trialBalance(db, { from = null, to = null, to_exclusive = null, companyId = null } = {}) {
   const where = [];
   const binds = [];
   if (from) { where.push('v.date >= ?'); binds.push(from); }
   if (to_exclusive) { where.push('v.date < ?'); binds.push(to_exclusive); }
   else if (to) { where.push('v.date <= ?'); binds.push(to); }
+  if (companyId !== null) { where.push('v.company_id = ?'); binds.push(companyId); }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   const { results } = await db

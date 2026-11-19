@@ -8,8 +8,14 @@ import worker from '../src/index.js';
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
-  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -59,10 +65,36 @@ function fixture(t) {
   };
   return {
     sqlite,
+    env,
     call,
     setBeforeBatch(hook) { beforeBatch = hook; },
   };
 }
+
+test('a credit note cannot see a sale from another company', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'shop-a';
+  f.sqlite.prepare(`INSERT INTO products
+    (id, company_id, name, price, category, kind, tax_code, gst_rate_bps, unit)
+    VALUES ('cross-refund-good', 'shop-a', 'Cross refund good', 250, 'refunds', 'good', '2106', 0, 'PCS')`).run();
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (company_id, product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise, received_at)
+    VALUES ('shop-a', 'cross-refund-good', 1, 1, 100, 100, '2026-01-01 00:00:00')`).run();
+  const saleRef = 'cross-company-refund-sale';
+  assert.equal((await f.call('/sales', {
+    method: 'POST', body: { client_ref: saleRef, total: 250, items: [{ id: 'cross-refund-good', qty: 1 }] },
+  })).status, 201);
+  const saleLine = f.sqlite.prepare('SELECT id FROM sale_lines WHERE sale_ref = ?').get(saleRef);
+
+  f.env.COMPANY_ID = 'shop-b';
+  const response = await f.call('/credit-notes', {
+    method: 'POST', body: {
+      client_ref: 'cross-company-refund-note', original_sale_ref: saleRef,
+      lines: [{ sale_line_id: saleLine.id, qty: 1 }], stock_return_mode: 'original_lot',
+    },
+  });
+  assert.equal(response.status, 404);
+});
 
 test('creates an atomic credit note against a real sale', async t => {
   const f = fixture(t);

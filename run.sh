@@ -1,0 +1,3 @@
+#!/bin/bash
+cd /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid
+omnirush -p " yes everything is working properly and please start building the frontend client app and features mentioned in indian bookkeeping.md and then also read the progress.md file and agents.md file and later on the feature will be connected to the backend if complex features and also update the progress.md file that how much work is done i want a professional ui and ux and also banking standards security as mentioned and please use fonts that i have been uploaded here later i will upload the logo just tell me before pushing professional colour theme dark mode light mode\

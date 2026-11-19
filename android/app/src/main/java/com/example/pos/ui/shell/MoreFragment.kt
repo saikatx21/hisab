@@ -106,6 +106,30 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.services_subtitle),
         ) { shell.openServices() }
 
+        if (PosApi.signedIn) {
+            val firm = Sections.section(b.pageBody, getString(R.string.more_section_firm))
+            Sections.row(
+                firm,
+                R.drawable.ic_cloud,
+                getString(R.string.firm_switch_title),
+                getString(R.string.firm_switch_subtitle),
+            ) { showFirmSwitcher() }
+            Sections.row(
+                firm,
+                R.drawable.ic_cloud,
+                getString(R.string.invoice_numbering_title),
+                getString(R.string.invoice_numbering_subtitle),
+            ) { showInvoiceNumbering() }
+            if (PosApi.isAdmin) {
+                Sections.row(
+                    firm,
+                    R.drawable.ic_lock,
+                    getString(R.string.recycle_bin_title),
+                    getString(R.string.recycle_bin_subtitle),
+                ) { showRecycleBin() }
+            }
+        }
+
         val about = Sections.section(b.pageBody, getString(R.string.more_section_about))
         Sections.row(
             about,
@@ -337,6 +361,223 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
         }
         dialog.show()
+    }
+
+    // --- F44: firm switching ---------------------------------------------
+
+    private fun showFirmSwitcher() {
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.firm_switch_dialog_title)
+            .setMessage(R.string.firm_switch_loading)
+            .setPositiveButton(R.string.firm_link_action, null) // set below to keep open
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            dialog.dismiss()
+            showLinkCompany()
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val companies = withContext(Dispatchers.IO) { PosApi.fetchLinkedCompanies() }
+            if (!isAdded || !dialog.isShowing) return@launch
+            if (companies == null) {
+                dialog.setMessage(getString(R.string.firm_switch_load_failed))
+                return@launch
+            }
+            dialog.setMessage(
+                if (companies.isEmpty()) getString(R.string.firm_switch_load_failed)
+                else companies.joinToString("\n\n") { c ->
+                    val tag = if (c.current) " (${getString(R.string.firm_switch_current)})" else ""
+                    "${c.companyName ?: c.companyCode ?: c.companyId}$tag\n${c.companyCode ?: ""} · ${c.username}"
+                },
+            )
+            // A simple picker, consistent with StockFragment.showAdjustPicker: a
+            // row-per-item list rather than a second custom layout for one dialog.
+            val switchable = companies.filterNot { it.current }
+            if (switchable.isNotEmpty()) {
+                dialog.setOnShowListener { } // no-op; button already wired above
+                dialog.dismiss()
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.firm_switch_dialog_title)
+                    .setItems(
+                        switchable.map { "${it.companyName ?: it.companyCode ?: it.companyId} · ${it.username}" }.toTypedArray(),
+                    ) { _, which -> doSwitchCompany(switchable[which]) }
+                    .setNeutralButton(R.string.firm_link_action) { _, _ -> showLinkCompany() }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun doSwitchCompany(target: PosApi.LinkedCompany) {
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.firm_switch_dialog_title)
+            .setMessage(R.string.firm_switch_switching)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val session = withContext(Dispatchers.IO) { PosApi.switchCompany(target.companyId) }
+            if (!isAdded) return@launch
+            progress.dismiss()
+            if (session != null) {
+                Toast.makeText(requireContext(), getString(R.string.login_success, session.username), Toast.LENGTH_SHORT).show()
+                onCompanyChanged(session.companyId)
+            } else {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.firm_switch_dialog_title)
+                    .setMessage(getString(R.string.firm_switch_failed, "server rejected the switch"))
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun showLinkCompany() {
+        val content = DialogLoginBinding.inflate(layoutInflater)
+        content.loginCompanyCode.hint = getString(R.string.firm_link_company_code_hint)
+        content.loginUsername.hint = getString(R.string.firm_link_username_hint)
+        content.loginPassword.hint = getString(R.string.firm_link_password_hint)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.firm_link_dialog_title)
+            .setMessage(R.string.firm_link_help)
+            .setView(content.root)
+            .setPositiveButton(R.string.firm_link_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = content.loginCompanyCode.text?.toString()?.trim().orEmpty()
+                val username = content.loginUsername.text?.toString()?.trim().orEmpty()
+                val password = content.loginPassword.text?.toString().orEmpty()
+                if (code.isBlank() || username.isBlank() || password.isBlank()) {
+                    content.loginStatus.visibility = View.VISIBLE
+                    content.loginStatus.setText(R.string.firm_link_invalid)
+                    return@setOnClickListener
+                }
+                content.loginStatus.visibility = View.VISIBLE
+                content.loginStatus.setText(R.string.firm_link_linking)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { PosApi.linkCompany(code, username, password) }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.firm_link_success, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.loginStatus.setText(R.string.login_signed_out)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.loginStatus.setText(R.string.more_connection_not_configured_body)
+                        is PosApi.WriteResult.Rejected ->
+                            content.loginStatus.text = getString(R.string.firm_link_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    // --- F36: invoice numbering --------------------------------------------
+
+    private fun showInvoiceNumbering() {
+        val content = DialogCompanyCreateBinding.inflate(layoutInflater)
+        // Reuse this simple two-field layout's text inputs by relabeling them,
+        // same trick as showLinkCompany reusing DialogLoginBinding — no new
+        // layout file for one settings dialog with two short text fields.
+        content.companyLegalName.hint = getString(R.string.invoice_series_hint)
+        content.companyUsername.hint = getString(R.string.service_invoice_series_hint)
+        content.companyCode.visibility = View.GONE
+        content.companyPassword.visibility = View.GONE
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.invoice_numbering_dialog_title)
+            .setView(content.root)
+            .setPositiveButton(R.string.save, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val current = withContext(Dispatchers.IO) { PosApi.fetchInvoiceNumbering() }
+            if (!isAdded || !dialog.isShowing) return@launch
+            if (current != null) {
+                content.companyLegalName.setText(current.invoiceSeries)
+                content.companyUsername.setText(current.serviceInvoiceSeries)
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val series = content.companyLegalName.text?.toString()?.trim().orEmpty()
+                val serviceSeries = content.companyUsername.text?.toString()?.trim().orEmpty()
+                content.companyStatus.visibility = View.VISIBLE
+                content.companyStatus.setText(R.string.invoice_numbering_saving)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { PosApi.updateInvoiceNumbering(series, serviceSeries) }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.invoice_numbering_saved, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.companyStatus.setText(R.string.login_signed_out)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.companyStatus.setText(R.string.more_connection_not_configured_body)
+                        is PosApi.WriteResult.Rejected ->
+                            content.companyStatus.text = getString(R.string.invoice_numbering_failed, result.message)
+                    }
+                }
+            }
+        }
+    }
+
+    // --- F35: recycle bin (deactivated parties) -----------------------------
+
+    private fun showRecycleBin() {
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.recycle_bin_dialog_title)
+            .setMessage(R.string.recycle_bin_loading)
+            .setPositiveButton(R.string.close, null)
+            .create()
+        dialog.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val inactive = withContext(Dispatchers.IO) { PosApi.fetchInactiveParties() }
+            if (!isAdded || !dialog.isShowing) return@launch
+            if (inactive == null) {
+                dialog.setMessage(getString(R.string.recycle_bin_load_failed))
+                return@launch
+            }
+            if (inactive.isEmpty()) {
+                dialog.setMessage(getString(R.string.recycle_bin_empty))
+                return@launch
+            }
+            dialog.dismiss()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.recycle_bin_dialog_title)
+                .setItems(inactive.map { "${it.name} · ${it.code}" }.toTypedArray()) { _, which ->
+                    confirmRestoreParty(inactive[which])
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun confirmRestoreParty(party: PosApi.Party) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(party.name)
+            .setPositiveButton(R.string.recycle_bin_restore_action) { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { PosApi.restoreParty(party.id) }
+                    when (result) {
+                        is PosApi.WriteResult.Ok ->
+                            Toast.makeText(requireContext(), R.string.recycle_bin_restored, Toast.LENGTH_SHORT).show()
+                        is PosApi.WriteResult.NotSignedIn ->
+                            Toast.makeText(requireContext(), R.string.login_signed_out, Toast.LENGTH_SHORT).show()
+                        is PosApi.WriteResult.NetworkError ->
+                            Toast.makeText(requireContext(), R.string.more_connection_not_configured_body, Toast.LENGTH_SHORT).show()
+                        is PosApi.WriteResult.Rejected ->
+                            Toast.makeText(requireContext(), getString(R.string.recycle_bin_restore_failed, result.message), Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
     }
 
     private fun showPartyAccess() {

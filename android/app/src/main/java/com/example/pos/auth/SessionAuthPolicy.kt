@@ -52,6 +52,10 @@ object SessionAuthPolicy {
     fun loginBody(companyCode: String, username: String, password: String): String =
         """{"company_code":"${esc(companyCode.trim().lowercase())}","username":"${esc(username)}","password":"${esc(password)}"}"""
 
+    /** Prefer the active company session over the deployment-wide till token. */
+    fun preferredBearerToken(sessionToken: String?, legacyToken: String): String =
+        sessionToken?.takeIf { it.isNotBlank() } ?: legacyToken
+
     fun createCompanyBody(
         companyCode: String,
         legalName: String,

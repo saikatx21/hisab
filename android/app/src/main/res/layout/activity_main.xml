@@ -112,6 +112,7 @@
         app:strokeWidth="1dp">
 
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/entry_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="Search item, scan barcode or enter code"
@@ -122,7 +123,10 @@
              app:helperText="Use 2*item for quantity · scan barcode or type code"
              app:hintTextColor="@color/color_text_secondary"
             app:startIconDrawable="@android:drawable/ic_menu_search"
-            app:startIconTint="@color/color_brand_teal">
+            app:startIconTint="@color/color_brand_teal"
+            app:endIconMode="custom"
+            app:endIconDrawable="@android:drawable/ic_menu_camera"
+            app:endIconContentDescription="@string/scan_barcode_action">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/entry"

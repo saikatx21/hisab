@@ -15,15 +15,31 @@ import worker from '../src/index.js';
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
-  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
-  '0008_supplier_returns.sql', '0009_service_rate_cards.sql',
-  '0010_projects_timesheets.sql', '0011_service_posting_foundation.sql',
-  '0012_service_billing_gating.sql', '0013_service_invoices.sql',
-  '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
-  '0016_service_wip.sql', '0017_service_over_time.sql',
-  '0018_auth_users_sessions.sql', '0019_parties.sql', '0020_party_transactions.sql',
-  '0021_party_invoices.sql', '0022_stock_adjustments.sql', '0023_party_groups.sql',
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+  '0009_service_rate_cards.sql',
+  '0010_projects_timesheets.sql',
+  '0011_service_posting_foundation.sql',
+  '0012_service_billing_gating.sql',
+  '0013_service_invoices.sql',
+  '0014_service_receipts.sql',
+  '0015_tds_receipts_26as.sql',
+  '0016_service_wip.sql',
+  '0017_service_over_time.sql',
+  '0018_auth_users_sessions.sql',
+  '0019_parties.sql',
+  '0020_party_transactions.sql',
+  '0021_party_invoices.sql',
+  '0022_stock_adjustments.sql',
+  '0023_party_groups.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0040_locations.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -52,7 +68,7 @@ function fixture(t) {
       } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
     },
   };
-  const env = { DB, COMPANY_ID: 'shop-a', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
   const call = (path, { token = ADMIN, method = 'GET', csv, body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     let payload;
@@ -112,6 +128,69 @@ test('the till token cannot bulk-import parties', async t => {
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM parties').get().n, 0);
 });
 
+// --- item import ------------------------------------------------------------
+
+test('item import creates valid catalogue rows and reports row errors', async t => {
+  const f = fixture(t);
+  const csv = [
+    'id,name,kind,price_paise,gst_rate_bps,unit,tax_code,code,barcode,price_mode,category,billing_basis',
+    'soap,Hand Soap,good,12500,500,PCS,3401,101,89012345,inclusive,household,',
+    'consult,Consulting,service,250000,1800,NA,998314,102,,exclusive,services,fixed',
+    'bad,Missing HSN,good,1000,500,PCS,,,,,,',
+  ].join('\n');
+  const res = await f.call('/items/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 2);
+  assert.equal(body.created_ids.join(','), 'soap,consult');
+  assert.equal(body.errors.length, 1);
+  assert.equal(body.errors[0].line, 3);
+  assert.match(body.errors[0].error, /tax_code/);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE id IN ('soap','consult')").get().n, 2);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE ref LIKE 'import:%'").get().n, 0);
+});
+
+test('item import reports duplicates and keeps another company isolated', async t => {
+  const f = fixture(t);
+  const csv = 'id,name,kind,price_paise,gst_rate_bps,unit,tax_code\nshared,Shared,good,1000,0,PCS,1001';
+  const first = await f.call('/items/import', { method: 'POST', csv });
+  assert.equal(first.status, 201);
+
+  const duplicate = await f.call('/items/import', { method: 'POST', csv });
+  const duplicateBody = await duplicate.json();
+  assert.equal(duplicate.status, 400);
+  assert.equal(duplicateBody.created, 0);
+  assert.match(duplicateBody.errors[0].error, /already exists/);
+
+  f.env.COMPANY_ID = 'company-b';
+  const otherCompany = await f.call('/items/import', {
+    method: 'POST',
+    csv: 'id, name, kind, price_paise, gst_rate_bps, unit, tax_code\nother,Other,good,1000,0,PCS,1001',
+  });
+  const otherBody = await otherCompany.json();
+  assert.equal(otherCompany.status, 201, JSON.stringify(otherBody));
+  assert.equal(otherBody.created, 1);
+  assert.equal(f.sqlite.prepare("SELECT company_id FROM products WHERE id='shared'").get().company_id, 'default');
+  assert.equal(f.sqlite.prepare("SELECT company_id FROM products WHERE id='other'").get().company_id, 'company-b');
+});
+
+test('till token cannot bulk-import items', async t => {
+  const f = fixture(t);
+  const res = await f.call('/items/import', {
+    token: TOKEN,
+    method: 'POST',
+    csv: 'id,name,kind,price_paise,gst_rate_bps,unit,tax_code\nsoap,Soap,good,1000,0,PCS,1001',
+  });
+  assert.equal(res.status, 401);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE id='soap'").get().n, 0);
+});
+
+test('an item import with headers but no data rows is a 400', async t => {
+  const f = fixture(t);
+  const res = await f.call('/items/import', { method: 'POST', csv: 'id,name,price_paise' });
+  assert.equal(res.status, 400);
+});
+
 // --- stock import -----------------------------------------------------------
 
 test('stock import adds lots for valid rows and reports bad ones', async t => {
@@ -159,4 +238,3 @@ test('an empty CSV body is a 400', async t => {
   const res = await f.call('/parties/import', { method: 'POST', csv: '   ' });
   assert.equal(res.status, 400);
 });
-

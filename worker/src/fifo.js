@@ -41,7 +41,14 @@ function returnCost(costRemaining, qtyTaken, qtyRemaining) {
  * @returns {Promise<{allocations: Array, cogsPaise: number, statements: Array}>}
  * @throws {InsufficientStock} when the lots cannot cover `qty`
  */
-export async function planConsume(db, item, qty) {
+/**
+ * @param locationId  F2: when given, FIFO only considers lots at that
+ *   location — stock at a different godown cannot cover this sale. `null`
+ *   (the default) means every location, preserving the exact behavior
+ *   call sites had before locations existed, which single-location callers
+ *   that haven't been updated yet still rely on.
+ */
+export async function planConsume(db, item, qty, companyId = null, locationId = null) {
   if (item.kind === 'service') {
     // A service has nothing to deplete and no cost of goods. One early return
     // here is why no caller downstream needs to know the difference, and why
@@ -49,14 +56,19 @@ export async function planConsume(db, item, qty) {
     return { allocations: [], cogsPaise: 0, statements: [] };
   }
 
+  const companyWhere = companyId === null ? '' : ' AND company_id = ?';
+  const locationWhere = locationId === null ? '' : ' AND location_id = ?';
+  const binds = [item.id];
+  if (companyId !== null) binds.push(companyId);
+  if (locationId !== null) binds.push(locationId);
   const { results: lots } = await db
     .prepare(
       `SELECT id, qty_remaining, cost_remaining_paise
          FROM stock_lots
-        WHERE product_id = ? AND qty_remaining > 0
+        WHERE product_id = ?${companyWhere}${locationWhere} AND qty_remaining > 0
         ORDER BY received_at, id`   // this ordering is the FIFO queue
     )
-    .bind(item.id)
+    .bind(...binds)
     .all();
 
   const available = lots.reduce((s, l) => s + l.qty_remaining, 0);
@@ -94,13 +106,15 @@ export async function planConsume(db, item, qty) {
     // A `WHERE qty_remaining >= ?` guard would be worse: the UPDATE would match
     // no rows and succeed silently, committing a sale that never moved stock.
     // An error that rolls everything back is the safe failure here.
+    const companyUpdate = companyId === null ? '' : ' AND company_id = ?';
+    const updateBinds = companyId === null ? [take, cost, lot.id] : [take, cost, lot.id, companyId];
     statements.push(
       db.prepare(
         `UPDATE stock_lots
             SET qty_remaining = qty_remaining - ?,
                 cost_remaining_paise = cost_remaining_paise - ?
-          WHERE id = ?`
-      ).bind(take, cost, lot.id)
+          WHERE id = ?${companyUpdate}`
+      ).bind(...updateBinds)
     );
 
     cogsPaise += cost;
@@ -120,7 +134,7 @@ export async function planConsume(db, item, qty) {
  * a zero-quantity allocation, which violates the table CHECK and rolls back the
  * complete D1 batch rather than allowing a zero-row UPDATE to succeed silently.
  */
-export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) {
+export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef, companyId = null) {
   if (!Number.isSafeInteger(purchaseLineId) || purchaseLineId <= 0 ||
       !Number.isSafeInteger(qty) || qty <= 0 ||
       typeof debitNoteRef !== 'string' || debitNoteRef.length === 0) {
@@ -129,12 +143,14 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) 
     );
   }
 
+  const companyWhere = companyId === null ? '' : ' AND company_id = ?';
+  const companyBinds = companyId === null ? [purchaseLineId] : [purchaseLineId, companyId];
   const { results: lots } = await db.prepare(`
       SELECT id, product_id, purchase_line_id, qty_remaining, cost_remaining_paise
         FROM stock_lots
-       WHERE purchase_line_id = ? AND qty_remaining > 0
+       WHERE purchase_line_id = ?${companyWhere} AND qty_remaining > 0
        ORDER BY received_at, id
-    `).bind(purchaseLineId).all();
+    `).bind(...companyBinds).all();
 
   let available = 0;
   for (const lot of lots) {
@@ -176,6 +192,8 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) 
     costPaise += cost;
     remaining -= take;
 
+    const lotCompanyWhere = companyId === null ? '' : ' AND company_id = ?';
+    const lotCompanyBinds = companyId === null ? [] : [companyId];
     statements.push(
       db.prepare(`
         INSERT INTO purchase_return_allocations
@@ -184,19 +202,20 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) 
                  WHERE note_ref = ? AND purchase_line_id = ?), ?, ?, 0, 0, 'original_lot'
          WHERE NOT EXISTS (
            SELECT 1 FROM stock_lots
-            WHERE id = ? AND purchase_line_id = ?
+             WHERE id = ? AND purchase_line_id = ?${lotCompanyWhere}
               AND qty_remaining = ? AND cost_remaining_paise = ?
          )
       `).bind(
         debitNoteRef, purchaseLineId, purchaseLineId, lot.id,
-        lot.id, purchaseLineId, lot.qty_remaining, lot.cost_remaining_paise,
+         lot.id, purchaseLineId, ...lotCompanyBinds,
+         lot.qty_remaining, lot.cost_remaining_paise,
       ),
       db.prepare(`
         UPDATE stock_lots
            SET qty_remaining = qty_remaining - ?,
                cost_remaining_paise = cost_remaining_paise - ?
-         WHERE id = ? AND purchase_line_id = ?
-      `).bind(take, cost, lot.id, purchaseLineId),
+         WHERE id = ? AND purchase_line_id = ?${lotCompanyWhere}
+       `).bind(take, cost, lot.id, purchaseLineId, ...lotCompanyBinds),
     );
   }
 
@@ -213,18 +232,21 @@ export async function planPurchaseReturn(db, purchaseLineId, qty, debitNoteRef) 
  * construction — there is no separate valuation pass to disagree with it.
  * Services are excluded: they have no stock to report.
  */
-export async function stockReport(db) {
+export async function stockReport(db, companyId = null) {
+  const companyWhere = companyId === null ? '' : ' AND p.company_id = ?';
+  const lotJoinCompany = companyId === null ? '' : ' AND l.company_id = p.company_id';
+  const binds = companyId === null ? [] : [companyId];
   const { results } = await db
     .prepare(
       `SELECT p.id, p.name, p.unit, p.tax_code,
               COALESCE(SUM(l.qty_remaining), 0)        AS qty,
               COALESCE(SUM(l.cost_remaining_paise), 0) AS value_paise
          FROM products p
-         LEFT JOIN stock_lots l ON l.product_id = p.id
-        WHERE p.kind = 'good'
+         LEFT JOIN stock_lots l ON l.product_id = p.id${lotJoinCompany}
+        WHERE p.kind = 'good'${companyWhere}
         GROUP BY p.id
         ORDER BY p.name`
-    )
+    ).bind(...binds)
     .all();
   return results;
 }
@@ -246,12 +268,54 @@ export async function stockReport(db) {
  *    line happened to be inserted last, from an unrelated product, producing a
  *    false audit trail. See test/api.test.js.
  */
-export function lotInsert(db, { productId, qty, costPaise, receivedAt = null, linkPurchaseLine = false }) {
+/**
+ * @param locationId  F2: which godown receives this lot. null is only valid
+ *   for a company that predates locations (its lots already carry
+ *   'loc_main_<company>' from the 0040 backfill; a NULL here would create a
+ *   lot the location-scoped FIFO query in planConsume could never see).
+ */
+export function lotInsert(db, {
+  productId, qty, costPaise, receivedAt = null, linkPurchaseLine = false, companyId = null, locationId = null,
+}) {
   const purchaseLine = linkPurchaseLine ? '(SELECT MAX(id) FROM purchase_lines)' : 'NULL';
+  const companyColumn = companyId === null ? '' : ', company_id';
+  const companyValue = companyId === null ? '' : ', ?';
+  const locationColumn = locationId === null ? '' : ', location_id';
+  const locationValue = locationId === null ? '' : ', ?';
+  const binds = [productId, qty, qty, costPaise, costPaise, receivedAt];
+  if (companyId !== null) binds.push(companyId);
+  if (locationId !== null) binds.push(locationId);
   return db.prepare(
     `INSERT INTO stock_lots
        (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise,
-        purchase_line_id, received_at)
-     VALUES (?, ?, ?, ?, ?, ${purchaseLine}, COALESCE(?, CURRENT_TIMESTAMP))`
-  ).bind(productId, qty, qty, costPaise, costPaise, receivedAt);
+         purchase_line_id, received_at${companyColumn}${locationColumn})
+     VALUES (?, ?, ?, ?, ?, ${purchaseLine}, COALESCE(?, CURRENT_TIMESTAMP)${companyValue}${locationValue})`
+  ).bind(...binds);
+}
+
+/**
+ * F2: move stock between two locations at unchanged cost. Not a sale and not
+ * a purchase, so no COGS and no ledger voucher — the stock account's total
+ * balance is unaffected; only which location holds it changes. Returns the
+ * consumption statements (from planConsume at the source) plus one lotInsert
+ * at the destination, for the caller to put in one batch with the
+ * stock_transfers row — exactly like every other fifo.js planner, this never
+ * executes anything itself.
+ */
+export async function planTransfer(db, item, qty, companyId, fromLocationId, toLocationId) {
+  if (fromLocationId === toLocationId) {
+    throw new Error('source and destination location must differ');
+  }
+  const plan = await planConsume(db, item, qty, companyId, fromLocationId);
+  // The transferred cost is the FIFO cost just removed from the source — the
+  // destination lot is NOT re-costed. Changing valuation mid-transfer would
+  // let moving stock between two of a company's own locations create or
+  // destroy inventory value, which a transfer must never do.
+  const statements = [
+    ...plan.statements,
+    lotInsert(db, {
+      productId: item.id, qty, costPaise: plan.cogsPaise, companyId, locationId: toLocationId,
+    }),
+  ];
+  return { costPaise: plan.cogsPaise, allocations: plan.allocations, statements };
 }
