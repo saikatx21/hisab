@@ -1,0 +1,137 @@
+package com.example.pos.ui.shell
+
+import android.os.Bundle
+import android.view.View
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.lifecycleScope
+import com.example.pos.R
+import com.example.pos.data.PosDb
+import com.example.pos.data.ProductEntity
+import com.example.pos.databinding.FragmentPageBinding
+import com.example.pos.databinding.ViewGlobalSearchBinding
+import com.example.pos.net.PosApi
+import com.example.pos.party.PartyPolicy
+import com.example.pos.search.GlobalSearchPolicy
+import com.example.pos.ui.displayName
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * One search box over the cached item catalogue and, for a signed-in
+ * owner/admin, the server party list. Reached from Home, like Vyapar's
+ * toolbar search opening a dedicated results screen. It filters data the
+ * existing Stock/Parties screens already fetch; it adds no server endpoint.
+ */
+class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
+
+    private var query = ""
+    private var items: List<ProductEntity> = emptyList()
+    private var parties: List<PosApi.Party> = emptyList()
+    private var partiesAccessible = false
+    private var loadJob: Job? = null
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        b.header.headerTitle.setText(R.string.search_title)
+        b.header.headerSubtitle.setText(R.string.search_subtitle)
+
+        val box = ViewGlobalSearchBinding.inflate(layoutInflater, b.pageBody, false)
+        b.pageBody.addView(box.root)
+        box.searchQuery.doAfterTextChanged {
+            query = it?.toString().orEmpty()
+            render()
+        }
+        box.searchQuery.requestFocus()
+
+        render()
+        load()
+    }
+
+    override fun onDestroyView() {
+        loadJob?.cancel()
+        loadJob = null
+        super.onDestroyView()
+    }
+
+    private fun load() {
+        loadJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                partiesAccessible = PosApi.signedIn && PosApi.isAdmin
+                items = withContext(Dispatchers.IO) { PosDb.get(requireContext()).dao().products() }
+                parties = if (partiesAccessible) {
+                    withContext(Dispatchers.IO) { PosApi.fetchParties() }.orEmpty()
+                } else {
+                    emptyList()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Leave whatever was already loaded (possibly nothing) visible;
+                // a failed refresh must not crash the search screen.
+            }
+            if (isAdded) render()
+        }
+    }
+
+    /** Keeps the search box (child 0) and rebuilds the result sections below it. */
+    private fun render() {
+        while (b.pageBody.childCount > 1) b.pageBody.removeViewAt(1)
+
+        val term = query.trim()
+        if (term.isEmpty()) {
+            Sections.empty(
+                Sections.section(b.pageBody, getString(R.string.search_results)),
+                R.drawable.ic_cloud,
+                getString(R.string.search_prompt_title),
+                getString(R.string.search_prompt_body),
+            )
+            return
+        }
+
+        val matchedItems = items.filter {
+            GlobalSearchPolicy.matchesItem(it.name, it.code, it.barcode, it.taxCode, it.id, term)
+        }
+        val matchedParties = parties.filter {
+            PartyPolicy.matchesListFilter(it.name, it.code, it.phone, it.partyType, term, null)
+        }
+
+        val itemsSection = Sections.section(b.pageBody, getString(R.string.search_section_items))
+        if (matchedItems.isEmpty()) {
+            Sections.empty(
+                itemsSection, R.drawable.ic_nav_stock,
+                getString(R.string.search_no_matches_title), getString(R.string.search_no_matches_body),
+            )
+        } else {
+            matchedItems.take(MAX_RESULTS).forEach { item ->
+                Sections.row(itemsSection, R.drawable.ic_nav_stock, displayName(item.name), item.code) {
+                    shell.openItemDetails(item)
+                }
+            }
+        }
+
+        val partiesSection = Sections.section(b.pageBody, getString(R.string.search_section_parties))
+        when {
+            !partiesAccessible -> Sections.empty(
+                partiesSection, R.drawable.ic_lock,
+                getString(R.string.signin_required_title), getString(R.string.parties_requires_admin),
+            )
+            matchedParties.isEmpty() -> Sections.empty(
+                partiesSection, R.drawable.ic_nav_stock,
+                getString(R.string.search_no_matches_title), getString(R.string.search_no_matches_body),
+            )
+            else -> matchedParties.take(MAX_RESULTS).forEach { party ->
+                Sections.row(partiesSection, R.drawable.ic_lock, displayName(party.name), party.code) {
+                    shell.openPartyDetails(party)
+                }
+            }
+        }
+    }
+
+    private companion object {
+        /** Keeps a long result set from stalling the main thread laying out rows. */
+        const val MAX_RESULTS = 25
+    }
+}

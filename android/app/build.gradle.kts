@@ -5,10 +5,34 @@ plugins {
 }
 
 val appVersion = groovy.json.JsonSlurper().parse(rootProject.file("version.json")) as Map<*, *>
-val appVersionCode = (appVersion["versionCode"] as? Number)?.toInt()
+val baseVersionCode = (appVersion["versionCode"] as? Number)?.toInt()
     ?: error("android/version.json must contain an integer versionCode")
-val appVersionName = appVersion["versionName"] as? String
+val baseVersionName = appVersion["versionName"] as? String
     ?: error("android/version.json must contain a string versionName")
+
+/**
+ * Auto-progressing version so every update installs over the last one.
+ *
+ * The old build read versionCode straight from version.json (a hardcoded 1), so
+ * every APK was version 1 and Android treated each as the SAME version — no
+ * progression, and an "update" would not replace the installed app by version.
+ *
+ * The increment comes from the CI build number, which only ever goes up:
+ * GitHub Actions GITHUB_RUN_NUMBER, else Codemagic BUILD_NUMBER /
+ * PROJECT_BUILD_NUMBER. A plain local build (no CI var) stays at the base
+ * versionCode — deliberately NO git subprocess here, because spawning a process
+ * during Gradle configuration is a hang risk and the CI checkout is shallow
+ * (so a commit count would be meaningless anyway).
+ */
+fun buildIncrement(): Int =
+    sequenceOf("GITHUB_RUN_NUMBER", "BUILD_NUMBER", "PROJECT_BUILD_NUMBER")
+        .mapNotNull { System.getenv(it)?.trim()?.toIntOrNull() }
+        .firstOrNull()
+        ?: 0
+
+val versionIncrement = buildIncrement()
+val appVersionCode = baseVersionCode + versionIncrement
+val appVersionName = baseVersionName
 
 android {
     namespace = "com.example.pos"
@@ -18,7 +42,8 @@ android {
         applicationId = "com.hisab.pos"
         minSdk = 24
         targetSdk = 34
-        // New side-by-side Hisab package starts at version 1.
+        // Auto-progressing version so each update installs over the last.
+        // versionCode = base (version.json) + CI build number / git commit count.
         versionCode = appVersionCode
         versionName = appVersionName
 
@@ -45,14 +70,37 @@ android {
                 keyPassword = System.getenv("CM_KEY_PASSWORD")
             }
         }
+        create("hisabDebug") {
+            val keystorePath = System.getenv("CM_DEBUG_KEYSTORE_PATH")
+            if (!keystorePath.isNullOrBlank()) {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("CM_DEBUG_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CM_DEBUG_KEY_ALIAS")
+                keyPassword = System.getenv("CM_DEBUG_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         debug {
             applicationIdSuffix = ".debug"
+            // Make progression visible on the debug app: 1.0.0-debug.<increment>.
+            // The versionCode still increments too, so each debug update
+            // installs over the last.
+            versionNameSuffix = "-debug.$versionIncrement"
+            // Codemagic supplies a dedicated, stable debug key. Local builds
+            // without that key continue to use Android's normal debug signer.
+            if (!System.getenv("CM_DEBUG_KEYSTORE_PATH").isNullOrBlank()) {
+                signingConfig = signingConfigs.getByName("hisabDebug")
+            }
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = signingConfigs.getByName("hisab")
         }
     }
@@ -99,6 +147,10 @@ dependencies {
 
     // HTTP to the POS Worker API. JSON handled by org.json, which is in the platform.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // Barcode scanning (F10). IntentIntegrator launches a complete scan Activity
+    // and hands back the decoded text — no CameraX/MLKit pipeline to own.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // Tile images. Coil handles the memory and disk caching, which is what makes
     // a photo load once per device and then show offline. Writing that by hand

@@ -9,6 +9,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.example.pos.R
 import com.example.pos.data.ProductEntity
 import com.example.pos.databinding.ItemListRowBinding
+import com.example.pos.ui.displayName
 import java.math.BigDecimal
 
 /** Read-only cached catalogue rows. Opening details never changes stock or prices. */
@@ -25,7 +26,7 @@ class CatalogAdapter(private val onClick: (ProductEntity) -> Unit) :
         val item = getItem(position)
         val b = holder.binding
         val ctx = b.root.context
-        b.rowTitle.text = item.name
+        b.rowTitle.text = displayName(item.name)
         b.rowTitle.maxLines = 2
         b.rowIcon.setImageResource(if (item.kind == "service") R.drawable.ic_nav_sell else R.drawable.ic_nav_stock)
         b.rowInitials.isVisible = false

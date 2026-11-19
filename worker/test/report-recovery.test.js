@@ -10,7 +10,8 @@ import {
 
 // Explicit allowlist: never load the unreviewed 0006 RBAC/audit draft.
 const migrations = ['0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql'];
+  '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
+  '0025_core_catalog_company_scope.sql', '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql'];
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   t.after(() => sqlite.close());
@@ -126,6 +127,18 @@ test('report defaults apply to omitted dates, never empty or malformed dates', a
   await assert.rejects(reportBalanceSheet(db, { from: '', as_of: april.to }), InvalidReportPeriod);
   await assert.rejects(reportStockRegister(db, { from: '', as_of: april.to }), InvalidReportPeriod);
   await assert.rejects(reportStockIntegrity(db, { as_of: '' }), InvalidReportPeriod);
+});
+
+test('report default financial year reads the selected company settings', async t => {
+  const { db, sqlite } = fixture(t);
+  sqlite.prepare("INSERT OR REPLACE INTO settings (company_id, key, value) VALUES (?, 'fy_start', ?)")
+    .run('company-b', '01-01');
+
+  const companyB = await reportProfitLoss(db, { companyId: 'company-b', to: '2026-04-01' });
+  assert.equal(companyB.period.from, '2026-01-01');
+
+  const defaultCompany = await reportProfitLoss(db, { companyId: 'default', to: '2026-04-01' });
+  assert.equal(defaultCompany.period.from, '2026-04-01');
 });
 
 test('all dated registers and ledger reports share the IST half-open interval', async t => {

@@ -1,0 +1,131 @@
+Resume Hisab Phase 2 completion from the top Current resume card in PROGRESS.md.
+
+Workspace: /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid
+Branch: feat/p2-client-foundation
+Saved HEAD: fc4128c (feat: improve split payment editor)
+
+Read AGENTS.md fully, PROGRESS.md's current resume card, and
+docs/local-phase2-verification.md. Read the relevant sections of
+Indian-BookKeeping-Software-Functional-Spec.md (especially §§2, 3.4, 3.5, 8, 13).
+Older handoffs are historical; the top PROGRESS.md card is authoritative.
+
+Current verified state:
+- Local sales queue review is implemented in `ef830e4`. Sell's queue status line
+  opens a device-local pending/rejected reference dialog without retrying or
+  posting. Stable-signed cloud run `38087742285` passed tests, assembly and
+  lint; download artifact `hisab-ui-debug-33`.
+- Fixed Home so the Device snapshot always shows zero-valued Saved catalogue,
+  Awaiting sync and Needs attention metrics. Commit `15cfda0` passed stable-signed
+  cloud Android run `38086826778`; download artifact `hisab-ui-debug-31`.
+- Dashboard pending-sync and rejected-sale metrics are now actionable in commit
+  `219306e`; they open Sell for local queue/status review without retrying or
+  posting. Cloud run `38085788160` passed tests, assembly and lint using the
+  stable debug signer. Download artifact `hisab-ui-debug-30`.
+- GitHub Actions now supports the same stable `hisab-debug-key` as Codemagic.
+  Commit `286954b` passed cloud Android tests, assembly and lint in run
+  `38083100282`, but the four encrypted `HISAB_DEBUG_*` secrets were absent, so
+  artifact `hisab-ui-debug-28` used the temporary signer. Add the exact same
+  keystore/password values in GitHub repository Actions secrets before claiming
+  update compatibility.
+- The owner added the secrets and run `38084958509` passed Android tests,
+  assembly and lint with the `CM_DEBUG_*` variables populated. Download the
+  stable-signed artifact `hisab-ui-debug-29` from:
+  `https://github.com/saikatx21/hisab/actions/runs/38084958509/artifacts/11682580580`.
+- API connection status explanation is implemented at `073f01f`. The More → API
+  configuration row now opens truthful configured/unconfigured details without
+  storing credentials. Cloud run `38082287920` passed Android tests, debug
+  assembly and lint; download artifact `hisab-ui-debug-27`.
+- Split-payment editor improvement is implemented at `fc4128c`. It pre-fills
+  confirmed allocations, shows live remaining/over-by feedback, keeps invalid
+  Apply attempts in the dialog, and uses exact BigDecimal money display. Cloud
+  run `38080670008` passed Android tests, debug assembly and lint; download
+  artifact `hisab-ui-debug-26`.
+- The automatic credential-prompt and Shell/Sell Back-navigation fixes are in
+  commit `dcf10da`. GitHub Android run `37984332339` passed tests, debug
+  assembly and lint; download artifact `hisab-ui-debug-25`.
+- Stock catalogue refresh is implemented in commit `ebed76d`. GitHub Android
+  run `37970561469` passed `:app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` and uploaded `hisab-ui-debug-23`.
+- Split-payment draft preservation is implemented at 71da84b. GitHub Android
+  run 37673376658 passed 70/70 tests, debug assembly and lint.
+- The current downloadable test APK is artifact `hisab-ui-debug-26` from run
+  `38080670008`; no local APK path is claimed for this checkpoint.
+- Real local D1 split-payment acceptance passed 21/21; the full Worker suite
+  passed 388/388. These are recorded results; establish a fresh baseline when
+  beginning implementation and distinguish new runs from prior evidence.
+- Only migrations 0001–0005, 0007 and 0008 were applied to disposable local D1.
+  Migration 0006 remains untouched; 0007 and 0008 remain unapplied to production.
+- The local verification server is stopped. Persistence and logs remain in
+  .cloud-verification/. Windows Node.js 24 and Windows workerd are the working
+  runtime; Linux workerd hangs on this WSL1 host. Follow the replay document
+  and obtain approval before a new migration session.
+- The latest checkpoint documentation remains uncommitted until its focused
+  documentation commit; preserve all inherited tracked/untracked changes,
+  offline sales and signing identities.
+- The owner reported successful device acceptance for the prior Back-navigation
+  and automatic-unlock fix; device model/version and split-editor device result
+  remain to be recorded. Stable Codemagic signer compatibility remains
+  unverified; see docs/frontend-manual-checks.md and docs/android-update-policy.md.
+
+Frontend change just verified:
+- Stock now has an explicit Refresh catalogue action in
+  android/app/src/main/java/com/example/pos/ui/shell/StockFragment.kt,
+  android/app/src/main/res/layout/fragment_stock.xml and
+  android/app/src/main/res/values/strings.xml. It reuses GET /items and the
+  transactional Room cache replacement, preserving the last cache on failure.
+- The cloud workflow passed the Android tests, debug assembly and lint. The
+  uploaded manual-test APK is `hisab-ui-debug-23`. Do not use local Gradle or
+  an emulator.
+
+The approved supplier-return/debit-note slice is implemented and documented in
+docs/phase2-supplier-return-contract.md. Review the implementation and the
+recorded evidence in PROGRESS.md: targeted tests 6/6, Worker unit tests 267/267,
+full local HTTP suite 394/394, and real local-D1 split/debit-note checks 22/22.
+Migration 0008 is applied only to the disposable local D1; production has not
+been migrated or deployed. The local Worker is stopped.
+
+After installing `hisab-ui-debug-27`, verify More → API configuration shows the
+truthful unconfigured explanation. Also complete the split-payment editor manual
+checks in `docs/frontend-manual-checks.md`: reopen a confirmed split, verify
+prefilled amounts and Remaining/Over by feedback, and verify invalid Apply keeps
+the dialog open and the confirmed draft unchanged. Then choose and approve one
+new bounded Phase 2 slice, preferably damage/loss/write-off with ITC reversal or
+remaining GSTR work. Do not implement a new posting/tax/schema/API slice without
+its own approval. Do not begin Phase 3, M6/RBAC or shared-database multi-company
+support.
+
+Stable debug signing owner action: in `saikatx21/hisab` go to **Settings →
+Secrets and variables → Actions** and add `HISAB_DEBUG_KEYSTORE_B64`,
+`HISAB_DEBUG_KEYSTORE_PASSWORD`, `HISAB_DEBUG_KEY_ALIAS=hisab-debug`, and
+`HISAB_DEBUG_KEY_PASSWORD` from the exact keystore already registered in
+Codemagic. Never commit or paste the keystore/passwords into chat. Then trigger
+the Android workflow again; the resulting APK can update the Codemagic debug
+package when the certificate matches.
+
+Immediate frontend task: perform the manual device checks from
+`docs/frontend-manual-checks.md` using the compatible signed APK when it is
+available. Record the device model, Android version, theme and actual results.
+Do not claim split-editor device acceptance from the successful cloud build
+alone.
+The owner installed `hisab-ui-debug-25` and reported that Back and automatic
+fingerprint unlock now work correctly; device model and Android version remain
+unknown. Frontend debug acceptance is complete. The next build is the manual
+Codemagic `android-fast-verify` signed release APK using `hisab-upload-key`.
+Commit `0c374fb` automates that workflow for pushed `v*` tags only; normal
+feature pushes remain debug verification builds. `android/version.json` is
+currently version `1.0.0` / code `1`. The approved `v1.0.0` tag was pushed at
+`d96bc1f`; monitor Codemagic for the automatically triggered
+`android-fast-verify` build. After the signed build, preserve installed data
+and verify update/signature compatibility before selecting another bounded
+Phase 2 client slice. Do not begin Phase 3, M6/RBAC or shared-database
+multi-company support.
+
+Stay in Phase 2. Supplier returns, separate damage/loss with ITC reversal and
+parts of GSTR reporting are still incomplete. GST-adjusting sales credit notes
+remain disabled pending recorded CA decisions. Do not begin Phase 3 or M6/RBAC.
+
+Run routine checks yourself within approved scope. Do not use main, git add .,
+reset, stash, migration 0006, production sales or an emulator. Do not commit,
+push, deploy, change dependencies or apply new migrations without explicit
+approval. Keep accounting ledger-first and posted entries immutable. Finish
+by saving exact results, open questions and the next resume action in PROGRESS.md.

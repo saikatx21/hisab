@@ -3,25 +3,32 @@
 #
 # One-time setup in the Codemagic UI (I can't do this part for you):
 #   1. codemagic.io -> sign up with GitHub -> authorize access to pos-hybrid.
-#   2. Add application -> pick saikat212567-cell/pos-hybrid -> "Android app".
-#   3. It detects this file automatically. Pick `android-fast-verify` to build
-#      the Hisab side-by-side app on the feature branch.
+#   2. Add application -> pick saikatx21/hisab -> "Android app".
+#   3. It detects this file automatically. `android-ui-verify` builds the debug
+#      APK automatically on pushes to feat/p2-client-foundation using the
+#      dedicated stable `hisab-debug-key`. Use `android-fast-verify` only when
+#      a signed release APK is required.
 #   4. Create group `posapi` with the deployed Worker URL and till token:
 #        API_BASE  = https://pos-api.your-subdomain.workers.dev
 #        API_TOKEN = the value you set with `wrangler secret put POS_TOKEN`
 #   5. Create group `github` with:
 #        GH_TOKEN  = a GitHub token with `repo` scope
 #      (github.com/settings/tokens -> fine-grained -> Contents: read+write
-#       on saikat212567-cell/pos-hybrid)
+#       on saikatx21/hisab)
 #      Tick "Secure" on all three so they're masked in build logs.
 #   6. Under Team settings > codemagic.yaml settings > Code signing identities
 #      > Android keystores, upload a new Hisab-only keystore with reference name
 #      `hisab-upload-key` and key alias `hisab-upload`. Keep a secure backup.
 #      Do not use the unrelated Sankar key.
 #   7. Start `android-fast-verify` only after the keystore has been uploaded.
+#   8. Upload a second Android keystore with reference name
+#      `hisab-debug-key`, using alias `hisab-debug` and its own passwords. This
+#      key is only for the `com.hisab.pos.debug` UI-test package, so it must
+#      never replace `hisab-upload-key`. Generate it privately with keytool and
+#      keep an independent backup; never commit the keystore or passwords.
 #
-# `android-fast-verify` is manually triggered after the keystore is configured
-# and uses free individual-plan `mac_mini_m2`.
+# `android-fast-verify` is triggered by a version tag after the keystore is
+# configured and uses free individual-plan `mac_mini_m2`.
 # Linux X2 is faster but requires a billing-enabled Codemagic plan.
 # Push a v* tag     -> the opt-in release workflow publishes to GitHub Releases.
 
@@ -33,6 +40,13 @@ workflows:
 
     environment:
       java: 17
+      android_signing:
+        # Stable debug identity; configure this second keystore in Codemagic.
+        - keystore: hisab-debug-key
+          keystore_environment_variable: CM_DEBUG_KEYSTORE_PATH
+          keystore_password_environment_variable: CM_DEBUG_KEYSTORE_PASSWORD
+          key_alias_environment_variable: CM_DEBUG_KEY_ALIAS
+          key_password_environment_variable: CM_DEBUG_KEY_PASSWORD
       groups:
         - posapi
 
@@ -41,9 +55,26 @@ workflows:
         - $HOME/.gradle/caches
         - $HOME/.gradle/wrapper
 
-    # Start manually on feat/p2-client-foundation. This debug job uses the
-    # existing till configuration and does not require the release signing key.
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: feat/p2-client-foundation
+          include: true
+      cancel_previous_builds: true
+
+    # Build automatically on frontend-branch pushes using the existing till
+    # configuration and the stable debug signing key.
     scripts:
+      - name: Require API configuration
+        script: |
+          test -n "$API_BASE" || { echo "API_BASE is missing"; exit 1; }
+          test -n "$API_TOKEN" || { echo "API_TOKEN is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEYSTORE_PATH" || { echo "Hisab debug keystore is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEYSTORE_PASSWORD" || { echo "Debug keystore password is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEY_ALIAS" || { echo "Debug keystore alias is missing"; exit 1; }
+          test -n "$CM_DEBUG_KEY_PASSWORD" || { echo "Debug key password is missing"; exit 1; }
+
       - name: Verify frontend and create manual-test APK
         working_directory: android
         script: |
@@ -74,6 +105,14 @@ workflows:
         - $HOME/.gradle/caches
         - $HOME/.gradle/wrapper
 
+    triggering:
+      events:
+        - tag
+      tag_patterns:
+        - pattern: 'v*'
+          include: true
+      cancel_previous_builds: true
+
     scripts:
       - name: Require API configuration
         script: |
@@ -95,8 +134,49 @@ workflows:
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
 
+      - name: Validate and name signed Hisab APK
+        working_directory: android
+        script: |
+          set -eu
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK" || { echo "Release APK missing: $APK"; exit 1; }
+          AAPT="$(command -v aapt || true)"
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$AAPT" ]; then
+            AAPT="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name aapt | sort | tail -1)"
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            APKSIGNER="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name apksigner | sort | tail -1)"
+          fi
+          test -x "$AAPT" || { echo "Android aapt was not found"; exit 1; }
+          test -x "$APKSIGNER" || { echo "Android apksigner was not found"; exit 1; }
+          BADGING="/tmp/hisab-release-badging.txt"
+          SIGNING="/tmp/hisab-release-signing.txt"
+          "$AAPT" dump badging "$APK" | tee "$BADGING"
+          grep -F "package: name='com.hisab.pos'" "$BADGING"
+          ! grep -F "testOnly='true'" "$BADGING"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$SIGNING"
+          grep -Eq 'Verified using v(2|3)(\.1)? scheme \(APK Signature Scheme v(2|3)(\.1)?\): true' "$SIGNING"
+          if zipalign -h 2>&1 | grep -q -- '-P'; then
+            zipalign -c -P 16 -v 4 "$APK"
+          else
+            zipalign -c -p -v 4 "$APK"
+          fi
+          unzip -t "$APK" >/dev/null
+          unzip -lv "$APK" | awk '$8 == "resources.arsc" { found=1; if ($2 != "Stored") exit 1 } END { exit found ? 0 : 1 }'
+          mkdir -p app/build/outputs/hisab
+          OUT="app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+          cp "$APK" "$OUT"
+          {
+            echo "package=com.hisab.pos"
+            grep -F "package: name='com.hisab.pos'" "$BADGING"
+            grep -E 'Verified using v(2|3)' "$SIGNING"
+            shasum -a 256 "$OUT"
+          } > "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release-manifest.txt"
+
     artifacts:
-      - android/app/build/outputs/**/*.apk
+      - android/app/build/outputs/hisab/hisab-*.apk
+      - android/app/build/outputs/hisab/hisab-*-manifest.txt
       - android/app/build/reports/tests/**
 
     publishing:
@@ -120,7 +200,6 @@ workflows:
       # Credentials come from this variable group, never from source.
       groups:
         - posapi      # API_BASE, API_TOKEN
-        - github      # GH_TOKEN, for publishing releases
 
     # Speeds up later builds; first run populates it.
     cache:
@@ -131,12 +210,8 @@ workflows:
     triggering:
       events:
         - push          # every push to main -> build + email
-        - tag           # a v* tag -> build + publish to GitHub Releases
       branch_patterns:
         - pattern: main
-          include: true
-      tag_patterns:
-        - pattern: 'v*'
           include: true
       # Codemagic also needs the webhook added in the UI for this to fire.
       cancel_previous_builds: true
@@ -164,6 +239,46 @@ workflows:
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
 
+      - name: Validate and name signed Hisab APK
+        working_directory: android
+        script: |
+          set -eu
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK" || { echo "Release APK missing: $APK"; exit 1; }
+          AAPT="$(command -v aapt || true)"
+          APKSIGNER="$(command -v apksigner || true)"
+          if [ -z "$AAPT" ]; then
+            AAPT="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name aapt | sort | tail -1)"
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            APKSIGNER="$(find "${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools" -type f -name apksigner | sort | tail -1)"
+          fi
+          test -x "$AAPT" || { echo "Android aapt was not found"; exit 1; }
+          test -x "$APKSIGNER" || { echo "Android apksigner was not found"; exit 1; }
+          BADGING="/tmp/hisab-release-badging.txt"
+          SIGNING="/tmp/hisab-release-signing.txt"
+          "$AAPT" dump badging "$APK" | tee "$BADGING"
+          grep -F "package: name='com.hisab.pos'" "$BADGING"
+          ! grep -F "testOnly='true'" "$BADGING"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$SIGNING"
+          grep -Eq 'Verified using v(2|3)(\.1)? scheme \(APK Signature Scheme v(2|3)(\.1)?\): true' "$SIGNING"
+          if zipalign -h 2>&1 | grep -q -- '-P'; then
+            zipalign -c -P 16 -v 4 "$APK"
+          else
+            zipalign -c -p -v 4 "$APK"
+          fi
+          unzip -t "$APK" >/dev/null
+          unzip -lv "$APK" | awk '$8 == "resources.arsc" { found=1; if ($2 != "Stored") exit 1 } END { exit found ? 0 : 1 }'
+          mkdir -p app/build/outputs/hisab
+          OUT="app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+          cp "$APK" "$OUT"
+          {
+            echo "package=com.hisab.pos"
+            grep -F "package: name='com.hisab.pos'" "$BADGING"
+            grep -E 'Verified using v(2|3)' "$SIGNING"
+            shasum -a 256 "$OUT"
+          } > "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release-manifest.txt"
+
       - name: Publish to GitHub Releases (tag builds only)
         script: |
           # Only tagged builds become releases; plain pushes to main just email
@@ -173,8 +288,8 @@ workflows:
             exit 0
           fi
           if [ -z "$GH_TOKEN" ]; then
-            echo "GH_TOKEN not set — add it to the 'github' variable group."
-            exit 1
+            echo "GH_TOKEN not configured — keeping the APK as a Codemagic artifact."
+            exit 0
           fi
 
           # gh may not be on the image; install it if missing rather than
@@ -198,16 +313,17 @@ workflows:
           # --clobber so re-running a build for the same tag replaces the asset
           # instead of failing.
           gh release create "$CM_TAG" "pos-$CM_TAG.apk" \
-            --repo saikat212567-cell/pos-hybrid \
+            --repo saikatx21/hisab \
             --title "POS $CM_TAG" \
             --generate-notes \
             || gh release upload "$CM_TAG" "pos-$CM_TAG.apk" \
-                 --repo saikat212567-cell/pos-hybrid --clobber
+                 --repo saikatx21/hisab --clobber
 
-          echo "Published: https://github.com/saikat212567-cell/pos-hybrid/releases/tag/$CM_TAG"
+          echo "Published: https://github.com/saikatx21/hisab/releases/tag/$CM_TAG"
 
     artifacts:
-      - android/app/build/outputs/**/*.apk
+      - android/app/build/outputs/hisab/hisab-*.apk
+      - android/app/build/outputs/hisab/hisab-*-manifest.txt
       # Test reports, so a failed run tells you which assertion broke.
       - android/app/build/reports/tests/**
 

@@ -1,14 +1,30 @@
 package com.example.pos.ui.shell
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.example.pos.BuildConfig
 import com.example.pos.MainActivity
 import com.example.pos.R
+import com.example.pos.net.PosApi
+import com.example.pos.security.InactivityLockController
+import com.example.pos.security.RootWarningDetector
 import com.example.pos.ui.ThemeManager
+import com.example.pos.update.ClientUpdate
+import com.example.pos.update.UpdateNoticePolicy
+import com.example.pos.update.UpdateNoticeStore
 import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * App shell: bottom navigation on phones, a navigation rail on tablets
@@ -22,17 +38,32 @@ class ShellActivity : AppCompatActivity() {
     lateinit var themeManager: ThemeManager
         private set
     private lateinit var nav: NavigationBarView
+    private lateinit var inactivityLock: InactivityLockController
+    private var openingTill = false
+    private var rootWarningShown = false
+    private val updateNoticeStore by lazy { UpdateNoticeStore(this) }
+    private var updateCheckInFlight = false
+    private val unlockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (::inactivityLock.isInitialized) inactivityLock.onUnlockResult(result.resultCode)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         themeManager = ThemeManager(this)
-        themeManager.apply()
+        themeManager.apply(this)
         super.onCreate(savedInstanceState)
+        PosApi.restoreSession(this)
         // Every tab can show business figures; block screenshots and recordings.
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,
             WindowManager.LayoutParams.FLAG_SECURE,
         )
         setContentView(R.layout.activity_shell)
+        inactivityLock = InactivityLockController(this)
+        inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
+        inactivityLock.install()
+        rootWarningShown = savedInstanceState?.getBoolean(KEY_ROOT_WARNING_SHOWN) == true
 
         nav = findViewById(R.id.nav)
         nav.setOnItemSelectedListener { item ->
@@ -55,7 +86,10 @@ class ShellActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (current() != ShellDestination.HOME) {
+                if (supportFragmentManager.backStackEntryCount > 0) {
+                    // A pushed detail screen (e.g. the service workspace) is on top.
+                    supportFragmentManager.popBackStack()
+                } else if (current() != ShellDestination.HOME) {
                     navigateTo(ShellDestination.HOME)
                 } else {
                     isEnabled = false
@@ -63,6 +97,33 @@ class ShellActivity : AppCompatActivity() {
                 }
             }
         })
+
+        if (!rootWarningShown && RootWarningDetector.current()) {
+            rootWarningShown = true
+            window.decorView.post { showRootWarning() }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        openingTill = false
+        inactivityLock.onResume()
+        checkForUpdate()
+    }
+
+    override fun onPause() {
+        inactivityLock.onPause(internalTransition = openingTill)
+        super.onPause()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        inactivityLock.onUserInteraction()
+    }
+
+    override fun onDestroy() {
+        inactivityLock.onDestroy()
+        super.onDestroy()
     }
 
     /** For in-app links such as Home quick actions. */
@@ -70,7 +131,62 @@ class ShellActivity : AppCompatActivity() {
         if (dest.opensTill) openTill() else nav.selectedItemId = menuIdFor(dest)
     }
 
-    private fun openTill() = startActivity(Intent(this, MainActivity::class.java))
+    /**
+     * Push the service workspace as a detail screen over the current tab. It is
+     * not a tab itself: it is a read-only Phase 3 presentation reached from More,
+     * and system back pops it (see the back callback) rather than switching tabs.
+     */
+    fun openServices() {
+        if (supportFragmentManager.findFragmentByTag(TAG_SERVICES) != null) return
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, ServicesFragment(), TAG_SERVICES)
+            .addToBackStack(TAG_SERVICES)
+            .commit()
+    }
+
+    /** Push the party master over the shell, like the service workspace. */
+    fun openParties() {
+        if (supportFragmentManager.findFragmentByTag(TAG_PARTIES) != null) return
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, PartiesFragment(), TAG_PARTIES)
+            .addToBackStack(TAG_PARTIES)
+            .commit()
+    }
+
+    /** Push the combined item/party search screen, reached from the Home entry row. */
+    fun openSearch() {
+        if (supportFragmentManager.findFragmentByTag(TAG_SEARCH) != null) return
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, GlobalSearchFragment(), TAG_SEARCH)
+            .addToBackStack(TAG_SEARCH)
+            .commit()
+    }
+
+    /** Push a server-backed party profile and statement over the party list. */
+    fun openPartyDetails(party: PosApi.Party) {
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, PartyDetailsFragment.newInstance(party), TAG_PARTY_DETAILS)
+            .addToBackStack(TAG_PARTY_DETAILS)
+            .commit()
+    }
+
+    /** Push a read-only cached catalogue item detail page over Stock. */
+    fun openItemDetails(item: com.example.pos.data.ProductEntity) {
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, ItemDetailsFragment.newInstance(item), TAG_ITEM_DETAILS)
+            .addToBackStack(TAG_ITEM_DETAILS)
+            .commit()
+    }
+
+    private fun openTill() {
+        openingTill = true
+        startActivity(Intent(this, MainActivity::class.java))
+    }
 
     private fun current(): ShellDestination =
         ShellDestination.parse(supportFragmentManager.findFragmentById(R.id.shell_content)?.tag)
@@ -94,7 +210,79 @@ class ShellActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(KEY_DEST, current().name)
+        outState.putBoolean(KEY_ROOT_WARNING_SHOWN, rootWarningShown)
         super.onSaveInstanceState(outState)
+    }
+
+    private fun showRootWarning() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.root_warning_title)
+            .setMessage(R.string.root_warning_body)
+            .setPositiveButton(R.string.root_warning_continue, null)
+            .show()
+    }
+
+    private fun checkForUpdate() {
+        if (!PosApi.configured || updateCheckInFlight) return
+        updateCheckInFlight = true
+        lifecycleScope.launch {
+            val update = withContext(Dispatchers.IO) { PosApi.fetchClientUpdate() }
+            updateCheckInFlight = false
+            if (!isFinishing && update != null && UpdateNoticePolicy.shouldPrompt(
+                    BuildConfig.VERSION_CODE,
+                    update,
+                    updateNoticeStore.dismissedVersionCode(),
+                )
+            ) {
+                showUpdateNotice(update)
+            } else if (!isFinishing && update != null && UpdateNoticePolicy.shouldShowAnnouncement(
+                    update,
+                    updateNoticeStore.dismissedAnnouncementVersion(),
+                )
+            ) {
+                showAnnouncement(update)
+            }
+        }
+    }
+
+    private fun showUpdateNotice(update: ClientUpdate) {
+        val required = UpdateNoticePolicy.isRequired(BuildConfig.VERSION_CODE, update)
+        val notes = update.releaseNotes.ifBlank { getString(R.string.update_no_notes) }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(if (required) R.string.update_required_title else R.string.update_available_title)
+            .setMessage(getString(R.string.update_available_body, update.latestVersionName, notes))
+            .setPositiveButton(R.string.update_download) { _, _ ->
+                if (!required) updateNoticeStore.dismiss(update.latestVersionCode)
+                openUpdateDownload(update.downloadUrl)
+            }
+
+        if (!required) {
+            dialog.setNegativeButton(R.string.update_later) { _, _ ->
+                updateNoticeStore.dismiss(update.latestVersionCode)
+            }
+        }
+        dialog.setCancelable(!required).show()
+    }
+
+    private fun showAnnouncement(update: ClientUpdate) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(update.announcementTitle)
+            .setMessage(update.announcementMessage)
+            .setPositiveButton(R.string.close) { _, _ ->
+                updateNoticeStore.dismissAnnouncement(update.announcementVersion)
+            }
+            .setOnCancelListener {
+                updateNoticeStore.dismissAnnouncement(update.announcementVersion)
+            }
+            .show()
+    }
+
+    private fun openUpdateDownload(url: String) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        } catch (_: Exception) {
+            Toast.makeText(this, R.string.update_open_failed, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun destinationFor(menuId: Int): ShellDestination? = when (menuId) {
@@ -116,5 +304,11 @@ class ShellActivity : AppCompatActivity() {
 
     private companion object {
         const val KEY_DEST = "shell_destination"
+        const val KEY_ROOT_WARNING_SHOWN = "root_warning_shown"
+        const val TAG_SERVICES = "services_workspace"
+        const val TAG_PARTIES = "parties_workspace"
+        const val TAG_SEARCH = "global_search"
+        const val TAG_PARTY_DETAILS = "party_details_workspace"
+        const val TAG_ITEM_DETAILS = "item_details_workspace"
     }
 }

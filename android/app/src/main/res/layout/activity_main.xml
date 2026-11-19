@@ -90,6 +90,11 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="3dp"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:contentDescription="@string/sync_status_content_description"
+                android:focusable="true"
+                android:minHeight="48dp"
                 android:text="Sales queue · checking local state"
                 android:textColor="@color/color_text_secondary"
                 android:textSize="11sp" />
@@ -107,16 +112,21 @@
         app:strokeWidth="1dp">
 
         <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/entry_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:hint="Search item, scan barcode or enter code"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
-            app:boxBackgroundMode="outline"
-            app:boxStrokeColor="@color/color_brand_teal"
-            app:hintTextColor="@color/color_text_secondary"
+             app:boxBackgroundMode="outline"
+             app:boxStrokeColor="@color/color_brand_teal"
+             app:helperText="Use 2*item for quantity · scan barcode or type code"
+             app:hintTextColor="@color/color_text_secondary"
             app:startIconDrawable="@android:drawable/ic_menu_search"
-            app:startIconTint="@color/color_brand_teal">
+            app:startIconTint="@color/color_brand_teal"
+            app:endIconMode="custom"
+            app:endIconDrawable="@android:drawable/ic_menu_camera"
+            app:endIconContentDescription="@string/scan_barcode_action">
 
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/entry"
@@ -212,12 +222,21 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Current sale"
-                    android:textAppearance="@style/TextAppearance.Hisab.Section" />
+                 <TextView
+                     android:layout_width="0dp"
+                     android:layout_height="wrap_content"
+                     android:layout_weight="1"
+                     android:text="Current sale"
+                     android:textAppearance="@style/TextAppearance.Hisab.Section" />
+
+                 <com.google.android.material.button.MaterialButton
+                     android:id="@+id/clear_sale"
+                     style="?attr/materialButtonOutlinedStyle"
+                     android:layout_width="wrap_content"
+                     android:layout_height="wrap_content"
+                     android:minHeight="48dp"
+                     android:text="Clear"
+                     android:textAllCaps="false" />
 
                 <TextView
                     android:layout_width="wrap_content"
@@ -296,6 +315,28 @@
             android:contentDescription="@string/bill_format_content_description"
             android:minHeight="48dp" />
     </LinearLayout>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/customer_selector"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:minHeight="48dp"
+        android:text="@string/credit_customer_select"
+        android:textAllCaps="false"
+        android:visibility="gone" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/split_payment"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:minHeight="48dp"
+        android:text="Set split payment"
+        android:textAllCaps="false"
+        android:visibility="gone" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/charge"

@@ -5,9 +5,12 @@ on:
     branches:
       - fix/refund-reversal-foundation
       - feat/p2-client-foundation
+      - feat/p3-service-foundation
+      - feat/p5-auth-foundation
     paths:
       - "android/**"
       - ".github/workflows/android-verify.yml"
+  workflow_dispatch:
   pull_request:
     branches:
       - main
@@ -43,14 +46,69 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-          cache-provider: basic
+          # Persist the Gradle build cache + dependencies across runs. Write the
+          # cache only from the branch builds (not PRs) so forks cannot poison it.
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Install required Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Configure stable Hisab debug signer
+        if: github.event_name != 'pull_request'
+        env:
+          HISAB_DEBUG_KEYSTORE_B64: ${{ secrets.HISAB_DEBUG_KEYSTORE_B64 }}
+          HISAB_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.HISAB_DEBUG_KEYSTORE_PASSWORD }}
+          HISAB_DEBUG_KEY_ALIAS: ${{ secrets.HISAB_DEBUG_KEY_ALIAS }}
+          HISAB_DEBUG_KEY_PASSWORD: ${{ secrets.HISAB_DEBUG_KEY_PASSWORD }}
+        run: |
+          if [ -z "$HISAB_DEBUG_KEYSTORE_B64" ] && [ -z "$HISAB_DEBUG_KEYSTORE_PASSWORD" ] && [ -z "$HISAB_DEBUG_KEY_ALIAS" ] && [ -z "$HISAB_DEBUG_KEY_PASSWORD" ]; then
+            echo "Stable debug secrets are not configured; using the runner's temporary debug signer."
+            exit 0
+          fi
+          test -n "$HISAB_DEBUG_KEYSTORE_B64" || { echo "HISAB_DEBUG_KEYSTORE_B64 is missing"; exit 1; }
+          test -n "$HISAB_DEBUG_KEYSTORE_PASSWORD" || { echo "HISAB_DEBUG_KEYSTORE_PASSWORD is missing"; exit 1; }
+          test -n "$HISAB_DEBUG_KEY_ALIAS" || { echo "HISAB_DEBUG_KEY_ALIAS is missing"; exit 1; }
+          test -n "$HISAB_DEBUG_KEY_PASSWORD" || { echo "HISAB_DEBUG_KEY_PASSWORD is missing"; exit 1; }
+          printf '%s' "$HISAB_DEBUG_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/hisab-debug.keystore"
+          test -s "$RUNNER_TEMP/hisab-debug.keystore" || { echo "Decoded debug keystore is empty"; exit 1; }
+          chmod 600 "$RUNNER_TEMP/hisab-debug.keystore"
+          {
+            echo "CM_DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/hisab-debug.keystore"
+            echo "CM_DEBUG_KEYSTORE_PASSWORD=$HISAB_DEBUG_KEYSTORE_PASSWORD"
+            echo "CM_DEBUG_KEY_ALIAS=$HISAB_DEBUG_KEY_ALIAS"
+            echo "CM_DEBUG_KEY_PASSWORD=$HISAB_DEBUG_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - name: Run Android tests, assemble debug APK and lint
         working-directory: android
-        run: gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+        run: |
+          gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug \
+            --build-cache --stacktrace \
+            -PapiBase="${API_BASE:-}" \
+            -PapiToken="${API_TOKEN:-}"
+
+      - name: Verify the configured API token authenticates (prints only the HTTP code)
+        if: github.event_name != 'pull_request'
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+        run: |
+          if [ -z "$API_BASE" ] || [ -z "$API_TOKEN" ]; then
+            echo "API_BASE or API_TOKEN secret is EMPTY — the APK will say 'connect the API first'."
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${API_TOKEN}" "${API_BASE%/}/items")
+          echo "API /items auth check -> HTTP $code"
+          if [ "$code" = "200" ]; then
+            echo "OK: the configured token matches the deployed Worker; the APK will connect and authenticate."
+          elif [ "$code" = "401" ]; then
+            echo "MISMATCH: the GitHub API_TOKEN does not match Cloudflare POS_TOKEN (check for a trailing newline/space). The APK will connect but every request will 401."
+          else
+            echo "Unexpected status $code — check API_BASE and network."
+          fi
 
       - name: Upload manual-test APK and verification reports
         if: always()

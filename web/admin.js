@@ -128,7 +128,7 @@ var Admin = (function () {
 
       return '<tr class="' + (it.is_active ? '' : 'inactive') + '">' +
         '<td>' + img + '</td>' +
-        '<td>' + esc(it.name) +
+        '<td>' + esc(displayName(it.name)) +
           (it.is_active ? '' : ' <span class="tag">inactive</span>') + '</td>' +
         '<td>' + esc(it.code || '—') + '</td>' +
         '<td>' + esc(it.kind) + '</td>' +
@@ -195,7 +195,7 @@ var Admin = (function () {
       }
 
       say('create-msg',
-        'Added ' + body.name + (warnings.length ? ' — but ' + warnings.join('; ') : ''),
+        'Added ' + displayName(body.name) + (warnings.length ? ' — but ' + warnings.join('; ') : ''),
         warnings.length ? 'bad' : 'ok');
       resetForm();
       loadItems();
@@ -375,9 +375,9 @@ var Admin = (function () {
       refundSale = body.sale;
       $('refund-sale').textContent = 'Invoice ' + refundSale.invoice_no + ' | Original total INR ' + money(refundSale.total_paise);
       $('refund-lines').innerHTML = refundSale.lines.map(function (line) {
-        return '<tr><td>' + esc(line.name) + ' (' + esc(line.kind) + ')</td><td>' + esc(line.qty) +
+        return '<tr><td>' + esc(displayName(line.name)) + ' (' + esc(line.kind) + ')</td><td>' + esc(line.qty) +
           '</td><td>' + esc(line.qty_returnable) + '</td><td><input aria-label="Return quantity for ' +
-          esc(line.name) + '" data-refund-line="' + esc(line.sale_line_id) + '" type="number" min="0" max="' +
+          esc(displayName(line.name)) + '" data-refund-line="' + esc(line.sale_line_id) + '" type="number" min="0" max="' +
           esc(line.qty_returnable) + '" step="1" value="0"' + (line.qty_returnable ? '' : ' disabled') + '></td></tr>';
       }).join('');
       $('refund-editor').hidden = false;
@@ -403,7 +403,7 @@ var Admin = (function () {
         var stored = refundSale.lines.find(function (line) { return line.sale_line_id === id; });
         if (!stored || !Number.isSafeInteger(qty) || qty < 0 || qty > stored.qty_returnable)
           return say('refund-msg', 'Use whole quantities within the returnable limits.', 'bad');
-        if (qty) { lines.push({ sale_line_id: id, qty: qty }); summary.push(stored.name + ': ' + qty); }
+        if (qty) { lines.push({ sale_line_id: id, qty: qty }); summary.push(displayName(stored.name) + ': ' + qty); }
       }
       if (!lines.length) return say('refund-msg', 'Select at least one quantity.', 'bad');
       if (!confirm('Create commercial credit note for ' + refundSale.invoice_no + '?\n' + summary.join('\n') +

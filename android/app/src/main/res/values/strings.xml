@@ -6,16 +6,40 @@
     <string name="close">Close</string>
     <string name="theme_button_content_description">Change display theme</string>
     <string name="search_content_description">Search catalog or scan a code</string>
+    <string name="scan_barcode_action">Scan a barcode</string>
+    <string name="scan_barcode_prompt">Point the camera at a barcode</string>
     <string name="product_catalog_content_description">Product catalog</string>
     <string name="current_sale_content_description">Current sale</string>
     <string name="payment_mode_content_description">Payment mode</string>
     <string name="bill_format_content_description">Bill format</string>
+    <string name="sync_status_content_description">Open the local sales queue</string>
+    <string name="sync_queue_title">Local sales queue</string>
+    <string name="sync_queue_empty">No sales are waiting for sync or need attention.</string>
+    <string name="sync_queue_pending_heading">Awaiting sync: %1$d</string>
+    <string name="sync_queue_failed_heading">Needs attention: %1$d</string>
+    <string name="sync_queue_retry_body">Retrying puts these retained sales back into the normal sync queue. Confirm only after checking the rejection and the till connection.</string>
+    <string name="sync_queue_retry_unavailable">A configured till connection is required before rejected sales can be retried. This review has not changed their status.</string>
+    <string name="sync_queue_retry">Retry rejected</string>
+    <string name="sync_queue_retry_started">Rejected sales returned to the sync queue</string>
+    <string name="sync_queue_scope">Device-local queue status. Retry reuses the server sale reference for idempotency.</string>
 
     <string name="nav_home">Home</string>
     <string name="nav_sell">Sell</string>
     <string name="nav_stock">Stock</string>
     <string name="nav_books">Books</string>
     <string name="nav_more">More</string>
+
+    <string name="home_search_hint">Search items or parties</string>
+    <string name="search_title">Search</string>
+    <string name="search_subtitle">Items in your cached catalogue and, if signed in, server parties.</string>
+    <string name="search_hint">Search name, code, barcode or phone</string>
+    <string name="search_results">Results</string>
+    <string name="search_prompt_title">Start typing</string>
+    <string name="search_prompt_body">Search matches item name, code, barcode or HSN/SAC, and party name, code or phone.</string>
+    <string name="search_section_items">Items</string>
+    <string name="search_section_parties">Parties</string>
+    <string name="search_no_matches_title">No matches</string>
+    <string name="search_no_matches_body">Try a different name, code or number.</string>
 
     <string name="home_quick_actions">Your workspace</string>
     <string name="qa_sell">New sale</string>
@@ -30,7 +54,34 @@
     <string name="stock_title">Items &amp; stock</string>
     <string name="stock_subtitle">Browse the catalogue saved on this device.</string>
     <string name="stock_empty_title">No saved items yet</string>
-    <string name="stock_empty_body">Open Sell with a configured connection to refresh the catalogue, then return here to browse.</string>
+    <string name="stock_empty_body">Tap Refresh catalogue with a configured connection to load items onto this device.</string>
+    <string name="stock_refresh">Refresh catalogue</string>
+    <string name="stock_refreshing">Refreshing the saved catalogue…</string>
+    <string name="stock_refresh_success">Catalogue refreshed on this device.</string>
+    <string name="stock_refresh_failed">Refresh failed. The saved catalogue is unchanged.</string>
+    <string name="stock_refresh_not_configured">Configure the API connection before refreshing the catalogue.</string>
+    <string name="item_create">Add item</string>
+    <string name="item_create_requires_admin">Sign in as owner or admin to add an item.</string>
+    <string name="item_create_action">Create item</string>
+    <string name="item_create_working">Creating item on the server…</string>
+    <string name="item_create_success">Item created on the server.</string>
+    <string name="item_create_failed">Could not create item: %1$s</string>
+    <string name="item_create_invalid">Enter an ID, name, price and the required HSN/SAC fields.</string>
+    <string name="item_import">Import items from CSV</string>
+    <string name="item_import_requires_admin">Sign in as owner or admin to import items.</string>
+    <string name="item_import_empty">The CSV file is empty.</string>
+    <string name="item_import_working">Validating items on the server…</string>
+    <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.</string>
+    <string name="item_import_failed">Could not import items: %1$s</string>
+    <string name="item_import_format">Use these exact headers: id,name,kind,price_paise,gst_rate_bps,unit,tax_code. Example: rice,Rice,good,5000,500,PCS,1001. This creates catalogue items with zero stock; use opening stock import next.</string>
+    <string name="stock_import">Import opening stock CSV</string>
+    <string name="stock_import_working">Posting opening stock…</string>
+    <string name="stock_import_success">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
+    <string name="stock_import_failed">Could not import stock: %1$s</string>
+    <string name="stock_import_failed_network">Network error. No stock was changed.</string>
+    <string name="stock_import_format">Use these exact headers: product_id,qty,cost_paise. Example: rice,20,8000. product_id must match the item ID; cost_paise is the total purchase/opening cost for that quantity.</string>
+    <string name="choose_file">Choose file</string>
+    <string name="stock_empty_body_admin">This company has no items yet. Create one or import a CSV catalogue, then refresh.</string>
     <string name="stock_search_hint">Search name, code, barcode or HSN/SAC</string>
     <string name="stock_filter_all">All items</string>
     <string name="stock_filter_goods">Goods</string>
@@ -40,6 +91,41 @@
     <string name="stock_results">%1$d of %2$d cached items · Device quantities</string>
     <string name="stock_no_matches">No matching items</string>
     <string name="stock_adjust_search">Try a different search or select All items.</string>
+    <string name="credit_customer_select">Select customer for credit sale</string>
+    <string name="credit_customer_selected">Customer: %1$s</string>
+    <string name="credit_customer_title">Select customer</string>
+    <string name="credit_customer_loading">Loading customers…</string>
+    <string name="credit_customer_empty">No active customers found.</string>
+    <string name="credit_customer_unavailable">Could not load customers. Check the connection and try again.</string>
+    <string name="credit_customer_signin">Sign in again through More → Account to select customers.</string>
+    <string name="credit_customer_forbidden">Customer selection requires a sales, owner, or admin account for this company.</string>
+    <string name="credit_customer_api_unavailable">Customer lookup is not available on this server. Ask the administrator to update the API.</string>
+    <string name="credit_customer_required">Select a customer before charging a credit sale.</string>
+
+    <string name="stock_adjust_action">Adjust stock</string>
+    <string name="stock_adjust_requires_admin">Sign in as owner or admin to add or adjust stock.</string>
+    <string name="stock_adjust_requires_signin">Sign in (More → Account) to add or adjust stock.</string>
+    <string name="stock_adjust_not_configured">Configure the API connection before adjusting stock.</string>
+    <string name="stock_adjust_pick_item">Choose an item to adjust</string>
+    <string name="stock_adjust_no_goods">No goods are available. Create or import an item first.</string>
+    <string name="adjust_dialog_title">Adjust stock</string>
+    <string name="adjust_direction_in">Stock in</string>
+    <string name="adjust_direction_out">Stock out</string>
+    <string name="adjust_qty_hint">Quantity</string>
+    <string name="adjust_reason_hint">Reason</string>
+    <string name="adjust_cost_hint">Total cost (₹) for the quantity added</string>
+    <string name="adjust_action_post">Post adjustment</string>
+    <string name="adjust_in_progress">Posting the adjustment…</string>
+    <string name="adjust_success">Stock adjusted and posted to the ledger.</string>
+    <string name="adjust_failed">Could not post the adjustment: %1$s</string>
+    <string name="adjust_not_signed_in">Your session expired. Sign in again to adjust stock.</string>
+    <string name="adjust_network_error">Network error. The adjustment was not posted.</string>
+    <!-- Server reason codes (worker recordStockAdjustment); labels shown to the user. -->
+    <string name="adjust_reason_found">Found (uncounted stock)</string>
+    <string name="adjust_reason_recount_up">Recount — higher</string>
+    <string name="adjust_reason_production_in">Production / assembly in</string>
+    <string name="adjust_reason_recount_down">Recount — lower</string>
+    <string name="adjust_reason_shrinkage">Shrinkage</string>
     <string name="item_goods">Goods</string>
     <string name="item_service">Service</string>
     <string name="item_non_stock">Non-stock item</string>
@@ -55,6 +141,21 @@
     <string name="item_detail_stock">Stock: %1$s</string>
     <string name="item_detail_tax_code">HSN / SAC: %1$s</string>
     <string name="item_detail_barcode">Barcode: %1$s</string>
+    <string name="item_view_details">View item details</string>
+    <string name="item_details_title">Item details</string>
+    <string name="item_details_summary">Item summary</string>
+    <string name="item_details_inventory">Inventory and pricing</string>
+    <string name="item_details_stock_label">Stock</string>
+    <string name="item_details_price_basis">Price basis</string>
+    <string name="item_details_gst">GST rate</string>
+    <string name="item_details_identifiers">Identifiers</string>
+    <string name="item_details_code">Item code: %1$s</string>
+    <string name="item_details_cache_note">Catalogue source</string>
+    <string name="split_payment_remaining">Remaining: ₹%1$s</string>
+    <string name="split_payment_over">Over by: ₹%1$s</string>
+    <string name="split_payment_exact">Payment total matches the sale.</string>
+    <string name="split_payment_fix_amount">Fix the highlighted amount.</string>
+    <string name="split_payment_invalid_amount">Enter a valid positive amount.</string>
 
     <string name="loading_title">Loading device data</string>
     <string name="local_data_error_title">Device data unavailable</string>
@@ -73,6 +174,14 @@
     <string name="books_section_access">Accounting access</string>
     <string name="signin_required_title">Secure sign-in required</string>
     <string name="signin_required_body">Books and reports will be available when server-side sign-in and permissions are connected. This app does not yet provide accountant sign-in.</string>
+    <string name="report_load_failed">The server did not return this report. Check the connection and permissions.</string>
+    <string name="books_section_boundary">Current access boundary</string>
+    <string name="books_boundary_sell">Counter sales</string>
+    <string name="books_boundary_sell_hint">Sell uses the till connection when online and saves the checkout locally first.</string>
+    <string name="books_boundary_stock">Catalogue and stock view</string>
+    <string name="books_boundary_stock_hint">Stock shows the cached catalogue and can refresh through the till connection.</string>
+    <string name="books_boundary_queue">Device-local sales queue</string>
+    <string name="books_boundary_queue_hint">Pending and rejected sales stay visible on this device; company books require secure sign-in.</string>
     <string name="books_section_financial">Financial reports</string>
     <string name="books_section_documents">Invoices &amp; documents</string>
     <string name="books_section_tax">GST reporting</string>
@@ -94,6 +203,8 @@
     <string name="workspace_purchases_hint">Purchase entry requires approved server access and matching controls.</string>
     <string name="workspace_credit_notes">Returns &amp; credit notes</string>
     <string name="workspace_credit_notes_hint">Linked returns require server permissions. GST-adjusted notes remain pending compliance review.</string>
+    <string name="workspace_debit_notes">Purchase returns &amp; debit notes</string>
+    <string name="workspace_debit_notes_hint">Linked supplier returns require secure admin access. This till cannot post a debit note.</string>
     <string name="report_gstr1">GSTR-1</string>
     <string name="report_gstr1_hint">Review outward-supply reporting from posted documents.</string>
     <string name="report_gstr3b">GSTR-3B</string>
@@ -106,6 +217,75 @@
     <string name="more_server">API configuration</string>
     <string name="more_server_configured">Configured for this build. Open Sell to check the connection.</string>
     <string name="more_server_not_configured">Not configured for this build. Sell can use an existing cached catalogue.</string>
+    <string name="more_connection_configured_body">This build has the configured till connection. Stock refresh and Sell can use the server when the device is online. Books and admin actions still require their own secure access.</string>
+    <string name="more_connection_not_configured_body">This build has no API credentials. It can still browse data already saved on this device, but it cannot refresh the catalogue or sync new sales. Use a configured build for connected checks.</string>
     <string name="more_section_about">About Hisab</string>
     <string name="more_version">Version %1$s · Build %2$d</string>
+
+    <!-- F44/F36: firm switching, invoice numbering, recycle bin -->
+    <string name="more_section_firm">Firm &amp; data</string>
+    <string name="firm_switch_title">Switch company</string>
+    <string name="firm_switch_subtitle">Move between linked companies or link another one.</string>
+    <string name="firm_switch_dialog_title">Linked companies</string>
+    <string name="firm_switch_loading">Loading linked companies…</string>
+    <string name="firm_switch_load_failed">Could not load linked companies.</string>
+    <string name="firm_switch_current">Current</string>
+    <string name="firm_switch_action">Switch</string>
+    <string name="firm_switch_switching">Switching company…</string>
+    <string name="firm_switch_failed">Could not switch company: %1$s</string>
+    <string name="firm_link_action">Link another company</string>
+    <string name="firm_link_dialog_title">Link another company</string>
+    <string name="firm_link_company_code_hint">Company code</string>
+    <string name="firm_link_username_hint">Username</string>
+    <string name="firm_link_password_hint">That company\'s password</string>
+    <string name="firm_link_help">Enter the OTHER company\'s own username and password to link it. Your current session\'s password is not used for this.</string>
+    <string name="firm_link_linking">Linking…</string>
+    <string name="firm_link_success">Company linked.</string>
+    <string name="firm_link_failed">Could not link company: %1$s</string>
+    <string name="firm_link_invalid">Enter a company code, username and password.</string>
+
+    <string name="invoice_numbering_title">Invoice numbering</string>
+    <string name="invoice_numbering_subtitle">Sale and service invoice prefixes.</string>
+    <string name="invoice_numbering_dialog_title">Invoice numbering</string>
+    <string name="invoice_series_hint">Sale invoice series (e.g. INV)</string>
+    <string name="service_invoice_series_hint">Service invoice series (e.g. SV)</string>
+    <string name="invoice_numbering_loading">Loading…</string>
+    <string name="invoice_numbering_invalid">Each series must be 1-5 letters, digits, - or /.</string>
+    <string name="invoice_numbering_saving">Saving…</string>
+    <string name="invoice_numbering_saved">Invoice numbering updated.</string>
+    <string name="invoice_numbering_failed">Could not save: %1$s</string>
+
+    <string name="recycle_bin_title">Recycle bin</string>
+    <string name="recycle_bin_subtitle">Deactivated parties.</string>
+    <string name="recycle_bin_dialog_title">Deactivated parties</string>
+    <string name="recycle_bin_loading">Loading…</string>
+    <string name="recycle_bin_load_failed">Could not load deactivated parties.</string>
+    <string name="recycle_bin_empty">Nothing in the recycle bin.</string>
+    <string name="recycle_bin_restore_action">Restore</string>
+    <string name="recycle_bin_restoring">Restoring…</string>
+    <string name="recycle_bin_restored">Party restored.</string>
+    <string name="recycle_bin_restore_failed">Could not restore: %1$s</string>
+
+    <string name="inactivity_lock_title">Hisab is locked</string>
+    <string name="inactivity_lock_body">Unlock with the device screen lock to continue. Do not share your device credential.</string>
+    <string name="inactivity_lock_no_device_lock">Set a device screen lock before continuing. Hisab does not replace device security.</string>
+    <string name="inactivity_unlock_prompt">Confirm your device credential to return to Hisab.</string>
+    <string name="inactivity_unlock">Unlock Hisab</string>
+    <string name="inactivity_open_device_security">Open device security</string>
+
+    <string name="root_warning_title">Review device security</string>
+    <string name="root_warning_body">This device shows signals of a modified Android environment. Hisab cannot guarantee that the device is trustworthy. Avoid financial operations until the device is reviewed.</string>
+    <string name="root_warning_continue">Continue</string>
+
+    <string name="update_available_title">A Hisab update is available</string>
+    <string name="update_required_title">Update Hisab to continue</string>
+    <string name="update_available_body">Version %1$s is available.
+
+%2$s
+
+Download it from the trusted Hisab link. The app will not install an APK by itself.</string>
+    <string name="update_no_notes">This update includes improvements and fixes.</string>
+    <string name="update_download">Open download link</string>
+    <string name="update_later">Later</string>
+    <string name="update_open_failed">No browser is available to open the Hisab download link.</string>
 </resources>

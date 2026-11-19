@@ -12,8 +12,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-  rupeesInWords, amountInWords, docType, rateWise, billHtml, money, FORMATS,
+  rupeesInWords, amountInWords, docType, rateWise, billHtml, money, FORMATS, displayName,
 } from '../src/bill.js';
+
+test('display names title-case lowercase words without changing branded case', () => {
+  assert.equal(displayName('Saikat das'), 'Saikat Das');
+  assert.equal(displayName('eBay GST'), 'eBay GST');
+});
 
 // --- amount in words -------------------------------------------------------
 
@@ -304,6 +309,15 @@ test('item names are escaped so a bill cannot be injected', () => {
 test('shop details are escaped too', () => {
   const html = billHtml(SALE, { ...SETTINGS, legal_name: 'A & B <Traders>' }, '58mm');
   assert.ok(html.includes('A &amp; B &lt;Traders&gt;'));
+});
+
+test('bill display names use title case while stored values remain input data', () => {
+  const html = billHtml({ ...SALE, lines: [{ ...SALE.lines[0], name: 'premium service' }] },
+    { ...SETTINGS, legal_name: 'Saikat das' }, '58mm');
+  assert.ok(html.includes('Saikat Das'));
+  assert.ok(html.includes('Premium Service'));
+  assert.ok(!html.includes('Saikat das'));
+  assert.ok(!html.includes('premium service'));
 });
 
 test('a missing optional field renders without a blank label', () => {

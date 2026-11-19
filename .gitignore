@@ -26,3 +26,12 @@ node_modules/
 # Workflow scripts copied here to re-run them; the canonical copy lives under
 # ~/.claude/projects/. Not part of the product.
 .workflows/
+
+# AI agent tooling state (Claude Code, Kilo, Kiro, misc agent worktrees/patches).
+# Local session artifacts, never part of the shipped product.
+.claude/
+.cloud-verification/
+.kilo/
+.kiro/
+__agent__/
+hs_err_pid*.log

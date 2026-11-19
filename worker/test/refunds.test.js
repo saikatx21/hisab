@@ -7,8 +7,14 @@ import { planReturn } from '../src/refunds.js';
 import { ACC, creditNoteVoucherLines, voucherStatements } from '../src/ledger.js';
 
 const migrations = [
-  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql',
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
 ].map(file => readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
 
 function fixture(t) {

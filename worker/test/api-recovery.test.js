@@ -8,8 +8,17 @@ import worker from '../src/index.js';
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
-  '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
-  '0004_refunds.sql', '0005_actor_identity.sql',
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+  '0009_service_rate_cards.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0040_locations.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -97,6 +106,7 @@ test('till credentials cannot reach books, settings, purchases, refunds or inven
     ['GET', '/reports/stock'], ['GET', '/reports/trial-balance'],
     ['GET', '/reports/profit-loss'], ['GET', '/reports/sales-register'],
     ['GET', '/reports/gstr1'], ['POST', '/purchases'], ['POST', '/credit-notes'],
+    ['POST', '/debit-notes'],
     ['POST', '/items'], ['PATCH', '/items/espresso'], ['DELETE', '/items/espresso'],
     ['POST', '/items/espresso/image'], ['POST', '/items/espresso/opening-stock'],
   ];
@@ -189,9 +199,14 @@ test('path matching precedes authorization and decoding follows authorization', 
 
 test('unfinished identity and API-key routes are not activated in the legacy API', async t => {
   const f = fixture(t);
+  // The Phase 5 login/session foundation activated /auth/login, /auth/register
+  // and /auth/me (real, tested routes with their own schema in migration 0018).
+  // F34 (migration 0046) later activated a REAL /audit-log on its own schema —
+  // see security-http.test.js — so it is deliberately not in this still-dead
+  // list. The remaining DRAFT routes below are still not wired; they must stay
+  // 404 and must not touch the database.
   for (const [method, path] of [
-    ['POST', '/auth/login'], ['POST', '/auth/register'], ['GET', '/auth/me'],
-    ['GET', '/users'], ['GET', '/users/1'], ['POST', '/api-keys'], ['GET', '/audit-log'],
+    ['GET', '/users'], ['GET', '/users/1'], ['POST', '/api-keys'],
   ]) {
     assert.equal((await f.call(path, { method, token: ADMIN })).status, 404, `${method} ${path}`);
   }
@@ -291,4 +306,80 @@ test('report queries remain bound to the supplied per-shop database', async t =>
     assert.ok(value(owned) > 0, `${name} must expose Shop A's own activity`);
     assert.equal(value(isolated), 0, `${name} must not expose Shop A's activity in Shop B`);
   }
+});
+
+test('catalogue and sale lookup are isolated by the server company boundary', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare(`
+    INSERT INTO products (id, company_id, name, price, stock, category, kind)
+    VALUES ('shop-a-only', 'shop-a', 'Shop A only', 100, 0, 'test', 'good')
+  `).run();
+  f.sqlite.prepare(`
+    INSERT INTO products (id, company_id, name, price, stock, category, kind)
+    VALUES ('shop-b-only', 'shop-b', 'Shop B only', 100, 0, 'test', 'good')
+  `).run();
+
+  f.env.COMPANY_ID = 'shop-a';
+  const aItems = await (await f.call('/items', { token: ADMIN })).json();
+  assert.ok(aItems.some(item => item.id === 'shop-a-only'));
+  assert.ok(!aItems.some(item => item.id === 'shop-b-only'));
+
+  f.env.COMPANY_ID = 'shop-b';
+  const bItems = await (await f.call('/items', { token: ADMIN })).json();
+  assert.ok(bItems.some(item => item.id === 'shop-b-only'));
+  assert.ok(!bItems.some(item => item.id === 'shop-a-only'));
+
+  const sale = await f.call('/sales', {
+    method: 'POST',
+    body: { client_ref: 'cross-company-catalog-1', total: 100, items: [{ id: 'shop-a-only', qty: 1 }] },
+  });
+  assert.equal(sale.status, 400);
+  assert.match((await sale.json()).error, /unknown|inactive/i);
+});
+
+test('sales, vouchers and invoice numbering stay inside the server company scope', async t => {
+  const f = fixture(t);
+  for (const companyId of ['shop-a', 'shop-b']) {
+    f.sqlite.prepare(`
+      INSERT INTO products
+        (id, company_id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit)
+      VALUES (?, ?, ?, 100, 0, 'test', 'service', '996813', 0, 'NA')
+    `).run(`${companyId}-service`, companyId, `${companyId} service`);
+  }
+
+  f.env.COMPANY_ID = 'shop-a';
+  assert.equal((await f.call('/sales', {
+    method: 'POST', body: {
+      client_ref: 'company-sale-a-1', total: 100,
+      items: [{ id: 'shop-a-service', qty: 1 }],
+    },
+  })).status, 201);
+
+  f.env.COMPANY_ID = 'shop-b';
+  assert.equal((await f.call('/sales', {
+    method: 'POST', body: {
+      client_ref: 'company-sale-b-1', total: 100,
+      items: [{ id: 'shop-b-service', qty: 1 }],
+    },
+  })).status, 201);
+
+  const a = await (await f.call('/sales', { token: ADMIN })).json();
+  assert.deepEqual(a.sales.map(row => row.client_ref), ['company-sale-b-1']);
+  const aBooks = await (await f.call('/reports/trial-balance', { token: ADMIN })).json();
+  assert.ok(aBooks.totalDebit > 0);
+
+  f.env.COMPANY_ID = 'shop-a';
+  const b = await (await f.call('/sales', { token: ADMIN })).json();
+  assert.deepEqual(b.sales.map(row => row.client_ref), ['company-sale-a-1']);
+  const bBooks = await (await f.call('/reports/trial-balance', { token: ADMIN })).json();
+  assert.ok(bBooks.totalDebit > 0);
+
+  const numbers = f.sqlite.prepare(
+    'SELECT company_id, invoice_no FROM sales ORDER BY company_id'
+  ).all();
+  assert.equal(numbers[0].company_id, 'shop-a');
+  assert.equal(numbers[1].company_id, 'shop-b');
+  assert.equal(numbers[0].invoice_no, numbers[1].invoice_no);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers WHERE company_id = ?').get('shop-a').n, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers WHERE company_id = ?').get('shop-b').n, 1);
 });

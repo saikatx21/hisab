@@ -56,9 +56,9 @@ var Reports = (function () {
   $('tabs').addEventListener('click', function (e) {
     var tab = e.target.closest('.tab');
     if (!tab) return;
-    document.querySelectorAll('.tab').forEach(function (t) t.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('active'); });
     tab.classList.add('active');
-    document.querySelectorAll('.section').forEach(function (s) s.classList.remove('active'));
+    document.querySelectorAll('.section').forEach(function (s) { s.classList.remove('active'); });
     $('section-' + tab.dataset.tab).classList.add('active');
     if (tab.dataset.tab === 'pnl') loadProfitLoss();
     if (tab.dataset.tab === 'balance') loadBalanceSheet();
@@ -223,7 +223,7 @@ var Reports = (function () {
     if (data.expenses && data.expenses.length) {
       rows.push('<tr><td colspan="3" style="font-weight:600">Expenses</td></tr>');
       data.expenses.forEach(function (e) {
-        rows.push('<tr><td>' + (e.name || e.code) + '</td><td class="r">' + money(e.amount_paise) + '</td><td></td></tr>');
+        rows.push('<tr><td>' + displayName(e.name || e.code) + '</td><td class="r">' + money(e.amount_paise) + '</td><td></td></tr>');
       });
     }
 
@@ -388,7 +388,7 @@ var Reports = (function () {
     var tbody = $('stock-rows');
     if (!data.items.length) return tbody.innerHTML = '<tr><td colspan="3" class="note">No stock on hand</td></tr>';
     tbody.innerHTML = data.items.map(function (i) {
-      return '<tr><td>' + (i.name || i.id) + '</td>' +
+      return '<tr><td>' + displayName(i.name || i.id) + '</td>' +
         '<td class="r">' + i.qty + ' ' + i.unit + '</td>' +
         '<td class="r">' + money(i.value_paise) + '</td></tr>';
     }).join('');

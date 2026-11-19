@@ -1,0 +1,556 @@
+package com.example.pos.ui.shell
+
+import android.os.Bundle
+import android.view.View
+import android.widget.ArrayAdapter
+import android.widget.Toast
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.lifecycleScope
+import com.example.pos.R
+import com.example.pos.databinding.DialogPartyCreateBinding
+import com.example.pos.databinding.DialogPartyGroupCreateBinding
+import com.example.pos.databinding.DialogPartyLedgerBinding
+import com.example.pos.databinding.DialogPartyTransactionBinding
+import com.example.pos.databinding.FragmentPageBinding
+import com.example.pos.databinding.ViewPartyFiltersBinding
+import com.example.pos.net.PosApi
+import com.example.pos.party.PartyGroupPolicy
+import com.example.pos.party.PartyPolicy
+import com.example.pos.party.PartyTransactionPolicy
+import com.example.pos.ui.displayName
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Party master screen. Reached from More → Parties (pushed over the shell, like
+ * the services workspace). Party data is admin.all on the server, so this is
+ * usable only when signed in as owner/admin; otherwise it shows the same
+ * truthful secure-sign-in state the old dialog showed.
+ */
+class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
+
+    private var searchQuery = ""
+    private var selectedType: PartyPolicy.PartyType? = null
+    private var filterSessionId: String? = null
+    private var loadJob: Job? = null
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        b.header.headerTitle.setText(R.string.parties_title)
+        b.header.headerSubtitle.setText(R.string.parties_screen_subtitle)
+        val currentSessionId = PosApi.customerLookupSessionId
+        if (savedInstanceState != null && currentSessionId != null &&
+            savedInstanceState.getString("party_filter_session") == currentSessionId) {
+            filterSessionId = currentSessionId
+            searchQuery = savedInstanceState.getString("party_search").orEmpty()
+            selectedType = PartyPolicy.PartyType.entries.firstOrNull {
+                it.wire == savedInstanceState.getString("party_filter_type")
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (filterSessionId != PosApi.customerLookupSessionId) {
+            searchQuery = ""
+            selectedType = null
+            filterSessionId = PosApi.customerLookupSessionId
+        }
+        render()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("party_search", searchQuery)
+        outState.putString("party_filter_type", selectedType?.wire)
+        outState.putString("party_filter_session", filterSessionId)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroyView() {
+        loadJob?.cancel()
+        loadJob = null
+        super.onDestroyView()
+    }
+
+    private fun render() {
+        loadJob?.cancel()
+        b.pageBody.removeAllViews()
+
+        if (!PosApi.configured || !PosApi.signedIn || !PosApi.isAdmin) {
+            val access = Sections.section(b.pageBody, getString(R.string.parties_section_access))
+            Sections.empty(
+                access,
+                R.drawable.ic_lock,
+                getString(R.string.signin_required_title),
+                getString(R.string.parties_requires_admin),
+            )
+            return
+        }
+
+        val actions = Sections.section(b.pageBody, getString(R.string.parties_section_manage))
+        Sections.row(
+            actions,
+            R.drawable.ic_nav_stock,
+            getString(R.string.parties_new),
+            getString(R.string.parties_new_hint),
+        ) { showCreate() }
+        Sections.row(
+            actions,
+            R.drawable.ic_nav_stock,
+            getString(R.string.parties_groups),
+            getString(R.string.parties_groups_hint),
+        ) { showGroups() }
+
+        val requestSessionId = PosApi.customerLookupSessionId
+        val filters = ViewPartyFiltersBinding.inflate(layoutInflater, b.pageBody, false)
+        b.pageBody.addView(filters.root)
+        filters.partySearch.setText(searchQuery)
+        filters.partyFilters.check(when (selectedType) {
+            PartyPolicy.PartyType.CUSTOMER -> R.id.party_filter_customers
+            PartyPolicy.PartyType.SUPPLIER -> R.id.party_filter_suppliers
+            null -> R.id.party_filter_all
+        })
+        val list = Sections.section(b.pageBody, getString(R.string.parties_section_list))
+        var parties: List<PosApi.Party>? = null
+        fun showFilteredParties() {
+            val loaded = parties ?: return
+            if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                render()
+                return
+            }
+            list.removeAllViews()
+            val shown = loaded.filter { p ->
+                PartyPolicy.matchesListFilter(p.name, p.code, p.phone, p.partyType, searchQuery, selectedType)
+            }
+            filters.partyResults.text = resources.getQuantityString(
+                R.plurals.parties_results, loaded.size, shown.size, loaded.size,
+            )
+            when {
+                loaded.isEmpty() -> Sections.empty(
+                    list, R.drawable.ic_nav_stock,
+                    getString(R.string.parties_empty_title),
+                    getString(R.string.parties_empty_body),
+                )
+                shown.isEmpty() -> Sections.empty(
+                    list, R.drawable.ic_nav_stock,
+                    getString(R.string.parties_no_matches_title),
+                    getString(R.string.parties_no_matches_body),
+                )
+                else -> shown.forEach { p ->
+                    val typeLabel = getString(
+                        if (p.partyType == "supplier") R.string.party_type_supplier
+                        else R.string.party_type_customer
+                    )
+                    val subtitle = buildString {
+                        append(p.code).append(" · ").append(typeLabel)
+                        p.phone?.let { append(" · ").append(it) }
+                    }
+                    Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle) {
+                        if (requestSessionId == PosApi.customerLookupSessionId && PosApi.isAdmin) showLedger(p)
+                        else render()
+                    }
+                }
+            }
+        }
+        filters.partySearch.doAfterTextChanged {
+            searchQuery = it?.toString().orEmpty()
+            showFilteredParties()
+        }
+        filters.partyFilters.setOnCheckedStateChangeListener { _, _ ->
+            selectedType = when (filters.partyFilters.checkedChipId) {
+                R.id.party_filter_customers -> PartyPolicy.PartyType.CUSTOMER
+                R.id.party_filter_suppliers -> PartyPolicy.PartyType.SUPPLIER
+                else -> null
+            }
+            showFilteredParties()
+        }
+        filters.refreshParties.setOnClickListener { render() }
+        filters.partyResults.setText(R.string.parties_loading)
+        Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
+        loadJob = viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+            if (!isAdded) return@launch
+            if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                render()
+                return@launch
+            }
+            if (loaded == null) {
+                list.removeAllViews()
+                filters.partyResults.setText(R.string.parties_load_failed_title)
+                Sections.empty(list, R.drawable.ic_cloud,
+                    getString(R.string.parties_load_failed_title), getString(R.string.parties_load_failed_body))
+            } else {
+                parties = loaded
+                showFilteredParties()
+            }
+        }
+    }
+
+    private fun showGroups() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
+            if (!isAdded) return@launch
+            if (groups == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.party_groups_title)
+                    .setMessage(R.string.party_groups_failed)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val message = if (groups.isEmpty()) {
+                getString(R.string.party_groups_empty)
+            } else {
+                groups.joinToString("\n\n") { group ->
+                    buildString {
+                        append(group.name)
+                        group.label?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
+                        group.description?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
+                    }
+                }
+            }
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.party_groups_title)
+                .setMessage(message)
+                .setPositiveButton(R.string.party_group_new, null)
+                .setNegativeButton(R.string.close, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    dialog.dismiss()
+                    showCreateGroup()
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun showCreateGroup() {
+        val content = DialogPartyGroupCreateBinding.inflate(layoutInflater)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_group_new)
+            .setView(content.root)
+            .setPositiveButton(R.string.party_group_create_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val name = content.partyGroupName.text?.toString().orEmpty()
+                val label = content.partyGroupLabel.text?.toString().orEmpty()
+                val description = content.partyGroupDescription.text?.toString().orEmpty()
+                val problem = PartyGroupPolicy.validate(name, label, description)
+                if (problem != null) {
+                    content.partyGroupStatus.visibility = View.VISIBLE
+                    content.partyGroupStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.partyGroupStatus.visibility = View.VISIBLE
+                content.partyGroupStatus.setText(R.string.party_group_creating)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createPartyGroup(name, label, description)
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.party_group_created, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            showGroups()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.partyGroupStatus.setText(R.string.parties_edit_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.partyGroupStatus.setText(R.string.parties_edit_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.partyGroupStatus.text = getString(R.string.party_group_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showCreate() {
+        val content = DialogPartyCreateBinding.inflate(layoutInflater)
+        content.partyGroupLayout.visibility = View.GONE
+        var type = PartyPolicy.PartyType.CUSTOMER
+        content.partyCustomer.isChecked = true
+        content.partyType.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            type = if (checkedId == R.id.party_supplier) PartyPolicy.PartyType.SUPPLIER
+            else PartyPolicy.PartyType.CUSTOMER
+        }
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.parties_new)
+            .setView(content.root)
+            .setPositiveButton(R.string.parties_create_action, null) // set below to keep open on error
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = content.partyCode.text?.toString().orEmpty()
+                val name = content.partyName.text?.toString().orEmpty()
+                val gstin = content.partyGstin.text?.toString().orEmpty()
+                val phone = content.partyPhone.text?.toString().orEmpty()
+
+                val problem = PartyPolicy.validate(code, name, gstin)
+                if (problem != null) {
+                    content.partyStatus.visibility = View.VISIBLE
+                    content.partyStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.partyStatus.visibility = View.VISIBLE
+                content.partyStatus.setText(R.string.parties_creating)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createParty(code, name, type, gstin, phone)
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.parties_created, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            render() // reload the list
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.partyStatus.setText(R.string.parties_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.partyStatus.setText(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.partyStatus.text = getString(R.string.parties_create_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showLedger(party: PosApi.Party) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
+            if (!isAdded) return@launch
+            if (ledger == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.parties_ledger_title)
+                    .setMessage(R.string.parties_ledger_load_failed)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+
+            val content = DialogPartyLedgerBinding.inflate(layoutInflater)
+            val money = PartyTransactionPolicy::formatPaise
+            content.partyLedgerSummary.text = getString(
+                R.string.parties_ledger_summary,
+                displayName(ledger.party.name),
+                ledger.party.code,
+                money(ledger.outstandingPaise),
+                ledger.asOf,
+            )
+            content.partyLedgerAging.text = getString(
+                R.string.parties_ledger_aging,
+                money(ledger.aging["0_30"] ?: 0),
+                money(ledger.aging["31_60"] ?: 0),
+                money(ledger.aging["61_90"] ?: 0),
+                money(ledger.aging["90_plus"] ?: 0),
+            )
+            content.partyLedgerEntries.text = if (ledger.entries.isEmpty()) {
+                getString(R.string.parties_ledger_empty)
+            } else {
+                ledger.entries.joinToString("\n") { entry ->
+                    val mode = entry.mode?.let { " · $it" }.orEmpty()
+                    "${entry.date} · ${entry.type}$mode · ${money(entry.amountPaise)} → ${money(entry.balancePaise)}\n${entry.narration}"
+                }
+            }
+
+            val isCustomer = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire
+            val action = if (isCustomer) R.string.parties_record_receipt else R.string.parties_record_payment
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.parties_ledger_title)
+                .setView(content.root)
+                .setPositiveButton(R.string.close, null)
+                .setNeutralButton(action, null)
+                .setNegativeButton(R.string.parties_edit, null)
+                .create()
+            dialog.setOnShowListener {
+                content.partyViewDetails.setOnClickListener {
+                    dialog.dismiss()
+                    shell.openPartyDetails(party)
+                }
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    dialog.dismiss()
+                    showTransaction(party)
+                }
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                    dialog.dismiss()
+                    showEdit(party)
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun showEdit(party: PosApi.Party) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
+            if (!isAdded) return@launch
+            showEditDialog(party, groups)
+        }
+    }
+
+    private fun showEditDialog(party: PosApi.Party, groups: List<PosApi.PartyGroup>?) {
+        val content = DialogPartyCreateBinding.inflate(layoutInflater)
+        var type = if (party.partyType == PartyPolicy.PartyType.SUPPLIER.wire) {
+            PartyPolicy.PartyType.SUPPLIER
+        } else {
+            PartyPolicy.PartyType.CUSTOMER
+        }
+        content.partyCustomer.isChecked = type == PartyPolicy.PartyType.CUSTOMER
+        content.partySupplier.isChecked = type == PartyPolicy.PartyType.SUPPLIER
+        content.partyCode.setText(party.code)
+        content.partyName.setText(party.name)
+        content.partyGstin.setText(party.gstin.orEmpty())
+        content.partyPhone.setText(party.phone.orEmpty())
+        var selectedGroupId = party.groupId
+        val groupLabels = buildList {
+            add(getString(R.string.party_group_none))
+            groups.orEmpty().forEach { add(it.name) }
+        }
+        content.partyGroup.setAdapter(
+            ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, groupLabels)
+        )
+        val selectedGroupIndex = groups.orEmpty().indexOfFirst { it.id == party.groupId }
+        content.partyGroup.setText(
+            if (selectedGroupIndex >= 0) groupLabels[selectedGroupIndex + 1]
+            else groupLabels.first(),
+            false,
+        )
+        content.partyGroup.setOnItemClickListener { _, _, position, _ ->
+            selectedGroupId = groups.orEmpty().getOrNull(position - 1)?.id
+        }
+        if (groups == null) {
+            // Keep the current group unchanged when the auxiliary groups read
+            // is unavailable; editing the core party fields remains possible.
+            content.partyGroup.isEnabled = false
+        }
+        content.partyType.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            type = if (checkedId == R.id.party_supplier) PartyPolicy.PartyType.SUPPLIER
+            else PartyPolicy.PartyType.CUSTOMER
+        }
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.parties_edit)
+            .setView(content.root)
+            .setPositiveButton(R.string.parties_edit_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = content.partyCode.text?.toString().orEmpty()
+                val name = content.partyName.text?.toString().orEmpty()
+                val gstin = content.partyGstin.text?.toString().orEmpty()
+                val phone = content.partyPhone.text?.toString().orEmpty()
+                val problem = PartyPolicy.validate(code, name, gstin)
+                if (problem != null) {
+                    content.partyStatus.visibility = View.VISIBLE
+                    content.partyStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.partyStatus.visibility = View.VISIBLE
+                content.partyStatus.setText(R.string.parties_editing)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.updateParty(party.id, code, name, type, gstin, phone, selectedGroupId)
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.parties_updated, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            render()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.partyStatus.setText(R.string.parties_edit_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.partyStatus.setText(R.string.parties_edit_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.partyStatus.text = getString(R.string.parties_edit_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showTransaction(party: PosApi.Party) {
+        val isCustomer = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire
+        val kind = if (isCustomer) PartyTransactionPolicy.Kind.RECEIPT else PartyTransactionPolicy.Kind.PAYMENT
+        val content = DialogPartyTransactionBinding.inflate(layoutInflater)
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        var mode = PartyTransactionPolicy.Mode.CASH
+        content.partyModeCash.isChecked = true
+        content.partyTransactionDate.setText(today)
+        content.partyTransactionMode.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            mode = when (checkedId) {
+                R.id.party_mode_bank -> PartyTransactionPolicy.Mode.BANK
+                R.id.party_mode_upi -> PartyTransactionPolicy.Mode.UPI
+                R.id.party_mode_card -> PartyTransactionPolicy.Mode.CARD
+                else -> PartyTransactionPolicy.Mode.CASH
+            }
+        }
+
+        val clientRef = UUID.randomUUID().toString()
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(if (isCustomer) R.string.parties_record_receipt else R.string.parties_record_payment)
+            .setView(content.root)
+            .setPositiveButton(R.string.parties_post_transaction, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val amount = content.partyTransactionAmount.text?.toString().orEmpty()
+                val date = content.partyTransactionDate.text?.toString().orEmpty()
+                val narration = content.partyTransactionNarration.text?.toString().orEmpty()
+                val problem = PartyTransactionPolicy.validate(kind, amount, date, narration)
+                if (problem != null) {
+                    content.partyTransactionStatus.visibility = View.VISIBLE
+                    content.partyTransactionStatus.text = problem
+                    return@setOnClickListener
+                }
+                val amountPaise = PartyTransactionPolicy.amountToPaise(amount) ?: return@setOnClickListener
+                content.partyTransactionStatus.visibility = View.VISIBLE
+                content.partyTransactionStatus.setText(R.string.parties_posting_transaction)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        if (isCustomer) {
+                            PosApi.recordPartyReceipt(party.id, mode, amountPaise, date, clientRef, narration)
+                        } else {
+                            PosApi.recordPartyPayment(party.id, mode, amountPaise, date, clientRef, narration)
+                        }
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Toast.makeText(requireContext(), R.string.parties_transaction_posted, Toast.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            showLedger(party)
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.partyTransactionStatus.setText(R.string.parties_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.partyTransactionStatus.setText(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.partyTransactionStatus.text = getString(R.string.parties_transaction_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+}

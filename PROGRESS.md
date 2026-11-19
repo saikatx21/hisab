@@ -1,12 +1,2686 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-05
+**Last Updated:** 2026-10-29
 
-**Branch:** `feat/p2-client-foundation` (local; created from `fix/refund-reversal-foundation` at `8c45a18`)
+## Paused — Vyapar-wide search parity — 2026-11-17
 
-**Implementation checkpoint:** `96a5865` (`feat: add Hisab theme foundation and till redesign`); current docs tip at session start: `a5dfc6b`.
+User wants a Home-level search covering **everything Vyapar has** (items,
+parties, transactions — not just the per-tab filters already in
+`StockFragment`/`PartiesFragment`), explicitly deferred to a later session.
 
-**Remote:** no upstream for the new branch; previous work remains on `origin/fix/refund-reversal-foundation`.
+Evidence gathered (static resource inventory only, no JADX decompile this
+session — JADX/adb providers aren't configured on this machine):
+- Vyapar has one Home search bar (`res/layout/home_search_layout.xml`,
+  `vyapar_search_bar.xml`) wired to Android `SearchManager`
+  (`res/xml/searchable.xml`) that routes into a dedicated results screen
+  (`activity_searchresults.xml`), fanning into three typed lists — items,
+  parties, transactions — each with its own bottom-sheet filters and empty
+  state.
+- Hisab already has the *local* half of this per-tab: `PartiesFragment.kt`
+  (name/code/phone search + customer/supplier chips, `PartyPolicy`) and
+  `StockFragment.kt` (name/code/barcode/taxCode/id search + kind chips),
+  both filtering already-fetched/cached lists. Books and Services have no
+  search at all.
+- The actual gap vs Vyapar is the **cross-entity Home entry point** — nothing
+  today searches parties + items (+ transactions) from one place.
+
+**Next when resumed:** scope exactly what "transactions" means server-side
+(sales/receipts/payments — check if `/parties/:id/ledger` or an existing
+endpoint already returns enough, or if a new read endpoint is needed), then
+design the Home search bar → combined-results screen → existing detail
+screens (reuse `openPartyDetails`/`openItemDetails`, don't build new ones).
+
+## Current resume card — Phase 6 Android usability and device acceptance — 2026-10-28
+
+**Branch:** `feat/p5-auth-foundation`; session baseline `4b31889`; tag `v1.1.5` points to the Android fix commit `a8786b4`.
+**Scope:** Phase 6 Android auth, catalogue/stock setup, party lookup and
+credit-sale usability, with the production Worker already repaired and deployed.
+Older sections below are historical checkpoints unless this card says otherwise.
+
+### User-requested reference APK reconnaissance
+
+- Located `apk/Vyapar v31.0.1 (Premium).apk`; REA 6.8.0 archive/signing readers
+  completed. User approved the local JADX headless MCP 0.7.1 provider install;
+  release JAR checksum was verified and the scoped provider doctor is healthy.
+- REA decoded package `in.android.vyapar`, version `31.0.1` / code `728`:
+  37,807 classes and 345 declared components. These are static observations,
+  not runtime screen or official-publisher verification.
+- Direct local REA stdio MCP inspection completed for Home, Party Details,
+  Item Details and Reports class inventories (40/21/18/5 methods). Raw evidence
+  stays under `/tmp/opencode/vyapar-mcp/`; the REA analysis jobs finished.
+- Handler decompilation remains unresolved: Home `onCreate` exceeded a 1,536 MiB
+  heap; Reports `onCreate` failed disassembly with a 2,048 MiB heap. Neither is
+  claimed as recovered behavior. Packaged resources and metadata support the
+  preliminary feature map, not complete runtime workflow reconstruction.
+- User approved **all discovered modules, staged**, including later-phase
+  candidates. `docs/feature-parity-log.md` records 44 groups, acceptance gates,
+  dependencies and next actions. This does not waive posting/schema/API review.
+- Exported `docs/reference-apk-inventory.csv`: 1,425 rows (345 manifest components,
+  1,032 layout variants and 48 menus). All 124 module-register anchors were checked
+  against the exact manifest/archive. Static inventory is not runtime parity.
+- Implemented the first Phase 6 slice (F04): Parties name/code/phone search,
+  All/Customers/Suppliers filters, counts, distinct no-party/no-match/load-failure
+  states, refresh, same-login state restoration and stale-result/selection guards.
+  Existing party create/group/ledger/payment actions remain linked.
+- Tests first: the new filter tests failed compilation because the API did not
+  exist. `python3 /tmp/opencode/run-party-policy-tests.py` now passes **9/9**.
+- Baseline and post-change `cd worker && npm run test:unit`: **594/594**. No
+  financial logic, migrations, public APIs or production data changed.
+- REA `list-adb-devices` with the existing Windows SDK adb found **zero devices**.
+  Reference walkthroughs and Hisab device acceptance remain blocked on a device.
+- Android verification now works through native Windows Gradle 8.9/JDK 17/SDK,
+  using file-redirection to resolve the WSL stdout-console failure. The full
+  final unit/build/lint run succeeded in **6m 28s**: **139 tests / 21 suites**, no
+  failures/errors/skips; debug APK assembled; lint had no errors (94 app-wide
+  warnings). A new result-count warning was fixed with native quantity resources.
+- F04 is **build-verified**, not device-accepted. No verification jobs remain
+  running. Next: connect a disposable reference/Hisab test device, confirm the
+  reference flow, and exercise F04's empty/failure/rotation/login-change cases.
+- Existing whole-tree whitespace failure: functional specification line 248.
+  The unrelated protected file was preserved.
+
+### Paused reference-code extraction handoff — 2026-10-28
+
+- User asked to pause and continue the APK-assisted parity work later.
+- The reference APK remains at `apk/Vyapar v31.0.1 (Premium).apk`; its pinned
+  SHA-256 is `0689182b2d5a0e5a5db8bb67a4c103da69037fefe96020c5b5cdf5630b4b9de7`.
+- Local reference resources were extracted and decoded for the next Party/Item
+  slices: party listing/search, party details/statement, item details/pricing,
+  and the Party/Item menus. They are under the ignored directory
+  `apk/build/reference-code-20261028T215129Z/resources/`; `index.json` records
+  member hashes and the aapt2 decoder.
+- A focused REA method export was attempted using the pinned JADX provider. The
+  output is under `apk/build/reference-code-20261028T215129Z/`. The three
+  PartyDetails method probes returned provider errors, so no decompiled source
+  is claimed from that attempt and no unchanged retry was made. This is partial
+  evidence, not the original app source or a complete source export.
+- The next extraction should use the existing successful class inventories and
+  smaller, focused method probes only after reviewing the retained provider error;
+  do not assume the reference APK contains backend source.
+- Current working tree contains substantial pre-existing Worker/spec/migration
+  modifications. Preserve them; do not reset or clean the tree. The current
+  Android Parties changes are also uncommitted and build-verified but not
+  device-accepted.
+- Resumed APK-assisted work on 2026-10-29. Focused REA class inventories
+  completed for Party Details (21 methods, evidence
+  `ev_10338993b6cb224f8d9b14d637d9ee4ff17f8f40f9fc014e1946b35d0adf6d40`) and
+  Item Details (18 methods, evidence
+  `ev_e80aca43b35ea81feed580ffb75a20f4567f3e9d609e2f22541dd98ea6c2a736`).
+  JSON is retained at `/tmp/opencode/reference-resume-20261029/`.
+- Implemented F06 Party profile and statement presentation. A new
+  `PartyDetailsFragment` is reached from the existing party ledger dialog and
+  displays server-computed outstanding, aging and statement entries. No new
+  accounting write or endpoint was added; receipt/payment/edit remain in the
+  existing flow.
+- Final Android verification for F06 passed: **141 tests / 22 suites**, zero
+  failures/errors/skips, debug APK assembled, and lint had zero errors with 94
+  app-wide warnings. The final rerun after stale-session protection completed in
+  **4m 30s**. F06 is build-verified, not device-accepted.
+- After the first `v1.1.6` delivery, the user reported Android “package invalid”.
+  The local debug APK is a valid ZIP with an Android manifest and package
+  `com.hisab.pos.debug`; the exact downloaded Codemagic APK was not available for
+  direct inspection. Codemagic now validates the release package name and
+  `apksigner` result, then emits a clearly named `hisab-v*-release.apk` artifact.
+- The user reported the same install failure after `v1.1.7`. Tag builds could
+  also expose duplicate generic APKs from two release workflows. The Codemagic
+  config now triggers tagged releases only through `android-fast-verify`, exposes
+  only the validated `hisab-v*-release.apk`, and records package/signature/
+  alignment/archive checks beside it.
+- Started F08 from the local REA evidence. Item Details (18 methods, evidence
+  `ev_b4687a30ec8bffad89a4700b188314524a278333586bccb71f2ed99929c30e2b`) and
+  Item Adjustment (19 methods, evidence
+  `ev_dfa5c92ef1c098a2d751d1a33e5239d793765cff1edc2de0f188d6032fe96073`) were
+  inspected. A read-only `ItemDetailsFragment` now presents the existing
+  tenant-scoped catalogue cache; adjustment and editing contracts remain
+  separate.
+- Resumed company-isolation debugging. Found that `PosApi` sent the legacy
+  deployment till token for `/shop` and `/items` even after a company session
+  had been created. That made the Home/More identity show `default` and caused
+  the delayed catalogue refresh to load default-company dummy items. The client
+  now prefers the active session token and falls back to the legacy token only
+  before sign-in; a regression test covers the precedence.
+
+### Completed in the current checkpoint
+
+- Production Worker deployed at `https://pos-api.saikat212567.workers.dev`;
+  current deployed version is recorded in the production repair section below.
+- Existing `default` company data was inspected without destructive cleanup:
+  10 products, 8 stock lots containing 573 units, and 1 active customer.
+- Android Stock now has visible **Adjust stock** and **Import opening stock CSV**
+  actions. Item CSV import explains that catalogue rows start with zero stock.
+- Books boundary rows navigate to their workspaces; report dialogs format labels
+  and INR amounts instead of showing raw JSON; sale rejection shows the server
+  reason.
+- Android fix commit `a8786b4` and tag `v1.1.5` are pushed for Codemagic.
+- Worker identity fix commit `f6b78f3` is pushed and deployed as version
+  `0906553f-7ae8-40cb-9c31-10020a867e0e`.
+- Worker verification: `cd worker && npm run test:unit` **594/594 passed**.
+
+### Remaining work / next actions
+
+1. Download the next validated `hisab-v*-release.apk` Codemagic artifact and
+   verify installation on the user's device; if it still fails, provide the exact
+   Android installer message and the APK file for direct `aapt`/`apksigner` checks.
+2. Verify F08 on a device, then inspect the Item Adjustment contract before
+   adding any new stock-writing UI; do not copy obfuscated reference code
+   directly into Hisab.
+2. Check Codemagic tag `v1.1.5`, download the signed `app-release.apk`, and
+   verify package `com.hisab.pos`, version `1.1.5`, and the signing certificate.
+3. On a disposable device, verify end to end with real owner credentials:
+   login using company code `default`; refresh catalogue; import items; import
+   opening stock; create/select the existing customer; post a credit sale; open
+   Books and each report. Confirm stock and party ledger changes server-side.
+4. Decide whether the existing default catalogue/sales are intentional demo data.
+   Deleting or resetting them is destructive and has not been performed.
+5. If the device flow exposes a new failure, capture the exact screen message or
+   response and add a focused regression test before changing production.
+6. Windows local debug verification now passes via the launcher recorded in
+   `docs/feature-parity-log.md`; use Codemagic for the permanently signed release.
+   Do not claim device acceptance until the signed APK is installed and tested.
+
+### Company creation repair — 2026-10-28
+
+- Root cause confirmed in production: `auth_users` had an extra global unique
+  index on `username`, contradicting the intended per-company uniqueness and
+  blocking reuse of an owner username in a new company.
+- Added migration `0037_remove_global_username_unique.sql`, which drops only
+  `auth_users_username_global_idx`; the composite per-company unique indexes
+  remain in place.
+- Added a regression test proving the same owner username can create two
+  isolated companies. Focused auth verification passed **18/18**; full Worker
+  verification passed **593/593**.
+- Backed up remote D1 to
+  `/tmp/opencode/pos-deploy/company-username-fix/pos-before-0037.sql` before
+  applying the migration.
+- Applied migration `0037` and deployed Worker version
+  `3e286513-b8e9-4954-887d-7194bbd04ed3`.
+- Post-deploy checks show the global index is gone, company/user/product counts
+  are unchanged (`1/1/10`), and malformed `POST /companies` still returns the
+  expected validation response. No test company was created.
+
+### Company identity and Android catalogue isolation — 2026-10-28
+
+- Android More, Books, and Home now show the company legal name and company code
+  instead of the internal server company ID.
+- `/shop` now returns the company registry name/code and falls back correctly
+  when copied settings contain a blank or stale legal name.
+- New-company onboarding writes its legal name into that company's settings.
+- Android clears only the replaceable local product cache when the signed-in
+  company changes or the user signs out; queued sales are preserved.
+- Added Worker profile regression coverage (**19/19** focused auth tests).
+- Worker full suite passed **593/593** and `wrangler deploy --dry-run` passed.
+- Android cloud verification is required for the signed APK; local Gradle is
+  using the cached WSL toolchain and its result is recorded after completion.
+- Worker version `0906553f-7ae8-40cb-9c31-10020a867e0e` was deployed after
+  approval. Unauthenticated `/shop` returns `401`, and remote counts remain
+  unchanged (`2` companies, `2` users, `10` products and `1` party under
+  `default`; no rows were added to the new company).
+- The final Worker suite passed **594/594** after the registry fallback test.
+
+### Later scope, not current acceptance work
+
+- Item-master edit UI is not yet exposed in Android; the server PATCH route
+  exists. Add it only if item editing is required after stock/device acceptance.
+- Full POS-layout redesign and Phase 7 geofencing/DPDP consent remain future
+  work; geofencing is not part of the current Phase 6 acceptance.
+
+### Android usability repair — 2026-10-27
+
+- Added a visible Stock-screen opening-stock CSV action using the existing
+  server-side `/stock/import` ledger route. Item catalogue CSV import now shows
+  the exact required headers and explains that catalogue creation starts at zero
+  stock; opening stock is a separate costed posting.
+- Added a visible item picker for stock adjustments, so stock-in/out is not
+  hidden behind an individual item detail dialog.
+- Books boundary rows now navigate to the relevant workspace, report dialogs
+  render readable labels and rupee amounts instead of raw JSON, and rejected
+  credit sales show the server's actual reason (for example insufficient stock).
+- Remote default-company inspection confirms the current data is in `default`:
+  10 products, 8 stock lots / 573 units, and one active customer. No production
+  rows were deleted or altered.
+- Worker verification after these changes: `npm run test:unit` **592/592**.
+- Android local build was attempted but WSL's SDK has Windows-only/corrupt
+  Build Tools (`aapt` missing); Codemagic remains the Android verification path.
+
+### Implemented and cloud-build verified
+
+- `GET /customers`: named sales/owner/admin sessions only, exact `{id, code, name}`
+  projection, active customers only, name/id ordering, `Cache-Control: no-store`.
+- Sales gains only `customers.read`. Both legacy tokens and other named roles
+  are denied. Session company must match the server deployment company; SQL is
+  scoped to that company. Client-supplied scope/filter/permission overrides cannot
+  widen access. Existing party, ledger, settlement and write gates stay admin-only.
+- Android credit picker uses the restricted route, not `/parties`, with distinct
+  sign-in, forbidden, endpoint-unavailable, empty-list and connection states.
+- Lookup results and selections are bound to a non-secret per-login identity.
+  Old results/selections are rejected after logout/new login or process restart;
+  same-login Activity recreation retains selection. No session token is saved in
+  Activity state. The selected party ID is captured before asynchronous queueing.
+- No ledger/tax/numbering changes, schema changes, new dependencies or production
+  actions. Existing unrelated working-tree edits were preserved.
+
+### Verification actually run
+
+- Worker baseline: `npm run test:unit` **555/555**.
+- Tests first: focused Worker run had 20 expected failures before implementation;
+  Android policy tests initially failed compilation on the not-yet-added APIs.
+- `node --test test/customers-http.test.js test/userauth.test.js test/auth-session-http.test.js test/auth-legacy.test.js`:
+  **65/65** (includes 25 new lookup cases).
+- Final `npm run test:unit`: **580/580**, zero skipped/failed.
+- `node --check src/index.js`, `node --check src/userauth.js`, and
+  `node --check test/customers-http.test.js` passed from `worker/`.
+- Compiled the pure Kotlin policies/tests with cached Kotlin 2.0.20 (JVM target
+  17); JUnitCore ran `com.example.pos.SessionAuthPolicyTest`,
+  `com.example.pos.CustomerLookupPolicyTest`, and
+  `com.example.pos.CreditSalePolicyTest`: **15/15**.
+  The first standalone compiler attempt lacked its coroutine runtime dependency;
+  adding the already-cached runtime fixed that tooling error. No installs.
+- Scoped `git -c core.whitespace=cr-at-eol diff --check` passed. This setting
+  recognizes existing CRLF files without changing global Git configuration.
+- Owner approved commit/push and cloud verification on 2026-10-23. Worker
+  `npm run test:unit` was rerun before commit: **580/580**. Only the intended
+  implementation/tests and this checkpoint were committed; the earlier unrelated
+  Phase 3 progress note remains unstaged along with other pre-existing edits.
+- GitHub Android run **40014538895**, commit
+  `6c1bba0fbd688f971ffce8d4937439dce2159fb9`, completed **successfully**:
+  `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` passed.
+  The workflow's existing `/items` authentication smoke returned **HTTP 200**;
+  that check does not exercise or deploy the new `/customers` endpoint.
+- APK/report artifact: **hisab-ui-debug-61**, ID **12527418068**.
+  Run: https://github.com/saikatx21/hisab/actions/runs/40014538895
+  Artifact: https://github.com/saikatx21/hisab/actions/runs/40014538895/artifacts/12527418068
+  The workflow retains artifacts for three days. No physical-device test was run.
+
+### Remaining verification / next action
+
+- **Production Worker was not deployed.** The new APK needs a compatible
+  `/customers` endpoint before online selection works; it shows an explicit
+  API-update message on 404 rather than falling back to the admin-only party API.
+- Local Gradle/Kotlinc remain unavailable on PATH and the checkout has no Gradle
+  wrapper; full Android verification was performed by the cloud workflow above.
+- Before any production deployment, reconcile this beta branch with the separate
+  `feat/p4-einvoice-primitives` worktree/deployed Worker; do not overwrite newer
+  hardening. The older deployment notes below are historical, not current proof.
+- Device acceptance after an approved compatible API rollout: named sales user
+  selects a customer in Credit checkout; no suppliers/private fields; forbidden
+  roles cannot select; empty/failure messages are truthful; logout/login and
+  Activity recreation do not reuse another login's selection; cash/UPI remain
+  unattributed. Use disposable data for financial flow tests.
+- Persistent customer cache and its Room migration are now implemented in the
+  next bounded app slice below. No new compliance questions for this read-only
+  lookup.
+
+### Company-scoped catalogue/FIFO slice — 2026-10-27
+
+- Verified the partial catalogue tenancy migration (`0025_core_catalog_company_scope.sql`).
+- Product and stock-lot reads/writes, sale item resolution, FIFO consumption,
+  stock adjustments, opening stock, purchases, supplier returns, credit-note
+  lot restoration, and stock reports now carry the server company boundary where
+  the migrated tables support it.
+- Updated Worker fixtures to apply migration 0025 and seed products in their
+  fixture company. Added a cross-company catalogue/sale regression test.
+- Verification: `npm run test:unit` **583/583**; syntax checks for `src/index.js`,
+  `src/fifo.js`, and `src/reports.js` passed.
+- `npm run migrate:local` remains blocked by Wrangler/local runtime memory
+  failure (`write EPIPE`, tcmalloc allocation failure); no migration was applied.
+- The remaining core financial-table tenancy work requires a new reviewed schema
+  migration and corresponding posting/report query changes.
+
+### Core financial company-scope slice — 2026-10-27
+
+- Added un-applied migration `worker/migrations/0026_core_financial_company_scope.sql`.
+  It scopes sales, sale lines, COGS allocations, sale payments, vouchers,
+  voucher lines, invoice series, and settings; it also rebuilds the settings and
+  numbering keys so two companies can use the same setting names and invoice
+  number independently.
+- Updated server-side settings reads/writes, company onboarding settings copy,
+  voucher posting, trial balance, sale numbering, sale history/reprint, FIFO
+  allocation provenance, and the main accounting reports.
+- Added a regression test proving two companies can post the same invoice number
+  independently while sales, vouchers, catalogue lookups, and trial balances do
+  not cross company boundaries.
+- Verification: `npm run test:unit` **584/584**; syntax checks for
+  `src/index.js`, `src/ledger.js`, `src/reports.js`, and `src/userauth.js` passed.
+- Production deployment was not performed. Local migration execution remains
+  blocked by Wrangler's observed `write EPIPE`/tcmalloc allocation failure.
+- Credit-note tables and GSTR query scoping remain in the next financial-table
+  slice; they were deliberately not claimed as complete here.
+
+### Credit-note and GST-report company scope — 2026-10-27
+
+- Added un-applied migration `worker/migrations/0027_credit_note_company_scope.sql`
+  for credit notes, credit-note lines, and return allocations. Credit-note
+  numbering is now unique per company.
+- Scoped the atomic credit-note writer, return allocation planner, original-sale
+  lookup, sale-line snapshots, credit-note idempotency, and stock-return
+  provenance to the server company context.
+- Scoped sales-register credit notes, historical stock-return events, GSTR-1
+  preflight/B2B/B2C/HSN/document-range/CDNR queries, and GSTR-3B voucher totals.
+- Added a cross-company credit-note regression test.
+- Verification: `npm run test:unit` **585/585**; syntax checks for
+  `src/index.js`, `src/refunds.js`, `src/reports.js`, and `src/gstr.js` passed.
+- No production migration or Worker deployment was performed. Local Wrangler
+  migration execution remains blocked by the previously observed EPIPE/tcmalloc
+  allocation failure.
+
+### Android company onboarding — 2026-10-27
+
+- Replaced the More-screen username-only sign-in path with company-code login
+  against `POST /auth/login`.
+- Added a real Create Company form for company code, legal name, owner username,
+  and password. It calls `POST /companies`; the first owner session is stored in
+  the existing encrypted session store and immediately opens the signed-in app.
+- Added client-side validation and clear server/network failure states. The app
+  continues to display the server-authoritative company ID and restores the
+  encrypted session after process restart.
+- Added pure policy tests for company-code login body and onboarding validation.
+- Android verification: local Windows Gradle completed
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` successfully in
+  `company-onboarding-gradle.log` (56 actionable tasks; existing deprecation
+  warnings only).
+- Production API compatibility and physical-device acceptance remain pending.
+
+### Empty-company item setup and CSV import — 2026-10-27
+
+- Added `POST /items/import` for owner/admin catalogue setup. It accepts CSV or
+  JSON `{ "csv": "..." }`, reuses the single-item validator, keeps prices and
+  GST as integer paise/basis-point cells, and returns created IDs plus line-level
+  validation/duplicate errors without partially valid rows being lost.
+- Item import remains company-scoped and creates no stock or ledger entry;
+  opening stock remains a separate FIFO/ledger operation.
+- Added Android Stock-screen CSV file picking, server validation, result counts,
+  error feedback, and an empty-company message that points an admin to create or
+  import the first catalogue items.
+- Added pure planner coverage, HTTP coverage for validation/duplicates/company
+  isolation/permissions, and Android integration compilation coverage.
+- Verification: `npm run test:unit` passed **590/590**; Android Windows Gradle
+  passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` in
+  `company-item-import-gradle.log`.
+
+### Stable release attempt and report tenancy hardening — 2026-10-27
+
+- Release compilation reached Kotlin/Java compilation, R8 shrinking, release
+  unit tests, and lint successfully. Packaging was blocked because the protected
+  release signing config has no local `CM_KEYSTORE_PATH`; no unsigned/debug APK
+  is being presented as the stable `com.hisab.pos` release.
+- Fixed the remaining report-settings tenant edge: when a report omits `from`,
+  its financial-year default now reads `fy_start` from the server-selected
+  company instead of an unscoped settings row.
+- Added a cross-company regression test for that default-period behavior.
+- Focused report verification: **17/17 passed**. Final `npm run test:unit`
+  verification passed **591/591**.
+- Report hardening checkpoint committed as `25be31b` and pushed to
+  `feat/p5-auth-foundation`; the previously prepared Android release tag remains
+  `v1.1.2`.
+
+### Production onboarding repair — 2026-10-27
+
+- Reproduced the installed-app failure against the configured Worker: production
+  was serving the old auth route (`POST /companies` returned 401 and login used
+  the old error contract), so the Android session never became admin-scoped.
+- Backed up remote D1 to `/tmp/opencode/pos-deploy/pos-before-company-scope.sql`.
+- Applied `0024_companies.sql` and new compatibility migration
+  `0036_company_settings_compat.sql`. The remote database already had the later
+  entity-scope migrations `0030–0034`, so local `0025–0027` were deliberately not
+  replayed; forbidden draft `0006` remains unapplied and restored in the repo.
+- Deployed Worker version `bb1d53d9-866d-40c8-bc43-254aa31cb6e5` to
+  `https://pos-api.saikat212567.workers.dev`.
+- Post-deploy probes: `/auth/login` now returns the company-code error contract
+  (`401` for invalid credentials), `/companies` is public and validates input
+  (`400` for missing company code), and `/items` remains correctly protected
+  (`401` without a token). No test company or financial data was created.
+- A real owner login and item-creation smoke test still needs the user's actual
+  credentials on the device; no credentials were logged or invented.
+- Production follow-up deployed version `1ebbe7ef-1a54-4146-aec8-807f767328d9`
+  with a narrow bridge for the existing historical entity-scoped owner account
+  to log into the `default` company; focused auth verification passed **17/17**
+  and the final Worker suite passed **592/592**.
+
+### Phase 6 app-side continuation — session-scoped offline customer lookup — 2026-10-24
+
+- Added a bounded app-only cache for the customer picker. After one successful
+  `/customers` lookup, the Credit picker can open the last successful list
+  immediately when the network is unavailable, then refreshes in the background.
+- Cache entries are keyed by the non-secret live-login identity already used by
+  the picker. Logout clears the cache; a different login cannot reuse the old
+  party IDs. Cash, UPI, card and split modes still clear customer attribution.
+- This slice intentionally does **not** add a Room table or migration. The
+  persisted offline customer cache remains a separate reviewed schema step; the
+  current cache is process-memory only and is discarded on logout/process death.
+- Added pure policy coverage for same-session/non-empty cache use and cross-login
+  rejection in `CustomerCachePolicyTest.kt`.
+- No Worker route, ledger entry, tax calculation, numbering rule, or production
+  deployment changed.
+
+### Phase 6 app-side continuation — tenant-scoped Room customer cache — 2026-10-24
+
+- Added Room schema version 5 with `CustomerEntity` keyed by server-provided
+  `company_id` plus party ID. Only the cashier-safe `{id, code, name}` projection
+  is cached; GSTIN, contacts, credit terms, balances and supplier rows are not.
+- Added atomic `replaceCustomerCache(scope, rows)` DAO behavior and
+  `MIGRATION_4_5`. Existing catalog and unsynced-sale data are preserved; the
+  migration only creates the new cache table and index.
+- `/auth/login` now returns `user.company_id`, and the Android session parser
+  records it. Missing older responses safely use the `default` scope.
+- The credit picker reads the fast same-login cache first, then the tenant-scoped
+  Room cache, and refreshes successful server results atomically in the
+  background. A queued credit sale still captures the selected party ID before
+  leaving the screen.
+- Added session-company parser tests. No financial posting, tax, numbering,
+  Worker migration or production deployment changed.
+
+**Verification status:** Worker checks are run below. The local Windows Android
+toolchain verified `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`;
+the signed release still requires the protected Codemagic keystore/API
+configuration. No physical-device acceptance has been run.
+
+### Phase 6 app-side continuation — party master edit — 2026-10-24
+
+- Added an owner/admin-only edit action to the Android party ledger dialog. It
+  edits code, name, customer/supplier type, GSTIN and phone through the existing
+  `PATCH /parties/:id` route, then reloads the party list.
+- Empty GSTIN/phone values are sent intentionally so the server can clear old
+  optional fields. Opening-balance fields are never sent; their posted ledger
+  entry remains immutable.
+- Added `sessionPatch` and `PosApi.updateParty`, plus pure request-body coverage
+  in `PartyPolicyTest.kt`. No new migration, ledger posting, tax calculation,
+  numbering rule or dependency was added.
+
+### Phase 6 app-side continuation — party groups — 2026-10-24
+
+- Added an owner/admin-only Party groups action to the Android party screen.
+  It lists the server-backed groups and opens an in-app create form for name,
+  label and description.
+- Added `PartyGroupPolicy`, `PosApi.fetchPartyGroups` and
+  `PosApi.createPartyGroup`. Group creation uses the existing admin session and
+  does not create a voucher or journal entry.
+- Added pure validation/body tests and the group-create layout. Assignment of a
+  party to a group is now available from the existing party edit dialog. The
+  same control also sends an explicit `group_id: null` when an owner/admin
+  chooses “No group”.
+
+### Stable APK preparation — 2026-10-25
+
+- Changed Android checkout behavior so a sale is never presented as complete
+  from local storage alone. The client first persists an idempotent sale intent,
+  immediately posts it through `PosApi` to the Worker, and marks it posted only
+  after a successful server response. Network/5xx failures remain explicitly
+  pending for WorkManager retry; 4xx server rejections remain visible as failed
+  and the checkout is not cleared.
+- Cached catalog data is display-only until the current session has successfully
+  fetched the server catalog. Charging is disabled when the API is not configured
+  or the server catalog has not loaded.
+- Party, group, ledger, stock-adjustment, customer lookup, report, UPI and sale
+  actions continue to use `PosApi`; Room is limited to cache and durable retry
+  state. No mock or local-only financial posting path is used.
+
+**Verification for this slice:**
+
+- Worker focused auth/customer run: **65/65 passed**.
+- `node --check src/index.js`, `node --check test/customers-http.test.js`: passed.
+- Local Android verification passed through the Windows Gradle 8.9/JDK 17
+  toolchain: `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+- Local unsigned release assembly reached `packageRelease` but correctly
+  stopped because the protected `hisab` signing config has no local keystore.
+  Run Codemagic `android-fast-verify` for the signed `com.hisab.pos` APK.
+- GitHub Android run **40228228831** for commit `719fcec` passed the debug unit
+  tests, debug assembly, lint, stable debug signing setup and API `/items`
+  authentication check (**HTTP 200**). Downloaded artifact:
+  `.cloud-verification/hisab-ui-debug-65/outputs/apk/debug/app-debug.apk`;
+  it is package `com.hisab.pos.debug`, version `1.1.0-debug.65`, and is a
+  manual-test APK, not the signed release package.
+- The `v1.1.0` tag is pushed. A Codemagic signed-release result/GitHub release
+  was not visible yet; no release APK is claimed until `com.hisab.pos` is built
+  with the protected `hisab-upload-key`.
+
+### Android popup/account/POS repair — 2026-10-25
+
+- Added encrypted Android Keystore session persistence. Account login now
+  survives process death and fragment recreation; logout clears the encrypted
+  credential and server session. The More screen reads the live `PosApi` session
+  instead of a fragment-local flag.
+- Added a server-backed Company popup showing the current company ID and legal
+  name. Company switching is intentionally not invented: this deployment binds
+  one company per server `COMPANY_ID`.
+- Books now calls the server report endpoints for owner/admin sessions and shows
+  the response in scrollable report popups instead of leaving every report
+  permanently locked after login.
+- Stock now includes an owner/admin Add item popup that posts `POST /items` to
+  the Worker with integer-paise prices, GST rate, HSN/SAC, unit, code and
+  barcode; refreshes remain server-backed.
+- POS entry now includes quantity guidance (`2*item`), a confirmation popup to
+  clear the current sale, and clearer server-posted versus pending-sale states.
+- Bumped the Android release version to `1.1.1` / base version code `3` for the
+  next APK.
+
+**Release dependency:** the production Worker must be deployed from the reviewed
+server branch before login, Books reports, item creation, party groups and the
+Company popup can be accepted against the real API. Production deployment is a
+separate approved action; no production migration or deploy was performed here.
+
+**Verification for the repair:**
+
+- Worker `npm run test:unit`: **580/580 passed**; Worker syntax checks passed.
+- Local Windows Gradle 8.9/JDK 17: `:app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug` passed after fixing the popup/build issues.
+- GitHub Android run **40232416639** passed the same checks and the configured
+  `/items` API authentication smoke (**HTTP 200**). Manual-test artifact:
+  `.cloud-verification/hisab-ui-debug-66/outputs/apk/debug/app-debug.apk`;
+  package `com.hisab.pos.debug`, version `1.1.1-debug.66`.
+- Unauthenticated probes against the currently deployed Worker returned HTTP
+  **403** for `/auth/login`, `/reports/trial-balance`, `/party-groups` and
+  `/items`, so production compatibility with the current session-auth contract
+  is not yet confirmed. No production data was changed.
+
+## Historical checkpoints (preserved; resume from the card above)
+
+## Main-phase frontend checkpoint — Phase 3 service workspace — 2026-10-15
+
+The beta track is being developed separately, so this session resumed the main
+Phase 3 frontend. The Android service workspace is now a **read-only API-backed
+view** of the existing service master/capture routes: services, date-effective
+rate cards, projects, and timesheets. It also keeps device-cached service items
+visible when the API is unavailable. No create/edit action, billing action, WIP
+action, revenue recognition, or journal posting was added.
+
+The current checkout is still `feat/p5-auth-foundation` with unrelated beta
+changes already present; these Phase 3 frontend edits are intentionally not
+mixed into or removed from that work.
+
+- Added typed service DTOs and read-only `PosApi` calls using the existing
+  `inventory.read` till token; this does not depend on the beta session-auth
+  flow.
+- Replaced the placeholder `ServicesFragment` dialogs with loading, empty,
+  connection, per-section failure, cached-data, and list states.
+- Added exact integer-paise, minute, and GST-rate display helpers with JVM tests.
+- Worker baseline after the frontend change: `npm run test:unit` = **555/555**.
+- Android verification is **blocked locally**: this WSL checkout has no Linux
+  Android SDK/AAPT; the ignored `local.properties` points to a Windows SDK and
+  Gradle reports Build Tools 34.0.0 as missing/corrupted. Run the cloud Android
+  workflow for `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+
+**Next main-phase action:** run the Android cloud build, then perform the manual
+device check for More → Services with a configured API and a read-capable till.
+
+**Branch:** `feat/p3-over-time-billing` (local feature branch; not pushed)
+
+**Workspace:** All implementation, verification, and documentation work for this
+session is performed inside `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
+
+**Implementation checkpoint:** Step 5 implementation is locally verified but not
+committed. The branch is based on `f24c92e` (`feat: add point-in-time service
+WIP`) from `feat/p3-service-foundation`.
+
+**This session (2026-10-13) in one line:** Phase 3 service module advanced from
+"designed, not built" through Slices A→B→C (master/rate card, projects/
+timesheets, Android workspace — all no posting), obtained and encoded a CA
+opinion (Slices D + D.1: accounts, date-effective TDS config, and an
+APPROVED-gated engagement table), wrote the billing design, and delivered the
+posting steps — **Step 1 point-in-time service invoice**, **Step 2 WIP at cost**,
+**Step 3 advance receipt (GST on receipt)**, **Step 4 TDS-adjusted receipt and
+reviewed 26AS reconciliation**, and the bounded **Step 5 TM/hourly over-time
+accrual + milestone invoice**. Worker tests grew 267 → **423**, zero
+regressions. Android cloud run `38299391819` passed. See the dated checkpoints
+below for each slice. Full session narrative is in `HANDOFF.md`.
+
+**Remote base:** `origin/feat/p3-service-foundation`. The Step 5 branch has not
+been pushed.
+
+## Historical deployment resume card — 2026-10-15
+
+### BACKEND DEPLOYED TO PRODUCTION — 2026-10-15 (HISTORICAL)
+
+The owner authorized the production deploy and the environment had an
+authenticated `wrangler` session (`saikat212567@gmail.com`, account
+`d501...`, D1 `pos` `66f8b8ee...`). Deploy performed and VERIFIED working.
+
+**What was done:**
+- Migrations `0007`–`0023` applied to production D1. The forbidden draft `0006`
+  was EXCLUDED by physically moving it out of `migrations/` during the apply
+  (the `migrations_pattern` glob did NOT reliably exclude it, so a physical move
+  was used instead), then restored. Confirmed `0006` is STILL the only unapplied
+  migration — it was never applied.
+- Worker deployed: `https://pos-api.saikat212567.workers.dev`
+  (version `b8ee6755-4346-49f9-a99b-1ae4d49860b9`).
+- Verified on production: `POST /auth/register` → 201 (owner bootstrapped),
+  `POST /auth/login` → 200 with a session token. The test owner was then DELETED
+  so the owner can register their own first owner from the app (auth_users empty,
+  registration open).
+
+**Two real bugs found + fixed during deploy (only surfaced on the REAL
+runtime, not in Node/local tests):**
+1. **`0017` triggers** — Cloudflare REMOTE D1's migration parser rejects
+   multi-statement `CREATE TRIGGER ... BEGIN...END;` bodies ("incomplete input",
+   code 7500), though local SQLite accepts them. Removed the 3 triggers from
+   `0017`; the same invariants are enforced in the Worker Step-5 route code.
+   Full suite still 555/555.
+2. **PBKDF2 iterations** — `userauth.js` used 210000; the Workers Web Crypto
+   runtime caps PBKDF2 at **100000** ("iteration counts above 100000 are not
+   supported"), so register/login 500'd on production. Lowered to 100000 (OWASP
+   floor; `verifyPassword` reads the count from each stored hash). Redeployed.
+   Full suite 555/555.
+
+**Status now:**
+- Backend LIVE and functional (auth, parties, stock, UPI, service, sales).
+- "api required" on the device is RESOLVED — the app can register/login/UPI
+  against production once the latest APK is installed.
+- Version is 1.1.0 (code 2 + CI build number).
+
+**Next action (RESUME HERE):**
+1. Commit the two fixes (0017 trigger removal + PBKDF2 100000) and push →
+   triggers a new Android build with these in the APK.
+2. On the device: More → Account sign-in → Create account (your real owner) →
+   sign in → Business → set UPI VPA. Verify sales/UPI/party flows.
+3. With owner approval, push tag `v1.1.0` → Codemagic signed stable release.
+- `0006` stays an untracked local-only draft; never apply it.
+
+### In-app create-account + UPI settings — 2026-10-15 (SUPERSEDED)
+
+Owner wants to create an account and set the UPI VPA from inside the app (not
+curl). Built that flow (pushed for cloud build).
+
+- `PosApi.kt`: `register()` (returns CREATED / NEEDS_ADMIN / FAILED /
+  NOT_CONFIGURED), `fetchMerchantUpi()` (reads VPA+name from `/shop`),
+  `updateMerchantUpi(vpa,name)` (session-authed `PUT /settings` — writing
+  settings is admin-gated, so it uses the in-memory session token).
+- `MoreFragment.kt`: the Account sign-in dialog now has a **Create account**
+  (neutral) button → `register` → "now sign in". A new **Business → UPI
+  collection (QR)** row (shown always; subtitle shows the configured payee or
+  "sign in as owner to configure") opens a dialog that pre-fills from the server,
+  validates the VPA shape client-side, and saves via `updateMerchantUpi`.
+- New layout `dialog_upi_settings.xml`; strings added to `strings_party.xml`.
+- Braces balanced (44/44); matches the existing Sections/BindingFragment/
+  lifecycleScope patterns. `org.json` is only in PosApi main code (runs on
+  device), not in JVM-tested pure classes.
+- **HARD DEPENDENCY (unchanged):** create-account / login / UPI-save only
+  FUNCTION once the backend is DEPLOYED. The production Worker still runs the
+  old code, so `/auth/register`, `/auth/login`, new `/settings` 404 until
+  `wrangler deploy` + migrations `0008`-`0023` (0006-excluding allowlist, which
+  was verified: matches 0002-0005,0007-0023, excludes 0001+0006). The app cannot
+  deploy the backend — that is the owner's one required manual step.
+- Version is **1.1.0** (version.json code 2 + CI build number); stable signed
+  release comes from Codemagic on a `v*` tag — owner-triggered.
+- CANNOT verify Android locally (no toolchain); GitHub Actions must pass.
+- **Next action (RESUME HERE):** (1) owner deploys the backend (verified steps
+  recorded in earlier cards) → create-account/login/UPI start working; (2) check
+  the Android run is green and install the APK; (3) with owner approval, push tag
+  `v1.1.0` for the signed stable release.
+
+### Stable release prep — version 1.1.0 + Codemagic release path — 2026-10-15 (SUPERSEDED)
+
+- **Android debug build is GREEN** (prior failure was 3 self-tests using
+  org.json / an uncapped note — fixed in `f71f2a0`; the build compiles, packages
+  and passes in ~1-2 min with the CI caching).
+- **Version bumped for the stable release:** `android/version.json` →
+  `versionName 1.1.0`, base `versionCode 2`. With the auto-increment
+  (`buildIncrement()` reads Codemagic `BUILD_NUMBER` / GitHub `GITHUB_RUN_NUMBER`),
+  the stable APK shows **1.1.0** and `versionCode = 2 + <build number>`, so each
+  release supersedes the last.
+- **Stable release path (owner-triggered — I must NOT push to main or tag a
+  production release without explicit approval, AGENTS.md §15):**
+    - Codemagic `android-fast-verify` + `android-debug` build the SIGNED release
+      (`hisab-upload-key`, `assembleRelease`) on a **`v*` tag** (and `android-debug`
+      also on a push to `main`). A `v1.1.0` tag → signed APK published to GitHub
+      Releases.
+    - Recommended: push tag `v1.1.0` (does not touch `main`) once the owner
+      approves and the keystore + `posapi` group are configured in Codemagic.
+- **BLOCKER the owner hit on device ("api required"):** login / party / stock /
+  UPI need the NEW backend DEPLOYED. Nothing is deployed yet — production Worker
+  must get migrations `0018`-`0023` (via the `0006`-excluding allowlist) + the
+  new code via `wrangler deploy`, and an owner bootstrapped via
+  `POST /auth/register`, and `merchant_upi_vpa` set via `PUT /settings` for UPI.
+  Until then the device can only do the legacy till flows (catalog/sales).
+- **Next action (RESUME HERE):** (1) deploy the backend (steps below) — this
+  unblocks "api required"; (2) with owner approval, push tag `v1.1.0` to trigger
+  the signed 1.1.0 release via Codemagic. Do NOT push to main or tag without the
+  owner's explicit go.
+
+### Android login screen + version fix — 2026-10-15 (SUPERSEDED)
+
+Two Android changes pushed for the cloud debug build you will install & verify.
+
+**1. Version auto-progression (your reported bug — every APK was v1):**
+`app/build.gradle.kts` now sets `versionCode = baseVersionCode (version.json) +
+buildIncrement()`, where `buildIncrement()` is monotonic: GitHub Actions
+`GITHUB_RUN_NUMBER`, else Codemagic `BUILD_NUMBER`/`PROJECT_BUILD_NUMBER`, else
+local git commit count. Debug adds `versionNameSuffix "-debug.<increment>"`.
+Each cloud build now gets a higher versionCode, so updates supersede by version.
+The More/About screen already shows `BuildConfig.VERSION_NAME (VERSION_CODE)`.
+
+**2. Login screen (session auth on the device):**
+- `res/layout/dialog_login.xml` (new): username/password Material text fields +
+  status line.
+- `strings_party.xml`: added `login_*` strings + an Account section; updated the
+  Parties copy to say sign-in is now available (not "not connected").
+- `MoreFragment.kt`: a new **Account** row shows signed-in state and opens a
+  login dialog (or sign-out). Login validates client-side (`SessionAuthPolicy`),
+  calls `PosApi.login` on `Dispatchers.IO`, keeps the dialog open on error,
+  stores the session in memory, and re-renders. Sign-out calls `PosApi.logout`.
+  Follows the existing `Sections`/`BindingFragment`/`lifecycleScope` patterns.
+
+- **NOT verifiable locally** (no Kotlin/Gradle/SDK). The GitHub Actions `android`
+  workflow (now triggered on this branch) must pass `:app:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug`. The 11 JVM policy tests (UpiQrPolicy ×5,
+  SessionAuthPolicy ×6) run there; the login UI + version are verified by the
+  build succeeding and by installing the APK.
+- Session token is IN MEMORY only (re-login after process death). Encrypted
+  persistence needs `androidx.security.crypto` (owner-approved dependency).
+- Still deferred: full POS-layout redesign; on-device party/stock CRUD screens
+  (the API client + login now exist to back them); geofencing (Phase 7, last).
+
+**Owner workflow from here:** (1) check the GitHub Actions Android run for the
+latest commit — if green, install the debug APK (version now progresses) and
+verify login/UPI against the deployed Worker; (2) run the backend deploy
+(migrations 0008-0023 via the 0006-excluding allowlist, then `wrangler deploy` —
+steps recorded in earlier card below); (3) when happy, promote to the stable
+signed release via Codemagic `android-fast-verify` (release key `hisab-upload-key`).
+
+### Android version auto-progression fix — 2026-10-15 (SUPERSEDED)
+
+**Fixed: every APK was version 1 (no progression).** `android/version.json` was
+hardcoded `versionCode: 1` and `app/build.gradle.kts` read it straight through,
+so every debug and release build was versionCode 1 — Android treated each as the
+same version and an "update" would not supersede by version.
+
+- `app/build.gradle.kts` now computes `versionCode = baseVersionCode (from
+  version.json) + buildIncrement()`, where `buildIncrement()` is a MONOTONIC
+  number: CI build number (`GITHUB_RUN_NUMBER`, else Codemagic `BUILD_NUMBER` /
+  `PROJECT_BUILD_NUMBER`), falling back to the git commit count locally, else 0.
+  Each cloud build therefore gets a strictly higher versionCode than the last,
+  so every update installs over the previous one.
+- Debug builds also carry `versionNameSuffix = "-debug.<increment>"`, so
+  progression is visible on the More/About screen (which already shows
+  `BuildConfig.VERSION_NAME (VERSION_CODE)` via `MoreFragment`). No app code
+  change needed — the Gradle values flow through `BuildConfig`.
+- Bumping `version.json`'s `versionCode`/`versionName` still raises the floor for
+  a marketing release.
+- CANNOT be verified locally (no Gradle/SDK); the cloud build will show the real
+  incrementing versionCode in `aapt2 dump badging` on the APK.
+
+### Backend deploy plan + Android client slices — 2026-10-15 (SUPERSEDED AS CURRENT)
+
+**Option C in progress: deploy backend, then wire Android.** Branch:
+`feat/p5-auth-foundation`.
+
+**Backend deploy readiness (VERIFIED, owner runs the deploy):**
+- The full migration chain `0001`–`0023` (EXCLUDING the forbidden `0006`)
+  applies cleanly to a disposable SQLite: 48 tables, 0 vouchers, all 7 beta
+  tables present. Unit suite 555/555.
+- Production currently has `0002`–`0005`,`0007` applied; `0006` must NEVER
+  apply; `0008`–`0023` are new/unapplied.
+- **Owner-run deploy steps (account/production — not auto-run):**
+  1. `cd worker && npx wrangler d1 migrations list pos --remote` (confirm state).
+  2. Temporarily add to `wrangler.jsonc`:
+     `"migrations_pattern": "migrations/00(0[2-57-9]|1[0-9]|2[0-3])_*.sql"`
+     (this allowlist EXCLUDES `0006`), run
+     `npx wrangler d1 migrations apply pos --remote`, confirm `0008`–`0023`
+     applied and `0006` still pending, then REMOVE the `migrations_pattern` line.
+  3. `npx wrangler deploy`.
+  4. Smoke: unauth `/items` → 401; `POST /auth/register` bootstraps first owner;
+     `POST /auth/login` returns a token; `GET /auth/me` with it works.
+  Nothing has been deployed yet; this is the plan, not a performed action.
+
+**Android session-auth client slice (code written; cloud build REQUIRED):**
+- `android/.../auth/SessionAuthPolicy.kt` (new, pure, JVM-testable): login/
+  register JSON body, client-side username/password validation, login-response
+  parsing into a Session, role→admin map. `SessionAuthPolicyTest` (6 JVM tests).
+- `android/.../net/PosApi.kt`: `login()` → Session (token held IN MEMORY only —
+  a credential is not written to plaintext prefs; encrypted persistence needs
+  androidx.security.crypto, a separately approved dependency), `logout()`
+  revokes server-side + clears, `signedIn` flag. This unlocks the device
+  reaching admin-gated party/stock endpoints once a login UI is wired.
+- Still NOT built: the login SCREEN and party/stock device screens, and the full
+  POS-layout redesign (UI slices only the cloud build can verify).
+
+**Android UPI-QR client slice (code written; cloud build REQUIRED to verify):**
+- `android/.../payment/UpiQrPolicy.kt` (new, pure, JVM-testable): builds the
+  `/upi/payment-uri?amount_paise=&note=&ref=` request path, validates a positive
+  amount, URL-encodes note/ref, caps lengths.
+- `android/.../net/PosApi.kt`: `fetchUpiPaymentUri(amountPaise, note, ref)` →
+  `UpiPayment(uri, amountPaise, vpa, payeeName)`. Uses the existing till token
+  (the endpoint is `sales.create`-gated). Returns null on no-VPA/failure — a QR
+  is never a payment confirmation.
+- `android/app/src/test/.../UpiQrPolicyTest.kt` (5 JVM tests).
+- `.github/workflows/android-verify.yml`: added `feat/p5-auth-foundation` to the
+  push triggers so the cloud build runs on this push.
+- **CANNOT be verified locally** — the WSL checkout has no Kotlin/Gradle/Android
+  SDK. The GitHub Actions `android` workflow must run `:app:testDebugUnitTest
+  :app:assembleDebug :app:lintDebug` and pass; the APK comes from that run (or
+  Codemagic `android-fast-verify` for a signed release). Do NOT claim the APK
+  works until the cloud run passes and a device install is confirmed.
+- **Not done:** full POS-layout redesign and a login screen / session-token
+  storage for the admin-gated party/stock features (those need a bigger Android
+  auth slice). This slice is the till-token-reachable UPI QR capability only.
+- **Next action (RESUME HERE):** (1) owner runs the backend deploy above and
+  reports the result; (2) check the GitHub Actions Android run for this push —
+  if it passes, download the APK artifact and install on a device to verify UPI
+  QR against the deployed Worker (needs `merchant_upi_vpa` set via
+  `PUT /settings`); (3) then, if wanted, the larger Android login + POS-layout
+  slice, and finally geofencing (Phase 7, last).
+
+### Party groups — 2026-10-15 (SUPERSEDED AS CURRENT) — BETA BACKEND COMPLETE
+
+**Beta Slice 7 delivered — party groups.** This completes the **backend** half
+of the owner-approved beta. Branch: `feat/p5-auth-foundation`.
+
+- Migration `0023_party_groups.sql` (additive, posts nothing): `party_groups`
+  (company_id, unique name per company, label, description) + nullable
+  `parties.group_id` FK + index. Does NOT touch draft `0006`.
+- `worker/src/parties.js`: `validateParty` accepts `group_id` on a PATCH
+  (positive int or null to clear); it is rejected at creation.
+- `worker/src/index.js`: `GET/POST /party-groups` (`admin.all`); `group_id`
+  added to `PARTY_COLUMNS`; `GET /parties?group_id=` filter; `updateParty`
+  validates the group exists (404). `createParty`'s INSERT is unchanged — a
+  group is assigned by PATCH, which avoids coupling the create path to the new
+  column.
+- Tests: 6 new party-group tests in `parties-http.test.js` (create+list,
+  duplicate 409, assign-via-PATCH + filter, unknown group 404 + clear with null,
+  group_id refused at creation, till denied). The parties index assertion was
+  updated to include the new `idx_parties_company_group`. `0023` added to the
+  parties/party-ledger/bulk-import test chains.
+- **Verified:** `npm run test:unit` = **555/555 pass, 0 fail** (was 549; +6,
+  zero regressions). `node --check` clean. No production migration/deploy.
+
+**Beta BACKEND status — all server slices delivered on `feat/p5-auth-foundation`
+(pushed):**
+  1. Real server auth (0018) — login/session/roles.
+  2. Party master (0019) + opening-balance posting.
+  3. UPI QR payment-URI builder + merchant VPA settings.
+  4. Party receipts/payments (debit-credit) + ledger (0020).
+  5. Credit-sale → party invoice attribution + per-entry FIFO aging (0021).
+  6. Stock add/remove adjustments (0022, ITC-reversal gate held).
+  7. Bulk CSV import (parties + stock).
+  8. Party groups (0023).
+
+**Remaining beta = ANDROID + ops only (no more Worker feature slices):**
+  - Faster POS layout (Android UI).
+  - API connection (wire the Android client to the new auth/party/stock/UPI
+    endpoints at the deployed Worker URL).
+  - Beta APK (built in the cloud — Codemagic `android-fast-verify` or GitHub
+    Actions; not locally).
+  - Geofencing (Phase 7, DPDP opt-in) — LAST, separate consent/location review.
+  - Production deploy of migrations `0018`–`0023` + Worker deploy — a separate
+    owner-approved operation (nothing has been deployed).
+
+- **Next action (RESUME HERE):** start the **Android POS-layout + API-connect**
+  work, or request the production deploy of the backend. Re-confirm 555/555
+  first. The WSL/local checkout has no Android toolchain, so Android build/test
+  runs in the cloud (Codemagic/GitHub Actions) per AGENTS.md.
+
+### Bulk CSV import (parties + stock) — 2026-10-15 (SUPERSEDED AS CURRENT)
+
+**Beta Slice 6 delivered — dependency-free bulk CSV import, verified.** Branch:
+`feat/p5-auth-foundation`.
+
+- `worker/src/bulkimport.js` (new, pure, no DB): `parseCsv` (RFC4180-style —
+  quoted fields with commas/newlines/escaped quotes, CRLF, header-keyed rows),
+  `planPartyImport` (reuses `validateParty`), `planStockImport`. Each builder
+  returns `{ valid, errors:[{line,error}] }` so a bad row is reported by line,
+  not fatal.
+- **CSV, not XLSX, on purpose:** a real `.xlsx` is a binary ZIP+XML format that
+  needs a library (a new dependency requiring approval). CSV is the common bulk
+  export and parses correctly with zero dependency; an XLSX→rows adapter can be
+  added later without touching the planners or routes.
+- `worker/src/index.js`: `POST /parties/import` (`admin.all`) and
+  `POST /stock/import` (`inventory.write`). `readCsvBody` accepts a raw
+  `text/csv` body or JSON `{ csv }`. Party import inserts each valid party and,
+  when an opening balance is set, posts the balanced opening-balance voucher —
+  per row, in its own batch — and reports validation failures and duplicate
+  codes without aborting the file (all-bad → 400). Stock import adds a FIFO lot
+  and posts **Dr Stock / Cr Stock Adjustment (3100)** for each valid existing
+  good; unknown items and services are reported.
+- Tests: `bulkimport.test.js` (9 pure — CSV edge cases, party/stock planning),
+  `bulk-import-http.test.js` (8 — create+report, duplicate reported not fatal,
+  JSON body, till denied, stock lots + trial net 0, service rejected, all-bad
+  400, empty body 400). Registered in both scripts.
+- **Verified:** `npm run test:unit` = **549/549 pass, 0 fail** (was 532; +17,
+  zero regressions). `node --check` clean. `git diff --ignore-all-space` shows
+  only the intended index.js lines. No production migration/deploy.
+- **Next action (RESUME HERE):** remaining beta backend item is **party groups**
+  (optional grouping for parties); after that the beta is **Android-side only** —
+  faster POS layout, API connection, and the beta APK (built via Codemagic/
+  GitHub Actions, not locally) — and finally **geofencing** (Phase 7, DPDP
+  opt-in, LAST). Re-confirm the 549/549 baseline first. Production deploy of
+  migrations 0018-0022 is a separate owner-approved step.
+
+### Stock add/remove adjustments — 2026-10-15 (SUPERSEDED AS CURRENT)
+
+**Beta Slice 5 delivered — stock add/remove adjustments, verified.** Branch:
+`feat/p5-auth-foundation`.
+
+- Migration `0022_stock_adjustments.sql` (additive, posts nothing by itself):
+  `stock_adjustments` (company_id, product_id FK, direction in|out, qty>0,
+  cost_paise, reason CHECK, txn_date, client_ref unique per company,
+  voucher_ref). Does NOT touch draft `0006`.
+- `worker/src/index.js`:
+    - `POST /stock-adjustments` (`inventory.write`): **in** posts
+      **Dr Stock(1200) / Cr Stock Adjustment(3100)** and adds a FIFO lot at
+      `cost_paise`; **out** consumes FIFO lots via `planConsume` and posts
+      **Dr Goods Written Off(5100) / Cr Stock(1200)** at the exact cost removed.
+      Reasons: in = found/recount_up/production_in, out = recount_down/shrinkage.
+      Idempotent on client_ref; one atomic D1 batch; insufficient stock → 409;
+      a concurrent CHECK failure rolls back → 409.
+    - `GET /stock-adjustments` (`inventory.read`): list + filter.
+- **COMPLIANCE GATE (AGENTS.md 5.2, spec 3.6):** damage / theft / free_sample /
+  expiry are **refused (409)** with a message that they are Section 17(5)(h)
+  events needing the separate CA-reviewed ITC-reversal workflow. This slice only
+  covers quantity corrections that do not themselves trigger an ITC reversal.
+- **Open CA question:** whether a recount_down/shrinkage of input-taxed goods
+  requires proportionate ITC reversal under 17(5)(h). Currently allowed and
+  flagged; if a CA says it needs reversal, stock-out must be gated too.
+- Tests: `stock-adjustments-http.test.js` (9 — in posts + sellable lot, out
+  posts exact FIFO cost + reduces lot, trial balance net 0, ITC reasons refused,
+  reason/direction mismatch 400, over-draw 409, idempotency, service refused,
+  list/filter). Used a fresh `widget` good because the seeded `espresso` ships
+  with 100 units in `stock_lots`.
+- **Verified:** `npm run test:unit` = **532/532 pass, 0 fail** (was 523; +9,
+  zero regressions). `node --check` clean. `git diff --ignore-all-space` shows
+  only the intended index.js lines. Migration `0022` additive; no production
+  migration/deploy/sale.
+- **Next action (RESUME HERE):** next beta slice is **bulk party/stock import
+  (XLS/CSV)**, then the Android side — faster POS layout, API connection, and
+  the beta APK — and finally geofencing (Phase 7, DPDP opt-in LAST). Re-confirm
+  the 532/532 baseline first. Backend beta items remaining: bulk import, party
+  groups; Android items: POS layout, API connect, APK. Production deploy of
+  migrations 0018-0022 is a separate owner-approved step.
+
+### Party ledger — credit-sale invoices + per-entry FIFO aging — 2026-10-15 (SUPERSEDED AS CURRENT)
+
+**Beta Slice 4b delivered — resolved the party-ledger limitation.** Branch:
+`feat/p5-auth-foundation`. Credit sales are now attributed to a customer and
+appear in their ledger; aging ages real document dates.
+
+- Migration `0021_party_invoices.sql` (additive, posts nothing, no sale journal
+  change): `party_invoices` (company_id, party_id FK, `sale_ref`, amount_paise,
+  invoice_date) + unique `(company_id, sale_ref)` + date index. Deliberately NO
+  `sales.party_id` column — attribution is by `sale_ref`, which avoids coupling
+  every existing sale test to the party module. Does NOT touch draft `0006`.
+- `worker/src/index.js` `recordSale`: accepts an optional `party_id`. When
+  present it must be an active **customer** (404/409 otherwise), and when the
+  sale is on **credit** (so it raised Sundry Debtors) a `party_invoices` row is
+  written in the SAME batch as the sale. A paid (cash/bank) sale creates no
+  receivable, so no attribution. **No journal amount or account changed** — the
+  credit sale already posted Dr Debtors; this only attributes it.
+- `worker/src/index.js` `partyLedger` rewritten: merges opening balance +
+  credit-sale invoices (debits that raise a customer's outstanding) + receipts/
+  payments (reduce it) into one chronological statement with a signed running
+  balance, and does **per-entry FIFO aging** — reductions are applied
+  oldest-first against the outstanding debits, and whatever remains of each
+  debit is aged by its OWN date into 0_30/31_60/61_90/90_plus. This replaces the
+  earlier single-bucket model.
+- Tests: `party-ledger-http.test.js` +5 (invoice shows in ledger = the sale's
+  recorded total; a cash sale with a party creates no receivable; a sale to a
+  supplier party is 409; a receipt settles the oldest invoice first and aging
+  reflects each date; an unpaid old invoice ages into 90_plus). 15/15 in-file.
+- **Verified:** `npm run test:unit` = **523/523 pass, 0 fail** (was 518; +5,
+  zero regressions — the recordSale change broke nothing because there is no new
+  `sales` column). `node --check` clean. `git diff --ignore-all-space` shows
+  only intended lines (index +137/-29, test +93). Migration `0021` additive; no
+  production migration/deploy/sale.
+- **Remaining (documented) follow-up:** supplier **bills** (a credit purchase
+  attributed to a supplier, the mirror of a customer invoice) are NOT yet in the
+  ledger — purchases lack a clean idempotency key, so doing them correctly is a
+  separate bounded slice. The party ledger currently covers: opening balance,
+  credit-sale invoices (customers), and manual receipts/payments.
+- **Next action (RESUME HERE):** the next beta slice is **stock add/remove
+  flows** (inventory in/out beyond the opening-stock path). Optional earlier:
+  the supplier-bill mirror of this slice. Re-confirm the 523/523 baseline first.
+
+### Party ledger / debit-credit — 2026-10-15 (SUPERSEDED AS CURRENT)
+
+**Beta Slice 4 delivered — party receipts & payments (debit/credit) + party
+ledger/statement, verified.** Branch: `feat/p5-auth-foundation`. Owner chose
+Option B (schema + posting) and confirmed the four journals.
+
+- Migration `0020_party_transactions.sql` (additive, posts nothing by itself):
+  `party_transactions` — company-scoped, `party_id` FK to parties, `kind`
+  receipt|payment, `mode` cash|bank|upi|card, `amount_paise`>0, `txn_date`,
+  `client_ref` (unique per company, idempotency), `voucher_ref`, actor/
+  business-date. Does NOT touch draft `0006`.
+- `worker/src/ledger.js`: `partyReceiptPaymentVoucherLines({ kind, mode,
+  amountPaise })`. Confirmed journals:
+    - customer receipt, cash:        Dr 1000 Cash / Cr 1100 Debtors
+    - customer receipt, bank/upi/card:Dr 1010 Bank / Cr 1100 Debtors
+    - supplier payment, cash:        Dr 2000 Creditors / Cr 1000 Cash
+    - supplier payment, bank/upi/card:Dr 2000 Creditors / Cr 1010 Bank
+  Mode restricted to a real money-movement set (`credit`/`cheque` refused —
+  a receipt/payment is cash moving, not another receivable/payable). Rejects
+  non-positive/float amount and unknown kind via UnbalancedVoucher.
+- `worker/src/index.js` (all `admin.all`):
+    - `POST /parties/:id/receipts`, `POST /parties/:id/payments` — shared
+      `recordPartyTransaction`: validates client_ref/amount/txn_date/narration;
+      idempotent on client_ref (same party+kind+amount → 200 duplicate, else
+      409); party must exist + be active; a receipt requires a customer and a
+      payment a supplier (else 409); posts the voucher
+      (type party_receipt/party_payment, ref=client_ref) in ONE atomic D1 batch
+      with the party_transactions row.
+    - `GET /parties/:id/ledger` — pure read: opening balance + every receipt/
+      payment in date order, a running `balance_paise` in the party's natural
+      direction (customer owes us = positive; supplier owed by us = positive);
+      each receipt/payment reduces the outstanding; aging buckets
+      0_30/31_60/61_90/90_plus on the net outstanding; `as_of` query (default
+      today). Posts nothing.
+- Tests (tests-first): +5 ledger builder tests in `ledger.test.js` (now 25);
+  `party-ledger-http.test.js` (10 — exact Cash/Debtors & Creditors/Bank
+  journals + trial balance net 0, idempotent duplicate + changed-ref 409,
+  receipt-vs-supplier / payment-vs-customer 409, credit-mode 400, running
+  balance over opening + receipts, 90_plus aging, supplier ledger, till denied,
+  inactive-party 409). Registered in BOTH `test` and `test:unit`.
+- **Verified:** `npm run test:unit` = **518/518 pass, 0 fail** (was 503; +15,
+  zero regressions). `node --check` clean on `index.js`, `ledger.js`.
+  `git diff --ignore-all-space` shows only intended lines (index +201, ledger
+  +36); no existing posting/tax/numbering logic changed. Migration `0020`
+  additive; no production migration/deploy/sale.
+- **Known limitation (honest):** aging is a simplified single-bucket model — it
+  ages the whole net outstanding from the opening/earliest date to `as_of`, not
+  per-invoice FIFO aging, because sales/purchases are not yet party-linked.
+  Linking documents to parties (so true invoice-level aging and auto-settlement
+  work) is a later slice.
+- **Next action (RESUME HERE):** The next beta slice is **stock add/remove
+  flows** (inventory in/out beyond the current opening-stock path), then bulk
+  XLS import, geofencing (Phase 7, DPDP opt-in LAST), then Android/POS-layout +
+  API-connect + APK. Re-confirm the 518/518 baseline first. Applying `0019`/
+  `0020` to production is a separate owner-approved step.
+
+### Sales / UPI QR collection — 2026-10-14 (SUPERSEDED AS CURRENT)
+
+**Beta Slice 3 delivered — merchant UPI VPA settings + UPI payment-URI builder,
+verified.** Branch: `feat/p5-auth-foundation`. Non-posting: this builds the
+standard BHIM/UPI deep link for a counter QR; it creates and settles NO sale.
+
+- `worker/src/upi.js` (new, pure, no DB, no posting): `buildUpiUri({ vpa,
+  payeeName, amountPaise, note, txnRef })` → canonical
+  `upi://pay?pa=&pn=&am=&cu=INR&tn=&tr=`. The `am` field is EXACT rupees.paise
+  assembled from integer paise (no float divide). All params URL-encoded so a
+  name/note with spaces/`&`/`#` cannot corrupt the URI. `validateUpiVpa`
+  shape-checks `name@handle` (address ≥2, handle ≥2) and lower-cases.
+- `worker/src/index.js`: `merchant_upi_vpa` + `merchant_upi_name` added to
+  `WRITABLE_SETTINGS`; `putSettings` shape-validates the VPA (rejects malformed
+  → 400) and `settingValue` stores it lower-cased (mirrors `state_code`);
+  `GET /shop` surfaces both; new route `GET /upi/payment-uri?amount_paise=&note=&ref=`
+  gated `sales.create` (so a till/sales session at the counter can call it).
+  Handler reads the amount, loads the merchant VPA/name (payee falls back
+  legal_name → "Merchant"), returns `{ uri, amount_paise, vpa, payee_name }`
+  plus an explicit note that a QR is NOT a payment confirmation; 409 when no VPA
+  is configured, 400 on a non-positive/non-integer amount.
+- Tests (tests-first): `upi.test.js` (9 pure — canonical URI, exact amount
+  formatting incl. 0.01 and large, note/ref encoding, zero/negative/float/
+  non-integer rejection, VPA validation/normalisation) and `upi-http.test.js`
+  (7 — settings round-trip + lower-case in `/shop`, malformed VPA 400,
+  exact-URI build, payee fallback, no-VPA 409, bad-amount 400, till token may
+  generate a URI but creates no sale/voucher). Registered in BOTH `test` and
+  `test:unit`.
+- **Verified:** `npm run test:unit` = **503/503 pass, 0 fail** (was 487; +16,
+  zero regressions). `node --check` clean on `index.js`, `upi.js`.
+  `git diff --ignore-all-space` shows only the intended ~73 index.js lines; no
+  posting/tax/numbering/ledger logic changed. Nothing posts.
+- **Next action (RESUME HERE):** The next beta slice is **party ledger /
+  debit-credit** — a running per-party ledger over the posted vouchers (reads
+  the party master from Slice 2; the opening-balance voucher already feeds it),
+  with aging buckets. Confirm with the owner whether any new posting (e.g.
+  receipts/payments against a party) is in scope before writing posting code;
+  a pure read/report over existing vouchers posts nothing. Re-confirm the
+  503/503 baseline first. Later: stock add/remove, bulk XLS import, geofencing
+  (Phase 7, DPDP opt-in LAST), Android/POS-layout + API-connect + APK.
+
+### Phase 6 party master — 2026-10-14 (SUPERSEDED AS CURRENT)
+
+**Beta Slice 2 delivered — party master with opening-balance ledger posting,
+verified.** Branch: `feat/p5-auth-foundation` (continuing the beta track). The
+owner has standing approval for the multi-phase beta (see the Slice-1 owner
+decision below) and confirmed the opening-balance journal before posting code
+was written.
+
+- Migration `0019_parties.sql` (additive, posts NOTHING by itself): `parties`
+  table — per-company unique `code`, `party_type` CHECK customer|supplier,
+  `gstin`, contact/address, `credit_limit_paise`/`credit_days`, and an opening
+  balance held as a NON-NEGATIVE `opening_balance_paise` + `opening_balance_dir`
+  CHECK dr|cr|none + `opening_balance_as_on` date (never a signed float). A
+  table-level CHECK enforces none⇔zero and dr/cr⇔positive. Indexes
+  `idx_parties_company_code` (unique) and `idx_parties_company_type`. Seeds one
+  new equity account `3200 Opening Balance Equity`. Does NOT touch the forbidden
+  draft `0006`.
+- `worker/src/parties.js` (new, pure, no DB, no posting): `validateParty`
+  (partial-aware). Opening-balance fields are creation-only — a PATCH that
+  mentions any of them is rejected, because the balance is a posted, immutable
+  ledger entry. GSTIN is shape-checked only (no checksum/registry call).
+- `worker/src/ledger.js`: added `ACC.OPENING_BALANCE_EQUITY = '3200'` and the
+  pure `partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise })`
+  builder. Posts to the control accounts against the equity suspense, direction
+  explicit so a sign error cannot flip a receivable into a payable:
+    - customer dr (owes us):        Dr 1100 Debtors   / Cr 3200 Opening Bal Equity
+    - customer cr (advance/we owe): Dr 3200           / Cr 1100 Debtors
+    - supplier cr (we owe):         Dr 3200           / Cr 2000 Creditors
+    - supplier dr (advance paid):   Dr 2000 Creditors / Cr 3200
+  Every entry is `buildVoucher`-balanced; the builder rejects non-positive/float
+  amounts, unknown direction and unknown party type.
+- `worker/src/index.js`: routes `GET /parties`, `GET /parties/:id`,
+  `POST /parties`, `PATCH /parties/:id`, ALL gated `admin.all`. Party master is
+  back-office data; the legacy till token carries `inventory.read` (to read the
+  catalog), so gating at `admin.all` keeps the public till OUT of party data
+  (GSTINs, credit terms, balances). A later slice can add a dedicated
+  `parties.read` for sales-role sessions when the party-ledger UI needs it.
+  `POST /parties` writes the party row and, when a dr/cr opening balance is set,
+  the balanced opening-balance voucher in ONE atomic `env.DB.batch` via
+  `voucherStatements` (ref `OB-<code>`, date = the as-on date). Idempotent: a
+  duplicate code collides on the UNIQUE index → 409 and posts no second voucher.
+  PATCH refuses opening-balance edits (immutability).
+- Tests (tests-first): `parties.test.js` (16 pure validation),
+  `parties-http.test.js` (13 — create with/without balance, exact Dr/Cr for
+  customer & supplier, trial balance net 0, idempotent-duplicate→409-one-voucher,
+  invalid-balance writes nothing, till-token denied, PATCH immutability,
+  per-company isolation, 0019 schema + indexes + 3200 account, zero-posting
+  invariant, DB CHECK). Registered in BOTH `test` and `test:unit`. 6 new ledger
+  builder tests added to `ledger.test.js`.
+- **Verified:** `npm run test:unit` = **487/487 pass, 0 fail** (was 452
+  baseline; +35, zero regressions). `node --check` clean on `index.js`,
+  `ledger.js`, `parties.js`. `git diff --ignore-all-space` shows only the ~45
+  intended ledger lines and ~197 index.js lines (the raw diff is inflated by
+  repo CRLF/LF churn; no posting/tax/numbering logic changed). Migration `0019`
+  additive; no production migration, deployment or sale performed.
+- **Next action (RESUME HERE):** The next beta slice in the owner's order is
+  **sales enhancements + UPI QR**, then **party ledger / debit-credit** (which
+  reads the party master built here), then stock add/remove, bulk XLS import,
+  geofencing (Phase 7, DPDP opt-in LAST), then Android/POS-layout + API-connect
+  + APK. Re-confirm the 487/487 baseline first. A later slice may add a
+  `parties.read` permission so sales-role sessions can view parties without
+  `admin.all`. Applying `0019` to production is a separate owner-approved step.
+
+### Phase 5 login/session foundation — 2026-10-14 (SUPERSEDED AS CURRENT)
+
+**Owner decision on record:** the owner explicitly approved an out-of-phase jump
+from Phase 3 to build a multi-phase **beta**, "starting with the Phase 5
+login/session foundation. Build real server-side auth, not the old drafts." This
+overrides the prior BLOCKED gate for this specific, owner-approved beta track.
+The beta scope the owner stated: registration/login, sales (cash/credit/bank,
+UPI QR), party management (debit/credit) + groups, stock add/remove, geofencing
+(set shop), bulk party/stock via XLS, a faster POS layout, API connection, and a
+beta APK. This is being built in **approved bounded slices**, foundation first.
+
+**Slice 1 delivered — real server-side auth (Phase 5), verified.**
+**Branch:** `feat/p5-auth-foundation` (new, off `feat/p3-over-time-billing`).
+
+- Migration `0018_auth_users_sessions.sql` (additive, posts nothing): `auth_users`
+  (per-company unique username, PBKDF2 password hash, role CHECK, failed-attempt
+  lockout columns, actor/created seams) and `auth_sessions` (SHA-256 token hash
+  PK, user FK, expiry, revoke). It does NOT touch or activate the forbidden draft
+  migration `0006`, which stays dead.
+- `worker/src/userauth.js` (new, separate from the deferred draft `auth.js`):
+  PBKDF2-SHA-256 (210k iters) hash/verify, session token gen + SHA-256 hashing,
+  role→permission map (owner/admin→admin.all; sales/inventory/accountant/auditor
+  scoped), `createUser` (first user of a company forced to `owner`),
+  `authenticateLogin` (active/lockout checks, lock after 5 failures, no username
+  enumeration), `createSession`, `resolveSession`, `revokeSession`.
+- `worker/src/index.js`: session tokens resolved only AFTER legacy tokens miss
+  (so the legacy no-DB invariant holds — `auth-legacy.test.js` 15/15 unchanged).
+  New routes: public `POST /auth/register` (bootstrap first owner; otherwise
+  requires an owner/admin session) and `POST /auth/login`; session-gated
+  `POST /auth/logout` and `GET /auth/me`. Legacy till/admin tokens keep working.
+- Tests: `userauth.test.js` (11), `auth-migration.test.js` (4),
+  `auth-session-http.test.js` (14) — bootstrap owner, open-registration lockout,
+  login→token→protected route, role scoping, logout revocation, 5-strike lockout,
+  no-enumeration, cross-company isolation, no password/hash leakage, malformed
+  tokens, validation. Registered in both `test` and `test:unit`.
+- **Verified:** `npm run test:unit` = **452/452 pass, 0 fail** (was 423 baseline;
+  +29, zero regressions; log `.cloud-verification/p5-test-run2.log`). `node --check`
+  clean on `index.js` and `userauth.js`. One recorded test updated honestly:
+  `api-recovery.test.js` asserted `/auth/login` returns 404 ("draft not
+  activated"); it now reflects the approved reality that login/register/me are
+  real routes while `/users`, `/api-keys`, `/audit-log` remain inactive drafts
+  (404, DB-free). No test was weakened to pass.
+- **Not built yet (later approved beta slices):** MFA, API keys, the party
+  module, stock UI, geofencing (Phase 7, DPDP opt-in), UPI QR, bulk XLS import,
+  the POS layout rework, Android app changes, API deployment, and the APK build.
+- **Known cosmetic note:** the `index.js` diff is large due to repo-wide CRLF/LF
+  churn (the file is uniformly CRLF now); `git diff --ignore-all-space` shows only
+  the ~126 intended new lines. No posting/tax/numbering/ledger logic changed.
+- **Next action (RESUME HERE — do this when the owner says "resume"):**
+  The owner has standing approval for the multi-phase **beta** (see the owner
+  decision at the top of this card). Branch `feat/p5-auth-foundation` is pushed
+  to `origin` (`github.com/saikatx21/hisab`) and in sync; Slice 1 is complete.
+  **On resume, start the NEXT beta slice: the party master (Phase 6).** Do not
+  re-ask whether the beta is approved — it is. Follow the normal loop:
+    1. `cd worker && npm install` (Codespaces), then `npm run test:unit`
+       to re-confirm the **452/452** baseline before changing anything.
+    2. Write a short plan for the party master (schema `0019_parties.sql`:
+       parties with per-company id, type customer/supplier, GSTIN, address,
+       credit terms, opening balance Dr/Cr with as-on date; server routes
+       GET/POST/PATCH `/parties`; opening-balance journal via the ledger
+       service — Dr Debtors / Cr Opening Balance Equity for a customer, mirror
+       for a supplier). Confirm the opening-balance posting with the owner
+       before writing posting code (it touches the ledger).
+    3. Tests first (migration-chain + HTTP), implement, verify full suite,
+       self-review, commit on this branch, update this card.
+  Later beta slices in order: sales enhancements + UPI QR, party ledger/
+  debit-credit, stock add/remove flows, bulk XLS import, geofencing (Phase 7,
+  DPDP opt-in LAST), then the Android/POS-layout + API-connect + APK slices.
+  No production migration, deployment, or sale has been performed. Applying
+  `0018` to production and building the beta APK are separate owner-approved
+  steps, not part of a code slice.
+
+
+### Phase 3 service-foundation checkpoint — 2026-10-13 (CURRENT)
+
+**Active phase:** Phase 3 service module — Slices A–D.1 delivered, billing
+**Steps 1, 2, 3, 4 and bounded Step 5 are delivered and verified**. Step 5 is
+limited to an approved `TM_HOURLY` / `OVER_TIME_RIGHT_TO_INVOICE` project.
+**Branch:** `feat/p3-over-time-billing`.
+**Next action:** review the Step 5 diff and decide whether to commit/push it.
+Step 6 (deferred/AMC), generic input/output progress, advance adjustment and
+service GSTR-1 reporting remain separate. Live posting still requires the owner to set
+  `accounting_framework` + `accounting_framework_confirmed=1` from real entity
+  facts and approve engagement types with real management + CA names; the server
+  never fabricates either.
+
+### BLOCKED — beta party/geofencing/login task vs phase discipline — 2026-10-14
+
+An orchestrated ("Lancelot") session requested resuming a **beta** thread:
+party-linked foreground geofencing with cached areas, and a login/session
+foundation required before geofence access. Investigation result:
+
+- **No party, geofencing, or login/session code exists** in `worker/src/` or
+  `android/`. `grep` for `geofenc|session|login|party|jwt|password` matched only
+  `worker/src/auth.js` (the deferred draft, whose own header states "Password,
+  JWT, MFA, RBAC and audit helpers remain deferred draft functionality"; active
+  middleware accepts only the two legacy till/admin tokens) and
+  `client-update.js`. No files named party/geofence/login/session anywhere.
+- **Phase mapping (AGENTS.md §3 + spec):** Party master = spec §9 → **Phase 6**.
+  Login/session/RBAC → **Phase 5**. Geofencing/location tracking → **Phase 7**
+  (DPDP opt-in, sales-rep role only). The project is mid-**Phase 3**.
+- The authoritative resume card, `HANDOFF.md`, and the synced `prompt.txt` all
+  **explicitly forbid** starting Phase 5 RBAC and Phase 6 party/WhatsApp work
+  without a separate approved bounded plan.
+
+**Decision required (not auto-resolvable):** AGENTS.md §3, §13 and §15 Rule 11
+require stopping and asking before building outside the current phase. An "auto
+mode approved" orchestrator flag does not override the project's own phase gates
+or the propose-and-confirm rule for identity/location features. No code was
+written for the beta thread. The honest resume point is this decision gate.
+
+**Where the previous AI model stopped:** end of **Phase 3, Step 5** (bounded
+`TM_HOURLY` over-time accrual + milestone invoice), commit `ad1593d` on
+`feat/p3-over-time-billing`, pushed and matching `origin`, working tree clean,
+Worker suite 423/423. The resume card's prior "Next action" (review/commit/push
+Step 5) is already satisfied.
+
+#### Step 5 — hourly over-time accrual + milestone invoice — 2026-10-13
+
+- Migration `0017_service_over_time.sql` is additive. It binds projects to an
+  engagement type, stores immutable accrual/timesheet evidence, records
+  contract-asset allocations and deferred-revenue releases, and adds database
+  limits for over-allocation. It creates no vouchers.
+- Admin-only `POST /service-revenue/accrual` uses the frozen per-timesheet
+  `rate_paise` and shared integer `divRound(minutes × rate_paise, 60)`. It posts
+  **Dr Unbilled Revenue (1110) / Cr Service Income (4100)**, or releases
+  **Deferred Revenue (2020)** first when an invoice was posted ahead of earning.
+- Admin-only `POST /service-milestone-invoices` applies available earned asset
+  oldest-first, sends billed-above-earned taxable value to Deferred Revenue, and
+  posts **Dr Debtors / Cr Unbilled Revenue / Cr Deferred Revenue / Cr Output GST
+  / ± Round Off**. It never credits Service Income. Advance adjustment is
+  rejected and GSTR-1 service reporting is deferred.
+- Focused Step 5 tests: **22/22 passed**. Full Worker unit suite: **423/423
+  passed**. `node --check` and targeted migration-chain fixtures passed.
+- No production migration, deployment, database change, sale, commit or push was
+  performed.
+
+**Step 5 open compliance/product questions:** the invoice route now requires a
+CA-reviewed, date-effective `service_gst_rate_history` row for the SAC on the
+invoice date; production onboarding must seed and maintain those rows. The route
+only applies accruals whose period-end work is not after the invoice date and
+rejects an invoice that would bypass an existing later accrual; a CA should
+confirm the closed-period/backdated correction policy.
+Milestone references are required for audit but partial/repeated milestone
+semantics are not yet enabled as a separate contract policy.
+
+#### Step 2 — point-in-time WIP at cost — 2026-10-13
+
+- Migration `0016_service_wip.sql` (additive): `service_wip_entries`,
+  one-time `service_wip_timesheets` allocation guards, and release records.
+  The migration creates no vouchers.
+- `ledger.js`: `serviceWipAccrualVoucherLines` posts **Dr WIP Services / Cr
+  Cost of Services**; `serviceWipReleaseVoucherLines` reverses the exact cost.
+- `index.js`: admin-only `POST /service-wip/accrual` requires a confirmed
+  framework, an APPROVED `POINT_IN_TIME` engagement, a company-scoped project,
+  unbilled billable timesheets, an explicit CTC-based hourly costing rate and a
+  documented explicit overhead amount when overhead is present. It never uses a
+  billing rate to value WIP. `POST /service-wip/:ref/release` requires a posted
+  service invoice, releases the exact WIP balance atomically, and marks the
+  allocated timesheets billed.
+- Tests: `service-wip-ledger.test.js` and `service-wip-http.test.js` — **10/10
+  focused tests passed**. Full Worker suite is **401/401 passed** (was 391;
+  +10, zero regressions); `node --check` and targeted diff checks passed.
+- Migration `0006` remains untouched; no production migration, deployment or
+  production sale was run.
+
+#### Step 3 — service advance receipt (GST on receipt) — 2026-10-13
+
+- Migration `0014_service_receipts.sql` (additive): `service_receipts`
+  (`is_advance`, `receipt_mode` cash|bank, `advance_tax_basis`
+  INCLUSIVE/EXCLUSIVE, taxable/GST split, `place_of_supply`, idempotency
+  `client_ref`) + a receipt-voucher series (`RV`). No posting in the migration.
+- `ledger.js`: `advanceReceiptVoucherLines` — **Dr Cash/Bank / Cr Advance from
+  Customer / Cr Output CGST/SGST/IGST**, `buildVoucher`-balanced, rejects any
+  mode other than cash/bank (an advance is real money in, not a credit).
+- `index.js`: `POST /service-receipts` (`sales.create`). GST is payable on
+  receipt (CA Q3): `advanceTaxSplit` (INCLUSIVE back-calc / EXCLUSIVE add-on) +
+  `splitByPlace`; `RV` FY numbering; idempotent on `client_ref`; one D1 batch.
+  **GATE:** `accounting_framework_confirmed = '1'`. (Advances need no APPROVED
+  engagement because no revenue is recognised — Service Income does not move.)
+- Tests: `advance-receipt-ledger.test.js` (5), `service-receipt-http.test.js`
+  (8) — GST-on-receipt-not-revenue, inclusive re-sum, inter-state IGST, cash
+  mode, EXCLUSIVE basis, idempotent, `RV` numbering, trial balance net 0, gate.
+- **Verified:** `npm run test:unit` = **379/379** (was 366; +13, zero
+  regressions). `node --check` clean. Full chain `0001-0014` applied. Migration
+  `0006` untouched; no production/deploy/sale.
+
+#### Step 4 — TDS-adjusted receipt + reviewed 26AS reconciliation — 2026-10-13
+
+- Migration `0015_tds_receipts_26as.sql` (additive): extends
+  `service_receipts` with invoice settlement/TDS snapshots and idempotency
+  fingerprint; adds `tds_receipt_allocations` with date-effective section,
+  payment-code and certificate snapshots; and append-only 26AS reconciliation
+  event/header lines. Existing advance rows remain valid and are marked with
+  their gross received amount.
+- `ledger.js`: `tdsReceiptVoucherLines` posts the CA-confirmed direct treatment:
+  **Dr Bank + Dr TDS Receivable / Cr Sundry Debtors**. It rejects inconsistent
+  integer-paise totals and emits no GST or Service Income lines.
+- `index.js`: `POST /service-receipts` now accepts explicit
+  `is_advance: false` against a posted service invoice. It requires bank mode,
+  framework confirmation, date-effective confirmed TDS configuration, exact
+  allocation totals, invoice outstanding limits and stable idempotency. It
+  records actual client-declared TDS without recomputing statutory deductions.
+  Admin-only `POST /service-receipts/:ref/26as-reconcile` records reviewed
+  partial/exact matches without editing the original receipt or voucher.
+- Tests: `tds-receipt-ledger.test.js` and
+  `service-tds-receipt-http.test.js`; existing advance receipt tests now apply
+  migration `0015`. Worker suite is **391/391 passed** (was 379; +12, zero
+  regressions); focused Step 4 tests are **12/12**; `node --check` is clean.
+- Accounting choice is explicit: the canonical CA answer's direct
+  `TDS Receivable` treatment is implemented. The existing `TDS Mismatch /
+  Recoverable` account remains available for future reviewed correction flows;
+  exact 26AS matching is recorded as an audit event with no second voucher.
+- Migration `0006` remains untouched; no production migration, deployment or
+  production sale was run.
+
+#### Step 1 — point-in-time service invoice posting — 2026-10-13
+
+- Migration `0013_service_invoices.sql` (additive): `service_invoices` +
+  `service_invoice_lines` (per-line SAC + GST split, `engagement_type_code`,
+  `place_of_supply`, idempotency `client_ref`, actor/business-date) and a
+  `service_invoice_series` (`SV`). No standalone posting in the migration.
+- `index.js`:
+  - `WRITABLE_SETTINGS` extended so the owner can set `accounting_framework`,
+    `accounting_framework_confirmed`, the entity facts, and `service_invoice_series`
+    via `PUT /settings` — the server never defaults the confirmation true.
+  - `GET /service-engagement-types`; `POST /service-engagement-types/:code/approve`
+    (admin-only) which **requires both** `approved_by_management` and
+    `approved_by_ca` (owner-supplied) and flips status to `APPROVED`.
+  - `POST /service-invoices` (`sales.create`): posts the point-in-time entry
+    **Dr Sundry Debtors / Cr Service Income / Cr Output GST / ± Round Off** by
+    reusing the already-tested `saleVoucherLines` (service-only, credit). GST is
+    per line via `splitByPlace`; FY-scoped `SV` numbering; idempotent on
+    `client_ref`; one D1 batch.
+  - **DOUBLE GATE (refuses 409):** unless `accounting_framework_confirmed = '1'`
+    AND the engagement type is `APPROVED` AND its `recognition_method` is
+    `POINT_IN_TIME`.
+- Tests: `test/service-invoice-http.test.js` (8) — framework-unconfirmed refusal,
+  not-APPROVED refusal, approval needs both signatures, non-POINT_IN_TIME refusal,
+  correct intra-state entry (Dr Debtors 1,18,000 / Cr Service Income 1,00,000 /
+  Cr CGST 9,000 / Cr SGST 9,000), inter-state IGST 18,000, trial balance net 0,
+  idempotent retry, till-token approval denied.
+- **Verified:** `npm run test:unit` = **366/366** (was 358; +8, zero
+  regressions). `node --check` clean. Full chain `0001-0013` applies; a
+  standalone run showed 409 while unconfirmed, then 201 `SV/26-27/0001` once
+  framework-confirmed + engagement approved. Migration `0006` untouched; no
+  production/deploy/sale.
+
+#### Slice D.1 — service billing GATING + TDS refinement (CA final answers) — 2026-10-13
+
+- Canonicalised the superseding CA opinion into `docs/answer.md` (removed the
+  duplicate `answer1.md` and `answer (1).md`; fixed a stray leading char).
+- Migration `0012_service_billing_gating.sql` (additive, no posting):
+  - `tds_section_master` gains `payment_code`; seeded 194C→`1023`/`1024`,
+    194H→`1006`, 194-O→`1035` (**0.1%**), 194J(a)→`1026`, 194J(b)→`1027`; all
+    `verify` flags **cleared** (CA confirmed).
+  - entity-fact settings (`entity_listed`, `entity_net_worth_paise`,
+    `entity_in_ind_as_group`, `entity_ind_as_voluntary`,
+    `accounting_framework_basis`) — blank until onboarding.
+  - `service_engagement_type` table: `recognition_method`, `measure_of_progress`,
+    `tax_method` (`POC`/`PROJECT_COMPLETION_LE_90D`/`STRAIGHT_LINE`),
+    `contract_duration_days`, `advance_tax_basis` (default `INCLUSIVE`),
+    `tds_section_code`, `status` (`PROPOSED`/`APPROVED`) + sign-off columns, and a
+    **DB CHECK that APPROVED requires both management and CA signatures**. Seeded
+    the CA's 7-row PROPOSED classification; **nothing APPROVED**.
+- `worker/src/services.js`: `engagementPostingAllowed(status)` (true only for
+  `APPROVED`) and `advanceTaxSplit(amountPaise, rateBps, basis)` (tax-inclusive
+  back-calc via `divRound`, remainder to tax so parts re-sum exactly).
+- Tests: `service-billing-gating.test.js` (7), `service-billing-gating-migration.test.js`
+  (7); registered. **Verified:** `npm run test:unit` = **358/358** (was 344; +14,
+  zero regressions); `node --check` clean; full chain `0001-0012` on disposable
+  sqlite: 6 TDS codes correct, 194-O 10 bps, 0 `verify`, 7 engagement types / **0
+  APPROVED**, DB refuses APPROVED without signatures, **0 vouchers (trial balance
+  unaffected)**. Migration `0006` untouched; no production/deploy/sale/posting.
+
+#### Slice D — service posting FOUNDATION from CA answers — 2026-10-13
+
+- Source: `docs/answer.md` (CA opinion on `docs/phase3-ca-brief.md`). This slice
+  loads the answer's structural consequences **without posting anything**.
+- Migration `0011_service_posting_foundation.sql` (additive): 8 new accounts
+  (`1110` Unbilled Revenue, `1210` WIP Services, `1330` TDS Receivable, `1340`
+  TDS Mismatch, `2010` Advance from Customer, `2020` Deferred Revenue, `2030`
+  Refund Liability, `5110` Cost of Services); `accounting_framework` (default
+  `as`) + `accounting_framework_confirmed` (`0`) settings; three date-effective
+  TDS tables — `tds_section_master` (6 seeded rows, rates in basis points,
+  thresholds in paise, 4 rows carrying the CA's `[verify]` flag),
+  `service_tds_map`, `client_tds_override`.
+- `worker/src/ledger.js`: `ACC` map extended with the 8 codes (reference by
+  name, not literal). `worker/src/services.js`: `resolveTds()` pure helper —
+  date-effective, payee-type aware, with s.197 certificate override.
+- Tests: `test/tds.test.js` (9) and `test/service-posting-foundation.test.js`
+  (7, applies the full chain and asserts accounts/config seeded, framework
+  default, `verify` flags, and **0 vouchers / 0 voucher lines**). Registered in
+  `test`/`test:unit`; `0011` added to the `projects-http` chain.
+- **Verified:** `npm run test:unit` = **344/344** (was 328; +16, zero
+  regressions). `node --check` clean. Full chain `0001-0005,0007-0011` applied
+  to disposable sqlite: 8/8 accounts, 6 TDS rows (4 `verify`), framework `as`,
+  **trial balance unaffected (0 vouchers/0 lines)**, and `0011` idempotent on
+  re-apply. Migration `0006` untouched; no production/deploy/sale/posting.
+- **Not built (still gated):** any revenue/WIP/advance-GST/deferred-revenue/
+  TDS-receipt posting. Those need the residual CA sign-offs above and a separate
+  approved slice.
+
+**Next action (requires owner approval before coding):** a separately bounded
+**service billing / WIP / posting** slice. Do not write any posting code until
+the Ind AS 115 / TDS CA questions in
+`docs/phase3-service-foundation-scope.md` Section 5 are resolved.
+
+#### Slice C — Android service workspace (read-only, no posting) — 2026-10-13
+
+- `ServiceWorkspacePolicy.kt` (pure, `com.example.pos.ui.shell`): `ServiceAccess`
+  (`CAPABILITY`/`SECURE_SIGN_IN`/`CONFIGURE`), `ServiceWorkspaceRow`, and
+  `serviceRowAccess(row, signedIn, apiConfigured)` — cached services are always a
+  browsable capability; rate cards / projects / timesheets are admin master data
+  that stay `SECURE_SIGN_IN` for a configured till and `CONFIGURE` for an
+  unconfigured one, and only become a capability once a server sign-in exists.
+  Mirrors the accepted Books access boundary.
+- `ServiceWorkspacePolicyTest.kt` (6 JVM tests) covering every state, including
+  that the till token never unlocks management by itself.
+- `ServicesFragment.kt` presents the boundary via the policy using the shared
+  `Sections` builders; reached from a new **Services** row in `MoreFragment`,
+  pushed by `ShellActivity.openServices()` with a back stack (back pops the
+  detail before the HOME redirect). Read/presentation only — no create/edit/post
+  control. `strings_services.xml` added; manual check item 13 added.
+- Android build/test/lint cannot run in WSL (no local Kotlin/Gradle toolchain),
+  so Slice C's `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` runs in
+  the cloud. `feat/p3-service-foundation` was added to the Android workflow push
+  triggers; the push triggered run `38299391819`, which **passed** all three
+  tasks and uploaded artifact `hisab-ui-debug-38`. On-device acceptance of
+  manual check item 13 still requires a real device and is not claimed.
+- Static checks done locally: test imports resolve exactly to the policy's
+  declarations; every referenced `R.string.services_*`/`more_section_services` is
+  defined; same-package symbol references need no imports.
+
+#### Slice B — projects + timesheets (capture only, no posting) — 2026-10-13
+
+- Migration `0010_projects_timesheets.sql` (additive): `projects` table
+  (`company_id`, unique-per-company `code`, `name`, nullable `client_ref`,
+  nullable `budget_paise` integer `>= 0`, `start_date`/`end_date`, `status`
+  CHECK `active|on_hold|completed|cancelled`, `cost_center` seam, `actor_id`,
+  `business_date`, and a `end_date >= start_date` window CHECK) with a unique
+  `(company_id, code)` index and a `(company_id, status)` index; `timesheets`
+  table (`project_id` FK, nullable `service_item_id` FK, `actor_id`,
+  `work_date`, `minutes` integer CHECK `> 0`, `billable` flag, nullable
+  `rate_paise` snapshot, `narration`, `billed` flag default 0) with project and
+  unbilled-time indexes. No posting, no new chart-of-accounts codes.
+- `worker/src/projects.js` (pure, no DB, no posting): `validateProject`
+  (partial-aware; reuses `isIsoDate` from `services.js`; rejects float/negative
+  budget, reversed date window, unknown status, bad code) and
+  `validateTimesheet` (integer-minute capture, nullable rate snapshot, rejects a
+  positive rate on a non-billable entry).
+- Routes in `index.js` (admin/inventory-permission, capture + read only):
+  `GET|POST /projects`, `PATCH /projects/:id`, `GET|POST /timesheets`. No
+  `buildVoucher`/`voucherStatements` path is touched.
+- Tests: `test/projects.test.js` (16) and `test/projects-http.test.js` (14,
+  in-memory sqlite harness, migrations include `0010`), registered in the
+  `test`/`test:unit` scripts.
+- **Verified:** `npm run test:unit` = **328/328** (was 298; +30 new, zero
+  regressions). `node --check` on `src/index.js` and `src/projects.js` clean.
+  Full migration chain `0001-0005,0007,0008,0009,0010` applied to a disposable
+  in-memory sqlite: both tables + 4 indexes present; duplicate `(company_id,
+  code)` blocked while the same code is reusable in another company; the
+  zero-minute and reversed-window CHECKs fire; timesheet defaults are
+  `billed=0`/`billable=1`; and `COUNT(*) FROM vouchers = 0` after capture
+  confirms **no ledger posting**. Migration `0006` untouched; no
+  production/deploy/sale performed.
+
+#### Slice A — service master + rate card — 2026-10-13
+
+- Migration `0009_service_rate_cards.sql` (additive): `products.billing_basis`
+  nullable CHECK column (`fixed`/`hourly`/`milestone`/`retainer`), and the
+  `service_rate_cards` table (company_id, product_id FK, nullable client_tier,
+  rate_paise, rate_unit CHECK, inclusive `effective_from`/nullable
+  `effective_to` window with a `>=` CHECK, is_active). One lookup index and two
+  partial unique indexes guarantee at most one active open-ended window per
+  (company, product, tier) and per default tier. Seeds `delivery=fixed`,
+  `catering=milestone`. No posting, no new chart-of-accounts codes.
+- `worker/src/services.js` (pure, no DB, no posting): `validateBillingBasis`,
+  `validateRateCard` (partial-aware; `isIsoDate` round-trips to reject overflow
+  like `2026-04-31`), and `resolveRate` — date-effective resolution with tier
+  precedence (named over default), inclusive window, latest `effective_from`
+  wins, null before any window, ignores inactive cards.
+- Routes in `index.js` (admin/inventory-permission, read + master-data only):
+  `GET /services`, `GET|POST /service-rate-cards`,
+  `GET /service-rate-cards/resolve`, `DELETE /service-rate-cards/:id`.
+  `billing_basis` integrated into `createItem`/`updateItem` (service-only; a
+  `billing_basis`-only PATCH is allowed). `/items` now returns `billing_basis`.
+- Tests: `test/services.test.js` (19) and `test/service-rate-cards-http.test.js`
+  (12, in-memory sqlite harness, migrations exclude `0006`), registered in the
+  `test`/`test:unit` scripts. Added `0009` to the migration lists in
+  `api-recovery`, `debit-note-http`, `split-payment-live` tests (needed once
+  `/items` selects `billing_basis`).
+- **Verified:** `npm run test:unit` = **298/298** (was 267; +31 new, zero
+  regressions). `node --check` on `src/index.js` and `src/services.js` clean.
+  Full migration chain `0001-0005,0007,0008,0009` applied to a disposable
+  in-memory sqlite: new column/table/3 indexes present, seeds applied, and the
+  open-window partial-unique guard fires on a second open-ended default-tier
+  insert. Migration `0006` untouched; no production/deploy/sale performed.
+
+- Recorded the approved Phase 3 service-foundation scope in
+  `docs/phase3-service-foundation-scope.md`. It splits the Large service module
+  into Medium slices: **A** service master + effective rate card (schema +
+  read/master API, no posting), **B** projects + timesheets (capture only, **no
+  ledger posting**, migration `0010`), **C** Android service workspace against
+  the reviewed contract.
+- OUT of scope until separately approved: all service billing/invoice posting,
+  WIP / unbilled-revenue / deferred-revenue (Ind AS 115) entries,
+  advance-as-liability, TDS 194J/194C receipts, service credit notes, and any
+  new chart-of-accounts codes. Phase 4+ features remain out of phase.
+- Reused seams verified in the checkout: `ACC.SERVICE_INCOME` `4100` and
+  `buildVoucher`/`voucherStatements` in `worker/src/ledger.js`;
+  `products.kind='service'` + SAC `tax_code` + `gst_rate_bps` from
+  `0002_foundation.sql`; `actor_id`/`business_date` Phase-3 seam columns from
+  `0005_actor_identity.sql`; additive-migration + integer-`_paise` conventions.
+  Latest migration is `0008_supplier_returns`; first service migration will be
+  `0009`. Migration `0006` remains untouched and unapplied.
+- 5 open CA/compliance questions recorded (Ind AS 115 recognition trigger, WIP
+  valuation basis, GST time-of-supply on advances, TDS 194J/194C mapping,
+  deferred revenue for retainers). None block Slices A/B (which post nothing).
+- Verified at this checkpoint: restored an accidental one-character edit to the
+  protected spec via `git checkout`; `node --check` on
+  `src/index.js`/`src/ledger.js`/`src/fifo.js` clean; `npm run test:unit` =
+  **267/267 pass** (docs-only change, no regression from the recorded
+  baseline). Working tree holds only the expected local-only untracked
+  artifacts; no `git add .`, no production/migration/deploy actions.
+
+### Phase 2 prior checkpoint — 2026-10-12
+
+**Active phase:** Phase 2 completion and stabilization. **Branch:**
+`feat/p2-books-boundary`. **Cloud-verified code:** `edb16e1` (`feat: clarify
+Books access boundary`); cloud run `38285004395` passed Android tests, debug
+assembly, lint and artifact upload. Artifact: `hisab-ui-debug-37`.
+**Do not use:** `main`, `git add .`, reset, stash, local emulator,
+migration `0006`, production sales, or unapproved cloud machine changes.
+**Verification exception:** the owner approved the focused frontend
+commit/pushes and cloud verification. The owner also installed `hisab-ui-debug-25`
+and reported successful device acceptance for Back navigation and automatic
+credential unlock; device model/version were not supplied.
+
+### Current verification checkpoint — 2026-10-12
+
+- Resumed from this card and confirmed that the approved split-payment
+  foundation is already present in the inherited worktree. It includes
+  `worker/migrations/0007_sale_payments.sql`, server-side allocation validation
+  and atomic persistence in `POST /sales`, split settlement debits in the
+  ledger, Android offline queue support, and the associated domain tests. The
+  slice is complete; it must not be reimplemented or duplicated.
+- The deterministic debit-note fixture mismatch was fixed only in
+  `worker/test/debit-note-http.test.js`: after the real purchase route creates a
+  fixture, its `invoice_date` is pinned to `2026-10-07` before notes dated
+  `2026-10-08` through `2026-10-10` are issued. Production date validation and
+  posting logic were not changed.
+- Verification now passes:
+  - `node --test test/debit-note-http.test.js`: **6/6**
+  - `npm run test:unit`: **267/267**
+  - `node --test test/ledger.test.js test/credit-note-http.test.js test/debit-note-http.test.js`: **32/32**
+  - Worker syntax checks for `src/index.js`, `src/ledger.js`, `src/fifo.js` and
+    the changed/opt-in tests passed.
+  - Scoped `git diff --check -- worker/test/debit-note-http.test.js PROGRESS.md` passed.
+- The repository remains intentionally unclean with inherited tracked and
+  untracked work. Do not batch-stage it. Migration `0006` remains untouched and
+  no production migration, deployment or sale was performed.
+- The next development step is a new bounded Phase 2 slice selected and
+  approved by the owner; the split-payment foundation is no longer pending.
+
+### Android Books current access-boundary slice — 2026-10-12
+
+- Added a non-interactive **Current access boundary** section to Books. It
+  identifies counter sales, cached catalogue/stock and the device-local sales
+  queue as till capabilities, while the existing reports and accounting rows
+  remain secure-sign-in states.
+- Updated the manual checklist to cover the new boundary copy. No API,
+  permission, schema, migration, ledger, tax or posting behavior changed.
+- Commit `edb16e1` was pushed to `feat/p2-books-boundary`.
+- Android workflow run `38285004395` passed
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` and uploaded
+  stable-signed artifact `hisab-ui-debug-37`.
+- The owner confirmed the Books device acceptance pass: the boundary rows,
+  secure-sign-in dialogs, scrolling and displayed access states work as
+  expected. No posting or report-data success was claimed.
+
+### Android purchase-return access-state slice — 2026-10-12
+
+- Added a locked **Purchase returns & debit notes** row to the Books document
+  section. Its dialog explains that linked supplier returns require secure admin
+  access and that the till cannot post a debit note.
+- Updated the Books manual check to include purchase-return/debit-note access
+  state. No API, permission, schema, migration, ledger, tax or posting behavior
+  changed.
+- Commit `fbe7dca` was pushed to `feat/p2-client-foundation`. Cloud run
+  `38242953204` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  and uploaded stable-signed artifact `hisab-ui-debug-36`.
+
+### Codespaces handoff synchronization — 2026-10-12
+
+- Updated the reviewed Codespaces continuation prompt in `prompt.txt` with the
+  current Phase 2 checkpoint, branch-specific Android workflow instructions,
+  and the exact local-only exclusions.
+- Updated `RESUME-HERE.md` to point to the current Phase 2 checkpoint rather than
+  the historical 2026-10-07 handoff.
+- Reviewed `AGENTS.md` contains the current Worker, Android, branch, migration,
+  and approval rules and is included in this documentation sync.
+- Protected items remain intentionally unsynced: `main`, migration `0006`,
+  applied-migration edits, `.cloud-verification/`, agent worktrees, and local
+  runner scripts other than the reviewed `prompt.txt`.
+- Documentation sync commit `e6e03d8` pushed the reviewed `AGENTS.md`,
+  `PROGRESS.md`, `RESUME-HERE.md`, and `prompt.txt` files to the Phase 2 branch.
+
+### Android rejected-sale recovery slice — 2026-10-12
+
+- Added a bounded local-client recovery action for retained rejected sales. The
+  queue dialog now offers **Retry rejected** only when the till API is
+  configured; unconfigured builds remain review-only and do not change local
+  rejected rows.
+- Confirmation reuses the existing Room `retryFailed()` operation and
+  `SyncWorker` queue. No endpoint, schema, ledger, tax, numbering or migration
+  behavior changed; the server's existing `client_ref` remains the idempotency
+  boundary.
+- Added `QueueRecoveryPolicy.kt` and `QueueRecoveryPolicyTest.kt` covering an
+  empty queue, configured retry, and unconfigured review-only states. Added
+  item 12 to `docs/frontend-manual-checks.md`.
+- Android cloud verification is required after synchronization because the WSL
+  checkout has no local Gradle/Kotlin toolchain. The push-triggered workflow
+  must pass `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`.
+- The first push-triggered Android run `38239138776` caught an Android resource
+  compiler error in the new queue-status string. Commit `e1a3ec7` removed the
+  problematic apostrophe wording; corrective run `38239865537` passed Android
+  unit tests, debug assembly and lint and uploaded `hisab-ui-debug-35`.
+
+### Split-payment editor improvement — 2026-10-10
+
+- Resumed frontend work with the bounded Phase 2 payment slice previously
+  identified under spec §§6, 8 and 13. The editor now pre-fills the last
+  confirmed allocation values when reopened, shows an exact paise-based
+  Remaining/Over by/total-matches status while typing, and keeps the dialog open
+  when Apply receives malformed or mismatched input. A cancelled edit leaves the
+  confirmed draft unchanged.
+- Added `SplitPaymentEvaluation` and regression tests for exact allocation,
+  remaining balance, malformed input preservation and over-allocation. Money
+  display now uses `BigDecimal` formatting, including long-paise balances, rather
+  than binary floating-point conversion.
+- Updated `docs/frontend-manual-checks.md` with the reopened-editor, live-balance
+  and invalid-input acceptance checks. No sale posting, payment API, ledger,
+  tax, schema or migration behavior changed.
+- Commit `fc4128c` was pushed after scoped diff checks. Cloud Android run
+  `38080670008` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  and uploaded artifact `hisab-ui-debug-26` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/38080670008`).
+- Manual follow-up: install `hisab-ui-debug-26`, create a split draft, reopen the
+  editor, verify prefilled values and Remaining/Over by feedback, then enter an
+  invalid amount and confirm the dialog stays open and the prior confirmed split
+  remains unchanged.
+
+### Baseline evidence at frontend resume — 2026-10-10
+
+- `cd worker && POS_API=http://127.0.0.1:8801 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test`
+  ran **394 tests: 261 passed, 133 failed**. The failures are pre-existing
+  environment/fixture problems: HTTP tests could not connect to the stopped
+  local Worker, and the six debit-note cases used `2026-10-08` while their newly
+  created purchases were dated `2026-10-10`, producing the expected date-order
+  validation error. No Worker or accounting code was changed for this frontend
+  slice.
+
+### API connection status explanation — 2026-10-10
+
+- Made the More → API configuration row actionable. It now opens a truthful
+  explanation of whether the build has the till connection, what Stock/Sell can
+  do online, and why Books/admin actions still require separate secure access.
+- The unconfigured debug build explicitly explains that cached data remains
+  available but catalogue refresh and new-sale sync require a configured build.
+  No credentials are entered, stored or exposed by this UI.
+- Commit `073f01f` was pushed after scoped diff checks. Cloud run
+  `38082287920` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  and uploaded artifact `hisab-ui-debug-27` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/38082287920`).
+- Manual follow-up: install `hisab-ui-debug-27`, open More, tap API
+  configuration, and verify the unconfigured explanation is displayed.
+
+### GitHub Actions stable debug signing — 2026-10-10
+
+- Updated `.github/workflows/android-verify.yml` to accept the same
+  `hisab-debug-key` as four encrypted GitHub Actions secrets. Push/workflow
+  builds decode the keystore only under the runner's temporary directory and
+  export the existing `CM_DEBUG_*` variables already consumed by Gradle.
+  Pull-request builds do not receive signing secrets and intentionally retain a
+  temporary signer.
+- Updated `docs/frontend-manual-checks.md` with the secret names and the
+  package-signature boundary. No keystore, password or base64 material was
+  added to the repository.
+- Commit `286954b` was pushed. Cloud run `38083100282` passed Android tests,
+  debug assembly and lint. Because the four secrets were not configured at run
+  time, the workflow logged the safe fallback and artifact `hisab-ui-debug-28`
+  still uses the temporary runner signer; it is not yet update-compatible with
+  the Codemagic stable debug APK.
+- Required owner action: add `HISAB_DEBUG_KEYSTORE_B64`,
+  `HISAB_DEBUG_KEYSTORE_PASSWORD`, `HISAB_DEBUG_KEY_ALIAS` (`hisab-debug`) and
+  `HISAB_DEBUG_KEY_PASSWORD` under the `saikatx21/hisab` repository's **Settings
+  → Secrets and variables → Actions**, using the exact same keystore as
+  Codemagic's `hisab-debug-key`. Then push any Android/workflow change or use
+  **Run workflow** to produce the stable-signed artifact.
+- The owner added the four secrets and the manually triggered run
+  `38084958509` confirmed the `CM_DEBUG_*` signing variables were populated;
+  Gradle validation, Android tests, assembly and lint all passed. The resulting
+  stable-signed artifact is `hisab-ui-debug-29`:
+  `https://github.com/saikatx21/hisab/actions/runs/38084958509/artifacts/11682580580`.
+- This is the first GitHub Actions debug artifact intended to update the
+  Codemagic `com.hisab.pos.debug` package, assuming the uploaded keystore is the
+  exact same `hisab-debug-key` certificate.
+
+### Actionable dashboard queue metrics — 2026-10-10
+
+- Home's pending-sync and rejected-sale metrics are now accessible controls.
+  Tapping either opens the existing full-screen Sell activity, where the local
+  queue/status is visible; no retry, sale posting or financial mutation occurs
+  from the dashboard tap. Cached catalogue remains linked to Stock.
+- Updated content descriptions and the manual checklist so TalkBack and visual
+  users are told what each metric opens. Added minimum touch targets and
+  selectable feedback to the two queue metrics.
+- Commit `219306e` was pushed after scoped diff checks. Cloud run
+  `38085788160` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  with the stable GitHub debug signer and uploaded artifact `hisab-ui-debug-30`
+  (run URL: `https://github.com/saikatx21/hisab/actions/runs/38085788160`).
+- Manual follow-up: install `hisab-ui-debug-30`, create local pending/rejected
+  state only in an approved disposable environment if needed, and tap each Home
+  queue metric to confirm Sell opens without an automatic retry or post.
+
+### Dashboard zero-count visibility fix — 2026-10-10
+
+- Fixed the fresh/unconfigured Home state so Device snapshot always shows the
+  three local metrics, including zero values. Awaiting sync and Needs attention
+  are therefore visible tap targets even when there is no queued sale; the
+  previous empty-state card hid them entirely.
+- Removed the now-unused empty snapshot copy while retaining the data-read error
+  state. No sale, sync, retry, ledger or API behavior changed.
+- Commit `15cfda0` was pushed after scoped diff checks. Cloud run
+  `38086826778` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  with stable debug signing and uploaded artifact `hisab-ui-debug-31` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/38086826778`).
+- Manual follow-up: install `hisab-ui-debug-31`; Home should show 0 Saved
+  catalogue, 0 Awaiting sync and 0 Needs attention, and both queue metrics
+  should open Sell when tapped.
+
+### Local sales queue review — 2026-10-10
+
+- Added an actionable local queue-status line to Sell. Tapping it opens a
+  device-local dialog listing pending and rejected sale client references, or a
+  clear empty state. The dialog explicitly says it does not retry or post a
+  sale; no sale row, sync state or ledger record is changed.
+- Added the queue status touch target/content description and updated the manual
+  dashboard checklist. This is a client presentation/review feature only; no
+  API, schema, posting or tax behavior changed.
+- Commit `ef830e4` was pushed after scoped diff checks. Cloud run
+  `38087742285` passed `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`
+  with stable debug signing and uploaded artifact `hisab-ui-debug-33` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/38087742285`).
+- Manual follow-up: install `hisab-ui-debug-33`, open Sell and tap the sales
+  queue status line. Confirm the local queue dialog opens without retrying or
+  posting a sale.
+
+### Saved resume handoff — 2026-10-07
+
+- The owner requested saving progress and updating the next-session prompt in
+  `typescript`. That plain-text file now contains the current Phase 2 checkpoint,
+  replacing its older Codemagic queue handoff; the updated Current resume prompt
+  below points to the same task.
+- Rechecked `git status --short --branch` and `git log --oneline -10`: branch
+  `feat/p2-client-foundation`, HEAD `7b010f9` (`docs: record cloud payment draft
+  verification`), with no ahead/behind marker. Inherited changes remain preserved.
+- Recorded results remain: real local D1 split-payment acceptance **21/21**,
+  full Worker suite **388/388**, and cloud Android tests **70/70**, assembly and
+  lint passed for `71da84b` in run `37673376658`. These are prior verified results,
+  not new test runs during this documentation handoff.
+- `worker/test/split-payment-live.test.js`, `docs/local-phase2-verification.md`,
+  the latest `PROGRESS.md` edits and `typescript` remain uncommitted. Saving this
+  handoff does not authorize a commit, push, deployment or new migration.
+- The local verification server was stopped after the successful run; persistence
+  and logs remain in `.cloud-verification/`. Replay instructions are in
+  `docs/local-phase2-verification.md`; the prior local-D1 approval was bounded to
+  that completed verification slice.
+- The Stock-screen catalogue refresh is now cloud-verified in run
+  `37970561469`. Continue with the pending physical-device/signing checks or
+  select another bounded Phase 2 client slice.
+- Handoff verification: read back both edited files;
+  `git diff --check -- PROGRESS.md` and
+  `git diff --no-index --check -- /dev/null typescript` passed.
+
+### Supplier return/debit-note implementation — 2026-10-08
+
+- The owner approved the linked-only supplier-return/debit-note contract and
+  confirmed: one Worker/D1 deployment is currently one company boundary,
+  changed request bodies under an existing `client_ref` must return 409, and
+  the CA confirmed the proposed input-tax reversal treatment.
+- Added new migration `worker/migrations/0008_supplier_returns.sql`. It adds
+  server-owned purchase company/tax evidence, frozen line-level GST and stock
+  returnable counters, configurable debit-note numbering, debit-note headers and
+  lines, and source-lot return allocations. Migration `0006` was not modified or
+  applied; `0008` remains unapplied to production.
+- Updated `worker/src/index.js` with admin-only `POST /debit-notes`. The route is
+  linked-purchase-only, derives all amounts from frozen purchase evidence and
+  current source lots, rejects standalone/unsupported/legacy-evidence returns,
+  scopes source purchases to the server-side `COMPANY_ID`/D1 boundary, and
+  freezes a SHA-256 request fingerprint for exact idempotent retries and changed
+  `client_ref` conflict detection.
+- Updated `worker/src/fifo.js` with exact FIFO purchase-line removal planning and
+  stale-lot assertions. Updated `worker/src/ledger.js` with the balanced
+  debit-note journal builder:
+  **Dr 2000 Sundry Creditors; Cr 1200 Stock; Cr 1300/1310/1320 Input GST**.
+- Updated `POST /purchases` to store supplier state, registration/ITC snapshot,
+  line CGST/SGST/IGST components, stock cost and returnable counters. Existing
+  legacy purchase rows retain zero returnable evidence and are rejected rather
+  than reconstructed from mutable settings.
+- Added `worker/test/debit-note-http.test.js` with six real-SQLite HTTP-handler
+  scenarios: intra/inter-state journals, non-creditable treatment, exact
+  333/334/333 conservation, retry/fingerprint conflict, sold/cross-company/
+  standalone rejection and stale-batch rollback.
+- Updated the opt-in local-D1 test to include one real HTTP/D1 debit-note flow.
+  The local allowlist now contains exactly `0001`–`0005`, `0007` and `0008`; no
+  deferred `0006` tables are present.
+- Verification evidence:
+  - `npm run test:unit`: **267/267** passed.
+  - `node --test test/debit-note-http.test.js`: **6/6** passed.
+  - Full Worker HTTP suite against native Windows Worker/local D1:
+    **394/394** passed, zero failures/skips.
+  - Opt-in local-D1 split/debit-note suite:
+    **22/22** passed, zero failures/skips. The new debit-note flow verified
+    `DN/...` numbering, exact **333 stock + 30 CGST + 30 SGST = 393** journal,
+    stock/counter/allocation persistence and exact retry behavior.
+  - `node --check` passed for `src/index.js`, `src/fifo.js`, `src/ledger.js`,
+    `test/debit-note-http.test.js` and `test/split-payment-live.test.js`.
+  - The native verification Worker was stopped after the run; loopback returned
+    connection refused. Local D1 persistence and logs remain for inspection.
+- No production migration, deployment, commit or push was performed in this
+  slice. The implementation and new tests/docs are uncommitted alongside the
+  inherited worktree changes.
+
+### Frontend catalogue refresh slice — 2026-10-09
+
+- Added an explicit **Refresh catalogue** action to the native Android Stock
+  screen. It uses the existing authenticated `GET /items` client path and the
+  transactional Room `replaceCatalog` cache update; it does not write stock,
+  call valuation/report APIs or change ledger/posting behavior.
+- A successful refresh replaces the device cache and redraws the current
+  search/filter view. A failed refresh preserves the last known cache and shows
+  an honest failure message. An unconfigured build explains why refresh is not
+  available.
+- Changed only `StockFragment.kt`, `fragment_stock.xml` and `strings.xml` for
+  the implementation. Scoped `git diff --check` passed before the handoff.
+- Commit `ebed76d` was pushed after approval. Cloud run `37970561469` passed
+  `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` and uploaded
+  artifact `hisab-ui-debug-23` (run URL:
+  `https://github.com/saikatx21/hisab/actions/runs/37970561469`). Physical-device
+  acceptance remains a separate manual step.
+
+### Supplier-return follow-up review — paused 2026-10-09
+
+- Before treating the supplier-return implementation as production-ready,
+  reproduce and resolve two review questions: whether credit purchases settle
+  against Sundry Creditors in every purchase path, and whether stock-history
+  reporting includes supplier-return movements. No fix has been made and no
+  production migration/deployment is authorized.
+
+### Device feedback and navigation/lock fix — 2026-10-09
+
+- The owner reported that the installed debug APK passed the other manual checks
+  but failed the Back/lock check: Android Back appeared to leave the app and
+  reopening required the fingerprint/device credential again. The owner said
+  this occurred from every tested screen; the reported device model and Android
+  version were not supplied.
+- The first fix, commit `3fff5de`, launches the Android device-credential prompt
+  automatically when the inactivity overlay appears, while keeping its button
+  as a retry path. Its first cloud attempt hit a transient existing KSP plugin
+  resolution failure; rerunning that job passed, but the later navigation fix
+  supersedes its APK for acceptance.
+- The current fix, commit `dcf10da`, treats Shell → full-screen Sell as an
+  internal activity transition instead of app backgrounding. Returning with
+  Back therefore returns to the shell without immediately requesting a second
+  credential. Real app backgrounding still requires unlock, and the Home Back
+  exit behavior remains protected.
+- Added a regression for internal activity transitions in
+  `SecurityPolicyTest.kt`. Scoped diff checks passed before commit. Cloud run
+  `37984332339` passed `:app:testDebugUnitTest :app:assembleDebug
+  :app:lintDebug`; artifact is `hisab-ui-debug-25`.
+- The owner installed `hisab-ui-debug-25` and reported that the automatic
+  credential prompt and Back behavior now work correctly. Device model and
+  Android version were not supplied, so the result is owner-reported rather
+  than a reproducible device record.
+- Frontend debug acceptance is complete for this checkpoint. The next build
+  step is the Codemagic `android-fast-verify` signed release APK using
+  `hisab-upload-key`; it must not be replaced by a debug-signed APK. Commit
+  `0c374fb` now triggers that workflow only for pushed `v*` version tags.
+- Android `version.json` currently declares version `1.0.0` / code `1`, so the
+  first intentional release trigger is tag `v1.0.0`. It was created and pushed
+  to `origin` at `d96bc1f`; Codemagic must now receive the tag webhook and run
+  `android-fast-verify`.
+
+### Remaining Phase 2 after supplier-return slice
+
+- Supplier-linked debit notes are implemented and locally verified. Production
+  rollout still needs a separately approved migration/deployment operation.
+- Separate damage/loss/write-off vouchers with automatic ITC reversal remain
+  unimplemented. GST-adjusting sales credit notes remain disabled pending the
+  existing recorded policy decisions. GSTR-2A/2B reconciliation and some GSTR
+  classifications remain incomplete.
+- Next work must be a new bounded Phase 2 contract and approval for either the
+  damage/ITC-reversal slice or the remaining GSTR work. Do not begin Phase 3,
+  M6/RBAC or shared-database multi-company support under this checkpoint.
+
+### Supplier-return/debit-note planning — 2026-10-08
+
+- Resumed from the saved prompt and rechecked the branch/worktree. The branch is
+  `feat/p2-client-foundation`, HEAD is `7b010f9`, and inherited tracked/untracked
+  changes remain preserved. No commit, push, deployment, migration or test
+  server was started for this planning slice.
+- Reviewed the current purchase writer in `worker/src/index.js`, FIFO source
+  provenance in `worker/src/fifo.js`, ledger accounts/builders in
+  `worker/src/ledger.js`, the sales-return foundation in `worker/src/refunds.js`,
+  migrations `0002`, `0004`, `0005`, and the related Worker tests.
+- Added the planning contract at
+  [`docs/phase2-supplier-return-contract.md`](docs/phase2-supplier-return-contract.md).
+  It specifies the proposed linked-only v1 request, exact integer-paise journal
+  entries, FIFO lot depletion, returnable counters, atomic batch ordering,
+  numbering, idempotency and the acceptance matrix.
+- The design deliberately does not invent missing evidence: current purchases
+  do not persist supplier state, original registration/ITC status or line-level
+  CGST/SGST/IGST splits, and the current schema has no server-side tenant
+  context. Legacy tax-bearing purchases, standalone returns and a new public
+  route therefore need explicit review before implementation.
+- Exact proposed regular intra-state example: returning one of three units from
+  a 1000-paise stock-cost / 90-CGST / 90-SGST purchase uses FIFO cost 333 and
+  posts **Dr 2000 Sundry Creditors 393; Cr 1200 Stock 333; Cr 1300 Input CGST
+  30; Cr 1310 Input SGST 30**. Non-creditable purchases credit Stock for the
+  full source-lot cost and do not reverse an Input GST asset.
+- Approval gate remains active. Before implementation, obtain posting/API,
+  schema/migration, numbering, tenant-boundary and CA/tax-policy decisions listed
+  in the new contract. No supplier-return code has been written.
+- Documentation verification after the update: `git diff --check -- PROGRESS.md`
+  and `git diff --no-index --check -- /dev/null typescript` passed. The new
+  contract document should receive the same scoped diff check before it is
+  staged or committed.
+
+### Phase 2 local D1 verification complete — 2026-10-07
+
+- The owner chose to finish Phase 2 rather than advance to Phase 3, then
+  explicitly approved applying only `0001`–`0005` and `0007` to a disposable
+  local D1 and running split-payment HTTP verification.
+- Reviewed the six migration files and copied them unchanged into the isolated
+  `.cloud-verification/local-migrations/` directory. Applied exactly those six
+  migrations to dummy database `pos-local-phase2-verify`, ID
+  `00000000-0000-0000-0000-000000000007`. The new test independently checked
+  their names in `d1_migrations`. Migration `0006` was not applied or modified.
+- WSL Wrangler initially failed due to its Windows-only workerd package.
+  Installing the already-locked Linux optional package timed out, leaving a
+  truncated binary. A clean `npm pack` download matched the lockfile SHA-512;
+  the restored full Linux binary still hung under the current WSL1 runtime.
+  No dependency versions were added to the manifests. Used the installed
+  Windows Node.js 24 and Windows workerd instead; `workerd --version` returned
+  `workerd 2026-09-21`.
+- Native Windows Wrangler 4.136.3 successfully applied the local migrations,
+  then started the Worker on `http://127.0.0.1:8817`. The config, dummy D1 and
+  optional test R2 bucket were local-only; persistence is
+  `.cloud-verification/local-d1/`. Commands were launched from `worker/` via
+  PowerShell `Start-Process` with file-backed logs:
+
+  ```text
+  node_modules/wrangler/bin/wrangler.js d1 migrations apply pos-local-phase2-verify --local --persist-to ../.cloud-verification/local-d1 --config ../.cloud-verification/local-wrangler.jsonc
+  node_modules/wrangler/bin/wrangler.js dev --local --ip 127.0.0.1 --port 8817 --persist-to ../.cloud-verification/local-d1 --config ../.cloud-verification/local-wrangler.jsonc
+  ```
+
+- Added `worker/test/split-payment-live.test.js`, an opt-in real HTTP/D1 check.
+  It pins the loopback endpoint and dummy config, creates fixtures through
+  existing ledger-posting APIs, and performs read-only SQL inspection.
+  Its initial Node-major guard rejected the installed Windows Node 24; corrected
+  the guard to Node 22+ to match the supported runtime requirement.
+- With Windows Node, `POS_API=http://127.0.0.1:8817`, `POS_TOKEN=test-token` and
+  `POS_ADMIN_TOKEN=admin-token-x`,
+  `node --test test/split-payment-live.test.js` passed **21/21**, zero failures
+  or skips. Exact sale allocation/journal/stock rows, all per-voucher balances,
+  trial-balance equality, retry identity and rejected-request atomicity passed.
+- Exact zero-rated fixture sale, integer paise: **Cash Dr 200 + Bank Dr 300;
+  Sales Cr 500; COGS Dr 1000 / Stock Cr 1000**. Opening fixtures also posted
+  **Stock Dr / Opening Stock Adjustment Cr** through the existing API.
+- From `worker/`,
+  `POS_API=http://127.0.0.1:8817 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test`
+  passed **388/388**, zero failures or skips. The first run had **380 passed /
+  8 failed** solely because the isolated config lacked image storage. Adding
+  a local `IMAGES` R2 binding resolved all eight image-test failures; application
+  code and assertions were not changed.
+- Added `docs/local-phase2-verification.md` with replayable Windows setup,
+  exact allowlist/config, execution order and cleanup instructions. Independent
+  review found no blocking assertion/target issues and confirmed replayability.
+  `node --check worker/test/split-payment-live.test.js` and scoped diff checks
+  passed. No posting/tax/numbering implementation changes were made.
+- Stopped only this verification process tree after matching its PID/command
+  line. Windows required forced process termination; a loopback probe confirmed
+  `ECONNREFUSED` afterward. Test persistence and logs remain for inspection;
+  no database was reset or deleted. New tests/docs are uncommitted.
+- Local result logs: `.cloud-verification/local-migrations.{stdout,stderr}.log`,
+  `.cloud-verification/local-worker.{stdout,stderr}.log`, and
+  `.cloud-verification/split-payment-live.{stdout,stderr}.log`.
+
+### Remaining Phase 2 work and next action
+
+- The latest frontend slice is cloud-verified, and live split-payment D1
+  acceptance is now verified locally. These results do not complete Phase 2.
+- Supplier purchase returns/debit notes are not implemented in the active API.
+  Separate damage/loss vouchers with ITC reversal are also missing.
+- GST-adjusting sales credit notes remain explicitly disabled pending the
+  recorded CA decisions on original supply evidence and tax eligibility.
+  GSTR-2A/2B reconciliation and some GSTR export classifications remain incomplete.
+- Migration `0007` remains unapplied to production; production migration and
+  deployment require separate approval. No remote migration or production
+  sale occurred during this verification.
+- Next bounded task: prepare the supplier-return/debit-note contract and exact
+  journal/stock acceptance plan (spec §3.5), then obtain posting/API/schema and
+  any applicable tax-policy approvals before implementation. Stay in Phase 2.
+  Existing compliance questions remain open; this verification adds none.
+
+### Active frontend slice — split-payment draft preservation — 2026-10-07
+
+- The owner requested resumed frontend development and parallel work on the
+  proposed Phase 2 slice (spec §§6, 8, 13): preserve confirmed payment mode and
+  split allocations across rotation/theme recreation; clear allocations after
+  checkout is queued. Native Android remains the selected frontend.
+- Source review found that `MainActivity.kt` saves the cart and pricing snapshot
+  but omits `splitPayments` from its explicit saved state. A device reproduction
+  has not been run in this session.
+- Parallel preparation added 13 JVM tests in
+  `android/app/src/test/java/com/example/pos/PaymentDraftTest.kt` and item 11 in
+  `docs/frontend-manual-checks.md`. The tests cover exact paise restoration,
+  corrupt/missing allocations, changed totals, overflow, and single-mode state.
+- The owner subsequently authorized autonomous command execution. Repository
+  status/log checks confirmed `feat/p2-client-foundation` at `4e2a590`, with
+  inherited changes preserved. At that local checkpoint, no commit or push had
+  been made; the subsequently approved cloud handoff is recorded below.
+- Observed the tests-first compilation failure for unresolved `PaymentDraft`,
+  `PaymentDraftSnapshot`, and restoration functions using the existing cached
+  Kotlin 2.0.20 compiler. This establishes missing restoration support, not a
+  runtime Activity/device reproduction.
+- Implemented `payment/PaymentDraft.kt` with independent primitive snapshots
+  and restoration through the existing exact-paise split validator. Invalid
+  saved splits retain SPLIT with empty allocations, leaving Charge disabled.
+- Integrated explicit mode/allocation state in `MainActivity.kt`. Restore the
+  cart/settings first, then validate allocations and select the payment mode
+  before attaching the spinner listener. Disable competing spinner hierarchy
+  state. Clear allocations alongside cart cleanup after checkout is queued.
+- Java 17 and already-cached Kotlin/JUnit dependencies provide a lightweight
+  local verification path. `KOTLIN_CP` contains Kotlin compiler 2.0.20 and its
+  cached runtime dependencies; `TEST_CP` contains Kotlin stdlib 2.0.20, JUnit
+  4.13.2, Hamcrest 1.3 and JetBrains annotations 13.0. Both classpaths were set
+  in the same shell invocation. An initial rerun using prior-call variables
+  failed with `ClassNotFoundException`; same-invocation setup resolved it.
+- From the project root, the following compilation passed, followed by JUnit
+  **16/16 passed** (13 new draft cases and 3 existing payment cases):
+
+  ```bash
+  java -Xmx512m -cp "$KOTLIN_CP:$TEST_CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -jvm-target 17 -classpath "$TEST_CP" -d .cloud-verification/payment-draft-tests.jar android/app/src/main/java/com/example/pos/payment/Payment.kt android/app/src/main/java/com/example/pos/payment/PaymentDraft.kt android/app/src/test/java/com/example/pos/PaymentTest.kt android/app/src/test/java/com/example/pos/PaymentDraftTest.kt
+  java -cp "$TEST_CP:.cloud-verification/payment-draft-tests.jar" org.junit.runner.JUnitCore com.example.pos.PaymentTest com.example.pos.PaymentDraftTest
+  ```
+
+- From `worker/`, `npm run test:unit` passed **261/261**, matching the recorded
+  passing baseline. The full HTTP-suite missing-server/platform limitations
+  remain as recorded below.
+- Independent source review found no blocking issues; scoped diff checks
+  passed. Subsequent full Activity compilation, Android unit tests, debug APK
+  assembly and lint passed as recorded below.
+- Next verification: item 11 of `docs/frontend-manual-checks.md` on a connected
+  physical device. Device acceptance is pending. No new compliance questions
+  were introduced.
+
+### Android draft build and lint verification — 2026-10-07
+
+- Following the owner's request to perform the remaining checks autonomously,
+  used the already-installed Windows JDK 17, Gradle 8.9 and Android SDK against
+  the current local working tree. Native Java was launched with PowerShell
+  `Start-Process` and file-backed stdout/stderr to avoid the known WSL console
+  handle issue. The Gradle heap was limited to 768 MB and workers to one.
+- From `android/`, the initial Gradle task arguments were:
+
+  ```text
+  :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --offline --no-daemon --max-workers=1 --console=plain -Dorg.gradle.jvmargs=-Xmx768m -Pkotlin.compiler.execution.strategy=in-process -PapiBase= -PapiToken= -PbuildOut=C:/Users/swastika/OneDrive/Desktop/pos-hybrid/.cloud-verification/android-draft-build
+  ```
+
+- Full app/resource compilation, unit tests and debug assembly passed. The
+  initial invocation then failed at `:app:generateDebugAndroidTestLintModel`
+  because four existing transitive dependencies were unavailable offline.
+  Retried only lint with normal dependency resolution and the same settings:
+
+  ```text
+  :app:lintDebug --no-daemon --max-workers=1 --console=plain -Dorg.gradle.jvmargs=-Xmx768m -Pkotlin.compiler.execution.strategy=in-process -PapiBase= -PapiToken= -PbuildOut=C:/Users/swastika/OneDrive/Desktop/pos-hybrid/.cloud-verification/android-draft-build
+  ```
+
+- Lint finished **BUILD SUCCESSFUL** with exit code zero. The XML report
+  contains **0 fatal/errors and 68 warnings**. Existing dependency declarations
+  were used; no source/build configuration change was needed for this retry.
+- Parsed all eight unit-test XML reports and matched declared counts against
+  actual test cases: **70 tests, 0 failures, 0 errors, 0 skipped**. This includes
+  **13 PaymentDraftTest** and **3 PaymentTest** cases.
+- APK: `.cloud-verification/android-draft-build/app/outputs/apk/debug/app-debug.apk`.
+  `aapt2 dump badging` confirms `com.hisab.pos.debug`, version `1.0.0`/code `1`,
+  min/target SDK `24`/`34`. API build properties were explicitly empty.
+- `apksigner verify --verbose --print-certs-pem` passed (v2, one signer).
+  The public certificate is `CN=Android Debug, O=Android, C=US`, SHA-256
+  `b1fe4c5cec43e842aee0e58125b8ff2642bf23226a97e6086989473e52ab3ca1`.
+  It is a local debug artifact; stable Codemagic signer/update compatibility
+  was not established. APK SHA-256:
+  `58a74cf272235741ef47f08a4590a6eccb361f8146b0ff9f9ed907cd8f6c6021`.
+- Reports: `.cloud-verification/android-draft-build/app/reports/` and
+  `.cloud-verification/android-draft-build/app/test-results/testDebugUnitTest/`.
+  Process logs:
+  `.cloud-verification/android-draft-build.stdout.log`,
+  `.cloud-verification/android-draft-build.stderr.log`,
+  `.cloud-verification/android-draft-lint.stdout.log`, and
+  `.cloud-verification/android-draft-lint.stderr.log`.
+- Room's build processor generated the existing database version-3 export at
+  `android/app/schemas/com.example.pos.data.PosDb/3.json`. Preserve this generated
+  untracked output; it was not manually edited or staged.
+- `/mnt/c/Users/swastika/tools/android-sdk/platform-tools/adb.exe devices -l`
+  returned an empty device list. No model/Android version or rotation/theme
+  acceptance result can be recorded yet. Next input is a connected physical
+  device with USB debugging enabled and this computer authorized.
+- Scoped diff checks passed. At this local-build checkpoint, changes were still
+  uncommitted; no APK installation, app data change, push or deployment had been
+  performed. The subsequent approved commit/push is recorded below.
+
+### Local session baseline — 2026-10-07
+
+- `pwd` confirmed `/mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid`.
+  Read `AGENTS.md`, the full functional spec, the current resume card,
+  `docs/android-update-policy.md`, and `docs/frontend-manual-checks.md`.
+- `node --version` returned `v22.23.3`; `which omnirush` returned
+  `/usr/bin/omnirush`; `omnirush --version` returned `2.2.1`.
+  `omnirush doctor` reported signed-in authentication and all checks `ok`.
+- `git status --short --branch` and `git log --oneline -10` confirmed the Phase 2
+  branch and local HEAD above. `git log -1 --oneline
+  origin/feat/p2-client-foundation` returned `a8b61a4`. The index is empty;
+  inherited tracked/untracked changes, including migration differences, remain
+  preserved.
+- From `worker/`, `npm run test:unit` passed **261/261**, with zero failures.
+- With the HTTP target explicitly pinned to loopback,
+  `POS_API=http://127.0.0.1:8801 POS_TOKEN=test-token POS_ADMIN_TOKEN=admin-token-x npm test`
+  recorded **261 passed / 127 failed**. A TCP preflight returned `ECONNREFUSED`;
+  HTTP tests reported no server at `http://127.0.0.1:8801`. This is a missing-server
+  baseline, not a passing real-D1 integration result.
+- `node -e "require('workerd')"` reproduced the existing platform mismatch:
+  `@cloudflare/workerd-windows-64` is installed, but WSL requires
+  `@cloudflare/workerd-linux-64`. No dependency reinstall or migration application
+  was performed.
+- `node --check src/index.js && node --check src/client-update.js && node --check src/ledger.js`
+  passed. Repository APK search found no `*.apk`; no device result is claimed.
+- The owner clarified that routine development stays local. Any required
+  account/machine-specific operation, such as `gh`, `ssh`, `aws`, or `osascript`,
+  must be handed to the owner's separate AI console with its exact command and
+  required working directory. No such tool, push, or deployment was used here.
+- Next input: the latest successful stable-signed Codemagic `android-ui-verify`
+  APK and its build URL/commit, followed by the device model, Android version,
+  and manual-check results. Full HTTP verification also needs the existing
+  dependencies installed for Linux and a disposable Worker database using only
+  reviewed migrations. This session establishes startup evidence; it does not
+  implement a new product slice or resolve existing compliance questions.
+
+### Cloud Android verification complete — 2026-10-07
+
+- The owner approved committing/pushing the focused frontend change on
+  `feat/p2-client-foundation` and downloading its cloud-built test APK.
+- The fix preserves payment mode and exact split allocations across Activity
+  recreation, rejects invalid saved allocations, and clears them after checkout.
+- Local Android verification passed 70 tests, debug assembly and lint (0 errors,
+  68 warnings). The existing Worker unit suite passed 261/261.
+- Published source commit `71da84b` and previously verified overflow guard
+  `4e2a590` on `feat/p2-client-foundation` with the owner's approval.
+- GitHub Actions run **#21** / `37673376658` passed against source
+  `71da84bc3fa41aaa3b0f365322977b5d427f1f37`:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37673376658
+- `.github/workflows/android-verify.yml` ran
+  `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon`.
+  Cloud reports show **70 tests, 0 failures, 0 ignored/skipped**; lint passed
+  with **0 errors and 69 warnings**. PaymentDraftTest passed **13/13**.
+- Downloaded artifact `hisab-ui-debug-21` / `11506035963` into
+  `.cloud-verification/hisab-ui-debug-21/`. GitHub artifact download:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37673376658/artifacts/11506035963
+  It expires at `2026-10-10T19:21:11Z` under the existing three-day retention.
+- Test APK:
+  `.cloud-verification/hisab-ui-debug-21/outputs/apk/debug/app-debug.apk`.
+  `aapt2 dump badging` confirms `com.hisab.pos.debug`, `1.0.0`/version code `1`,
+  min/target SDK `24`/`34`. `apksigner verify --verbose --print-certs` passed.
+- APK SHA-256:
+  `99668be84dc1192df41a378cae92c0cc936bd95afe09b0bacaa9006cb0bf77e7`.
+  Public CI Android Debug certificate SHA-256:
+  `145b8abd29a80df3434356f588678e45ae92532d9dff5ec8c6dd01ceafce3225`.
+  This is a CI debug-signed APK, not verified as the stable Codemagic signer.
+  No API credentials were supplied by this workflow. Device acceptance remains
+  pending because no physical device is connected.
+- Generated artifacts and inherited differences remain unstaged.
+
+### Saved continuation — 2026-10-07
+
+- Stable Codemagic debug signing is implemented in `4285b27`; the owner reports
+  uploading `hisab-debug-key`. Release `com.hisab.pos` uses `hisab-upload-key`;
+  debug `com.hisab.pos.debug` uses the separate stable debug key.
+- M4 client hardening is implemented in `0918deb`. GitHub Android verification
+  run `37528487343` passed debug unit tests, assembly and lint. R8/resource
+  shrinking is configured for release; these debug results do not verify a
+  minified release build or physical-device lock behavior.
+- Private update notices and versioned plain-text announcements are implemented
+  in `aa1f1db`. This is a bounded update/content channel; new native functionality
+  still requires a signed APK. Google Play distribution is not selected.
+- The owner reported the preceding frontend APK working. Device model, Android
+  version and detailed results for the newer M4/update-notice APK remain unrecorded.
+- The new Worker endpoint and `CLIENT_UPDATE_*` variables have not been deployed
+  or configured in production. No website/direct APK download URL has been supplied.
+- Inherited tracked/untracked changes remain in the worktree, including applied
+  migration differences and the draft `0006`; preserve them. The index was empty
+  when this checkpoint was resumed. GitHub CLI authentication worked for the
+  previous approved pushes; recheck it before any future approved cloud operation.
+
+### Instruction-file punctuation — 2026-10-07
+
+- Read `instructions` and `AGENTS.md`; added a full stop after “take it seriously”
+  and capitalized “And” at the start of the next sentence in `instructions`.
+- Verification: re-read the edited `instructions` file and this checkpoint.
+- The owner will run any needed shell commands, as requested in `instructions`.
+
+### Stable Codemagic APK verification attempt — 2026-10-07
+
+- The local stable keystore backup exists at
+  `C:\Users\swastika\Downloads\hisab-debug.keystore`, but no APK produced by
+  Codemagic with that identity is available locally, so the stable signer cannot
+  be matched yet.
+- Inspected local GitHub artifacts with Android SDK build-tools. All are the
+  debug package but use different generated Android Debug certificates:
+
+  | Artifact | Package | Certificate SHA-256 |
+  |---|---|---|
+  | `hisab-ui-debug-7` | `com.hisab.pos.debug` | `53e34a5398b30b7c45f0c0701c41e2c9ce9c2363c81b5318dc839653e8592209` |
+  | `hisab-ui-debug-12` | `com.hisab.pos.debug` | `58f145c5e0d6350a4083ce00e253267b94d5170fceea763e2b3a4a8854e84f81` |
+  | `hisab-ui-debug-14` | `com.hisab.pos.debug` | `268386c11c6269f720804fe3a0d9ba6da45c7601f9995a3248697bd2327a9c15` |
+  | `hisab-ui-debug-15` | `com.hisab.pos.debug` | `0098ac47f67fe6be77a676e10e2c973a19d8f73a0bcbaad6385fe3e78e95dce1` |
+
+- The inspection commands confirmed package metadata with `aapt2 dump badging`
+  and certificates with Windows `apksigner.bat verify --print-certs`. These
+  artifacts are not evidence of `hisab-debug-key`; do not install one for
+  persistent update testing.
+- `adb devices -l` found no attached physical device. No device UI, inactivity
+  lock, update popup, catalogue refresh, or in-place update result is claimed.
+- Next required input is a successful Codemagic `android-ui-verify` artifact
+  signed with `hisab-debug-key`, plus a connected device and its model/Android
+  version/checklist results. No local Gradle, emulator, APK install, production
+  request, or Worker deployment was run.
+
+### Automated APK handoff — 2026-10-07
+
+- The Codemagic `android-ui-verify` workflow is configured to trigger on every
+  push to `feat/p2-client-foundation`, cancel older queued/running builds, use
+  the `posapi` group and stable `hisab-debug-key`, then publish
+  `android/app/build/outputs/apk/debug/*.apk` as a build artifact.
+- No manual Codemagic **Start new build** action is needed after a push. The
+  routine handoff is now: wait for the successful build, download its APK, and
+  install it through Android's normal package installer.
+- This automation creates and publishes the APK; it cannot invent physical
+  device model/version/UI results. Device acceptance remains an optional
+  evidence step requiring a real device and must not be claimed automatically.
+
+### Phase 2 verification run — 2026-10-07
+
+- Stable APK preflight found only the private keystore at
+  `C:\Users\swastika\Downloads\hisab-debug.keystore`; no Codemagic APK was
+  available in the project or Downloads, so the stable signer could not be
+  inspected.
+- `adb devices -l` returned no attached devices. No device model, Android
+  version, update popup, lock behavior, or in-place update result is claimed.
+- From `worker/`, `npm run test:unit` passed **254/254** with zero failures.
+- `node --check src/client-update.js && node --check src/index.js` passed.
+- `codemagic.yaml` parsed successfully as YAML.
+- Phase 2 verification is therefore technically green for the Worker and build
+  configuration, but remains blocked on a successful stable-signed Codemagic
+  artifact and a connected Android device for the manual evidence checklist.
+- Free GitHub Actions Android verification run `37598192770` (workflow run
+  `#18`, commit `3d6c0cb`) passed Android unit tests, debug APK assembly and
+  lint. Artifact: `hisab-ui-debug-18`. It is a CI debug-signed artifact, not
+  evidence of the stable `hisab-debug-key` signer or physical-device behavior.
+
+### Phase 2 code slice — 2026-10-07
+
+- Hardened `worker/src/client-update.js` so latest/minimum version codes accept
+  only canonical non-negative decimal integers. Values such as `1.0` and `1e3`
+  now disable the update manifest instead of being silently coerced.
+- Applied the same strict parsing to announcement versions, so malformed values
+  cannot create a false “new announcement” state.
+- Hardened the HTTPS download validator to reject URL fragments, which are not
+  sent to the download server and therefore cannot be part of a reliable APK
+  handoff.
+- Added regression cases to `worker/test/client-update.test.js`. The new tests
+  failed before each implementation change and passed after it.
+- Verification: `node --test test/client-update.test.js` passed **10/10**;
+  `npm run test:unit` passed **257/257**; and both Worker entrypoint syntax
+  checks passed.
+
+### Phase 2 split-payment foundation — 2026-10-07
+
+- Implemented the approved first slice of multi-payment settlement. `POST /sales`
+  accepts `payments: [{ payment_mode, amount_paise }]` while preserving the
+  legacy single `payment_mode` payload.
+- Added `worker/migrations/0007_sale_payments.sql` with one immutable allocation
+  row per sale/payment mode and a positive integer-paise check. Migration 0007
+  is new and pending review/application; migration 0006 remains untouched.
+- Split settlement debits each mapped account exactly once, stores `sales.payment_mode`
+  as `split` for multiple modes, and keeps GST/FIFO/revenue lines unchanged.
+- Input rejects unknown/duplicate modes, non-positive or unsafe amounts, mixed
+  legacy/new payment fields, and allocations that do not equal the server-
+  computed invoice total. Sale rows, allocations, stock, and journal lines stay
+  in one atomic batch; retries remain idempotent by `client_ref`.
+- Domain tests cover exact Cash/Bank debits, malformed and mismatched input,
+  atomic no-write rejection, retry behavior, and a zero-net trial balance.
+- Added a ledger-level safe-integer guard so direct callers cannot overflow the
+  accumulated split-settlement amount before balancing.
+- Verification: targeted ledger/API tests passed **25/25**; `npm run test:unit`
+  passed **260/260**; Worker syntax checks passed; `git diff --check` passed.
+- Local follow-up verification: `node --test test/ledger.test.js` passed **14/14**;
+  `npm run test:unit` passed **261/261**; and `node --check` passed for the
+  changed Worker files.
+- The full HTTP `npm test` flow was not run because the existing `node_modules`
+  contains the Windows `workerd` binary and cannot run Wrangler under WSL. The
+  serverless and in-memory D1/API coverage passed.
+
+### Android split-payment client — 2026-10-07
+
+- Android checkout now offers a Split payment mode with exact decimal-to-paise
+  validation for Cash, UPI, Card, Bank, and Credit allocations.
+- Split allocations are stored in the offline Room sale queue through migration
+  `MIGRATION_2_3`, then sent as the server `payments` array when synchronized.
+  Legacy single-mode queued sales continue to send `payment_mode` unchanged.
+- Added JVM coverage for exact paise parsing, unique supported modes, positive
+  amounts, and exact allocation totals.
+- Free GitHub Actions Android verification run `37609110948` (workflow `#20`,
+  commit `96895d2`) passed Android tests, debug APK assembly, and lint. Artifact:
+  `hisab-ui-debug-20`.
+
+### Next actions
+
+1. Verify the latest stable-signed Codemagic build and record M4/update-notice
+   device results using `docs/frontend-manual-checks.md` and
+   `docs/android-update-policy.md`. Use a disposable environment for posting
+   scenarios; preserve pending/rejected sales during in-place APK updates.
+2. Once a controlled HTTPS download location is supplied, review package/channel,
+   signer and monotonically increasing version codes, then request approval for
+   Worker deployment and update-variable configuration. Test announcements and
+   the browser download popup before claiming the update channel is live.
+3. For further product development, present a bounded next-slice plan first.
+   M5 Books shells already exist; M6 server sign-in/RBAC is a separate Phase 5
+   plan requiring phase, API and schema approval. Do not activate draft auth
+   routes or apply migration `0006`.
+
+### Fast startup
+
+Run this from WSL in the repository before choosing work:
+
+```bash
+node --version
+which omnirush
+omnirush --version
+omnirush doctor
+git status --short --branch
+```
+
+Then read `AGENTS.md`, this card, and the relevant spec section. Use the local
+Worker checks first:
+
+```bash
+cd worker
+npm run test:unit
+node --check src/<changed-file>.js
+```
+
+The full HTTP suite needs a disposable local Worker server and reviewed
+migrations only. Do not apply the unfinished `worker/migrations/0006`.
+
+### Latest verified cloud result
+
+- GitHub Actions run `37532882883` passed Android unit tests, debug APK assembly
+  and lint for implementation commit `aa1f1db`:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37532882883
+- Artifact: `hisab-ui-debug-15`. Downloaded APK:
+  `C:\Users\swastika\Downloads\hisab-ui-debug-15\outputs\apk\debug\app-debug.apk`.
+- GitHub artifacts use the CI debug signer and have no API credentials. Stable
+  update-compatible debug APKs come from Codemagic `android-ui-verify`; release
+  APKs come from `android-fast-verify`. Do not use a GitHub artifact to establish
+  that the configured production catalogue/update endpoint works.
+- Latest recorded Worker checks: `npm run test:unit` passed **254/254**;
+  `node --check src/client-update.js` and `node --check src/index.js` passed.
+  Full HTTP-suite verification still requires a disposable local Worker server;
+  the earlier no-server baseline was **247 passed / 127 HTTP failures**.
+
+### Current resume prompt
+
+The full copy-paste prompt is saved in [`typescript`](typescript).
+
+> Resume Hisab Phase 2 completion from the top Current resume card in PROGRESS.md
+> and the saved prompt in typescript. Read AGENTS.md fully, then the relevant
+> sections of Indian-BookKeeping-Software-Functional-Spec.md and
+> docs/local-phase2-verification.md. Work at
+> /mnt/c/Users/swastika/OneDrive/Desktop/pos-hybrid on feat/p2-client-foundation.
+> Recheck git status and recent commits; saved HEAD is 7b010f9. Preserve all
+> inherited tracked/untracked changes and offline sales.
+>
+> Split-payment draft preservation is cloud-verified at 71da84b: run 37673376658
+> passed 70 Android tests, debug assembly and lint. Real local D1 split-payment
+> acceptance passed 21/21 and the full Worker suite passed 388/388. The local
+> server is stopped; Windows Node/workerd is the working runtime on this WSL1
+> host. New live tests, replay docs and checkpoint changes remain uncommitted.
+>
+> Supplier-linked debit notes are implemented and verified. Read the supplier
+> contract and the implementation evidence in PROGRESS.md. Targeted tests passed
+> 6/6, Worker unit tests 267/267, the full local HTTP suite 394/394, and the
+> real local-D1 split/debit-note suite 22/22. Migration 0008 is applied only to
+> disposable local D1; production has not been migrated or deployed. The local
+> server is stopped. Preserve inherited changes and stay on
+> feat/p2-client-foundation. Choose and approve one new bounded Phase 2 slice:
+> damage/loss/write-off with ITC reversal or remaining GSTR work. Do not begin
+> Phase 3, M6/RBAC or shared-database multi-company support. Do not apply
+> migration 0006, submit production sales, reset/stash/batch-stage inherited
+> changes, or commit/push/deploy without explicit approval. Record exact checks
+> and the next checkpoint in PROGRESS.md.
+
+### Replay-ready completion rule
+
+A session is complete only when it changes real project files, includes
+meaningful tests or verification, runs the relevant checks, and records exact
+evidence here. Read-only exploration or chat-only planning is not completion.
+Avoid account-specific tools for routine work; use them only for an explicitly
+approved push or cloud verification step.
+
+### Android package conflict diagnosis — 2026-10-06
+
+- The conflict is a signing mismatch between debug APKs, not a malformed APK.
+  `hisab-ui-debug-7` and `hisab-ui-debug-12` both use package
+  `com.hisab.pos.debug`, but their Android debug certificate SHA-256 digests
+  differ (`53e34a...` versus `58f145...`). Android correctly refuses the
+  update.
+- Codemagic `android-ui-verify` previously did not use a stable signing key.
+  Each earlier cloud debug build may therefore have received a different
+  generated debug certificate.
+- The registered `hisab-upload-key` is configured for `android-fast-verify`,
+  which builds the persistent release package `com.hisab.pos`. Use that signed
+  release workflow for updates; it is a different package from the disposable
+  debug build.
+- `android-ui-verify` is now configured to use a separate Codemagic identity
+  named `hisab-debug-key`, with explicit `CM_DEBUG_*` variables. Upload that
+  second keystore in Codemagic before starting the next debug build. Generate
+  it privately with keytool using alias `hisab-debug`; keep a separate backup
+  and never commit the keystore or passwords. Future Codemagic debug APKs will
+  then share one stable signer.
+- The stable debug keystore was generated with alias `hisab-debug`, verified as
+  a non-empty file, and moved to the Windows Downloads folder for Codemagic
+  upload. It is not stored in this repository.
+- Do not remove `com.example.pos`. Remove an old `com.hisab.pos.debug` only for
+  a disposable UI test after confirming its local data is not needed. The first
+  stable-key debug build cannot update an old generated-key debug installation,
+  so this is a one-time migration. The exact package/certificate inspection
+  commands are recorded in `AGENTS.md`.
+
+### Frontend follow-up — display names, parsing error, and icon — 2026-10-06
+
+- Display-only name formatting now presents lowercase words in title case, so
+  `Saikat das` is shown as `Saikat Das`. Stored catalog/legal-name values and
+  sale/refund payloads are unchanged; mixed-case branding and acronyms remain
+  unchanged.
+- The browser report page had a JavaScript parsing error in two `forEach`
+  callbacks. Both callbacks now use valid function bodies. The browser refund
+  test harness also loads the shared display-name helper used by the page.
+- The supplied `web/assets/media/1000354173.png` icon is used as the Android
+  launcher icon and `1000354174.svg` is linked as the favicon on the till,
+  admin, and reports pages.
+- Package identity remains side-by-side: release `com.hisab.pos`, debug
+  `com.hisab.pos.debug`, and the old `com.example.pos` package is untouched.
+  Install guidance for parsing/conflicting-signature errors is recorded in
+  `docs/frontend-manual-checks.md`.
+- Verification: `npm run test:unit` passed **247/247**; the full
+  `npm test` command passed **247** and had **127 expected HTTP failures** because
+  no local Worker server was running at `127.0.0.1:18801`; JavaScript syntax
+  checks, browser formatter checks, icon checks, and package/icon metadata checks
+  passed. Cloud Android run `37514558241` then passed Android tests, debug APK
+  assembly and lint; no local Gradle or emulator was started.
+
+### Automatic Codemagic APK trigger — 2026-10-06
+
+- `codemagic.yaml` workflow `android-ui-verify` now triggers automatically on
+  pushes to `feat/p2-client-foundation` and cancels older queued/running builds
+  when a newer push arrives.
+- The GitHub repository webhook for Codemagic is already active for `push`
+  events and its latest recorded response was `202 OK`.
+- This configuration takes effect after `codemagic.yaml` is committed and
+  pushed to the feature branch. The `posapi` variable group remains required;
+  no credentials are stored in the repository.
+
+### M4 client hardening — 2026-10-06
+
+- The owner reports that the stable-signed APK and the Phase 2 frontend device
+  checks are working. Device model, Android version and individual checklist
+  results were not supplied, so this remains owner-reported evidence.
+- M4 adds optimized R8/resource shrinking for release builds, an explicit
+  system-trust network policy that rejects cleartext traffic, a device-credential
+  inactivity lock for the shell and till, and a warning-only modified-device
+  signal check. The lock preserves the underlying draft view and does not create
+  an app password or change server authentication.
+- The default inactivity policy is 15 minutes and is kept in one configurable
+  policy class. Certificate pinning, biometric dependency, app login and root
+  enforcement remain out of scope pending their separate reviewed policies.
+- Android unit tests for timeout, background locking, activity reset, invalid
+  timeout and warning signals were added. Cloud Android verification is required;
+  no local Gradle or emulator was started.
+
+### Private update manifest — 2026-10-06
+
+- The next approved client slice uses private signed APK distribution rather
+  than Google Play. A low-privilege `/client-update` response carries only
+  version metadata, an HTTPS download URL and bounded release notes.
+- Android compares the response with its compiled version, shows a user-facing
+  download notice, and opens the browser. It never downloads or installs code,
+  DEX/JAR/SO files or an APK itself. Native changes continue through signed
+  `com.hisab.pos` releases.
+- Deployment variables and the package/update boundary are documented in
+  `docs/android-update-policy.md`. The website/direct-link URL can be supplied
+  later through `CLIENT_UPDATE_URL` without changing the APK.
+- The same manifest supports bounded plain-text announcements through
+  `CLIENT_UPDATE_ANNOUNCEMENT_*`; no HTML, script, executable resource, or
+  financial behavior can be supplied remotely.
+- Verification: `npm run test:unit` passed **254/254**; Worker syntax checks and
+  Android XML checks passed. Cloud Android run `37532882883` passed Android
+  unit tests, debug APK assembly and lint for commit `aa1f1db`; verification
+  artifact `hisab-ui-debug-15` was downloaded to
+  `C:\Users\swastika\Downloads\hisab-ui-debug-15`. No local Gradle or emulator
+  was started.
+
+### Phase 2 frontend expansion — 2026-10-06
+
+- Added six persisted display palettes: Hisab Navy/Teal, Ocean Blue, Forest
+  Emerald, Saffron Amber, Plum Violet, and Graphite. Light, Dark, and Device
+  appearance modes remain independent and all palette choices use semantic
+  light/dark resources with contrast checks.
+- Expanded Home with a responsive device-local snapshot card for cached items,
+  sales awaiting sync, and rejected sales, including loading, empty, error, and
+  accessibility states. It does not present company-wide ledger figures.
+- Added a read-only Parties access shell that explains secure server sign-in is
+  required and performs no party reads or writes. The Phase 6 party data,
+  authentication, RBAC, tenant, and audit implementation remains separate.
+- Static validation passed for 68 Android XML resources and their local
+  references; the Worker unit suite remains 245/245. Cloud run `37439552422`
+  passed Android compilation, unit tests, and debug APK assembly, then found
+  one lint error in the new Parties dialog: `UseAppTint` requires `app:tint`
+  instead of `android:tint`. Corrective commit `4165b3a` passed the complete
+  Android verification run `37448010704`, including tests, debug APK assembly,
+  and lint. The Codemagic Gradle 8.14.1 toolchain then identified two
+  API-level lint errors for the intentional `windowLightNavigationBar` API-27
+  theme attribute; commit `5b3ce0c` added explicit `NewApi` suppression to all
+  seven base/palette theme items. GitHub verification run `37450015356` passed
+  tests, debug APK assembly, and lint; device acceptance remains pending.
+
+### Current Codemagic queue handoff — 2026-10-06
+
+- Latest pushed commit is `98a0d47` (`ci: retry Codemagic Android build`). It is
+  an intentionally empty CI-only commit; no application files were changed by
+  the retry request.
+- GitHub delivered that push to the active Codemagic webhook at
+  `2026-10-06 10:50:05 UTC` with delivery `3846752681722913000`. The branch
+  and commit are correct: `feat/p2-client-foundation` / `98a0d47`.
+- The Codemagic build is queued before any Gradle step starts. This indicates
+  free `mac_mini_m2` runner capacity/plan scheduling, not a source or lint
+  failure. Do not create additional retry commits while it is queued.
+- A passing equivalent cloud verification is available from GitHub run
+  `37450015356`; artifact `hisab-ui-debug-11` is available for manual checks:
+  https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37450015356/artifacts/11405112441
+- Current options are to wait for the free M2 runner, use the already-passing
+  GitHub artifact, or explicitly approve a billed Codemagic machine such as
+  `linux_x2`. No billing-machine change has been made.
+- Manual device acceptance remains pending. Do not submit a production sale;
+  use `docs/frontend-manual-checks.md` and record device model, Android version,
+  selected theme, navigation, catalogue, dashboard, Parties message, and issues.
+
+## Session paused — 2026-10-05
+
+The frontend batch is paused at the owner's request. Resume from this section.
+
+- Branch: `feat/p2-client-foundation`; latest pushed commit: `fd8144a` (`docs: record frontend pause point`).
+- Latest cloud run: [GitHub Actions run 37384300111](https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37384300111), head `ea2e08d`, **passed** Android unit tests, debug APK assembly and lint after removing GitHub's obsolete `cache-provider` warning.
+- Previous complete cloud run: [37383624061](https://github.com/saikat212567-cell/pos-hybrid/actions/runs/37383624061), **passed** Android unit tests, debug APK assembly and lint. Artifact `hisab-ui-debug-7` was downloaded to the owner's local `Downloads` folder at `C:\Users\swastika\Downloads\hisab-ui-debug-7` and is available from GitHub for 3 days.
+- Manual device acceptance is the next product action. Use `docs/frontend-manual-checks.md`; do not make a production sale during UI checks. Record device model, Android version, theme and any issue.
+- Cloud configuration fix: `codemagic.yaml` no longer references the unavailable `github` variable group. GitHub Release publishing is skipped safely if `GH_TOKEN` is not configured; APK artifacts remain available. The Codemagic manual workflow still uses the existing `posapi` group.
+- No Robolectric dependency was added. No further local Gradle build or emulator should be started; use GitHub Actions/Codemagic for heavy Android verification.
+- The working tree still contains inherited unrelated tracked/untracked differences listed by `git status`; preserve them and do not use `git add .`, reset, stash, migration `0006`, or broad cleanup.
+
+### Resume prompt
+
+Paste this in the next session:
+
+> Resume Hisab frontend work from the `Session paused — 2026-10-05` section at the top of `PROGRESS.md`. Read `AGENTS.md`, `PROGRESS.md`, `RESUME-HERE.md`, and `Indian-BookKeeping-Software-Functional-Spec.md`. Stay on `feat/p2-client-foundation`; do not use local Gradle/emulator, `git add .`, reset, stash, migration 0006, production sale, or push to main. The latest cloud run 37384300111 already passed; guide me through installing the debug APK from the latest successful artifact and performing `docs/frontend-manual-checks.md`. Only after my manual results, plan the next approved frontend slice. Preserve the Navi fonts, Hisab navy/teal light/dark theme, ledger-first boundaries, truthful secure-sign-in states, and update `PROGRESS.md` with actual evidence.
 
 ## Combined frontend checkpoint — implementation ready for cloud verification
 
@@ -24,11 +2698,12 @@ The owner requested **everything in one update**, chose installing the APK and m
 
 - `.github/workflows/android-verify.yml` now targets this feature branch using the existing standard Ubuntu runner, runs `gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --no-daemon`, and retains an APK/test/lint artifact for **3 days**. GitHub build has no API credentials and makes no production API calls.
 - `codemagic.yaml` adds a **manual** `android-ui-verify` workflow using `mac_mini_m2`, existing Gradle cache and the existing secure `posapi` group, producing a debug APK plus reports. Use the individual plan's remaining free M2 allowance. Signed builds retain the existing `android-fast-verify` workflow/signing identity.
+- Codemagic validation reported an unknown `github` variable group in the existing signed workflow. The group reference is now removed; tag publishing proceeds only when an externally configured `GH_TOKEN` is available and otherwise retains the signed APK as a Codemagic artifact. No token was added to source or the APK.
 - `docs/frontend-manual-checks.md` explains both APK paths and the owner acceptance checklist. Actual Activity lifecycle, visual accessibility, authenticated refresh and physical-device checks are owner-manual verification, not claimed from JVM compilation.
 
-**Checks run before cloud verification:** resource/string/manifest/CI validation passed for **43 XML files** and both YAML configurations. `npm run test:unit` from `worker/` passed **245/245** again. The inherited full Worker baseline remains **245 passed / 127 HTTP failures** without a local server. No further local Android build or emulator was started after the owner's cloud instruction.
+**Checks run before cloud verification:** resource/string/manifest/CI validation passed for **43 XML files** and both YAML configurations. `npm run test:unit` from `worker/` passed **245/245** again. The inherited full Worker baseline remains **245 passed / 127 HTTP failures** without a local server. Cloud run `37382425510` compiled and assembled the debug APK and executed unit tests, but failed at lint with two API-level errors for `windowLightNavigationBar`; the fix is included in this corrective commit. No further local Android build or emulator was started after the owner's cloud instruction.
 
-**Current progress:** foundation + M1 + M2 + M3 + M5 are implemented (**5 of 7 code slices**), but only the earlier foundation/M1a have existing build evidence; the combined batch's build/lint and manual device acceptance are pending. This is frontend milestone progress, not full-spec or security completion. M4 full client hardening and M6 server sign-in/RBAC remain separately scoped later-phase work. Existing CA questions on GST-adjusted credit notes and damage/ITC remain open. No backend, new query, posting, tax, numbering, schema, migration, credentials-in-source or deployment change is included.
+**Current progress:** foundation + M1 + M2 + M3 + M5 are implemented (**5 of 7 code slices**). Corrective cloud run `37383624061` passed Android unit tests, debug APK assembly and lint; its artifact is `hisab-ui-debug-7` and is available from the run for 3 days. Manual device acceptance remains pending. This is frontend milestone progress, not full-spec or security completion. M4 full client hardening and M6 server sign-in/RBAC remain separately scoped later-phase work. Existing CA questions on GST-adjusted credit notes and damage/ITC remain open. No backend, new query, posting, tax, numbering, schema, migration, credentials-in-source or deployment change is included.
 
 ## Earlier execution checkpoint — M1a verified; remaining Android verification moves to cloud
 

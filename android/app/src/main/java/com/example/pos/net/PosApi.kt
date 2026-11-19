@@ -1,8 +1,13 @@
 package com.example.pos.net
 
+import android.content.Context
 import com.example.pos.BuildConfig
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
+import com.example.pos.auth.SessionAuthPolicy
+import com.example.pos.auth.SessionCredentialStore
+import com.example.pos.party.CustomerLookupPolicy
+import com.example.pos.update.ClientUpdate
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -34,7 +39,216 @@ object PosApi {
 
     private val JSON = "application/json".toMediaType()
 
-    private fun Request.Builder.auth() = header("Authorization", "Bearer $TOKEN")
+    /** Session requests must stay in the signed-in company; legacy calls use the till token. */
+    private fun Request.Builder.auth() = header(
+        "Authorization",
+        "Bearer ${SessionAuthPolicy.preferredBearerToken(sessionToken, TOKEN)}",
+    )
+
+    // --- session auth (Phase 5) ---------------------------------------------
+    // A real login session token, held in memory for the app session only. It
+    // is a credential, so it is NOT persisted to plaintext SharedPreferences;
+    // encrypted persistence would need androidx.security.crypto (a separately
+    // approved dependency). On process death the user signs in again.
+    @Volatile private var sessionToken: String? = null
+    @Volatile private var session: com.example.pos.auth.SessionAuthPolicy.Session? = null
+    @Volatile private var persistenceContext: Context? = null
+    /**
+     * Fast session-scoped customer cache. The durable cache is tenant-scoped in
+     * Room; this copy avoids a database hop when the same login opens the picker
+     * repeatedly. A customer ID from one login must never be reused by another
+     * login through this fast path.
+     */
+    private val customerCache = mutableMapOf<String, List<Customer>>()
+
+    val signedIn: Boolean get() = sessionToken != null
+
+    /** True when the signed-in user carries admin privileges (owner/admin). */
+    val isAdmin: Boolean
+        get() = session?.let { com.example.pos.auth.SessionAuthPolicy.isAdmin(it.role) } == true
+
+    /** The signed-in username, or null. */
+    val currentUsername: String? get() = session?.username
+
+    /** Server-authoritative company scope for the current account. */
+    val currentCompanyId: String? get() = session?.companyId
+
+    /** Non-credential scope for a picker/selection; never persisted as authentication. */
+    val customerLookupSessionId: String?
+        get() = session?.takeIf { signedIn && SessionAuthPolicy.canReadCustomers(it.role) }?.lookupId
+
+    /** Server-authoritative tenant scope for the minimal local customer cache. */
+    val customerCacheScope: String?
+        get() = session?.takeIf { signedIn && SessionAuthPolicy.canReadCustomers(it.role) }?.companyId
+
+    /**
+     * Log in with a username/password. Returns the Session on success (and
+     * stores its token in memory for subsequent session-authed calls), or null
+     * on bad credentials / failure.
+     */
+    fun login(companyCode: String, username: String, password: String): com.example.pos.auth.SessionAuthPolicy.Session? {
+        if (!configured) return null
+        val body = com.example.pos.auth.SessionAuthPolicy.loginBody(companyCode, username, password)
+        val req = Request.Builder()
+            .url("$BASE/auth/login")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val session = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
+            if (session != null) {
+                sessionToken = session.token
+                this.session = session
+                persistenceContext?.let { context ->
+                    SessionCredentialStore(context).save(
+                        SessionCredentialStore.SavedSession(
+                            token = session.token,
+                            userId = session.userId,
+                            username = session.username,
+                            role = session.role,
+                            displayName = session.displayName,
+                            companyId = session.companyId,
+                        ),
+                    )
+                }
+            }
+            session
+        }
+    }
+
+    /** Create a company and its first owner; the Worker returns the first session. */
+    fun createCompany(
+        companyCode: String,
+        legalName: String,
+        username: String,
+        password: String,
+    ): com.example.pos.auth.SessionAuthPolicy.Session? {
+        if (!configured) return null
+        val body = com.example.pos.auth.SessionAuthPolicy.createCompanyBody(
+            companyCode, legalName, username, password,
+        )
+        val req = Request.Builder()
+            .url("$BASE/companies")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val created = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
+            if (created != null) {
+                sessionToken = created.token
+                session = created
+                persistenceContext?.let { context ->
+                    SessionCredentialStore(context).save(
+                        SessionCredentialStore.SavedSession(
+                            token = created.token,
+                            userId = created.userId,
+                            username = created.username,
+                            role = created.role,
+                            displayName = created.displayName,
+                            companyId = created.companyId,
+                        ),
+                    )
+                }
+            }
+            created
+        }
+    }
+
+    /** Restore an encrypted session after process death, if one exists. */
+    fun restoreSession(context: Context) {
+        persistenceContext = context.applicationContext
+        if (sessionToken != null) return
+        val saved = SessionCredentialStore(context).load() ?: return
+        if (saved.token.isBlank() || saved.username.isBlank() || saved.role.isBlank()) return
+        val restored = SessionAuthPolicy.Session(
+            token = saved.token,
+            userId = saved.userId,
+            username = saved.username,
+            role = saved.role,
+            displayName = saved.displayName,
+            companyId = saved.companyId,
+        )
+        sessionToken = restored.token
+        session = restored
+    }
+
+    /** Revoke the current session server-side and clear it locally. */
+    fun logout(): Boolean {
+        val t = sessionToken ?: return true
+        val req = Request.Builder()
+            .url("$BASE/auth/logout")
+            .header("Authorization", "Bearer $t")
+            .post("".toRequestBody(JSON))
+            .build()
+        val ok = runCatching { http.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
+        sessionToken = null
+        session = null
+        synchronized(customerCache) { customerCache.clear() }
+        persistenceContext?.let { SessionCredentialStore(it).clear() }
+        return ok
+    }
+
+    /** Outcome of a register attempt, so the UI can message precisely. */
+    enum class RegisterOutcome { CREATED, NEEDS_ADMIN, FAILED, NOT_CONFIGURED }
+
+    /**
+     * Create an account. The FIRST account on a fresh deployment becomes the
+     * owner and registration is open; after that the server requires an
+     * owner/admin session (403), which this app does not escalate to here.
+     */
+    fun register(username: String, password: String): RegisterOutcome {
+        if (!configured) return RegisterOutcome.NOT_CONFIGURED
+        val body = com.example.pos.auth.SessionAuthPolicy.credentialsBody(username, password)
+        val req = Request.Builder()
+            .url("$BASE/auth/register")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return http.newCall(req).execute().use { res ->
+            when {
+                res.isSuccessful -> RegisterOutcome.CREATED
+                res.code == 403 -> RegisterOutcome.NEEDS_ADMIN
+                else -> RegisterOutcome.FAILED
+            }
+        }
+    }
+
+    /** The merchant UPI VPA + payee name currently configured on the server. */
+    data class MerchantUpi(val vpa: String, val name: String)
+
+    /** Read the merchant UPI settings (via /shop, which the till token can read). */
+    fun fetchMerchantUpi(): MerchantUpi? {
+        if (!configured) return null
+        val req = Request.Builder().url("$BASE/shop").auth().build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val o = JSONObject(res.body?.string().orEmpty())
+            MerchantUpi(o.optString("merchant_upi_vpa", ""), o.optString("merchant_upi_name", ""))
+        }
+    }
+
+    /**
+     * Set the merchant UPI VPA + payee name. Writing settings is admin-gated,
+     * so this uses the SESSION token (the user must be signed in as owner/admin).
+     * Returns true on success; false if not signed in or the server rejects it
+     * (e.g. a malformed VPA → 400).
+     */
+    fun updateMerchantUpi(vpa: String, name: String): Boolean {
+        val t = sessionToken ?: return false
+        val body = JSONObject()
+            .put("merchant_upi_vpa", vpa)
+            .put("merchant_upi_name", name)
+            .toString()
+        val req = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching { http.newCall(req).execute().use { it.isSuccessful } }.getOrDefault(false)
+    }
 
     /**
      * Pull the catalog for local caching. Throws on network/HTTP failure.
@@ -110,9 +324,63 @@ object PosApi {
                 roundOff = o.optBoolean("round_off_enabled", true),
                 registration = o.optString("gst_registration", "regular"),
                 billFormat = o.optString("bill_format", "58mm"),
+                legalName = o.optString("legal_name", ""),
+                companyCode = o.optStringOrNull("company_code"),
             )
         }
     }
+
+    /**
+     * Reads private-distribution update metadata. This never downloads or
+     * installs an APK; the caller only opens the validated HTTPS URL in a
+     * browser after showing the operator a confirmation dialog.
+     */
+    fun fetchClientUpdate(): ClientUpdate? = runCatching {
+        if (!configured) return@runCatching null
+        val req = Request.Builder().url("$BASE/client-update").auth().build()
+        http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val o = JSONObject(res.body?.string().orEmpty())
+            if (o.optInt("schema_version", 0) != 1) return@use null
+
+            val latestCode = o.optInt("latest_version_code", 0)
+            val minimumCode = o.optInt("minimum_version_code", 0)
+            val versionName = o.optString("latest_version_name", "").trim()
+            val downloadUrl = o.optString("download_url", "").trim()
+            val releaseNotes = o.optString("release_notes", "").trim().take(2_000)
+            val announcementVersion = o.optInt("announcement_version", 0)
+            val announcementTitle = o.optString("announcement_title", "").trim().take(80)
+            val announcementMessage = o.optString("announcement_message", "").trim().take(500)
+            val hasAnnouncement = announcementVersion > 0 &&
+                announcementTitle.isNotBlank() && announcementMessage.isNotBlank()
+            val hasUpdate = latestCode > 0 &&
+                minimumCode >= 0 &&
+                minimumCode <= latestCode &&
+                versionName.isNotBlank() &&
+                isSafeDownloadUrl(downloadUrl)
+            if (
+                !hasUpdate && !hasAnnouncement
+            ) return@use null
+
+            ClientUpdate(
+                latestVersionCode = if (hasUpdate) latestCode else 0,
+                latestVersionName = versionName.take(64),
+                minimumVersionCode = if (hasUpdate) minimumCode else 0,
+                downloadUrl = if (hasUpdate) downloadUrl else "",
+                releaseNotes = releaseNotes,
+                announcementVersion = if (hasAnnouncement) announcementVersion else 0,
+                announcementTitle = if (hasAnnouncement) announcementTitle else "",
+                announcementMessage = if (hasAnnouncement) announcementMessage else "",
+            )
+        }
+    }.getOrNull()
+
+    private fun isSafeDownloadUrl(value: String): Boolean = runCatching {
+        val uri = java.net.URI(value)
+        uri.scheme.equals("https", ignoreCase = true) &&
+            !uri.host.isNullOrBlank() &&
+            uri.userInfo == null
+    }.getOrDefault(false)
 
     /**
      * `registration` decides whether the till charges tax at all. A composition
@@ -124,7 +392,201 @@ object PosApi {
         val roundOff: Boolean,
         val billFormat: String,
         val registration: String = "regular",
+        val legalName: String = "",
+        val companyCode: String? = null,
     )
+
+    data class CompanyProfile(val companyId: String, val legalName: String, val companyCode: String?)
+
+    /** Invoice/document numbering prefixes (admin-only to read/write, same gate as settings). */
+    data class InvoiceNumbering(val invoiceSeries: String, val serviceInvoiceSeries: String)
+
+    fun fetchInvoiceNumbering(): InvoiceNumbering? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/settings")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val o = JSONObject(res.body?.string().orEmpty())
+                InvoiceNumbering(
+                    invoiceSeries = o.optString("invoice_series", ""),
+                    serviceInvoiceSeries = o.optString("service_invoice_series", ""),
+                )
+            }
+        }.getOrNull()
+    }
+
+    /** Server validates 1-5 chars of letters/digits/-// ; this just forwards the write. */
+    fun updateInvoiceNumbering(invoiceSeries: String, serviceInvoiceSeries: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val body = JSONObject()
+            .put("invoice_series", invoiceSeries)
+            .put("service_invoice_series", serviceInvoiceSeries)
+            .toString()
+        val req = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    // --- recycle bin (inactive parties) --------------------------------------
+
+    /** Deactivated parties, admin-only. Mirrors fetchParties but with active=0. */
+    fun fetchInactiveParties(): List<Party>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/parties?active=0")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    Party(
+                        id = o.optInt("id"),
+                        code = o.optString("code", ""),
+                        name = o.optString("name", ""),
+                        partyType = o.optString("party_type", ""),
+                        gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
+                        phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
+                        groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Restore a deactivated party. Reuses PATCH /parties/:id is_active, same gate as everything else there. */
+    fun restoreParty(id: Int): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        return sessionPatch("/parties/$id", JSONObject().put("is_active", true).toString())
+    }
+
+    /** The current server-selected company; this deployment does not allow client-side switching. */
+    fun fetchCompanyProfile(): CompanyProfile? =
+        currentCompanyId?.let { companyId ->
+            fetchShop()?.let { CompanyProfile(companyId, it.legalName, it.companyCode) }
+        }
+
+    // --- multi-firm (F44) ----------------------------------------------------
+
+    data class LinkedCompany(
+        val companyId: String,
+        val companyCode: String?,
+        val companyName: String?,
+        val username: String,
+        val role: String?,
+        val current: Boolean,
+    )
+
+    /** Companies this signed-in identity can switch into without re-entering a password. */
+    fun fetchLinkedCompanies(): List<LinkedCompany>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/auth/linked-companies")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    LinkedCompany(
+                        companyId = o.optString("company_id", ""),
+                        companyCode = o.optStringOrNull("company_code"),
+                        companyName = o.optStringOrNull("company_name"),
+                        username = o.optString("username", ""),
+                        role = o.optStringOrNull("role"),
+                        current = o.optBoolean("current", false),
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * Link another company's account to this signed-in identity. Requires THAT
+     * company's own password — the server never trusts the current session as
+     * proof of a second company's credential.
+     */
+    fun linkCompany(companyCode: String, username: String, password: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val body = JSONObject().apply {
+            put("company_code", companyCode)
+            put("username", username)
+            put("password", password)
+        }.toString()
+        return sessionPostAuthed("/auth/link-company", body, t)
+    }
+
+    /** Switch the active session to a linked company. Replaces the stored session on success. */
+    fun switchCompany(companyId: String): com.example.pos.auth.SessionAuthPolicy.Session? {
+        val t = sessionToken ?: return null
+        val body = JSONObject().put("company_id", companyId).toString()
+        val req = Request.Builder()
+            .url("$BASE/auth/switch-company")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val switched = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
+                if (switched != null) {
+                    sessionToken = switched.token
+                    session = switched
+                    persistenceContext?.let { context ->
+                        SessionCredentialStore(context).save(
+                            SessionCredentialStore.SavedSession(
+                                token = switched.token,
+                                userId = switched.userId,
+                                username = switched.username,
+                                role = switched.role,
+                                displayName = switched.displayName,
+                                companyId = switched.companyId,
+                            ),
+                        )
+                    }
+                }
+                switched
+            }
+        }.getOrNull()
+    }
+
+    /** Shared with linkCompany/other same-shape posts: same WriteResult mapping as sessionPost, explicit token. */
+    private fun sessionPostAuthed(path: String, body: String, token: String): WriteResult {
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
 
     /** A rendered bill, plus the invoice number to name the file after. */
     data class Bill(val html: String, val invoiceNo: String?)
@@ -166,9 +628,13 @@ object PosApi {
             .put("source", "android")
             .put("total", sale.totalPaise)
             .put("items", JSONArray(sale.itemsJson))
-            // Decides which account the sale settles against server-side: cash,
-            // bank, or Sundry Debtors when it is unpaid credit.
-            .put("payment_mode", sale.paymentMode)
+            // A legacy sale uses one payment_mode. Split sales carry their exact
+            // settlement allocations so the server can debit each account.
+            .apply {
+                 if (sale.paymentsJson == null) put("payment_mode", sale.paymentMode)
+                 else put("payments", JSONArray(sale.paymentsJson))
+                if (sale.partyId != null && sale.paymentMode == "credit") put("party_id", sale.partyId)
+             }
             .toString()
 
         val req = Request.Builder()
@@ -184,11 +650,580 @@ object PosApi {
                 res.code in 400..499 ->
                     // Rejected payload or bad token. Retrying forever won't
                     // fix it and would block every sale behind it.
-                    throw PermanentRejection("sale ${res.code}: ${res.body?.string()}")
+                    throw PermanentRejection(res.code, res.body?.string().orEmpty())
                 else -> false                            // 5xx -> retry later
             }
         }
     }
 
-    class PermanentRejection(message: String) : Exception(message)
+    class PermanentRejection(val code: Int, rawBody: String) : Exception(
+        runCatching { JSONObject(rawBody).optString("error", "") }
+            .getOrDefault("")
+            .ifBlank { "server error $code" },
+    )
+
+    /** The merchant's UPI payment link for an amount, plus the payee shown. */
+    data class UpiPayment(val uri: String, val amountPaise: Int, val vpa: String, val payeeName: String)
+
+    /**
+     * Ask the Worker for the canonical UPI payment URI for an amount, so the
+     * counter can render a scannable QR. The till token carries sales.create,
+     * which the endpoint requires. Returns null if no merchant VPA is configured
+     * (409) or on any failure — generating a QR is a convenience, never a
+     * payment confirmation, so a failure must simply hide the QR.
+     */
+    fun fetchUpiPaymentUri(amountPaise: Int, note: String? = null, ref: String? = null): UpiPayment? {
+        if (!configured) return null
+        val built = com.example.pos.payment.UpiQrPolicy.build(amountPaise, note, ref)
+        if (built !is com.example.pos.payment.UpiQrPolicy.Result.Ok) return null
+        val req = Request.Builder().url("$BASE${built.path}").auth().build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            val o = JSONObject(res.body?.string().orEmpty())
+            val uri = o.optString("uri", "")
+            if (uri.isBlank()) return@use null
+            UpiPayment(
+                uri = uri,
+                amountPaise = o.optInt("amount_paise", amountPaise),
+                vpa = o.optString("vpa", ""),
+                payeeName = o.optString("payee_name", ""),
+            )
+        }
+    }
+
+    // --- session-authed feature calls (Phase 5/6) ---------------------------
+    // These use the in-memory session token, so the user must be signed in with
+    // a role the server permits (inventory.write / admin.all). They return a
+    // typed outcome so the UI can message precisely; they never silently
+    // succeed on a rejected write.
+
+    /** Outcome of a session-authed write, so the UI can tell apart the cases. */
+    sealed class WriteResult {
+        object Ok : WriteResult()
+        object NotSignedIn : WriteResult()
+        /** Server refused (e.g. 409 duplicate/compliance, 400 bad input, 403). */
+        data class Rejected(val code: Int, val message: String) : WriteResult()
+        object NetworkError : WriteResult()
+    }
+
+    private fun sessionPost(path: String, body: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    private fun sessionPatch(path: String, body: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .patch(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    /**
+     * Post a stock-in/out adjustment. The server posts the ledger entry and
+     * updates FIFO lots; this client only builds a valid request. Requires a
+     * signed-in session with inventory.write (owner/admin have it).
+     */
+    fun addStockAdjustment(
+        productId: String,
+        direction: com.example.pos.stock.StockAdjustPolicy.Direction,
+        qty: Int,
+        reason: String,
+        costPaise: Int?,
+        clientRef: String,
+        narration: String = "",
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.stock.StockAdjustPolicy.requestBody(
+            productId, direction, qty, reason, costPaise, clientRef, narration,
+        )
+        return sessionPost("/stock-adjustments", body)
+    }
+
+    /** Create an item through the admin-gated server route. */
+    fun createItem(
+        id: String,
+        name: String,
+        kind: String,
+        pricePaise: Int,
+        gstRateBps: Int,
+        unit: String,
+        taxCode: String,
+        code: String,
+        barcode: String,
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = JSONObject()
+            .put("id", id.trim())
+            .put("name", name.trim())
+            .put("kind", kind)
+            .put("price", pricePaise)
+            .put("gst_rate_bps", gstRateBps)
+            .put("unit", unit)
+            .put("tax_code", taxCode.trim())
+            .apply {
+                if (code.trim().isNotEmpty()) put("code", code.trim())
+                if (barcode.trim().isNotEmpty()) put("barcode", barcode.trim())
+            }
+            .toString()
+        return sessionPost("/items", body)
+    }
+
+    sealed class ItemImportResult {
+        data class Ok(val totalRows: Int, val created: Int, val errors: Int) : ItemImportResult()
+        object NotSignedIn : ItemImportResult()
+        object NetworkError : ItemImportResult()
+        data class Rejected(val code: Int, val message: String) : ItemImportResult()
+    }
+
+    /** Import validated catalogue rows; the Worker returns a per-row report. */
+    fun importItems(csv: String): ItemImportResult {
+        val t = sessionToken ?: return ItemImportResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE/items/import")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "text/csv")
+            .post(csv.toRequestBody("text/csv".toMediaType()))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val body = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful) {
+                    val message = body?.optString("error", "")?.ifBlank { null }
+                        ?: body?.optJSONArray("errors")?.optJSONObject(0)?.optString("error", "")?.ifBlank { null }
+                        ?: "server error ${res.code}"
+                    return@use ItemImportResult.Rejected(res.code, message)
+                }
+                ItemImportResult.Ok(
+                    totalRows = body?.optInt("total_rows", 0) ?: 0,
+                    created = body?.optInt("created", 0) ?: 0,
+                    errors = body?.optJSONArray("errors")?.length() ?: 0,
+                )
+            }
+        }.getOrDefault(ItemImportResult.NetworkError)
+    }
+
+    sealed class StockImportResult {
+        data class Ok(val totalRows: Int, val added: Int, val errors: Int) : StockImportResult()
+        object NotSignedIn : StockImportResult()
+        object NetworkError : StockImportResult()
+        data class Rejected(val code: Int, val message: String) : StockImportResult()
+    }
+
+    /** Import opening stock; the Worker posts the FIFO lot and ledger entry. */
+    fun importStock(csv: String): StockImportResult {
+        val t = sessionToken ?: return StockImportResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE/stock/import")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "text/csv")
+            .post(csv.toRequestBody("text/csv".toMediaType()))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val body = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful) {
+                    val message = body?.optString("error", "")?.ifBlank { null }
+                        ?: body?.optJSONArray("errors")?.optJSONObject(0)?.optString("error", "")?.ifBlank { null }
+                        ?: "server error ${res.code}"
+                    return@use StockImportResult.Rejected(res.code, message)
+                }
+                StockImportResult.Ok(
+                    totalRows = body?.optInt("total_rows", 0) ?: 0,
+                    added = body?.optInt("added", 0) ?: 0,
+                    errors = body?.optJSONArray("errors")?.length() ?: 0,
+                )
+            }
+        }.getOrDefault(StockImportResult.NetworkError)
+    }
+
+    /** Minimal cashier projection. No contact, tax, supplier or financial fields. */
+    data class Customer(val id: Int, val code: String, val name: String)
+
+    sealed class CustomerLookupResult {
+        data class Loaded(val customers: List<Customer>, val sessionId: String) : CustomerLookupResult()
+        data class Failed(val reason: CustomerLookupPolicy.Failure) : CustomerLookupResult()
+    }
+
+    /** Session-only lookup. Never falls back to /parties or the compiled till token. */
+    fun fetchCustomers(): CustomerLookupResult {
+        val current = session
+            ?: return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+        if (!SessionAuthPolicy.canReadCustomers(current.role)) {
+            return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.FORBIDDEN)
+        }
+        return runCatching {
+            val req = Request.Builder().url("$BASE/customers")
+                .header("Authorization", "Bearer ${current.token}").build()
+            http.newCall(req).execute().use { res ->
+                if (!CustomerLookupPolicy.isCurrentSession(current.lookupId, customerLookupSessionId)) {
+                    return@use CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+                }
+                val failure = CustomerLookupPolicy.failureForStatus(res.code)
+                if (failure != null) {
+                    return@use CustomerLookupResult.Failed(failure)
+                }
+                val arr = JSONArray(res.body?.string().orEmpty())
+                val customers = List(arr.length()) { i ->
+                    val row = arr.getJSONObject(i)
+                    Customer(row.getInt("id"), row.getString("code"), row.getString("name")).also {
+                        require(it.id > 0 && it.code.isNotBlank() && it.name.isNotBlank())
+                    }
+                }
+                synchronized(customerCache) { customerCache[current.lookupId] = customers }
+                CustomerLookupResult.Loaded(customers, current.lookupId)
+            }
+        }.getOrElse { CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.CONNECTION) }
+    }
+
+    /** Return the last successful customer lookup for this live login, if any. */
+    fun cachedCustomers(): CustomerLookupResult {
+        val current = session
+            ?: return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+        if (!SessionAuthPolicy.canReadCustomers(current.role)) {
+            return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.FORBIDDEN)
+        }
+        val customers = synchronized(customerCache) { customerCache[current.lookupId] }
+            ?: return CustomerLookupResult.Failed(CustomerLookupPolicy.Failure.CONNECTION)
+        return CustomerLookupResult.Loaded(customers, current.lookupId)
+    }
+
+    /** A party row as listed by GET /parties. */
+    data class Party(
+        val id: Int,
+        val code: String,
+        val name: String,
+        val partyType: String,
+        val gstin: String?,
+        val phone: String?,
+        val groupId: Int? = null,
+    )
+
+    data class PartyGroup(
+        val id: Int,
+        val name: String,
+        val label: String?,
+        val description: String?,
+    )
+
+    /** List parties (admin.all). Returns null on failure/not-signed-in. */
+    fun fetchParties(): List<Party>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/parties")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    Party(
+                        id = o.optInt("id"),
+                        code = o.optString("code", ""),
+                        name = o.optString("name", ""),
+                        partyType = o.optString("party_type", ""),
+                        gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
+                        phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
+                        groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** List party groups for the signed-in owner/admin. */
+    fun fetchPartyGroups(): List<PartyGroup>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/party-groups")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val arr = JSONArray(res.body?.string().orEmpty())
+                List(arr.length()) { i ->
+                    val o = arr.getJSONObject(i)
+                    PartyGroup(
+                        id = o.optInt("id"),
+                        name = o.optString("name", ""),
+                        label = if (o.isNull("label")) null else o.optString("label").ifEmpty { null },
+                        description = if (o.isNull("description")) null else o.optString("description").ifEmpty { null },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Create a party (admin.all). */
+    fun createParty(
+        code: String,
+        name: String,
+        type: com.example.pos.party.PartyPolicy.PartyType,
+        gstin: String = "",
+        phone: String = "",
+        email: String = "",
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.party.PartyPolicy.requestBody(code, name, type, gstin, phone, email)
+        return sessionPost("/parties", body)
+    }
+
+    /** Update editable party master fields; opening balances are never sent. */
+    fun updateParty(
+        partyId: Int,
+        code: String,
+        name: String,
+        type: com.example.pos.party.PartyPolicy.PartyType,
+        gstin: String,
+        phone: String,
+        groupId: Int? = null,
+    ): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.party.PartyPolicy.patchRequestBody(code, name, type, gstin, phone, groupId)
+        return sessionPatch("/parties/$partyId", body)
+    }
+
+    /** Create a party group without posting any financial entry. */
+    fun createPartyGroup(name: String, label: String, description: String): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = com.example.pos.party.PartyGroupPolicy.requestBody(name, label, description)
+        return sessionPost("/party-groups", body)
+    }
+
+    data class PartyLedgerEntry(
+        val type: String,
+        val date: String,
+        val amountPaise: Int,
+        val balancePaise: Int,
+        val narration: String,
+        val mode: String?,
+    )
+
+    data class PartyLedger(
+        val party: Party,
+        val outstandingPaise: Int,
+        val aging: Map<String, Int>,
+        val entries: List<PartyLedgerEntry>,
+        val asOf: String,
+    )
+
+    /** Read the server-computed party statement and aging buckets. */
+    fun fetchPartyLedger(partyId: Int, asOf: String? = null): PartyLedger? {
+        val t = sessionToken ?: return null
+        val suffix = asOf?.takeIf { it.isNotBlank() }?.let { "?as_of=${java.net.URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val req = Request.Builder().url("$BASE/parties/$partyId/ledger$suffix")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val root = JSONObject(res.body?.string().orEmpty())
+                val p = root.getJSONObject("party")
+                val entriesJson = root.optJSONArray("entries") ?: JSONArray()
+                val agingJson = root.optJSONObject("aging") ?: JSONObject()
+                PartyLedger(
+                    party = Party(
+                        id = p.optInt("id"),
+                        code = p.optString("code", ""),
+                        name = p.optString("name", ""),
+                        partyType = p.optString("party_type", ""),
+                        gstin = null,
+                        phone = null,
+                        groupId = null,
+                    ),
+                    outstandingPaise = root.optInt("outstanding_paise", 0),
+                    aging = mapOf(
+                        "0_30" to agingJson.optInt("0_30", 0),
+                        "31_60" to agingJson.optInt("31_60", 0),
+                        "61_90" to agingJson.optInt("61_90", 0),
+                        "90_plus" to agingJson.optInt("90_plus", 0),
+                    ),
+                    entries = List(entriesJson.length()) { i ->
+                        val e = entriesJson.getJSONObject(i)
+                        PartyLedgerEntry(
+                            type = e.optString("type", ""),
+                            date = e.optString("date", ""),
+                            amountPaise = e.optInt("amount_paise", 0),
+                            balancePaise = e.optInt("balance_paise", 0),
+                            narration = e.optString("narration", ""),
+                            mode = if (e.isNull("mode")) null else e.optString("mode").ifEmpty { null },
+                        )
+                    },
+                    asOf = root.optString("as_of", ""),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun recordPartyReceipt(
+        partyId: Int,
+        mode: com.example.pos.party.PartyTransactionPolicy.Mode,
+        amountPaise: Int,
+        date: String,
+        clientRef: String,
+        narration: String,
+    ): WriteResult = recordPartyTransaction(
+        "/parties/$partyId/receipts", mode, amountPaise, date, clientRef, narration,
+    )
+
+    fun recordPartyPayment(
+        partyId: Int,
+        mode: com.example.pos.party.PartyTransactionPolicy.Mode,
+        amountPaise: Int,
+        date: String,
+        clientRef: String,
+        narration: String,
+    ): WriteResult = recordPartyTransaction(
+        "/parties/$partyId/payments", mode, amountPaise, date, clientRef, narration,
+    )
+
+    private fun recordPartyTransaction(
+        path: String,
+        mode: com.example.pos.party.PartyTransactionPolicy.Mode,
+        amountPaise: Int,
+        date: String,
+        clientRef: String,
+        narration: String,
+    ): WriteResult = sessionPost(
+        path,
+        com.example.pos.party.PartyTransactionPolicy.requestBody(
+            if (path.endsWith("/receipts")) com.example.pos.party.PartyTransactionPolicy.Kind.RECEIPT
+            else com.example.pos.party.PartyTransactionPolicy.Kind.PAYMENT,
+            mode, amountPaise, date, clientRef, narration,
+        ),
+    )
+
+    /**
+     * Fetch a report as raw JSON (reports.view, which owner/admin carry via
+     * admin.all). Returns the response body string on success, or null. The
+     * caller renders it; shapes differ per report so the screen formats what it
+     * needs. `path` is e.g. "/reports/trial-balance".
+     */
+    fun fetchReport(path: String): String? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE$path")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    // --- Phase 3 service workspace reads ------------------------------------
+    // These are inventory.read calls. They expose captured master/time data to
+    // the service workspace and deliberately do not create or change ledger
+    // records. Each list is fetched independently so one unavailable endpoint
+    // does not hide the other service sections.
+
+    private fun serviceGet(path: String): String? {
+        if (!configured) return null
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .auth()
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) null else res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    private fun JSONObject.optNullableString(key: String): String? =
+        if (isNull(key)) null else optString(key).trim().ifEmpty { null }
+
+    private fun <T> fetchServiceList(path: String, parse: (JSONObject) -> T): List<T>? {
+        val body = serviceGet(path) ?: return null
+        return runCatching {
+            val array = JSONArray(body)
+            List(array.length()) { index -> parse(array.getJSONObject(index)) }
+        }.getOrNull()
+    }
+
+    fun fetchServiceItems(): List<ServiceItem>? = fetchServiceList("/services") { o ->
+        ServiceItem(
+            id = o.getString("id"),
+            name = o.getString("name"),
+            pricePaise = o.getInt("price_paise"),
+            taxCode = o.optString("tax_code", ""),
+            gstRateBps = o.optInt("gst_rate_bps", 0),
+            unit = o.optString("unit", "NA"),
+            billingBasis = o.optNullableString("billing_basis"),
+            category = o.optNullableString("category"),
+            isActive = o.optInt("is_active", 1) == 1,
+        )
+    }
+
+    fun fetchServiceRateCards(): List<ServiceRateCard>? = fetchServiceList("/service-rate-cards") { o ->
+        ServiceRateCard(
+            id = o.getInt("id"),
+            productId = o.getString("product_id"),
+            clientTier = o.optNullableString("client_tier"),
+            ratePaise = o.getInt("rate_paise"),
+            rateUnit = o.getString("rate_unit"),
+            effectiveFrom = o.getString("effective_from"),
+            effectiveTo = o.optNullableString("effective_to"),
+            isActive = o.optInt("is_active", 1) == 1,
+        )
+    }
+
+    fun fetchServiceProjects(): List<ServiceProject>? = fetchServiceList("/projects") { o ->
+        ServiceProject(
+            id = o.getInt("id"),
+            code = o.getString("code"),
+            name = o.getString("name"),
+            clientRef = o.optNullableString("client_ref"),
+            engagementTypeCode = o.optNullableString("engagement_type_code"),
+            budgetPaise = if (o.isNull("budget_paise")) null else o.getInt("budget_paise"),
+            startDate = o.optNullableString("start_date"),
+            endDate = o.optNullableString("end_date"),
+            status = o.getString("status"),
+            costCenter = o.optNullableString("cost_center"),
+        )
+    }
+
+    fun fetchServiceTimesheets(): List<ServiceTimesheet>? = fetchServiceList("/timesheets") { o ->
+        ServiceTimesheet(
+            id = o.getInt("id"),
+            projectId = o.getInt("project_id"),
+            serviceItemId = o.optNullableString("service_item_id"),
+            actorId = o.optNullableString("actor_id"),
+            workDate = o.getString("work_date"),
+            minutes = o.getInt("minutes"),
+            billable = o.optInt("billable", 0) == 1,
+            ratePaise = if (o.isNull("rate_paise")) null else o.getInt("rate_paise"),
+            narration = o.optNullableString("narration"),
+            billed = o.optInt("billed", 0) == 1,
+        )
+    }
 }

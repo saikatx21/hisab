@@ -1,6 +1,7 @@
 package com.example.pos.ui
 
 import com.example.pos.data.ProductEntity
+import java.math.BigDecimal
 
 /**
  * Money math and entry parsing, kept out of the Activity so they are testable.
@@ -99,8 +100,11 @@ fun taxPaise(
 ): Int =
     lines.sumOf { lineTax(it, defaultPriceMode, registration).second.toLong() }.toInt()
 
-/** Paise -> "12.34" for display. The only place money becomes a decimal. */
-fun formatMoney(paise: Int): String = "%.2f".format(paise / 100.0)
+/** Paise -> "12.34" for display without binary floating-point rounding. */
+fun formatMoney(paise: Int): String = formatMoney(paise.toLong())
+
+fun formatMoney(paise: Long): String =
+    BigDecimal.valueOf(paise).movePointLeft(2).setScale(2).toPlainString()
 
 /**
  * How many of this item may still be added.

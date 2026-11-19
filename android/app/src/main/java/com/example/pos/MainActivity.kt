@@ -1,22 +1,49 @@
 package com.example.pos
 
 import android.os.Bundle
+import android.text.InputType
+import android.view.Gravity
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.zxing.integration.android.IntentIntegrator
+import com.google.zxing.integration.android.IntentResult
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
+import com.example.pos.data.CustomerEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
+import com.example.pos.party.CustomerCachePolicy
+import com.example.pos.party.CustomerLookupPolicy
+import com.example.pos.payment.PaymentAllocation
+import com.example.pos.payment.CreditSalePolicy
+import com.example.pos.payment.SINGLE_PAYMENT_MODES
+import com.example.pos.payment.SplitPaymentEvaluation
+import com.example.pos.payment.evaluateSplitPaymentAmounts
+import com.example.pos.payment.paymentDraftSnapshot
+import com.example.pos.payment.restorePaymentDraft
+import com.example.pos.payment.validSplitPayments
+import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
+import com.example.pos.sync.QueueRecoveryAction
+import com.example.pos.sync.failedSalesAction
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
@@ -25,6 +52,7 @@ import com.example.pos.ui.ThemeDialog
 import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.availableOf
 import com.example.pos.ui.findItem
+import com.example.pos.ui.displayName
 import com.example.pos.ui.formatMoney
 import com.example.pos.ui.parseEntry
 import com.example.pos.ui.subtotalPaise
@@ -47,20 +75,36 @@ import java.util.UUID
  * for the many items with no code, which on a touchscreen is the faster path
  * anyway.
  *
- * CHARGE: the sale goes to Room first, always, even when online. Then WorkManager
- * is asked to drain the queue. The UI never waits on the network, so charging is
- * instant with or without signal.
+ * CHARGE: the sale intent is durable in Room, then the client immediately posts
+ * it to the server. Room is only the retry boundary if the server cannot be
+ * reached; a queued sale is never presented as server-posted.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var b: ActivityMainBinding
     private lateinit var themeManager: ThemeManager
+    private lateinit var inactivityLock: InactivityLockController
+    private val unlockLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (::inactivityLock.isInitialized) inactivityLock.onUnlockResult(result.resultCode)
+    }
+    // Barcode scanning (F10). IntentIntegrator owns the camera permission
+    // request and the whole scan UI; we only read the decoded text back.
+    private val scanLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val scan = IntentIntegrator.parseActivityResult(result.resultCode, result.data)
+        scan?.contents?.let { b.entry.setText(it); submitEntry() }
+    }
     private val dao by lazy { PosDb.get(this).dao() }
 
     /** Cart state, keyed by product id, in insertion order. */
     private val cart = linkedMapOf<String, CartLine>()
 
     private var catalog: List<ProductEntity> = emptyList()
+    /** True only after this session has fetched the catalogue from the server. */
+    private var serverCatalogLoaded = false
     private val products = ProductAdapter(::addToCart)
     private val cartView = CartAdapter(::changeQty)
 
@@ -85,13 +129,19 @@ class MainActivity : AppCompatActivity() {
     private var lastRef: String? = null
     private var lastInvoiceNo: String? = null
 
-    private val payModes = listOf("cash", "upi", "card", "bank", "credit")
+    private val payModes = SINGLE_PAYMENT_MODES + "split"
     private val formats = listOf("58mm", "80mm", "a4")
+    private var splitPayments: List<PaymentAllocation> = emptyList()
+    private var selectedCustomerId: Int? = null
+    private var selectedCustomerName: String? = null
+    private var selectedCustomerSessionId: String? = null
+    private var customerLookupLoading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         themeManager = ThemeManager(this)
-        themeManager.apply()
+        themeManager.apply(this)
         super.onCreate(savedInstanceState)
+        PosApi.restoreSession(this)
         // The till renders financial information. Prevent OS screenshots and
         // screen-recording captures without affecting bill sharing intents.
         window.setFlags(
@@ -100,15 +150,38 @@ class MainActivity : AppCompatActivity() {
         )
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
-        restoreState(savedInstanceState)
+        b.syncStatus.setOnClickListener { showSyncQueue() }
+        b.clearSale.setOnClickListener { confirmClearSale() }
+        inactivityLock = InactivityLockController(this)
+        inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
+        inactivityLock.install()
+        val restoredPaymentMode = restoreState(savedInstanceState)
 
         b.products.layoutManager = GridLayoutManager(this, 3)
         b.products.adapter = products
         b.cart.layoutManager = LinearLayoutManager(this)
         b.cart.adapter = cartView
 
+        // The explicit payment draft owns this selection, not view hierarchy state.
+        b.paymode.isSaveEnabled = false
+        b.paymode.isSaveFromParentEnabled = false
         b.paymode.adapter = spinner(payModes.map { it.uppercase() })
+        b.paymode.setSelection(payModes.indexOf(restoredPaymentMode).coerceAtLeast(0), false)
         b.format.adapter = spinner(listOf("58mm roll", "80mm roll", "A4 invoice"))
+        b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                val mode = payModes.getOrNull(position) ?: "cash"
+                if (mode != "split") splitPayments = emptyList()
+                if (!CreditSalePolicy.requiresCustomer(mode)) {
+                    clearCreditCustomer()
+                }
+                updatePaymentControls()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = updatePaymentControls()
+        }
+        b.splitPayment.setOnClickListener { configureSplitPayment() }
+        b.customerSelector.setOnClickListener { chooseCreditCustomer() }
 
         b.charge.setOnClickListener { charge() }
         b.print.setOnClickListener { bill(share = false) }
@@ -142,6 +215,7 @@ class MainActivity : AppCompatActivity() {
                 true
             } else false
         }
+        b.entryLayout.setEndIconOnClickListener { launchScan() }
 
         // Filter the tiles as the counter types, so a partial name narrows the
         // grid instead of requiring an exact match.
@@ -166,6 +240,11 @@ class MainActivity : AppCompatActivity() {
 
         addToCart(item, qty)
         b.entry.setText("")
+    }
+
+    private fun launchScan() {
+        val intent = IntentIntegrator(this).createScanIntent()
+        scanLauncher.launch(intent)
     }
 
     /** Tiles matching what has been typed; everything when the field is empty. */
@@ -193,32 +272,36 @@ class MainActivity : AppCompatActivity() {
     // refresh if the network happens to be up.
     // -----------------------------------------------------------------------
     private fun loadCatalog() = lifecycleScope.launch {
+        withContext(Dispatchers.IO) {
+            PosDb.switchCatalogScope(this@MainActivity, PosApi.currentCompanyId)
+        }
         catalog = dao.products()
         // A recreated Activity can restore a sale before Room has returned the
         // cache. Keep those snapshot products available for the cart and tiles.
         catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }
         showFiltered()
 
-        // Never reprice a live sale after a configuration change. The cart holds
-        // the exact product prices/settings quoted to the customer.
-        if (cart.isNotEmpty()) {
-            renderCart()
-            status("Sale restored · prices held for this checkout")
-            return@launch
-        }
-
         if (!PosApi.configured) {
-            status("API not configured · local catalog only")
+            serverCatalogLoaded = false
+            renderCart()
+            status("API not configured · cached catalogue is read-only")
             return@launch
         }
 
         try {
             val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
+            serverCatalogLoaded = true
             // Replace rather than upsert: an item deactivated on the server must
             // disappear from this device, or its tile keeps working offline and
             // every sale of it is rejected at sync.
-            dao.replaceCatalog(fresh)
-            catalog = (fresh + cart.values.map { it.product }).distinctBy { it.id }
+            if (cart.isEmpty()) {
+                dao.replaceCatalog(fresh)
+                catalog = fresh
+            } else {
+                // Never reprice a live checkout after a refresh. The cart holds
+                // the exact product prices/settings quoted to the customer.
+                catalog = (cart.values.map { it.product } + fresh).distinctBy { it.id }
+            }
 
             // Settings are only allowed to change an empty cart. A server refresh
             // must not change the amount already shown to a customer.
@@ -234,9 +317,10 @@ class MainActivity : AppCompatActivity() {
             renderCart()   // totals may change if the pricing mode just did
             status(
                 if (cart.isEmpty()) "Connected · ${fresh.size} items refreshed"
-                else "Catalog refreshed · sale prices held"
+                else "Connected · catalogue refreshed · sale prices held"
             )
         } catch (e: Exception) {
+            serverCatalogLoaded = false
             // Keep the cached catalog, but distinguish setup/auth failures from
             // an unavailable server so an operator is not told that offline mode
             // is the cause when credentials are actually rejected.
@@ -246,13 +330,72 @@ class MainActivity : AppCompatActivity() {
                 message.contains(" 403") -> "API access denied"
                 else -> "Offline or server unavailable"
             }
-            status("$state · cached catalog (${dao.pendingCount()} queued)")
+            status("$state · cached catalogue is read-only (${dao.pendingCount()} queued)")
         }
     }
 
     private fun status(text: String) {
         b.status.text = text
         b.status.setTextColor(ContextCompat.getColor(this, R.color.color_text_secondary))
+    }
+
+    private fun showSyncQueue() {
+        lifecycleScope.launch {
+            val pending = withContext(Dispatchers.IO) { dao.pendingSales() }
+            val failed = withContext(Dispatchers.IO) { dao.failedSales() }
+            val recovery = failedSalesAction(failed.size, PosApi.configured)
+            val message = buildString {
+                if (pending.isEmpty() && failed.isEmpty()) {
+                    append(getString(R.string.sync_queue_empty)).append("\n\n")
+                }
+                if (pending.isNotEmpty()) {
+                    append(getString(R.string.sync_queue_pending_heading, pending.size)).append("\n")
+                    pending.forEach { append("• ").append(it.clientRef).append("\n") }
+                    append("\n")
+                }
+                if (failed.isNotEmpty()) {
+                    append(getString(R.string.sync_queue_failed_heading, failed.size)).append("\n")
+                    failed.forEach { append("• ").append(it.clientRef).append("\n") }
+                    append("\n")
+                }
+                append(getString(R.string.sync_queue_scope))
+            }
+            val fullMessage = buildString {
+                append(message)
+                if (failed.isNotEmpty()) {
+                    append("\n\n")
+                    append(
+                        if (recovery == QueueRecoveryAction.RETRY) {
+                            getString(R.string.sync_queue_retry_body)
+                        } else {
+                            getString(R.string.sync_queue_retry_unavailable)
+                        }
+                    )
+                }
+            }
+            if (!isFinishing && !isDestroyed) {
+                val builder = MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.sync_queue_title)
+                    .setMessage(fullMessage)
+                if (recovery == QueueRecoveryAction.RETRY) {
+                    builder
+                        .setNegativeButton(R.string.close, null)
+                        .setPositiveButton(R.string.sync_queue_retry) { _, _ -> retryFailedSales() }
+                } else {
+                    builder.setPositiveButton(R.string.close, null)
+                }
+                builder.show()
+            }
+        }
+    }
+
+    private fun retryFailedSales() {
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) { dao.retryFailed() }
+            SyncWorker.enqueue(this@MainActivity)
+            refreshSyncStatus()
+            toast(getString(R.string.sync_queue_retry_started))
+        }
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
@@ -269,7 +412,7 @@ class MainActivity : AppCompatActivity() {
         // Refuse here rather than letting the server 409 at checkout: the counter
         // finds out now, with the customer in front of them.
         if (want > limit) {
-            toast("Only $limit ${p.name} in stock")
+            toast("Only $limit ${displayName(p.name)} in stock")
             if (line.qty == 0) cart.remove(p.id) else line.qty = limit
         } else {
             line.qty = want
@@ -294,6 +437,23 @@ class MainActivity : AppCompatActivity() {
         renderCart()
     }
 
+    private fun confirmClearSale() {
+        if (cart.isEmpty()) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Clear current sale?")
+            .setMessage("Remove all items and payment selections from this checkout?")
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton("Clear") { _, _ ->
+                cart.clear()
+                splitPayments = emptyList()
+                clearCreditCustomer()
+                cartView.lastId = null
+                renderCart()
+                b.entry.requestFocus()
+            }
+            .show()
+    }
+
     private fun renderCart() {
         val lines = cart.values.toList()
         cartView.submit(lines)
@@ -314,6 +474,7 @@ class MainActivity : AppCompatActivity() {
         }
         b.total.text = "Total  ₹${formatMoney(total)}"
         b.charge.isEnabled = lines.isNotEmpty()
+        updatePaymentControls()
     }
 
     // -----------------------------------------------------------------------
@@ -322,9 +483,35 @@ class MainActivity : AppCompatActivity() {
 
     private fun charge() {
         if (cart.isEmpty()) return
+        if (!PosApi.configured || !serverCatalogLoaded) {
+            toast("Connect to the server before charging")
+            return
+        }
+        discardStaleCreditCustomer()
 
         val lines = cart.values.toList()
         val total = totalPaise(lines, priceMode, roundOff, registration)
+        val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
+        CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId)?.let {
+            toast(it)
+            updatePaymentControls()
+            return
+        }
+        val paymentsJson = if (selectedMode == "split") {
+            if (!validSplitPayments(splitPayments, total)) {
+                toast("Set split payments equal to ₹${formatMoney(total)}")
+                return
+            }
+            JSONArray().apply {
+                splitPayments.forEach { payment ->
+                    put(
+                        JSONObject()
+                            .put("payment_mode", payment.paymentMode)
+                            .put("amount_paise", payment.amountPaise)
+                    )
+                }
+            }.toString()
+        } else null
 
         // Only ids and quantities matter to the server, which recomputes price
         // and tax from its own catalog. The rest is sent for the record.
@@ -342,21 +529,52 @@ class MainActivity : AppCompatActivity() {
 
         val sold = lines.map { it.product.id to it.qty }
         val ref = UUID.randomUUID().toString()
+        val customerId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId)
+        val sale = SaleEntity(
+            clientRef = ref,
+            totalPaise = total,
+            itemsJson = items,
+            soldAtMillis = System.currentTimeMillis(),
+            paymentMode = selectedMode,
+            paymentsJson = paymentsJson,
+            partyId = customerId,
+        )
 
         b.charge.isEnabled = false
+        lastSaleRejection = null
         lifecycleScope.launch {
-            dao.queueSale(
-                SaleEntity(
-                    clientRef = ref,
-                    totalPaise = total,
-                    itemsJson = items,
-                    soldAtMillis = System.currentTimeMillis(),
-                    paymentMode = payModes[b.paymode.selectedItemPosition],
-                )
-            )
+            // Persist the intent before the network call so an app/process crash
+            // cannot lose a sale between the button tap and the HTTP request.
+            withContext(Dispatchers.IO) { dao.queueSale(sale) }
+            val submission = withContext(Dispatchers.IO) {
+                try {
+                    if (PosApi.pushSale(sale)) {
+                        dao.markSynced(sale.clientRef)
+                        SaleSubmission.POSTED
+                    } else {
+                        SaleSubmission.PENDING
+                    }
+                } catch (e: PosApi.PermanentRejection) {
+                    lastSaleRejection = e.message
+                    dao.markFailed(sale.clientRef)
+                    SaleSubmission.REJECTED
+                } catch (_: Exception) {
+                    SaleSubmission.PENDING
+                }
+            }
+
+            if (submission == SaleSubmission.REJECTED) {
+                b.charge.isEnabled = true
+                refreshSyncStatus()
+                toast("Sale rejected: ${lastSaleRejection ?: "check the pending sales queue"}")
+                return@launch
+            }
+
             sold.forEach { (id, qty) -> dao.decrementStock(id, qty) }
 
             cart.clear()
+            splitPayments = emptyList()
+            clearCreditCustomer()
             cartView.lastId = null
             catalog = dao.products()
             showFiltered()
@@ -367,11 +585,294 @@ class MainActivity : AppCompatActivity() {
             b.print.isEnabled = true
             b.share.isEnabled = true
 
-            SyncWorker.enqueue(this@MainActivity)
+            if (submission == SaleSubmission.PENDING) SyncWorker.enqueue(this@MainActivity)
             refreshSyncStatus()
-            toast("Paid ₹${formatMoney(total)}")
+            val message = when {
+                submission == SaleSubmission.PENDING -> "Sale saved; waiting for server · ₹${formatMoney(total)}"
+                selectedMode == "credit" -> "Credit sale posted · ₹${formatMoney(total)}"
+                else -> "Sale posted · ₹${formatMoney(total)}"
+            }
+            toast(message)
             b.entry.requestFocus()
         }
+    }
+
+    private enum class SaleSubmission { POSTED, PENDING, REJECTED }
+    private var lastSaleRejection: String? = null
+
+    private fun updatePaymentControls() {
+        discardStaleCreditCustomer()
+        val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
+        val isSplit = selectedMode == "split"
+        val isCredit = CreditSalePolicy.requiresCustomer(selectedMode)
+        b.customerSelector.isVisible = isCredit
+        b.customerSelector.isEnabled = !customerLookupLoading
+        if (isCredit) {
+            b.customerSelector.text = selectedCustomerName?.let { getString(R.string.credit_customer_selected, it) }
+                ?: getString(R.string.credit_customer_select)
+        }
+        b.splitPayment.isVisible = isSplit
+        if (isSplit) {
+            val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+            b.splitPayment.text = if (validSplitPayments(splitPayments, total)) {
+                "Split payment set · ₹${formatMoney(total)}"
+            } else {
+                "Set split payment"
+            }
+        }
+        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+        b.charge.isEnabled = serverCatalogLoaded && cart.isNotEmpty() &&
+            (!isSplit || validSplitPayments(splitPayments, total)) &&
+            CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId) == null
+    }
+
+    private fun clearCreditCustomer() {
+        selectedCustomerId = null
+        selectedCustomerName = null
+        selectedCustomerSessionId = null
+    }
+
+    private fun discardStaleCreditCustomer() {
+        if (!CustomerLookupPolicy.isCurrentSession(selectedCustomerSessionId, PosApi.customerLookupSessionId)) {
+            clearCreditCustomer()
+        }
+    }
+
+    private fun showCustomerLookupFailure(reason: CustomerLookupPolicy.Failure) {
+        clearCreditCustomer()
+        updatePaymentControls()
+        toast(getString(when (reason) {
+            CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED -> R.string.credit_customer_signin
+            CustomerLookupPolicy.Failure.FORBIDDEN -> R.string.credit_customer_forbidden
+            CustomerLookupPolicy.Failure.UNAVAILABLE -> R.string.credit_customer_api_unavailable
+            CustomerLookupPolicy.Failure.CONNECTION -> R.string.credit_customer_unavailable
+        }))
+    }
+
+    private fun chooseCreditCustomer() {
+        if (customerLookupLoading) return
+        if (!PosApi.signedIn) {
+            showCustomerLookupFailure(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+            return
+        }
+        if (PosApi.customerLookupSessionId == null) {
+            showCustomerLookupFailure(CustomerLookupPolicy.Failure.FORBIDDEN)
+            return
+        }
+        val cacheScope = PosApi.customerCacheScope
+        if (cacheScope.isNullOrBlank()) {
+            showCustomerLookupFailure(CustomerLookupPolicy.Failure.FORBIDDEN)
+            return
+        }
+        customerLookupLoading = true
+        updatePaymentControls()
+        val cached = PosApi.cachedCustomers()
+        if (cached is PosApi.CustomerLookupResult.Loaded && CustomerCachePolicy.canUse(
+                cached.sessionId,
+                PosApi.customerLookupSessionId,
+                cached.customers.size,
+            )) {
+            customerLookupLoading = false
+            updatePaymentControls()
+            showCustomerChoices(cached)
+            // Refresh in the background. The next opening of the picker sees
+            // the newest successful server result without blocking offline use.
+            lifecycleScope.launch(Dispatchers.IO) { refreshCustomerCache(cacheScope) }
+            return
+        }
+        toast(getString(R.string.credit_customer_loading))
+        lifecycleScope.launch {
+            val roomCached = withContext(Dispatchers.IO) { dao.customers(cacheScope) }
+            val currentLookup = PosApi.customerLookupSessionId
+            if (roomCached.isNotEmpty() && CustomerLookupPolicy.isCurrentSession(
+                    currentLookup,
+                    PosApi.customerLookupSessionId,
+                )) {
+                customerLookupLoading = false
+                updatePaymentControls()
+                showCustomerChoices(
+                    PosApi.CustomerLookupResult.Loaded(
+                        roomCached.map(::customerFromEntity),
+                        currentLookup!!,
+                    )
+                )
+                // The cache is usable offline; refresh it without blocking the
+                // selection dialog or changing the queued sale's party ID.
+                launch(Dispatchers.IO) { refreshCustomerCache(cacheScope) }
+                return@launch
+            }
+            val result = try {
+                withContext(Dispatchers.IO) { refreshCustomerCache(cacheScope) }
+            } finally {
+                customerLookupLoading = false
+                updatePaymentControls()
+            }
+            if (!CreditSalePolicy.requiresCustomer(payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash")) {
+                return@launch
+            }
+            if (result is PosApi.CustomerLookupResult.Failed) {
+                showCustomerLookupFailure(result.reason)
+                return@launch
+            }
+            val loaded = result as PosApi.CustomerLookupResult.Loaded
+            if (!CustomerLookupPolicy.isCurrentSession(loaded.sessionId, PosApi.customerLookupSessionId)) {
+                showCustomerLookupFailure(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+                return@launch
+            }
+            val customers = loaded.customers
+            if (customers.none { it.id == selectedCustomerId }) {
+                clearCreditCustomer()
+                updatePaymentControls()
+            }
+            if (customers.isEmpty()) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle(R.string.credit_customer_title)
+                    .setMessage(R.string.credit_customer_empty)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            showCustomerChoices(loaded)
+        }
+    }
+
+    private fun customerFromEntity(row: CustomerEntity): PosApi.Customer =
+        PosApi.Customer(row.id, row.code, row.name)
+
+    private suspend fun refreshCustomerCache(scope: String): PosApi.CustomerLookupResult {
+        val result = PosApi.fetchCustomers()
+        if (result is PosApi.CustomerLookupResult.Loaded &&
+            result.sessionId == PosApi.customerLookupSessionId &&
+            scope == PosApi.customerCacheScope
+        ) {
+            dao.replaceCustomerCache(
+                scope,
+                result.customers.map { CustomerEntity(scope, it.id, it.code, it.name) },
+            )
+        }
+        return result
+    }
+
+    private fun showCustomerChoices(loaded: PosApi.CustomerLookupResult.Loaded) {
+        val customers = loaded.customers
+        if (!CustomerLookupPolicy.isCurrentSession(loaded.sessionId, PosApi.customerLookupSessionId)) {
+            showCustomerLookupFailure(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+            return
+        }
+        if (customers.none { it.id == selectedCustomerId }) {
+            clearCreditCustomer()
+            updatePaymentControls()
+        }
+        val labels = customers.map { "${displayName(it.name)} · ${it.code}" }.toTypedArray()
+        val selected = customers.indexOfFirst { it.id == selectedCustomerId }
+        MaterialAlertDialogBuilder(this@MainActivity)
+            .setTitle(R.string.credit_customer_title)
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                dialog.dismiss()
+                if (!CustomerLookupPolicy.isCurrentSession(loaded.sessionId, PosApi.customerLookupSessionId)) {
+                    showCustomerLookupFailure(CustomerLookupPolicy.Failure.SIGN_IN_REQUIRED)
+                    return@setSingleChoiceItems
+                }
+                if (!CreditSalePolicy.requiresCustomer(payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash")) {
+                    return@setSingleChoiceItems
+                }
+                val party = customers[which]
+                selectedCustomerId = party.id
+                selectedCustomerName = party.name
+                selectedCustomerSessionId = loaded.sessionId
+                updatePaymentControls()
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun configureSplitPayment() {
+        if (cart.isEmpty()) return
+        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+        val fields = SINGLE_PAYMENT_MODES.associateWith { mode ->
+            EditText(this).apply {
+                hint = "${mode.uppercase()} amount in ₹"
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                gravity = Gravity.CENTER_VERTICAL
+                setSingleLine(true)
+                splitPayments.firstOrNull { it.paymentMode == mode }?.amountPaise?.let {
+                    setText(formatMoney(it))
+                    setSelection(text?.length ?: 0)
+                }
+            }
+        }
+        val balance = TextView(this).apply {
+            setPadding(0, 16, 0, 8)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 0, 48, 0)
+            addView(balance, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ))
+            fields.values.forEach { field ->
+                addView(field, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ))
+            }
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(content)
+        }
+
+        fun evaluate(): SplitPaymentEvaluation = evaluateSplitPaymentAmounts(
+            fields.map { (mode, field) -> mode to field.text?.toString().orEmpty() },
+            total,
+        )
+
+        fun renderBalance() {
+            val evaluation = evaluate()
+            fields.forEach { (mode, field) ->
+                field.error = if (evaluation.invalidMode == mode) {
+                    getString(R.string.split_payment_invalid_amount)
+                } else null
+            }
+            balance.text = when {
+                evaluation.invalidMode != null -> getString(R.string.split_payment_fix_amount)
+                evaluation.remainingPaise > 0L -> getString(
+                    R.string.split_payment_remaining,
+                    formatMoney(evaluation.remainingPaise),
+                )
+                evaluation.remainingPaise < 0L -> getString(
+                    R.string.split_payment_over,
+                    formatMoney(-evaluation.remainingPaise),
+                )
+                else -> getString(R.string.split_payment_exact)
+            }
+        }
+        fields.values.forEach { it.doAfterTextChanged { renderBalance() } }
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("Split payment · ₹${formatMoney(total)}")
+            .setMessage("Enter one or more amounts. Their total must equal the sale total.")
+            .setView(scroll)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Apply", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val evaluation = evaluate()
+                if (evaluation.invalidMode != null ||
+                    !validSplitPayments(evaluation.payments, total)
+                ) {
+                    renderBalance()
+                    return@setOnClickListener
+                }
+                splitPayments = evaluation.payments
+                updatePaymentControls()
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+        renderBalance()
     }
 
     // -----------------------------------------------------------------------
@@ -416,6 +917,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        inactivityLock.onResume()
+        updatePaymentControls()
         // Sync may have finished while backgrounded; refresh the counts.
         lifecycleScope.launch { refreshSyncStatus() }
 
@@ -425,6 +928,21 @@ class MainActivity : AppCompatActivity() {
         // server records and prints another. Skipped when a cart is open so a
         // sale in progress is never repriced under the cashier.
         if (cart.isEmpty()) loadCatalog()
+    }
+
+    override fun onPause() {
+        inactivityLock.onPause()
+        super.onPause()
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        inactivityLock.onUserInteraction()
+    }
+
+    override fun onDestroy() {
+        inactivityLock.onDestroy()
+        super.onDestroy()
     }
 
     /**
@@ -456,6 +974,16 @@ class MainActivity : AppCompatActivity() {
      * from a potentially refreshed server catalog.
      */
     override fun onSaveInstanceState(outState: Bundle) {
+        val paymentDraft = paymentDraftSnapshot(
+            payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash",
+            splitPayments,
+        )
+        outState.putString(KEY_PAYMENT_MODE, paymentDraft.selectedMode)
+        outState.putStringArrayList(KEY_PAYMENT_MODES, ArrayList(paymentDraft.paymentModes))
+        outState.putIntegerArrayList(KEY_PAYMENT_AMOUNTS, ArrayList(paymentDraft.amountsPaise))
+        outState.putInt(KEY_CUSTOMER_ID, selectedCustomerId ?: 0)
+        outState.putString(KEY_CUSTOMER_NAME, selectedCustomerName)
+        outState.putString(KEY_CUSTOMER_SESSION, selectedCustomerSessionId)
         outState.putString(KEY_CART, cartSnapshot())
         outState.putString(KEY_PRICE_MODE, priceMode)
         outState.putBoolean(KEY_ROUND_OFF, roundOff)
@@ -465,14 +993,30 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
     }
 
-    private fun restoreState(state: Bundle?) {
-        if (state == null) return
+    private fun restoreState(state: Bundle?): String {
+        if (state == null) return "cash"
         priceMode = state.getString(KEY_PRICE_MODE, priceMode)
         roundOff = state.getBoolean(KEY_ROUND_OFF, roundOff)
         registration = state.getString(KEY_REGISTRATION, registration)
         lastRef = state.getString(KEY_LAST_REF)
         lastInvoiceNo = state.getString(KEY_LAST_INVOICE)
         state.getString(KEY_CART)?.let(::restoreCart)
+        val paymentDraft = restorePaymentDraft(
+            selectedMode = state.getString(KEY_PAYMENT_MODE),
+            paymentModes = state.getStringArrayList(KEY_PAYMENT_MODES),
+            amountsPaise = state.getIntegerArrayList(KEY_PAYMENT_AMOUNTS),
+            totalPaise = totalPaise(cart.values.toList(), priceMode, roundOff, registration),
+        )
+        splitPayments = paymentDraft.payments
+        selectedCustomerId = state.getInt(KEY_CUSTOMER_ID, 0).takeIf { it > 0 }
+        selectedCustomerName = state.getString(KEY_CUSTOMER_NAME)
+            ?.takeIf { selectedCustomerId != null }
+        selectedCustomerSessionId = state.getString(KEY_CUSTOMER_SESSION)
+        discardStaleCreditCustomer()
+        if (!CreditSalePolicy.requiresCustomer(paymentDraft.selectedMode)) {
+            clearCreditCustomer()
+        }
+        return paymentDraft.selectedMode
     }
 
     private fun cartSnapshot(): String {
@@ -532,6 +1076,12 @@ class MainActivity : AppCompatActivity() {
         if (isNull(key)) null else optString(key).ifBlank { null }
 
     companion object {
+        private const val KEY_PAYMENT_MODE = "payment_mode"
+        private const val KEY_PAYMENT_MODES = "payment_modes"
+        private const val KEY_PAYMENT_AMOUNTS = "payment_amounts_paise"
+        private const val KEY_CUSTOMER_ID = "credit_customer_id"
+        private const val KEY_CUSTOMER_NAME = "credit_customer_name"
+        private const val KEY_CUSTOMER_SESSION = "credit_customer_login_scope"
         private const val KEY_CART = "cart_snapshot"
         private const val KEY_PRICE_MODE = "cart_price_mode"
         private const val KEY_ROUND_OFF = "cart_round_off"

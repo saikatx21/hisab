@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_system">Use device setting</string>
+    <string name="theme_palette_title">Colour palette</string>
+    <string name="theme_appearance_title">Appearance</string>
+    <string name="theme_done">Done</string>
+
+    <string name="palette_hisab">Hisab Navy / Teal</string>
+    <string name="palette_ocean">Ocean Blue</string>
+    <string name="palette_forest">Forest Emerald</string>
+    <string name="palette_saffron">Saffron Amber</string>
+    <string name="palette_plum">Plum Violet</string>
+    <string name="palette_graphite">Graphite</string>
+</resources>

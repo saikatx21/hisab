@@ -1,19 +1,32 @@
 package com.example.pos.ui.shell
 
 import android.os.Bundle
+import android.net.Uri
 import android.view.View
 import android.view.WindowManager
+import android.widget.ArrayAdapter
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
+import com.google.zxing.integration.android.IntentIntegrator
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
+import com.example.pos.databinding.DialogItemCreateBinding
+import com.example.pos.databinding.DialogStockAdjustBinding
 import com.example.pos.databinding.FragmentStockBinding
+import com.example.pos.net.PosApi
+import com.example.pos.stock.StockAdjustPolicy
+import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Reads the existing device cache, not the admin-only stock valuation report. */
 class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding::inflate) {
@@ -21,6 +34,27 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private var catalog: List<ProductEntity> = emptyList()
     private val adapter = CatalogAdapter(::showDetails)
     private var loaded = false
+
+    private val importItemsLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let { importCsv(it) }
+    }
+
+    private val importStockLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        uri?.let { importStockCsv(it) }
+    }
+
+    // Barcode scanning (F10). Decoded text fills the same search box the
+    // existing name/code/barcode filter already reads.
+    private val scanLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val scan = IntentIntegrator.parseActivityResult(result.resultCode, result.data)
+        scan?.contents?.let { b.catalogueSearch.setText(it) }
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -31,6 +65,27 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueList.adapter = adapter
         b.catalogueSearch.doAfterTextChanged { render() }
         b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
+        b.refreshCatalog.setOnClickListener { refreshCatalog() }
+        b.createItem.setOnClickListener { showCreateItem() }
+        b.importItems.setOnClickListener {
+            if (!PosApi.signedIn || !PosApi.isAdmin) {
+                Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
+            } else {
+                showCsvHelp(R.string.item_import, R.string.item_import_format) {
+                    importItemsLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                }
+            }
+        }
+        b.importStock.setOnClickListener {
+            if (!PosApi.signedIn || !PosApi.isAdmin) {
+                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+            } else {
+                showCsvHelp(R.string.stock_import, R.string.stock_import_format) {
+                    importStockLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                }
+            }
+        }
+        b.adjustStock.setOnClickListener { showAdjustPicker() }
         b.empty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
     }
 
@@ -45,9 +100,21 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         empty(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                catalog = PosDb.get(requireContext()).dao().products()
+                val db = PosDb.get(requireContext())
+                withContext(Dispatchers.IO) {
+                    PosDb.switchCatalogScope(requireContext(), PosApi.currentCompanyId)
+                }
+                catalog = db.dao().products()
                 loaded = true
                 render()
+                if (catalogLoadAction(PosApi.configured) == CatalogLoadAction.CACHE_THEN_REFRESH) {
+                    // Stock is also an online catalogue screen. Load the Room
+                    // cache immediately, then refresh it without requiring the
+                    // operator to discover the button first. A successful load
+                    // seeds the same cache used by Sell, so the next offline
+                    // visit still has items.
+                    refreshCatalog()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -74,11 +141,50 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         if (shown.isEmpty()) {
             empty(
                 getString(if (catalog.isEmpty()) R.string.stock_empty_title else R.string.stock_no_matches),
-                getString(if (catalog.isEmpty()) R.string.stock_empty_body else R.string.stock_adjust_search),
+                getString(
+                    when {
+                        catalog.isNotEmpty() -> R.string.stock_adjust_search
+                        PosApi.signedIn && PosApi.isAdmin -> R.string.stock_empty_body_admin
+                        else -> R.string.stock_empty_body
+                    },
+                ),
             )
         } else {
             b.empty.root.isVisible = false
             b.catalogueList.isVisible = true
+        }
+    }
+
+    /** Refreshes the device cache without making the Stock screen a valuation report. */
+    private fun refreshCatalog(showSuccess: Boolean = true) {
+        if (!PosApi.configured) {
+            Snackbar.make(b.root, R.string.stock_refresh_not_configured, Snackbar.LENGTH_LONG).show()
+            return
+        }
+
+        b.refreshCatalog.isEnabled = false
+        b.catalogueStatus.setText(R.string.stock_refreshing)
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
+                withContext(Dispatchers.IO) {
+                    PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                }
+                catalog = fresh
+                loaded = true
+                render()
+                if (showSuccess) {
+                    Snackbar.make(b.root, R.string.stock_refresh_success, Snackbar.LENGTH_SHORT).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the last known cache visible. A failed refresh must not
+                // turn a usable offline catalogue into an empty screen.
+                render()
+                Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+            }
+            b.refreshCatalog.isEnabled = true
         }
     }
 
@@ -108,11 +214,305 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             item.barcode?.let { append(getString(R.string.item_detail_barcode, it)).append("\n") }
             append("\n").append(getString(R.string.stock_cache_scope))
         }
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(item.name)
+        val builder = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(displayName(item.name))
             .setMessage(details)
-            .setPositiveButton(R.string.close, null)
+            .setPositiveButton(R.string.item_view_details) { _, _ ->
+                (activity as? ShellActivity)?.openItemDetails(item)
+            }
+            .setNegativeButton(R.string.close, null)
+        // Adjust stock is a real ledger-posting write, so it is offered only for
+        // a good (a service holds no stock) and only to a signed-in admin — the
+        // same boundary the server enforces (inventory.write via admin.all).
+        if (item.kind == "good" && PosApi.configured && PosApi.signedIn && PosApi.isAdmin) {
+            builder.setNeutralButton(R.string.stock_adjust_action) { _, _ -> showAdjust(item) }
+        }
+        builder.show().window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun showCreateItem() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.item_create_requires_admin, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val content = DialogItemCreateBinding.inflate(layoutInflater)
+        val kinds = listOf("good", "service")
+        val gstRates = listOf(0, 25, 300, 500, 1200, 1800, 2800)
+        val gstLabels = listOf("0%", "0.25%", "3%", "5%", "12%", "18%", "28%")
+        val units = listOf("PCS", "KGS", "GMS", "LTR", "MLT", "MTR", "BOX", "PAC", "BAG", "DOZ", "BTL", "TUB", "SET", "PRS", "NOS", "NA")
+        content.itemKind.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, kinds))
+        content.itemGstRate.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, gstLabels))
+        content.itemUnit.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, units))
+        content.itemKind.setText(kinds.first(), false)
+        content.itemGstRate.setText(gstLabels.first(), false)
+        content.itemUnit.setText(units.first(), false)
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.item_create)
+            .setView(content.root)
+            .setPositiveButton(R.string.item_create_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val id = content.itemId.text?.toString().orEmpty().trim()
+                val name = content.itemName.text?.toString().orEmpty().trim()
+                val pricePaise = rupeesToPaise(content.itemPrice.text?.toString())
+                val kind = content.itemKind.text?.toString().orEmpty()
+                val gstIndex = gstLabels.indexOf(content.itemGstRate.text?.toString().orEmpty())
+                val gstRateBps = gstRates.getOrNull(gstIndex)
+                val unit = content.itemUnit.text?.toString().orEmpty()
+                val taxCode = content.itemTaxCode.text?.toString().orEmpty().trim()
+                if (!Regex("^[a-z0-9][a-z0-9_-]{0,62}$").matches(id) || name.isBlank() ||
+                    pricePaise == null || pricePaise < 0 || kind !in kinds ||
+                    gstRateBps == null || unit !in units
+                ) {
+                    content.itemStatus.visibility = View.VISIBLE
+                    content.itemStatus.setText(R.string.item_create_invalid)
+                    return@setOnClickListener
+                }
+                content.itemStatus.visibility = View.VISIBLE
+                content.itemStatus.setText(R.string.item_create_working)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createItem(
+                            id = id,
+                            name = name,
+                            kind = kind,
+                            pricePaise = pricePaise,
+                            gstRateBps = gstRateBps,
+                            unit = unit,
+                            taxCode = taxCode,
+                            code = content.itemCode.text?.toString().orEmpty(),
+                            barcode = content.itemBarcode.text?.toString().orEmpty(),
+                        )
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Snackbar.make(b.root, R.string.item_create_success, Snackbar.LENGTH_SHORT).show()
+                            refreshCatalog()
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.itemStatus.text = getString(R.string.item_create_requires_admin)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.itemStatus.text = getString(R.string.stock_refresh_failed)
+                        is PosApi.WriteResult.Rejected ->
+                            content.itemStatus.text = getString(R.string.item_create_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun importCsv(uri: Uri) {
+        b.importItems.isEnabled = false
+        Snackbar.make(b.root, R.string.item_import_working, Snackbar.LENGTH_SHORT).show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val csv = requireContext().contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader().readText()
+                    }.orEmpty()
+                    if (csv.length > 2_000_000) {
+                        throw IllegalArgumentException("CSV file is too large")
+                    }
+                    if (csv.isBlank()) {
+                        throw IllegalArgumentException(getString(R.string.item_import_empty))
+                    }
+                    PosApi.importItems(csv)
+                }
+                when (result) {
+                    is PosApi.ItemImportResult.Ok -> {
+                        Snackbar.make(
+                            b.root,
+                            getString(
+                                R.string.item_import_success,
+                                result.created,
+                                result.totalRows,
+                                result.errors,
+                            ),
+                            Snackbar.LENGTH_LONG,
+                        ).show()
+                        refreshCatalog(showSuccess = false)
+                    }
+                    PosApi.ItemImportResult.NotSignedIn ->
+                        Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
+                    PosApi.ItemImportResult.NetworkError ->
+                        Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                    is PosApi.ItemImportResult.Rejected ->
+                        Snackbar.make(b.root, getString(R.string.item_import_failed, result.message), Snackbar.LENGTH_LONG).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Snackbar.make(b.root, getString(R.string.item_import_failed, e.message ?: "could not read file"), Snackbar.LENGTH_LONG).show()
+            } finally {
+                b.importItems.isEnabled = true
+            }
+        }
+    }
+
+    private fun importStockCsv(uri: Uri) {
+        b.importStock.isEnabled = false
+        Snackbar.make(b.root, R.string.stock_import_working, Snackbar.LENGTH_SHORT).show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val csv = requireContext().contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader().readText()
+                    }.orEmpty()
+                    if (csv.length > 2_000_000) throw IllegalArgumentException("CSV file is too large")
+                    if (csv.isBlank()) throw IllegalArgumentException(getString(R.string.item_import_empty))
+                    PosApi.importStock(csv)
+                }
+                when (result) {
+                    is PosApi.StockImportResult.Ok -> {
+                        Snackbar.make(
+                            b.root,
+                            getString(R.string.stock_import_success, result.added, result.totalRows, result.errors),
+                            Snackbar.LENGTH_LONG,
+                        ).show()
+                        refreshCatalog(showSuccess = false)
+                    }
+                    PosApi.StockImportResult.NotSignedIn ->
+                        Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+                    PosApi.StockImportResult.NetworkError ->
+                        Snackbar.make(b.root, R.string.stock_import_failed_network, Snackbar.LENGTH_LONG).show()
+                    is PosApi.StockImportResult.Rejected ->
+                        Snackbar.make(b.root, getString(R.string.stock_import_failed, result.message), Snackbar.LENGTH_LONG).show()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Snackbar.make(b.root, getString(R.string.stock_import_failed, e.message ?: "could not read file"), Snackbar.LENGTH_LONG).show()
+            } finally {
+                b.importStock.isEnabled = true
+            }
+        }
+    }
+
+    private fun showAdjustPicker() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val goods = catalog.filter { it.kind == "good" }
+        if (goods.isEmpty()) {
+            Snackbar.make(b.root, R.string.stock_adjust_no_goods, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.stock_adjust_pick_item)
+            .setItems(goods.map { displayName(it.name) }.toTypedArray()) { _, which -> showAdjust(goods[which]) }
+            .setNegativeButton(R.string.close, null)
             .show()
-            .window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun showCsvHelp(title: Int, body: Int, choose: () -> Unit) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(title)
+            .setMessage(body)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.choose_file) { _, _ -> choose() }
+            .show()
+    }
+
+    /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */
+    private fun showAdjust(item: ProductEntity) {
+        val content = DialogStockAdjustBinding.inflate(layoutInflater)
+        content.adjustItemName.text = displayName(item.name)
+
+        var direction = StockAdjustPolicy.Direction.IN
+        content.adjustIn.isChecked = true
+
+        fun reasonLabel(code: String): String = getString(
+            when (code) {
+                "found" -> R.string.adjust_reason_found
+                "recount_up" -> R.string.adjust_reason_recount_up
+                "production_in" -> R.string.adjust_reason_production_in
+                "recount_down" -> R.string.adjust_reason_recount_down
+                "shrinkage" -> R.string.adjust_reason_shrinkage
+                else -> R.string.adjust_reason_hint
+            }
+        )
+
+        fun applyDirection() {
+            // IN needs a cost; OUT derives it from FIFO, so hide the cost field.
+            content.adjustCostLayout.isVisible = direction == StockAdjustPolicy.Direction.IN
+            val codes = StockAdjustPolicy.reasonsFor(direction)
+            val labels = codes.map { reasonLabel(it) }
+            content.adjustReason.setAdapter(
+                ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, labels)
+            )
+            content.adjustReason.setText("", false)
+            content.adjustReason.tag = null
+        }
+
+        content.adjustReason.setOnItemClickListener { _, _, position, _ ->
+            content.adjustReason.tag = StockAdjustPolicy.reasonsFor(direction)[position]
+        }
+        content.adjustDirection.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked) return@addOnButtonCheckedListener
+            direction = if (checkedId == R.id.adjust_out) StockAdjustPolicy.Direction.OUT
+            else StockAdjustPolicy.Direction.IN
+            applyDirection()
+        }
+        applyDirection()
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.adjust_dialog_title)
+            .setView(content.root)
+            .setPositiveButton(R.string.adjust_action_post, null) // set below to keep open on error
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val qty = content.adjustQty.text?.toString()?.trim()?.toIntOrNull() ?: 0
+                val reason = content.adjustReason.tag as? String ?: ""
+                val costPaise = if (direction == StockAdjustPolicy.Direction.IN) {
+                    rupeesToPaise(content.adjustCost.text?.toString())
+                } else null
+
+                val problem = StockAdjustPolicy.validate(item.id, direction, qty, reason, costPaise)
+                if (problem != null) {
+                    content.adjustStatus.visibility = View.VISIBLE
+                    content.adjustStatus.text = problem
+                    return@setOnClickListener
+                }
+                content.adjustStatus.visibility = View.VISIBLE
+                content.adjustStatus.setText(R.string.adjust_in_progress)
+                val clientRef = UUID.randomUUID().toString()
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.addStockAdjustment(item.id, direction, qty, reason, costPaise, clientRef)
+                    }
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> {
+                            Snackbar.make(b.root, R.string.adjust_success, Snackbar.LENGTH_SHORT).show()
+                            dialog.dismiss()
+                            refreshCatalog() // reflect the new quantity from the server
+                        }
+                        is PosApi.WriteResult.NotSignedIn ->
+                            content.adjustStatus.setText(R.string.adjust_not_signed_in)
+                        is PosApi.WriteResult.NetworkError ->
+                            content.adjustStatus.setText(R.string.adjust_network_error)
+                        is PosApi.WriteResult.Rejected ->
+                            content.adjustStatus.text = getString(R.string.adjust_failed, result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    /** Parse a rupee amount string into integer paise; null if blank/invalid. */
+    private fun rupeesToPaise(text: String?): Int? {
+        val t = text?.trim().orEmpty()
+        if (t.isEmpty()) return null
+        val value = t.toBigDecimalOrNull() ?: return null
+        if (value.signum() < 0) return null
+        return value.movePointRight(2).setScale(0, java.math.RoundingMode.HALF_UP).toInt()
     }
 }

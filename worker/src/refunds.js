@@ -64,17 +64,17 @@ const positiveSafeInteger = value => Number.isSafeInteger(value) && value > 0;
  * own document, stock-restoration and ledger writes. This planner neither
  * restores lots nor chooses GST treatment or cumulative refund rounding.
  */
-export async function planReturn(db, saleLineId, qty) {
+export async function planReturn(db, saleLineId, qty, companyId = 'default') {
   if (!positiveSafeInteger(saleLineId) || !positiveSafeInteger(qty)) {
     throw new RefundRejection('saleLineId and qty must be positive safe integers');
   }
   const { results: candidates } = await db.prepare(`
       SELECT id, lot_id, qty_returnable, cost_returnable_paise
         FROM cogs_allocations
-       WHERE sale_line_id = ?
-         AND qty_returnable > 0
+       WHERE sale_line_id = ? AND company_id = ?
+          AND qty_returnable > 0
        ORDER BY id DESC
-    `).bind(saleLineId).all();
+    `).bind(saleLineId, companyId).all();
 
   let remaining = qty;
   const allocations = [];
@@ -120,23 +120,23 @@ export async function planReturn(db, saleLineId, qty) {
       // either could let a caller commit a refund without consuming its cost.
       db.prepare(`
         INSERT INTO cogs_allocations
-          (sale_line_id, lot_id, qty, cost_paise, qty_returnable, cost_returnable_paise)
-        SELECT ?, ?, 0, 0, 0, 0
+          (company_id, sale_line_id, lot_id, qty, cost_paise, qty_returnable, cost_returnable_paise)
+        SELECT ?, ?, ?, 0, 0, 0, 0
          WHERE NOT EXISTS (
            SELECT 1 FROM cogs_allocations
-            WHERE id = ? AND sale_line_id = ? AND lot_id = ?
-              AND qty_returnable = ? AND cost_returnable_paise = ?
-         )
-      `).bind(saleLineId, alloc.lot_id, alloc.id, saleLineId, alloc.lot_id,
-        alloc.qty_returnable, alloc.cost_returnable_paise),
+             WHERE id = ? AND sale_line_id = ? AND lot_id = ? AND company_id = ?
+               AND qty_returnable = ? AND cost_returnable_paise = ?
+          )
+      `).bind(companyId, saleLineId, alloc.lot_id, alloc.id, saleLineId, alloc.lot_id,
+        companyId, alloc.qty_returnable, alloc.cost_returnable_paise),
       // Keep this immediately after its assertion, inside the same batch.
       // Original qty, cost and provenance remain immutable.
       db.prepare(`
         UPDATE cogs_allocations
            SET qty_returnable = qty_returnable - ?,
                cost_returnable_paise = cost_returnable_paise - ?
-         WHERE id = ? AND sale_line_id = ? AND lot_id = ?
-      `).bind(take, cost, alloc.id, saleLineId, alloc.lot_id)
+          WHERE id = ? AND sale_line_id = ? AND lot_id = ? AND company_id = ?
+      `).bind(take, cost, alloc.id, saleLineId, alloc.lot_id, companyId)
     );
   }
 

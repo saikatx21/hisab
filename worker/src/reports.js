@@ -39,7 +39,10 @@ function fyStartDate(onOrBefore, fyStart = '04-01') {
 async function reportPeriod(db, options = {}) {
   const to = options.to ?? todayInIndia();
   if (options.from != null) return periodBounds({ from: options.from, to });
-  const setting = await db.prepare("SELECT value FROM settings WHERE key = 'fy_start'").first();
+  const setting = options.companyId == null
+    ? await db.prepare("SELECT value FROM settings WHERE key = 'fy_start'").first()
+    : await db.prepare("SELECT value FROM settings WHERE company_id = ? AND key = 'fy_start'")
+      .bind(options.companyId).first();
   return periodBounds({ from: fyStartDate(to, setting?.value ?? '04-01'), to });
 }
 
@@ -81,20 +84,21 @@ export function asOfBounds({ as_of = todayInIndia() } = {}) {
 const money = value => Number(value ?? 0);
 const natural = (type, raw) => type === 'asset' || type === 'expense' ? money(raw) : -money(raw);
 const sum = (rows, key) => rows.reduce((total, row) => total + money(row[key]), 0);
-const accountSql = `
+const accountSql = companyId => `
   SELECT a.code, a.name, a.type,
          COALESCE(SUM(CASE WHEN v.date < ? THEN vl.debit_paise - vl.credit_paise ELSE 0 END), 0) AS opening_raw_paise,
          COALESCE(SUM(CASE WHEN v.date >= ? AND v.date < ? THEN vl.debit_paise - vl.credit_paise ELSE 0 END), 0) AS movement_raw_paise,
          COALESCE(SUM(CASE WHEN v.date < ? THEN vl.debit_paise - vl.credit_paise ELSE 0 END), 0) AS closing_raw_paise
     FROM accounts a
     LEFT JOIN voucher_lines vl ON vl.account_code = a.code
-    LEFT JOIN vouchers v ON v.id = vl.voucher_id
+   LEFT JOIN vouchers v ON v.id = vl.voucher_id${companyId == null ? '' : ' AND v.company_id = ?'}
    GROUP BY a.code, a.name, a.type
    ORDER BY a.code`;
 
-async function accountRolls(db, bounds, fromUtc = bounds.from_utc) {
-  const { results } = await db.prepare(accountSql)
-    .bind(fromUtc, fromUtc, bounds.to_exclusive_utc, bounds.to_exclusive_utc).all();
+async function accountRolls(db, bounds, fromUtc = bounds.from_utc, companyId = null) {
+  const binds = [fromUtc, fromUtc, bounds.to_exclusive_utc, bounds.to_exclusive_utc];
+  if (companyId != null) binds.push(companyId);
+  const { results } = await db.prepare(accountSql(companyId)).bind(...binds).all();
   return results.map(row => ({
     code: row.code, name: row.name, type: row.type,
     opening_paise: natural(row.type, row.opening_raw_paise),
@@ -142,7 +146,7 @@ export async function reportTrialBalance(db, options = {}) {
   const from = trialBound(options.from, 'from');
   const to = trialBound(options.to, 'to');
   if (!from && !to) {
-    const tb = await trialBalance(db);
+    const tb = await trialBalance(db, { companyId: options.companyId ?? null });
     return { ...tb, balanced: tb.net === 0 };
   }
   if ((from && !from.day) || (to && !to.day)) {
@@ -152,12 +156,16 @@ export async function reportTrialBalance(db, options = {}) {
     }
     const tb = await trialBalance(db, {
       from: from?.utc,
+      companyId: options.companyId ?? null,
       ...(to?.day ? { to_exclusive: end } : { to: end }),
     });
     return { ...tb, balanced: tb.net === 0 };
   }
   const period = periodBounds({ from: from?.day, to: to?.day });
-  const tb = await trialBalance(db, { from: period.from_utc, to_exclusive: period.to_exclusive_utc });
+  const tb = await trialBalance(db, {
+    from: period.from_utc, to_exclusive: period.to_exclusive_utc,
+    companyId: options.companyId ?? null,
+  });
   return { ...reportMeta(period), ...tb, balanced: tb.net === 0 };
 }
 
@@ -171,10 +179,12 @@ export async function reportProfitLoss(db, options = {}) {
        JOIN voucher_lines vl ON vl.account_code = a.code
        JOIN vouchers v ON v.id = vl.voucher_id
       WHERE a.type IN ('income', 'expense')
-        AND v.date >= ? AND v.date < ?
+         AND v.date >= ? AND v.date < ?${options.companyId == null ? '' : ' AND v.company_id = ?'}
       GROUP BY a.code, a.name, a.type
       ORDER BY a.code`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+   ).bind(...(options.companyId == null
+     ? [period.from_utc, period.to_exclusive_utc]
+     : [period.from_utc, period.to_exclusive_utc, options.companyId])).all();
 
   const lines = results.map(row => ({
     code: row.code,
@@ -199,9 +209,12 @@ export async function reportProfitLoss(db, options = {}) {
        JOIN sale_lines sl ON sl.id = ca.sale_line_id
        JOIN sales s ON s.client_ref = sl.sale_ref
        JOIN stock_lots l ON l.id = ca.lot_id
-      WHERE s.sold_at >= ? AND s.sold_at < ? AND l.cost_in_paise = 0
-     ) AS found`
-  ).bind(period.from_utc, period.to_exclusive_utc).first();
+       WHERE s.sold_at >= ? AND s.sold_at < ? AND l.cost_in_paise = 0
+         ${options.companyId == null ? '' : 'AND s.company_id = ?'}
+      ) AS found`
+   ).bind(...(options.companyId == null
+     ? [period.from_utc, period.to_exclusive_utc]
+     : [period.from_utc, period.to_exclusive_utc, options.companyId])).first();
 
   return {
     ...reportMeta(period),
@@ -223,7 +236,7 @@ export async function reportProfitLoss(db, options = {}) {
 export async function reportBalanceSheet(db, options = {}) {
   const to = options.as_of ?? options.to ?? todayInIndia();
   const period = await reportPeriod(db, { from: options.from, to });
-  const rolls = await accountRolls(db, period, period.from_utc);
+  const rolls = await accountRolls(db, period, period.from_utc, options.companyId ?? null);
   const closing = rolls.filter(row => row.closing_paise !== 0);
   const assets = closing.filter(row => row.type === 'asset');
   const liabilities = closing.filter(row => row.type === 'liability');
@@ -277,6 +290,12 @@ export async function reportBalanceSheet(db, options = {}) {
 
 export async function reportSalesRegister(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const saleCompany = options.companyId == null ? '' : ' AND s.company_id = ?';
+  const creditCompany = options.companyId == null ? '' : ' AND cn.company_id = ?';
+  const binds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc, period.from_utc, period.to_exclusive_utc]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId,
+       period.from_utc, period.to_exclusive_utc, options.companyId];
   const { results } = await db.prepare(
     `SELECT 'sale' AS document_type, s.sold_at AS document_date,
             s.client_ref AS document_ref, s.invoice_no AS document_no,
@@ -287,7 +306,7 @@ export async function reportSalesRegister(db, options = {}) {
             s.round_off_paise, s.total_paise, s.cogs_paise,
             s.payment_mode, NULL AS refund_mode, 1 AS tax_adjusted
        FROM sales s
-      WHERE s.sold_at >= ? AND s.sold_at < ?
+       WHERE s.sold_at >= ? AND s.sold_at < ?${saleCompany}
       UNION ALL
      SELECT 'credit_note', cn.note_date, cn.client_ref, cn.note_no,
             cn.sale_ref, cn.original_invoice_no, cn.original_invoice_date,
@@ -297,9 +316,9 @@ export async function reportSalesRegister(db, options = {}) {
             -cn.round_off_paise, -cn.total_paise, -cn.cogs_reversed_paise,
             cn.refund_mode, cn.refund_mode, cn.tax_adjusted
        FROM credit_notes cn
-      WHERE cn.note_date >= ? AND cn.note_date < ?
+       WHERE cn.note_date >= ? AND cn.note_date < ?${creditCompany}
       ORDER BY document_date, document_type, document_ref`
-  ).bind(period.from_utc, period.to_exclusive_utc, period.from_utc, period.to_exclusive_utc).all();
+   ).bind(...binds).all();
   // Sales have no registration/GSTR bucket snapshot in migrations 0001–0005.
   // Leave those fields unknown rather than deriving history from live settings.
   const documents = results.map(row => ({
@@ -342,6 +361,11 @@ export async function reportSalesRegister(db, options = {}) {
 
 export async function reportPurchaseRegister(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const companyWhere = options.companyId == null ? '' : ' AND p.company_id = ?';
+  const lotCompanyWhere = options.companyId == null ? '' : ' AND l.company_id = ?';
+  const binds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc]
+    : [options.companyId, period.from_utc, period.to_exclusive_utc, options.companyId];
   const { results } = await db.prepare(
     `SELECT p.id AS purchase_id, p.invoice_date, p.supplier_name,
             p.supplier_gstin, p.supplier_inv_no, p.payment_mode,
@@ -354,15 +378,15 @@ export async function reportPurchaseRegister(db, options = {}) {
        LEFT JOIN (
          SELECT l.purchase_line_id, SUM(l.cost_in_paise) AS cost_in_paise
            FROM stock_lots l
-          WHERE NOT EXISTS (
-            SELECT 1 FROM return_allocations ra WHERE ra.lot_id = l.id AND ra.mode = 'new_lot'
-          )
+           WHERE NOT EXISTS (
+             SELECT 1 FROM return_allocations ra WHERE ra.lot_id = l.id AND ra.mode = 'new_lot'
+           )${lotCompanyWhere}
           GROUP BY l.purchase_line_id
        ) l ON l.purchase_line_id = pl.id
-      WHERE p.invoice_date >= ? AND p.invoice_date < ?
+       WHERE p.invoice_date >= ? AND p.invoice_date < ?${companyWhere}
       GROUP BY p.id
       ORDER BY p.invoice_date, p.id`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+   ).bind(...binds).all();
   const purchases = results.map(row => Object.fromEntries(
     Object.entries(row).map(([key, value]) => [key, key.endsWith('_paise') || key === 'quantity_received' ? money(value) : value])
   ));
@@ -378,22 +402,29 @@ export async function reportPurchaseRegister(db, options = {}) {
 
 // Reconstruct immutable stock movements, not today's remaining balances.
 // Return lots may carry copied receipt dates: count them only at the note date.
-async function stockEvents(db, endUtc) {
+async function stockEvents(db, endUtc, companyId = null) {
+  const lotCompanyWhere = companyId == null ? '' : ' AND l.company_id = ?';
+  const saleCompanyWhere = companyId == null ? '' : ' AND p_sale.company_id = ?';
+  const creditCompanyWhere = companyId == null ? '' : ' AND cn.company_id = ?';
+  const binds = companyId == null
+    ? [endUtc, endUtc, endUtc]
+    : [endUtc, companyId, endUtc, companyId, endUtc, companyId];
   const { results } = await db.prepare(
     `SELECT l.product_id, l.received_at AS occurred_at, 'receipt' AS event_type,
             l.id AS event_id, l.qty_in AS qty_delta, l.cost_in_paise AS value_delta,
             0 AS written_off_qty, 0 AS written_off_value_paise
        FROM stock_lots l
-      WHERE l.received_at < ?
+       WHERE l.received_at < ?${lotCompanyWhere}
         AND NOT EXISTS (
           SELECT 1 FROM return_allocations ra WHERE ra.lot_id = l.id AND ra.mode = 'new_lot'
         )
       UNION ALL
      SELECT sl.product_id, s.sold_at, 'sale', ca.id, -ca.qty, -ca.cost_paise, 0, 0
-       FROM cogs_allocations ca
-       JOIN sale_lines sl ON sl.id = ca.sale_line_id
-       JOIN sales s ON s.client_ref = sl.sale_ref
-      WHERE s.sold_at < ?
+        FROM cogs_allocations ca
+        JOIN sale_lines sl ON sl.id = ca.sale_line_id
+        JOIN sales s ON s.client_ref = sl.sale_ref
+        JOIN products p_sale ON p_sale.id = sl.product_id
+       WHERE s.sold_at < ?${saleCompanyWhere}
       UNION ALL
      SELECT cnl.product_id, cn.note_date,
             CASE WHEN ra.mode = 'none' THEN 'return_written_off' ELSE 'return_to_stock' END,
@@ -402,22 +433,24 @@ async function stockEvents(db, endUtc) {
             CASE WHEN ra.mode = 'none' THEN 0 ELSE ra.cost_paise END,
             CASE WHEN ra.mode = 'none' THEN ra.qty ELSE 0 END,
             CASE WHEN ra.mode = 'none' THEN ra.cost_paise ELSE 0 END
-       FROM return_allocations ra
-       JOIN credit_note_lines cnl ON cnl.id = ra.credit_note_line_id
-       JOIN credit_notes cn ON cn.client_ref = cnl.note_ref
-      WHERE cn.note_date < ?
-      ORDER BY occurred_at, event_type, event_id`
-  ).bind(endUtc, endUtc, endUtc).all();
+        FROM return_allocations ra
+        JOIN credit_note_lines cnl ON cnl.id = ra.credit_note_line_id
+        JOIN credit_notes cn ON cn.client_ref = cnl.note_ref
+       WHERE cn.note_date < ?${creditCompanyWhere}
+       ORDER BY occurred_at, event_type, event_id`
+  ).bind(...binds).all();
   return results;
 }
 
 export async function reportStockRegister(db, options = {}) {
   const bounds = asOfBounds(options);
   const period = await reportPeriod(db, { from: options.from, to: bounds.as_of });
-  const events = await stockEvents(db, bounds.to_exclusive_utc);
+  const events = await stockEvents(db, bounds.to_exclusive_utc, options.companyId);
+  const productCompanyWhere = options.companyId == null ? '' : ' AND company_id = ?';
   const { results: products } = await db.prepare(
-    `SELECT id, name, unit, tax_code FROM products WHERE kind = 'good' ORDER BY name`
-  ).all();
+     `SELECT id, name, unit, tax_code FROM products
+       WHERE kind = 'good'${productCompanyWhere} ORDER BY name`
+   ).bind(...(options.companyId == null ? [] : [options.companyId])).all();
   const byProduct = new Map(products.map(product => [product.id, {
     ...product, opening_qty: 0, opening_value_paise: 0, received_qty: 0,
     received_value_paise: 0, sold_qty: 0, sold_value_paise: 0,
@@ -460,7 +493,7 @@ export async function reportStockRegister(db, options = {}) {
   // disagree, that is exactly what reportStockIntegrity below exists to catch;
   // overwriting one with the other here would hide the disagreement instead.
   const isCurrent = !options.as_of || options.as_of === todayInIndia();
-  const currentLots = isCurrent ? await stockReport(db) : undefined;
+  const currentLots = isCurrent ? await stockReport(db, options.companyId) : undefined;
   const totals = {
     opening_qty: sum(items, 'opening_qty'), opening_value_paise: sum(items, 'opening_value_paise'),
     received_qty: sum(items, 'received_qty'), received_value_paise: sum(items, 'received_value_paise'),
@@ -469,7 +502,9 @@ export async function reportStockRegister(db, options = {}) {
     written_off_qty: sum(items, 'written_off_qty'), written_off_value_paise: sum(items, 'written_off_value_paise'),
     closing_qty: sum(items, 'closing_qty'), closing_value_paise: sum(items, 'closing_value_paise'),
   };
-  const reconciliation = await reportStockIntegrity(db, { as_of: bounds.as_of });
+  const reconciliation = await reportStockIntegrity(db, {
+    as_of: bounds.as_of, companyId: options.companyId,
+  });
   return { ...reportMeta(period), as_of: bounds.as_of, items, current_lots: currentLots, totals, reconciliation };
 }
 
@@ -488,16 +523,19 @@ export async function reportStockIntegrity(db, options = {}) {
   // the same immutable event stream the stock register uses.
   const fifoValue = isCurrent
     ? money((await db.prepare(
-        'SELECT COALESCE(SUM(cost_remaining_paise), 0) AS value_paise FROM stock_lots'
-      ).first())?.value_paise)
-    : (await stockEvents(db, bounds.to_exclusive_utc))
+        `SELECT COALESCE(SUM(cost_remaining_paise), 0) AS value_paise
+           FROM stock_lots${options.companyId == null ? '' : ' WHERE company_id = ?'}`
+      ).bind(...(options.companyId == null ? [] : [options.companyId])).first())?.value_paise)
+    : (await stockEvents(db, bounds.to_exclusive_utc, options.companyId))
         .reduce((total, row) => total + money(row.value_delta), 0);
 
   const ledger = await db.prepare(
     `SELECT COALESCE(SUM(vl.debit_paise - vl.credit_paise), 0) AS value_paise
        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE vl.account_code = '1200' AND v.date < ?`
-  ).bind(bounds.to_exclusive_utc).first();
+       WHERE vl.account_code = '1200' AND v.date < ?${options.companyId == null ? '' : ' AND v.company_id = ?'}`
+  ).bind(...(options.companyId == null
+    ? [bounds.to_exclusive_utc]
+    : [bounds.to_exclusive_utc, options.companyId])).first();
   const ledgerValue = money(ledger?.value_paise);
 
   return {
@@ -512,20 +550,25 @@ export async function reportStockIntegrity(db, options = {}) {
 
 export async function reportCashBook(db, options = {}) {
   const period = await reportPeriod(db, options);
+  const company = options.companyId == null ? '' : ' AND v.company_id = ?';
+  const openingBinds = options.companyId == null
+    ? [period.from_utc] : [period.from_utc, options.companyId];
   const openingRow = await db.prepare(
     `SELECT COALESCE(SUM(vl.debit_paise - vl.credit_paise), 0) AS opening_paise
        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE vl.account_code = '1000' AND v.date < ?`
-  ).bind(period.from_utc).first();
+       WHERE vl.account_code = '1000' AND v.date < ?${company}`
+  ).bind(...openingBinds).first();
   const { results } = await db.prepare(
     `SELECT v.id AS voucher_id, v.date, v.type, v.ref, v.narration,
             vl.id AS line_id, vl.debit_paise AS receipt_paise,
             vl.credit_paise AS payment_paise,
             vl.debit_paise - vl.credit_paise AS movement_paise
        FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
-      WHERE vl.account_code = '1000' AND v.date >= ? AND v.date < ?
+       WHERE vl.account_code = '1000' AND v.date >= ? AND v.date < ?${company}
       ORDER BY v.date, v.id, vl.id`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+   ).bind(...(options.companyId == null
+     ? [period.from_utc, period.to_exclusive_utc]
+     : [period.from_utc, period.to_exclusive_utc, options.companyId])).all();
   let running = money(openingRow?.opening_paise);
   const entries = results.map(row => ({ ...row, receipt_paise: money(row.receipt_paise),
     payment_paise: money(row.payment_paise), movement_paise: money(row.movement_paise),
@@ -533,6 +576,123 @@ export async function reportCashBook(db, options = {}) {
   return { ...reportMeta(period), account_code: '1000', opening_paise: money(openingRow?.opening_paise),
     entries, closing_paise: running,
     totals: { receipts_paise: sum(entries, 'receipt_paise'), payments_paise: sum(entries, 'payment_paise') } };
+}
+
+/**
+ * Register across every one of this company's bank accounts: the account's
+ * own metadata plus its net movement/closing position in the period, read
+ * straight from bank_transactions — not from voucher_lines, since a transfer
+ * posts no voucher (fifo-style cost carry, see 0041's design note) and would
+ * be invisible to a voucher-based report.
+ */
+export async function reportBankRegister(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const company = options.companyId == null ? '' : ' AND company_id = ?';
+  const binds = options.companyId == null ? [] : [options.companyId];
+  const { results: accounts } = await db.prepare(
+    `SELECT id, account_name, bank_name, is_active FROM bank_accounts
+      WHERE 1=1${company} ORDER BY account_name`
+  ).bind(...binds).all();
+
+  const rows = [];
+  for (const account of accounts) {
+    const movementBinds = options.companyId == null
+      ? [account.id, period.from_utc, period.to_exclusive_utc]
+      : [account.id, period.from_utc, period.to_exclusive_utc, options.companyId];
+    const movement = await db.prepare(
+      `SELECT
+          COALESCE(SUM(CASE WHEN kind = 'deposit' THEN amount_paise ELSE -amount_paise END), 0) AS net_paise,
+          COUNT(*) AS txn_count
+         FROM bank_transactions
+        WHERE bank_account_id = ? AND txn_date >= ? AND txn_date < ?${company}`
+    ).bind(...movementBinds).first();
+    rows.push({
+      bank_account_id: account.id, account_name: account.account_name,
+      bank_name: account.bank_name, is_active: account.is_active === 1,
+      net_movement_paise: money(movement?.net_paise), transaction_count: movement?.txn_count ?? 0,
+    });
+  }
+  return { ...reportMeta(period), accounts: rows,
+    total_net_movement_paise: sum(rows, 'net_movement_paise') };
+}
+
+/**
+ * Every active loan with its EMI and current outstanding principal. Not
+ * period-scoped like the other reports — "what is currently owed" is a
+ * point-in-time fact, and an as-of filter would need the same amortization
+ * replay recordLoanPayment already does, which belongs in loans.js, not
+ * duplicated here. emi_paise mirrors the GET /loan-accounts projection.
+ */
+export async function reportLoanSummary(db, options = {}) {
+  const company = options.companyId == null ? '' : ' AND company_id = ?';
+  const binds = options.companyId == null ? [] : [options.companyId];
+  const { results } = await db.prepare(
+    `SELECT id, lender_name, principal_paise, annual_rate_bps, tenure_months,
+            outstanding_principal_paise, is_active
+       FROM loan_accounts WHERE 1=1${company} ORDER BY lender_name`
+  ).bind(...binds).all();
+  const loans = results.map(row => ({
+    loan_account_id: row.id, lender_name: row.lender_name,
+    principal_paise: money(row.principal_paise), annual_rate_bps: row.annual_rate_bps,
+    tenure_months: row.tenure_months, outstanding_principal_paise: money(row.outstanding_principal_paise),
+    is_active: row.is_active === 1,
+  }));
+  return { currency: 'INR', unit: 'paise', loans,
+    total_outstanding_paise: sum(loans.filter(l => l.is_active), 'outstanding_principal_paise') };
+}
+
+/** Expense total per category for the period, plus other income — the
+ * closest thing to a P&L breakdown for these two new subsystems. */
+export async function reportExpenseSummary(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const company = options.companyId == null ? '' : ' AND et.company_id = ?';
+  const binds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId];
+  const { results: categories } = await db.prepare(
+    `SELECT ec.id, ec.name, COALESCE(SUM(et.amount_paise), 0) AS total_paise, COUNT(et.id) AS txn_count
+       FROM expense_categories ec
+       LEFT JOIN expense_transactions et
+         ON et.expense_category_id = ec.id AND et.txn_date >= ? AND et.txn_date < ?${company}
+      GROUP BY ec.id, ec.name
+      ORDER BY ec.name`
+  ).bind(...binds).all();
+  const incomeCompany = options.companyId == null ? '' : ' AND company_id = ?';
+  const incomeBinds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId];
+  const otherIncome = await db.prepare(
+    `SELECT COALESCE(SUM(amount_paise), 0) AS total_paise FROM other_income_transactions
+      WHERE txn_date >= ? AND txn_date < ?${incomeCompany}`
+  ).bind(...incomeBinds).first();
+  const rows = categories.map(row => ({
+    expense_category_id: row.id, name: row.name,
+    total_paise: money(row.total_paise), transaction_count: row.txn_count,
+  }));
+  return { ...reportMeta(period), categories: rows,
+    total_expense_paise: sum(rows, 'total_paise'),
+    other_income_paise: money(otherIncome?.total_paise) };
+}
+
+/** Fixed-asset register: cost, accumulated depreciation, and net book value
+ * (the figure that actually belongs on a balance sheet) per asset. */
+export async function reportFixedAssetRegister(db, options = {}) {
+  const company = options.companyId == null ? '' : ' AND company_id = ?';
+  const binds = options.companyId == null ? [] : [options.companyId];
+  const { results } = await db.prepare(
+    `SELECT id, asset_name, category, cost_paise, depreciable_paise,
+            accumulated_depreciation_paise, purchased_on, is_active
+       FROM fixed_assets WHERE 1=1${company} ORDER BY asset_name`
+  ).bind(...binds).all();
+  const assets = results.map(row => ({
+    fixed_asset_id: row.id, asset_name: row.asset_name, category: row.category,
+    cost_paise: money(row.cost_paise), accumulated_depreciation_paise: money(row.accumulated_depreciation_paise),
+    net_book_value_paise: money(row.cost_paise) - money(row.accumulated_depreciation_paise),
+    purchased_on: row.purchased_on, is_active: row.is_active === 1,
+  }));
+  return { currency: 'INR', unit: 'paise', assets,
+    total_cost_paise: sum(assets, 'cost_paise'),
+    total_net_book_value_paise: sum(assets, 'net_book_value_paise') };
 }
 
 export async function reportDayBook(db, options = {}) {
@@ -543,9 +703,11 @@ export async function reportDayBook(db, options = {}) {
             vl.debit_paise, vl.credit_paise
        FROM vouchers v JOIN voucher_lines vl ON vl.voucher_id = v.id
        JOIN accounts a ON a.code = vl.account_code
-      WHERE v.date >= ? AND v.date < ?
+       WHERE v.date >= ? AND v.date < ?${options.companyId == null ? '' : ' AND v.company_id = ?'}
       ORDER BY v.date, v.id, vl.id`
-  ).bind(period.from_utc, period.to_exclusive_utc).all();
+   ).bind(...(options.companyId == null
+     ? [period.from_utc, period.to_exclusive_utc]
+     : [period.from_utc, period.to_exclusive_utc, options.companyId])).all();
   const groups = new Map();
   for (const row of results) {
     if (!groups.has(row.voucher_id)) groups.set(row.voucher_id, {

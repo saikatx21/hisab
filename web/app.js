@@ -185,7 +185,7 @@ function renderGrid() {
     <button type="button" data-id="${esc(it.id)}" ${inStock(it) ? '' : 'disabled'}
             class="tile">
       ${tileFace(it)}
-      <span class="tile-name">${esc(it.name)}</span>
+      <span class="tile-name">${esc(displayName(it.name))}</span>
       <span class="tile-price">₹${money(it.price_paise)}</span>
       <span class="tile-meta">${it.code ? `[${esc(it.code)}] ` : ''}${
         it.kind === 'service' ? 'service' : `${it.stock} ${esc(it.unit)}`}</span>
@@ -243,7 +243,7 @@ function add(id, qty = 1) {
   // Refuse at the till rather than letting the server 409 later: the counter
   // finds out now, with the customer standing there, instead of at checkout.
   if (want > available(it)) {
-    flash(`Only ${available(it)} ${it.name} in stock`, 'bad');
+    flash(`Only ${available(it)} ${displayName(it.name)} in stock`, 'bad');
     if (line.qty === 0) return;
     line.qty = available(it);
   } else {
@@ -321,12 +321,12 @@ function renderCart() {
 
   $('cart').innerHTML = lines.map(({ item, qty }) => `
     <li class="line${item.id === lastId ? ' line-last' : ''}">
-      <span class="line-name">${esc(item.name)}</span>
-      <button type="button" data-dec="${esc(item.id)}" aria-label="One less ${esc(item.name)}">−</button>
+      <span class="line-name">${esc(displayName(item.name))}</span>
+      <button type="button" data-dec="${esc(item.id)}" aria-label="One less ${esc(displayName(item.name))}">−</button>
       <span class="line-qty">${qty}</span>
-      <button type="button" data-inc="${esc(item.id)}" aria-label="One more ${esc(item.name)}">+</button>
+      <button type="button" data-inc="${esc(item.id)}" aria-label="One more ${esc(displayName(item.name))}">+</button>
       <span class="line-amt">${money(item.price_paise * qty)}</span>
-      <button type="button" data-del="${esc(item.id)}" aria-label="Remove ${esc(item.name)}"
+      <button type="button" data-del="${esc(item.id)}" aria-label="Remove ${esc(displayName(item.name))}"
               class="line-del">×</button>
     </li>`).join('') || '<li class="empty">Type a code or tap an item</li>';
 

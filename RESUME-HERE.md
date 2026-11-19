@@ -1,6 +1,38 @@
 # Resume here
 
-Current checkpoint: **2026-10-03**, branch **`fix/refund-reversal-foundation`**. User selected a side-by-side app named Hisab; package/version/signing configuration is locally prepared, awaiting Hisab keystore creation/upload and cloud verification.
+Current checkpoint: **2026-10-13**, branch **`feat/p3-over-time-billing`**.
+Read the top **Current resume card** and **Current resume prompt** in
+[`PROGRESS.md`](PROGRESS.md) before choosing work.
+
+- Phase 3 service Slices A–D.1, point-in-time invoices, WIP at cost, advance
+  receipts, TDS-adjusted receipts with reviewed 26AS reconciliation, and the
+  bounded TM/hourly over-time accrual + milestone invoice path are implemented
+  locally on `feat/p3-over-time-billing`. Worker unit tests currently pass
+  **423/423**.
+- Step 5 uses per-timesheet frozen-rate rounding, `Dr 1110 / Cr 4100` accruals,
+  oldest-first contract-asset application, Deferred Revenue for billed-ahead
+  value, and invoice-first deferred release. It is admin-only and refuses
+  advance adjustment; generic input/output progress and GSTR-1 service output
+  remain separate.
+- Step 2 WIP uses explicit CTC-based costing and documented overhead inputs;
+  it never derives WIP from a billing rate. WIP release requires a posted
+  service invoice.
+- The latest Step 4 implementation uses the CA-confirmed direct entry: Dr Bank
+  + Dr TDS Receivable / Cr Sundry Debtors. Actual client-declared TDS is stored;
+  exact 26AS matching does not edit the original voucher.
+- The update endpoint is not deployed/configured in production. A controlled
+  HTTPS download URL, production approval and device-flow verification remain.
+- Use stable Codemagic signing, preserve offline sales and inherited changes,
+  and keep Android builds in the cloud. M6 requires a separately approved plan.
+- Android verification for focused branches is dispatched from GitHub Actions;
+  after a successful stable-signed build, the routine user action is only
+  downloading the APK artifact. Physical-device results still require a real
+  device and must not be fabricated.
+
+## Historical checkpoint — 2026-10-03
+
+The notes below describe the earlier `fix/refund-reversal-foundation` checkpoint;
+they are historical evidence, not the current next action.
 
 The user selected a side-by-side app called Hisab. New package is
 `com.hisab.pos` (debug package `.debug`), version is in `android/version.json`
@@ -14,7 +46,7 @@ GitHub Android run `37124271350` passed tests and debug compilation for
 `com.hisab.pos.debug`; no release APK was signed or published. Create and upload
 the Hisab-only keystore before manually running Codemagic `android-fast-verify`.
 
-## Exact verified continuation point — read this before coding
+## Historical refund continuation point
 
 The admin-only commercial refund flow is implemented and verified in `af7390e`.
 The implementation and mobile layout fix are committed and pushed. A full admin

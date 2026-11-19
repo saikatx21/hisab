@@ -1,0 +1,347 @@
+/**
+ * Party receipts, payments and ledger (Phase 6 debit/credit), against 0020.
+ *
+ * Proves: a customer receipt posts Dr Cash/Bank / Cr Debtors and a supplier
+ * payment Dr Creditors / Cr Cash/Bank (trial balance net 0); receipts/payments
+ * are idempotent on client_ref and reject a reused ref for a different txn; a
+ * receipt refuses a supplier and a payment a customer; the ledger reports the
+ * opening balance + a running balance that each receipt/payment reduces; aging
+ * buckets the outstanding; and the till token is denied.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import worker from '../src/index.js';
+
+const TOKEN = 'test-token';
+const ADMIN = 'admin-token-x';
+const migrations = [
+  '0001_initial.sql',
+  '0002_foundation.sql',
+  '0003_items_images.sql',
+  '0025_core_catalog_company_scope.sql',
+  '0004_refunds.sql',
+  '0005_actor_identity.sql',
+  '0007_sale_payments.sql',
+  '0008_supplier_returns.sql',
+  '0009_service_rate_cards.sql',
+  '0010_projects_timesheets.sql',
+  '0011_service_posting_foundation.sql',
+  '0012_service_billing_gating.sql',
+  '0013_service_invoices.sql',
+  '0014_service_receipts.sql',
+  '0015_tds_receipts_26as.sql',
+  '0016_service_wip.sql',
+  '0017_service_over_time.sql',
+  '0018_auth_users_sessions.sql',
+  '0019_parties.sql',
+  '0020_party_transactions.sql',
+  '0021_party_invoices.sql',
+  '0022_stock_adjustments.sql',
+  '0023_party_groups.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+
+function fixture(t) {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const sql of migrations) sqlite.exec(sql);
+  t.after(() => sqlite.close());
+
+  function statement(sql, params = []) {
+    return {
+      bind: (...values) => statement(sql, values),
+      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+      async run() { return sqlite.prepare(sql).run(...params); },
+    };
+  }
+  const DB = {
+    prepare: sql => statement(sql),
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const s of statements) results.push(await s.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+    },
+  };
+  const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), env);
+  };
+  return { sqlite, env, call };
+}
+
+const makeParty = (f, extra = {}) => f.call('/parties', {
+  method: 'POST',
+  body: { code: 'ACME', name: 'ACME Corp', party_type: 'customer', ...extra },
+});
+const partyId = (f, code = 'ACME') => f.sqlite.prepare('SELECT id FROM parties WHERE code = ?').get(code).id;
+const trialNet = sqlite => {
+  const r = sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0) d, COALESCE(SUM(credit_paise),0) c FROM voucher_lines').get();
+  return r.d - r.c;
+};
+const acc = (sqlite, code, col) =>
+  sqlite.prepare(`SELECT COALESCE(SUM(${col}),0) v FROM voucher_lines WHERE account_code = ?`).get(code).v;
+
+// --- posting ----------------------------------------------------------------
+
+test('a customer cash receipt posts Dr Cash / Cr Debtors, trial balance net 0', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const res = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST',
+    body: { mode: 'cash', amount_paise: 50000, client_ref: 'RCPT-1', txn_date: '2026-04-10' },
+  });
+  assert.equal(res.status, 201, await res.text());
+  assert.equal(acc(f.sqlite, '1000', 'debit_paise'), 50000, 'Cash debited');
+  assert.equal(acc(f.sqlite, '1100', 'credit_paise'), 50000, 'Debtors credited');
+  assert.equal(trialNet(f.sqlite), 0);
+  const v = f.sqlite.prepare("SELECT type, ref FROM vouchers").get();
+  assert.equal(v.type, 'party_receipt');
+  assert.equal(v.ref, 'RCPT-1');
+});
+
+test('a supplier bank payment posts Dr Creditors / Cr Bank', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const id = partyId(f, 'SUP');
+  const res = await f.call(`/parties/${id}/payments`, {
+    method: 'POST',
+    body: { mode: 'bank', amount_paise: 90000, client_ref: 'PAY-1', txn_date: '2026-04-10' },
+  });
+  assert.equal(res.status, 201, await res.text());
+  assert.equal(acc(f.sqlite, '2000', 'debit_paise'), 90000, 'Creditors debited');
+  assert.equal(acc(f.sqlite, '1010', 'credit_paise'), 90000, 'Bank credited');
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('receipts are idempotent; a reused ref for a different txn is a 409', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const body = { mode: 'cash', amount_paise: 1000, client_ref: 'DUP', txn_date: '2026-04-10' };
+  const first = await f.call(`/parties/${id}/receipts`, { method: 'POST', body });
+  assert.equal(first.status, 201);
+  const dup = await f.call(`/parties/${id}/receipts`, { method: 'POST', body });
+  const dupBody = await dup.json();
+  assert.equal(dup.status, 200);
+  assert.equal(dupBody.duplicate, true);
+  const conflict = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { ...body, amount_paise: 2000 },
+  });
+  assert.equal(conflict.status, 409, 'changed amount under same ref conflicts');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_transactions').get().n, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, 1);
+});
+
+test('a receipt against a supplier (and payment against a customer) is a 409', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  await makeParty(f);
+  const sup = partyId(f, 'SUP');
+  const cust = partyId(f, 'ACME');
+  const r = await f.call(`/parties/${sup}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'X1', txn_date: '2026-04-10' },
+  });
+  assert.equal(r.status, 409, await r.text());
+  const p = await f.call(`/parties/${cust}/payments`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'X2', txn_date: '2026-04-10' },
+  });
+  assert.equal(p.status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, 0);
+});
+
+test('a credit mode is rejected (a receipt is real money, not a receivable)', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const res = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { mode: 'credit', amount_paise: 100, client_ref: 'C1', txn_date: '2026-04-10' },
+  });
+  assert.equal(res.status, 400, await res.text());
+});
+
+// --- ledger / statement -----------------------------------------------------
+
+test('the ledger reports opening balance and a running balance reduced by receipts', async t => {
+  const f = fixture(t);
+  await makeParty(f, {
+    opening_balance_paise: 100000, opening_balance_dir: 'dr', opening_balance_as_on: '2026-04-01',
+  });
+  const id = partyId(f);
+  await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 40000, client_ref: 'R1', txn_date: '2026-04-05' },
+  });
+  await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { mode: 'upi', amount_paise: 10000, client_ref: 'R2', txn_date: '2026-04-09' },
+  });
+
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-04-15`)).json();
+  assert.equal(led.party.party_type, 'customer');
+  // opening 100000 - 40000 - 10000 = 50000 still owed by the customer
+  assert.equal(led.outstanding_paise, 50000);
+  assert.equal(led.entries.length, 3, 'opening + two receipts');
+  assert.equal(led.entries[0].type, 'opening_balance');
+  assert.equal(led.entries[0].balance_paise, 100000);
+  assert.equal(led.entries[1].balance_paise, 60000);
+  assert.equal(led.entries[2].balance_paise, 50000);
+  // opening dated 2026-04-01, as_of 2026-04-15 => 14 days => 0_30 bucket
+  assert.equal(led.aging['0_30'], 50000);
+  assert.equal(led.aging['90_plus'], 0);
+});
+
+test('aging puts an old outstanding into the 90_plus bucket', async t => {
+  const f = fixture(t);
+  await makeParty(f, {
+    opening_balance_paise: 70000, opening_balance_dir: 'dr', opening_balance_as_on: '2026-01-01',
+  });
+  const id = partyId(f);
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-06-01`)).json();
+  assert.equal(led.outstanding_paise, 70000);
+  assert.equal(led.aging['90_plus'], 70000);
+  assert.equal(led.aging['0_30'], 0);
+});
+
+test('a supplier ledger tracks what we owe them', async t => {
+  const f = fixture(t);
+  await makeParty(f, {
+    code: 'SUP', name: 'Supplier', party_type: 'supplier',
+    opening_balance_paise: 30000, opening_balance_dir: 'cr', opening_balance_as_on: '2026-04-01',
+  });
+  const id = partyId(f, 'SUP');
+  await f.call(`/parties/${id}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: 12000, client_ref: 'P1', txn_date: '2026-04-10' },
+  });
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-04-20`)).json();
+  // we owed 30000, paid 12000 => still owe 18000
+  assert.equal(led.outstanding_paise, 18000);
+});
+
+// --- authorization ----------------------------------------------------------
+
+test('the till token cannot record a receipt or read the ledger', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const post = await f.call(`/parties/${id}/receipts`, {
+    token: TOKEN, method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'T1', txn_date: '2026-04-10' },
+  });
+  assert.equal(post.status, 401);
+  const read = await f.call(`/parties/${id}/ledger`, { token: TOKEN });
+  assert.equal(read.status, 401);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_transactions').get().n, 0);
+});
+
+test('a receipt against an inactive party is a 409', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  await f.call(`/parties/${id}`, { method: 'PATCH', body: { is_active: 0 } });
+  const res = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'I1', txn_date: '2026-04-10' },
+  });
+  assert.equal(res.status, 409, await res.text());
+});
+
+// --- credit-sale invoice attribution + per-entry aging ----------------------
+
+const creditSale = (f, id, extra = {}) => f.call('/sales', {
+  method: 'POST',
+  body: {
+    client_ref: `SALE-${Math.random().toString(36).slice(2, 12)}`,
+    items: [{ id: 'espresso', qty: 1 }],
+    payment_mode: 'credit',
+    party_id: id,
+    total: 1,            // client-claimed total; server recomputes and records its own
+    ...extra,
+  },
+});
+
+test('a credit sale attributed to a customer shows as an invoice in their ledger', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const sale = await creditSale(f, id, { client_ref: 'SALE-ABC12345', business_date: '2026-04-10' });
+  assert.equal(sale.status, 201, await sale.text());
+
+  // one party_invoices row was written for the credit sale
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_invoices').get().n, 1);
+
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-04-20`)).json();
+  const invoiceEntry = led.entries.find(e => e.type === 'invoice');
+  assert.ok(invoiceEntry, 'invoice appears in the ledger');
+  assert.equal(invoiceEntry.sale_ref, 'SALE-ABC12345');
+  // the invoice raises the customer's outstanding by the server-computed total
+  assert.equal(led.outstanding_paise, invoiceEntry.amount_paise);
+  assert.ok(invoiceEntry.amount_paise > 0);
+  // the stored receivable equals the sale's recorded total
+  const saleTotal = f.sqlite.prepare('SELECT total_paise FROM sales WHERE client_ref = ?').get('SALE-ABC12345').total_paise;
+  assert.equal(invoiceEntry.amount_paise, saleTotal);
+});
+
+test('a cash sale with a party is NOT attributed as an invoice (no receivable)', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const sale = await f.call('/sales', {
+    method: 'POST',
+    body: { client_ref: 'SALE-CASH0001', items: [{ id: 'espresso', qty: 1 }], payment_mode: 'cash', party_id: id, total: 1 },
+  });
+  assert.equal(sale.status, 201, await sale.text());
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_invoices').get().n, 0, 'a paid sale creates no receivable');
+  const led = await (await f.call(`/parties/${id}/ledger`)).json();
+  assert.equal(led.entries.filter(e => e.type === 'invoice').length, 0);
+});
+
+test('a sale attributed to a supplier party is a 409', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const id = partyId(f, 'SUP');
+  const sale = await creditSale(f, id);
+  assert.equal(sale.status, 409, await sale.text());
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_invoices').get().n, 0);
+});
+
+test('a receipt settles the oldest invoice first and aging reflects each date', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  // two equal credit sales on different dates
+  await creditSale(f, id, { client_ref: 'SALE-OLD00001', business_date: '2026-01-01' });
+  await creditSale(f, id, { client_ref: 'SALE-NEW00001', business_date: '2026-05-20' });
+  const unit = f.sqlite.prepare('SELECT total_paise FROM sales WHERE client_ref = ?').get('SALE-OLD00001').total_paise;
+  // a receipt equal to one invoice settles the OLDEST invoice first (FIFO)
+  await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: unit, client_ref: 'RC-1', txn_date: '2026-05-25' },
+  });
+
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-06-01`)).json();
+  // net outstanding = unit + unit - unit = unit (the newer invoice remains)
+  assert.equal(led.outstanding_paise, unit);
+  // the remaining amount is the 2026-05-20 invoice (~12 days old => 0_30);
+  // the Jan invoice was fully settled, so nothing sits in 90_plus.
+  assert.equal(led.aging['0_30'], unit);
+  assert.equal(led.aging['90_plus'], 0);
+});
+
+test('an unpaid old invoice ages into 90_plus', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  await creditSale(f, id, { client_ref: 'SALE-STALE001', business_date: '2026-01-01' });
+  const led = await (await f.call(`/parties/${id}/ledger?as_of=2026-06-01`)).json();
+  assert.equal(led.aging['90_plus'], led.outstanding_paise);
+  assert.ok(led.outstanding_paise > 0);
+  assert.equal(led.aging['0_30'], 0);
+});
+
