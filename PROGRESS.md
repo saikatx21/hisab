@@ -4,8 +4,21 @@
 
 ## Current checkpoint — Secure onboarding, 2FA, encrypted fields, native reports — 2026-11-20
 
-**Branch:** `feat/p6-secure-onboarding`. Nothing was committed, deployed, or
-applied to a database in this session.
+**Branch:** `feat/p6-secure-onboarding`. Commit `43c0096`, tag `v1.1.11`.
+Deployed 2026-11-20 with owner approval:
+
+- D1 backup: `/tmp/opencode/pos-deploy/20261120/pos-before-0048.sql`.
+- Migration `0048` applied; `people`, `otp_challenges`,
+  `person_recovery_codes` and `webauthn_credentials` exist in production.
+- `FIELD_ENCRYPTION_KEY` set (32 random bytes, base64).
+- Worker deployed as version `126c7a2e-e246-40ae-8189-8b80818d1a74`.
+  Post-deploy probes: `/shop` 401, bad `/auth/login` 401.
+- Android tag `v1.1.11` pushed for the Codemagic signed release. No GitHub
+  Actions run or Codemagic artifact was observed at handoff.
+
+**BLOCKER:** no email provider is configured in production (`RESEND_API_KEY`
+absent and no `EMAIL` binding). `/auth/signup/start` therefore cannot deliver
+an OTP yet; existing logins and all non-email flows are unaffected.
 
 ### Delivered
 
@@ -46,19 +59,18 @@ applied to a database in this session.
   failures, 0 errors**, lint clean.
 - `node --check` passed for `index.js`, `otp.js`, `email.js`, `userauth.js`.
 
-### Deployment prerequisites (require approval)
+### Remaining deployment follow-up
 
-1. Review/apply `0048_people_otp_webauthn.sql` (additive; no ledger posting).
-2. Set `FIELD_ENCRYPTION_KEY` (32 random bytes, base64) and either a Workers
-   `EMAIL` binding or `RESEND_API_KEY` + `RESEND_FROM_ADDRESS`.
-3. Deploy the Worker, then the Android build.
+1. Configure delivery: either a Workers `EMAIL` binding or
+   `RESEND_API_KEY` + `RESEND_FROM_ADDRESS`. Until then email OTP signup and
+   email 2FA fallback return a clear configuration error.
+2. Confirm the Codemagic `v1.1.11` signed artifact and install it on a device.
 
 ### Open questions / follow-ups
 
-- Android signup currently collects company code + legal name. GSTIN, state
-  code and address are not collected in that flow yet; they remain settings
-  writes with GSTIN validation. Confirm the required onboarding fields before
-  adding them.
+- Android signup collects optional GSTIN, state code and address (owner
+  decision: optional). No onboarding field is mandatory beyond company code
+  and legal name.
 - Existing plaintext `gstin`/`account_number`/UPI rows remain readable and are
   re-encrypted on the next write; a one-off backfill is not included.
 
