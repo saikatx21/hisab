@@ -959,6 +959,13 @@ object PosApi {
         taxCode: String,
         code: String,
         barcode: String,
+        purchasePricePaise: Int? = null,
+        openingStockQty: Int = 0,
+        minimumStockQty: Int? = null,
+        itemLocation: String = "",
+        discountType: String = "",
+        saleDiscount: String = "",
+        priceMode: String = "",
     ): WriteResult {
         if (sessionToken == null) return WriteResult.NotSignedIn
         val body = JSONObject()
@@ -972,6 +979,13 @@ object PosApi {
             .apply {
                 if (code.trim().isNotEmpty()) put("code", code.trim())
                 if (barcode.trim().isNotEmpty()) put("barcode", barcode.trim())
+                if (purchasePricePaise != null) put("purchase_price_paise", purchasePricePaise)
+                if (openingStockQty > 0) put("opening_stock_qty", openingStockQty)
+                if (minimumStockQty != null) put("minimum_stock_qty", minimumStockQty)
+                if (itemLocation.trim().isNotEmpty()) put("item_location", itemLocation.trim())
+                if (discountType.trim().isNotEmpty()) put("discount_type", discountType.trim())
+                if (saleDiscount.trim().isNotEmpty()) put("sale_discount", saleDiscount.trim())
+                if (priceMode.isNotEmpty()) put("price_mode", priceMode)
             }
             .toString()
         return sessionPost("/items", body)
@@ -1026,10 +1040,10 @@ object PosApi {
     fun importParties(csv: String): PartyImportResult = importParties(csv.toByteArray(Charsets.UTF_8), "text/csv")
 
     /** Upload CSV or XLS/XLSX for server-side conversion and party row validation. */
-    fun importParties(bytes: ByteArray, contentType: String): PartyImportResult {
+    fun importParties(bytes: ByteArray, contentType: String, partyType: String = "customer", openingBalanceDir: String = "dr"): PartyImportResult {
         val t = sessionToken ?: return PartyImportResult.NotSignedIn
         val req = Request.Builder()
-            .url("$BASE/parties/import")
+            .url("$BASE/parties/import?party_type=$partyType&opening_balance_dir=$openingBalanceDir")
             .header("Authorization", "Bearer $t")
             .header("Content-Type", contentType)
             .post(bytes.toRequestBody(contentType.toMediaType()))

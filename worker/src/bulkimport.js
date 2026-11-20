@@ -63,7 +63,13 @@ export function parseCsv(text) {
   const nonEmpty = records.filter(r => r.some(v => v.trim() !== '') || r.length > 1);
   if (nonEmpty.length === 0) return [];
 
-  const header = nonEmpty[0].map(h => h.trim());
+  const headerCounts = new Map();
+  const header = nonEmpty[0].map(raw => {
+    const name = raw.trim();
+    const count = (headerCounts.get(name) ?? 0) + 1;
+    headerCounts.set(name, count);
+    return count === 1 ? name : `${name}__${count}`;
+  });
   const rows = [];
   for (let r = 1; r < nonEmpty.length; r += 1) {
     const cols = nonEmpty[r];
@@ -84,21 +90,76 @@ function intCell(v) {
   return Number(s);
 }
 
+function cell(row, ...names) {
+  for (const name of names) {
+    const value = row[name];
+    if (value !== undefined && String(value).trim() !== '') return String(value).trim();
+  }
+  return '';
+}
+
+/** Parse a rupee value to integer paise without floating point. */
+function rupeesToPaise(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return undefined;
+  const text = String(value).trim().replace(/[₹,\s]/g, '');
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text);
+  if (!match) return NaN;
+  const fraction = (match[2] ?? '').padEnd(2, '0');
+  const paise = Number(match[1]) * 100 + Number(fraction || 0);
+  return Number.isSafeInteger(paise) ? paise : NaN;
+}
+
+/** Percent cells become basis points (5% => 500) using integer arithmetic. */
+function percentToBps(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return undefined;
+  const text = String(value).trim().replace(/%/g, '').replace(/\s/g, '');
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text);
+  if (!match) return NaN;
+  const hundredths = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0') || 0);
+  return Number.isSafeInteger(hundredths) ? hundredths : NaN;
+}
+
+function sampleId(rawCode, name, line) {
+  const source = rawCode || name;
+  const slug = String(source).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63);
+  return slug || `item-${line}`;
+}
+
+function dateCell(value) {
+  if (!value) return undefined;
+  const text = String(value).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(text);
+  if (!dmy) return text;
+  return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+}
+
 /**
  * Build a party-import plan: validated inputs + per-line errors. Reuses
  * validateParty so a bulk row is held to the same rules as a single create.
  * Line numbers are 1-based over the DATA rows (header excluded).
  */
-export function planPartyImport(rows) {
+export function planPartyImport(rows, { partyType, openingBalanceDir } = {}) {
   const valid = [];
   const errors = [];
   rows.forEach((row, idx) => {
     const line = idx + 1;
+    const name = cell(row, 'name', 'Name*', 'Name');
+    const rawCode = cell(row, 'code', 'Code');
+    const isSampleTemplate = row['Name*'] !== undefined || row['Contact No.'] !== undefined || row['Email ID'] !== undefined;
     const input = {
-      code: row.code,
-      name: row.name,
-      party_type: row.party_type,
+      code: rawCode || (isSampleTemplate ? `P-${crypto.randomUUID()}` : undefined),
+      name,
+      party_type: cell(row, 'party_type', 'Party Type') || partyType,
     };
+    const phone = cell(row, 'phone', 'Contact No.', 'Contact Number');
+    const email = cell(row, 'email', 'Email ID', 'Email');
+    const address = cell(row, 'billing_address', 'Address');
+    const shippingAddress = cell(row, 'shipping_address', 'Shipping Address');
+    if (phone) input.phone = phone;
+    if (email) input.email = email;
+    if (address) input.billing_address = address;
+    if (shippingAddress) input.shipping_address = shippingAddress;
     for (const f of ['gstin', 'phone', 'email', 'billing_address', 'state_code']) {
       if (row[f] !== undefined && row[f] !== '') input[f] = row[f];
     }
@@ -107,12 +168,20 @@ export function planPartyImport(rows) {
     const creditDays = intCell(row.credit_days);
     if (creditDays !== undefined) input.credit_days = creditDays;
 
-    const ob = intCell(row.opening_balance_paise);
-    const dir = row.opening_balance_dir;
-    if ((dir && dir !== 'none') || (ob !== undefined && ob !== 0)) {
+    const rawOpening = cell(row, 'opening_balance_paise', 'Opening Balance');
+    const ob = row.opening_balance_paise !== undefined
+      ? intCell(row.opening_balance_paise)
+      : rupeesToPaise(rawOpening);
+    const dir = cell(row, 'opening_balance_dir', 'Opening Balance Direction') || openingBalanceDir;
+    if (ob !== undefined && ob !== 0) {
       input.opening_balance_paise = ob;
       input.opening_balance_dir = dir || undefined;
-      if (row.opening_balance_as_on) input.opening_balance_as_on = row.opening_balance_as_on;
+      const date = cell(row, 'opening_balance_as_on', 'Opening Date (dd/MM/yyyy)', 'Opening Date',
+        'Opening Date (dd/MM/yyyy)__2', 'Opening Date (dd/MM/yyyy)__3');
+      if (date) input.opening_balance_as_on = dateCell(date);
+    } else {
+      input.opening_balance_paise = 0;
+      input.opening_balance_dir = 'none';
     }
 
     try {
@@ -158,22 +227,60 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
   const errors = [];
   rows.forEach((row, idx) => {
     const line = idx + 1;
+    const name = cell(row, 'name', 'Item Name', 'Item Name*');
+    const sourceCode = cell(row, 'code', 'Item Code', 'Item Code*');
     const input = {
-      id: row.id,
-      name: row.name,
+      id: cell(row, 'id') || sampleId(sourceCode, name, line),
+      name,
       kind: row.kind || undefined,
-      price: intCell(row.price_paise),
-      gst_rate_bps: intCell(row.gst_rate_bps),
+      price: row.price_paise !== undefined ? intCell(row.price_paise) : rupeesToPaise(cell(row, 'Sale Price')),
+      gst_rate_bps: row.gst_rate_bps !== undefined ? intCell(row.gst_rate_bps) : percentToBps(cell(row, 'Tax Rate')),
       unit: row.unit || undefined,
-      tax_code: row.tax_code,
-      code: row.code || undefined,
+      tax_code: cell(row, 'tax_code', 'HSN'),
+      code: /^\d{1,6}$/.test(sourceCode) ? sourceCode : (row.code || undefined),
       barcode: row.barcode || undefined,
-      price_mode: row.price_mode || undefined,
+      price_mode: row.price_mode || (cell(row, 'Tax Inclusive').toLowerCase() === 'yes' ? 'inclusive' :
+        (cell(row, 'Tax Inclusive') ? 'exclusive' : undefined)),
       category: row.category || undefined,
     };
     try {
       const item = validateItem(input, { registration });
-      valid.push({ line, item, billing_basis: row.billing_basis || undefined });
+      // Discount semantics are intentionally unspecified by this template.
+      // Persist the values verbatim and never include them in tax or sale math.
+      const discountType = cell(row, 'discount_type', 'Discount Type') || null;
+      const saleDiscount = cell(row, 'sale_discount', 'Sale Discount') || null;
+      if (discountType && discountType.length > 40) throw new InvalidItem('discount type must be at most 40 chars');
+      if (saleDiscount && saleDiscount.length > 32) throw new InvalidItem('sale discount must be at most 32 chars');
+      const purchasePrice = row.purchase_price_paise !== undefined
+        ? intCell(row.purchase_price_paise)
+        : rupeesToPaise(cell(row, 'Purchase Price'));
+      if (purchasePrice !== undefined && (!Number.isInteger(purchasePrice) || purchasePrice < 0)) {
+        throw new InvalidItem('purchase price must be a non-negative amount with at most 2 decimals');
+      }
+      const openingQty = intCell(cell(row, 'opening_stock_qty', 'Opening Stock Quantity')) ?? 0;
+      if (!Number.isInteger(openingQty) || openingQty < 0) {
+        throw new InvalidItem('opening stock quantity must be a non-negative whole number');
+      }
+      if (openingQty > 0 && (!Number.isInteger(purchasePrice) || purchasePrice <= 0)) {
+        throw new InvalidItem('purchase price is required when opening stock quantity is greater than zero');
+      }
+      const minQtyCell = cell(row, 'minimum_stock_qty', 'Minimum Stock Quantity');
+      const minimumStockQty = minQtyCell ? intCell(minQtyCell) : undefined;
+      if (minimumStockQty !== undefined && (!Number.isInteger(minimumStockQty) || minimumStockQty < 0)) {
+        throw new InvalidItem('minimum stock quantity must be a non-negative whole number');
+      }
+      const openingCost = openingQty * (purchasePrice ?? 0);
+      if (!Number.isSafeInteger(openingCost)) throw new InvalidItem('opening stock value is too large');
+      valid.push({
+        line, item, billing_basis: row.billing_basis || undefined,
+        purchase_price_paise: purchasePrice ?? null,
+        discount_type: discountType,
+        sale_discount: saleDiscount,
+        opening_stock_qty: openingQty,
+        opening_stock_cost_paise: openingCost,
+        minimum_stock_qty: minimumStockQty ?? null,
+        item_location: cell(row, 'item_location', 'Item Location') || null,
+      });
     } catch (err) {
       if (err instanceof InvalidItem) errors.push({ line, id: row.id || '', error: err.message });
       else throw err;

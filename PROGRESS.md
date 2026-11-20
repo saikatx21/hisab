@@ -2,6 +2,84 @@
 
 **Last Updated:** 2026-11-20
 
+## Current resume card — template mapping and architecture map — 2026-11-20
+
+**Branch:** `feat/p6-secure-onboarding`. Existing worktree contains unrelated
+user changes and local files; preserve them. Never stage `otpserver.env`, the
+sample spreadsheets, or other unrelated untracked files. User explicitly said
+not to delete any account.
+
+**Completed in this continuation:** Item and party planner tests map the sample
+headers; XLS/XLSX use the first sheet only. Item imports preserve purchase price,
+discount metadata, minimum quantity, and named location. Opening Stock Quantity
+creates a FIFO lot valued at purchase price and a balanced Dr Stock / Cr 3100
+voucher in the same D1 batch. Party import maps shipping address and party
+opening balance; Android asks customer/supplier and Dr/Cr before upload. Party
+opening balance remains a party ledger voucher, distinct from item opening stock.
+Discount Type and Sale Discount are stored verbatim and do not alter sale price
+or GST. `docs/ARCHITECTURE_MAP.md` now points to these paths and tests; `AGENTS.md`
+already requires updating the map for feature file changes.
+
+**Verified so far:** `node --test test/bulkimport.test.js test/bulk-import-http.test.js`
+passed 31/31; `node --check src/index.js` and `node --check src/items.js` passed.
+Still run the full Worker unit suite, Android verification if SDK is available,
+Wrangler dry-run, inspect the final diff, and decide whether to deploy/push. User
+reports Wrangler login succeeded. Do not print or inspect secret values. The
+earlier unauthenticated `/items` HTTP 401 is the API auth response, not a Wrangler
+CLI login error.
+
+**Template fields (headings only; do not import demo rows):** item: Item Code,
+Item Name, HSN, Sale Price, Purchase Price, Discount Type, Sale Discount,
+Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate, Tax
+Inclusive. Party: Name*, Contact No., Email ID, Address, Opening Balance,
+Opening Date (repeated header in source), Shipping Address. Optional fields stay
+optional; existing mandatory name/price/HSN and opening-entry validation remain.
+
+### User update
+
+- User reports they have updated the Brevo API key in the Worker's variables
+  and secrets. Do not inspect, print, copy, or record the key value. This is a
+  new configuration fact and may supersede the older provider-configuration
+  blocker below, but delivery has not yet been verified.
+
+### Inspection completed
+
+- Read the current resume/checkpoint notes and the relevant spec sections:
+  item master (3.1), party master/import (9.1, 9.3), and security (10.2).
+- `otpserver.env` has Brevo SMTP-style configuration keys, while
+  `worker/src/email.js` currently sends via Workers Email or Resend only. A
+  Brevo API delivery adapter should use the Worker's secret binding; keep local
+  file secrets private and avoid copying them into source.
+- Existing server endpoints already implement `POST /items/import` and
+  `POST /parties/import` using CSV. Android Stock offers CSV item import;
+  Android Parties currently has no bulk-import UI. The supplied item workbook
+  has columns for item code/name, HSN, sale/purchase prices, discount, opening
+  stock, minimum stock, location, tax rate and inclusive-tax flag. The party
+  workbook has name, contact, email, address, opening balance/date and shipping
+  address. Several sample fields are unsupported by the present data model;
+  do not silently discard money, opening stock, or other meaningful columns.
+- Existing tests show backend item create and import routes work. Android
+  `StockFragment` uses `PosApi.createItem()` and refreshes the catalogue after
+  success; the reported no-op still needs a focused Android-side reproduction.
+- Verification baseline: `npm run test:unit` passed **617/617**.
+  `npm test` ran 744 tests, of which **617 passed and 127 failed** because live
+  HTTP tests could not connect to the required test Worker server (`fetch
+  failed`).
+- Current scope is Phase 6. Proposed work needs an implementation plan before
+  changes because it spans API/client/import behavior; schema/dependency changes
+  require separate approval under AGENTS.md.
+
+### Next action
+
+Resume by confirming the user's Brevo API key is available as the intended
+Worker secret name (never reveal its value), then add an isolated API-send test
+and implement the provider adapter. Reproduce/fix Android item creation. Add
+sample-compatible item and party import previews, preserving current ledger
+posting for confirmed opening balances and stock. Resolve unsupported sample
+columns through explicit mapping or a scoped follow-up before importing them.
+Add tests before implementation and update this card with exact results. Do not
+deploy, push, apply migrations, or delete accounts as part of this handoff.
+
 ## Current checkpoint — Secure onboarding, 2FA, encrypted fields, native reports — 2026-11-20
 
 **Branch:** `feat/p6-secure-onboarding`. Commit `43c0096`, tag `v1.1.11`.

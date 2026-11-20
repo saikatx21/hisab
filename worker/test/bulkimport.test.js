@@ -131,3 +131,55 @@ test('item import plan coerces integer cells and preserves row numbers', () => {
   assert.equal(plan.errors[0].line, 3);
   assert.match(plan.errors[0].error, /price/);
 });
+
+test('item import maps the sample workbook headings, parses rupees exactly, and keeps optional fields optional', () => {
+  const rows = parseCsv([
+    'Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
+    '007,Blue Book,4901,12.50,8.00,percentage,5,3,2,Front,5%,Yes',
+  ].join('\n'));
+  const plan = planItemImport(rows);
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid.length, 1);
+  assert.equal(plan.valid[0].item.id, '007');
+  assert.equal(plan.valid[0].item.name, 'Blue Book');
+  assert.equal(plan.valid[0].item.price, 1250);
+  assert.equal(plan.valid[0].item.tax_code, '4901');
+  assert.equal(plan.valid[0].item.gst_rate_bps, 500);
+  assert.equal(plan.valid[0].item.price_mode, 'inclusive');
+  assert.equal(plan.valid[0].purchase_price_paise, 800);
+  assert.equal(plan.valid[0].opening_stock_qty, 3);
+  assert.equal(plan.valid[0].opening_stock_cost_paise, 2400);
+  assert.equal(plan.valid[0].minimum_stock_qty, 2);
+  assert.equal(plan.valid[0].item_location, 'Front');
+});
+
+test('party import maps template fields and an opening balance uses explicit import settings', () => {
+  const rows = parseCsv([
+    'Name*,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address',
+    'North Store,9876543210,party@example.test,"1 Main Road",1250.50,25/04/2026,"2 Delivery Road"',
+  ].join('\n'));
+  const plan = planPartyImport(rows, { partyType: 'customer', openingBalanceDir: 'dr' });
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid.length, 1);
+  const party = plan.valid[0];
+  assert.match(party.code, /^P[A-F0-9-]+$/i);
+  assert.equal(party.name, 'North Store');
+  assert.equal(party.party_type, 'customer');
+  assert.equal(party.phone, '9876543210');
+  assert.equal(party.email, 'party@example.test');
+  assert.equal(party.billing_address, '1 Main Road');
+  assert.equal(party.shipping_address, '2 Delivery Road');
+  assert.equal(party.opening_balance_paise, 125050);
+  assert.equal(party.opening_balance_dir, 'dr');
+  assert.equal(party.opening_balance_as_on, '2026-04-25');
+});
+
+test('template party optional fields may be blank without inventing an opening balance', () => {
+  const rows = parseCsv('Name*,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address\nWalk-in,,,,,,');
+  const plan = planPartyImport(rows, { partyType: 'customer', openingBalanceDir: 'dr' });
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid[0].name, 'Walk-in');
+  assert.equal(plan.valid[0].opening_balance_paise, 0);
+  assert.equal(plan.valid[0].opening_balance_dir, 'none');
+  assert.equal(plan.valid[0].opening_balance_as_on, null);
+});

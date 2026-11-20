@@ -126,6 +126,62 @@
                 android:maxLines="1" />
         </com.google.android.material.textfield.TextInputLayout>
 
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:hint="Purchase price (₹, optional)">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/item_purchase_price" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="numberDecimal" android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:hint="Opening stock quantity (optional)">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/item_opening_stock_qty" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="number" android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:hint="Minimum stock quantity (optional)">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/item_minimum_stock_qty" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="number" android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:hint="Item location (optional)">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/item_location" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="textCapWords" android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:hint="Discount type (stored only, optional)">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/item_discount_type" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="textCapWords" android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:hint="Sale discount (stored only, optional)">
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/item_sale_discount" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="text" android:maxLines="1" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="8dp" android:hint="Tax inclusive">
+            <AutoCompleteTextView
+                android:id="@+id/item_tax_inclusive" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:inputType="none" />
+        </com.google.android.material.textfield.TextInputLayout>
+
         <TextView
             android:id="@+id/item_status"
             android:layout_width="match_parent"

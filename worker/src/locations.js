@@ -64,3 +64,17 @@ export async function getOrCreateMainLocation(db, companyId) {
   ).bind(id, companyId, 'Main').run();
   return id;
 }
+
+/** Find or create a named per-company location for item-master defaults. */
+export async function getOrCreateLocation(db, companyId, name) {
+  const n = validateLocationName(name);
+  const id = `loc_${companyId}_${crypto.randomUUID()}`;
+  await db.prepare(
+    'INSERT OR IGNORE INTO locations (id, company_id, name) VALUES (?, ?, ?)',
+  ).bind(id, companyId, n).run();
+  const row = await db.prepare(
+    'SELECT id FROM locations WHERE company_id = ? AND name = ?',
+  ).bind(companyId, n).first();
+  if (!row) throw new LocationError('could not resolve item location', 500);
+  return row.id;
+}

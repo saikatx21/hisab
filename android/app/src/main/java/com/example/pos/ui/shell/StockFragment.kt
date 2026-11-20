@@ -242,13 +242,16 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val kinds = listOf("good", "service")
         val gstRates = listOf(0, 25, 300, 500, 1200, 1800, 2800)
         val gstLabels = listOf("0%", "0.25%", "3%", "5%", "12%", "18%", "28%")
+        val taxInclusiveOptions = listOf("", "No", "Yes")
         val units = listOf("PCS", "KGS", "GMS", "LTR", "MLT", "MTR", "BOX", "PAC", "BAG", "DOZ", "BTL", "TUB", "SET", "PRS", "NOS", "NA")
         content.itemKind.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, kinds))
         content.itemGstRate.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, gstLabels))
         content.itemUnit.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, units))
+        content.itemTaxInclusive.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, taxInclusiveOptions))
         content.itemKind.setText(kinds.first(), false)
         content.itemGstRate.setText(gstLabels.first(), false)
         content.itemUnit.setText(units.first(), false)
+        content.itemTaxInclusive.setText("", false)
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.item_create)
@@ -266,9 +269,17 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 val gstRateBps = gstRates.getOrNull(gstIndex)
                 val unit = content.itemUnit.text?.toString().orEmpty()
                 val taxCode = content.itemTaxCode.text?.toString().orEmpty().trim()
+                val purchasePricePaise = content.itemPurchasePrice.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(::rupeesToPaise)
+                val openingQty = content.itemOpeningStockQty.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
+                val minimumQtyText = content.itemMinimumStockQty.text?.toString()?.trim().orEmpty()
+                val minimumQty = if (minimumQtyText.isBlank()) null else minimumQtyText.toIntOrNull()
                 if (!Regex("^[a-z0-9][a-z0-9_-]{0,62}$").matches(id) || name.isBlank() ||
                     pricePaise == null || pricePaise < 0 || kind !in kinds ||
-                    gstRateBps == null || unit !in units
+                    gstRateBps == null || unit !in units || openingQty < 0 ||
+                    (content.itemOpeningStockQty.text?.isNotBlank() == true && openingQty == 0) ||
+                    (content.itemPurchasePrice.text?.isNotBlank() == true && (purchasePricePaise == null || purchasePricePaise < 0)) ||
+                    (minimumQtyText.isNotBlank() && (minimumQty == null || minimumQty < 0)) ||
+                    (openingQty > 0 && (purchasePricePaise == null || purchasePricePaise <= 0))
                 ) {
                     content.itemStatus.visibility = View.VISIBLE
                     content.itemStatus.setText(R.string.item_create_invalid)
@@ -288,6 +299,17 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             taxCode = taxCode,
                             code = content.itemCode.text?.toString().orEmpty(),
                             barcode = content.itemBarcode.text?.toString().orEmpty(),
+                            purchasePricePaise = purchasePricePaise,
+                            openingStockQty = openingQty,
+                            minimumStockQty = minimumQty,
+                            itemLocation = content.itemLocation.text?.toString().orEmpty(),
+                            discountType = content.itemDiscountType.text?.toString().orEmpty(),
+                            saleDiscount = content.itemSaleDiscount.text?.toString().orEmpty(),
+                            priceMode = when (content.itemTaxInclusive.text?.toString()) {
+                                "Yes" -> "inclusive"
+                                "No" -> "exclusive"
+                                else -> ""
+                            },
                         )
                     }
                     when (result) {

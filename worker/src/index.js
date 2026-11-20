@@ -71,7 +71,7 @@ import {
 } from './upi.js';
 import { parseCsv, planPartyImport, planStockImport, planItemImport } from './bulkimport.js';
 import { workbookToCsv } from './spreadsheet-import.js';
-import { listLocations, createLocation, getOrCreateMainLocation, LocationError } from './locations.js';
+import { listLocations, createLocation, getOrCreateMainLocation, getOrCreateLocation, LocationError } from './locations.js';
 import { emiAmount, splitEmiPayment, validateLoanTerms, LoanError } from './loans.js';
 import { putItemImage, getImage } from './images.js';
 import { FORMATS, billHtml } from './bill.js';
@@ -1649,6 +1649,10 @@ async function createItem(request, env) {
 
   const settings = await loadSettings(env);
   const companyId = companyIdFor(env);
+  const openingQty = body.opening_stock_qty ?? 0;
+  if (!Number.isInteger(openingQty) || openingQty < 0 || openingQty > MAX_LINE_QTY) {
+    return json({ error: `opening_stock_qty must be a whole number from 0 through ${MAX_LINE_QTY}` }, 400);
+  }
 
   let item;
   try {
@@ -1669,27 +1673,48 @@ async function createItem(request, env) {
   if (billingBasis !== null && item.kind !== 'service') {
     return json({ error: 'billing_basis applies only to a service item' }, 400);
   }
+  if (openingQty > 0 && (item.kind === 'service' || !Number.isInteger(item.purchase_price_paise) || item.purchase_price_paise <= 0)) {
+    return json({ error: 'opening stock needs a goods item and a positive purchase price' }, 400);
+  }
 
   try {
-    await env.DB.prepare(
+    const locationId = item.item_location
+      ? await getOrCreateLocation(env.DB, companyId, item.item_location)
+      : await getOrCreateMainLocation(env.DB, companyId);
+    const statements = [env.DB.prepare(
       `INSERT INTO products
          (id, company_id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit,
-           price_mode, barcode, code, billing_basis, is_active)
-        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+           price_mode, barcode, code, billing_basis, purchase_price_paise, discount_type,
+           sale_discount, minimum_stock_qty, default_location_id, is_active)
+        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
      ).bind(
       item.id, companyId, item.name, item.price, item.category, item.kind, item.tax_code,
       item.gst_rate_bps, item.unit, item.price_mode, item.barcode, item.code,
-      billingBasis,
-    ).run();
+      billingBasis, item.purchase_price_paise, item.discount_type, item.sale_discount,
+      item.minimum_stock_qty, locationId,
+    )];
+    if (openingQty > 0) {
+      const totalCost = openingQty * item.purchase_price_paise;
+      if (!Number.isSafeInteger(totalCost)) return json({ error: 'opening stock value is too large' }, 400);
+      const voucher = buildVoucher([
+        { account: ACC.STOCK, debit: totalCost, credit: 0 },
+        { account: '3100', debit: 0, credit: totalCost },
+      ]);
+      statements.push(lotInsert(env.DB, {
+        productId: item.id, qty: openingQty, costPaise: totalCost, companyId, locationId,
+        receivedAt: '1970-01-02 00:00:00',
+      }));
+      statements.push(...voucherStatements(env.DB, {
+        type: 'journal', ref: `opening:${item.id}:${Date.now()}`, narration: `Opening stock ${item.id}`,
+      }, voucher.lines, companyId));
+    }
+    await env.DB.batch(statements);
   } catch (err) {
     const conflict = uniqueConflict(err);
     if (conflict) return json({ error: conflict }, 409);
     throw err;
   }
 
-  // Stock starts at zero by design. Stock arrives through a purchase or through
-  // opening stock, both of which record what it cost — inventory that appeared
-  // with no cost is exactly what made phase 1's migrated lots misreport margin.
   return json({ ok: true, id: item.id }, 201);
 }
 
@@ -1718,7 +1743,8 @@ async function importItems(request, env) {
   const errors = [...plan.errors];
 
   for (const planned of plan.valid) {
-    const { item, billing_basis: billingBasisRaw, line } = planned;
+    const { item, billing_basis: billingBasisRaw, line, purchase_price_paise, discount_type, sale_discount,
+      opening_stock_qty, opening_stock_cost_paise, minimum_stock_qty, item_location } = planned;
     let billingBasis;
     try {
       billingBasis = validateBillingBasis(billingBasisRaw);
@@ -1732,20 +1758,40 @@ async function importItems(request, env) {
     }
 
     try {
-      await env.DB.prepare(
+      const locationId = item_location
+        ? await getOrCreateLocation(env.DB, companyId, item_location)
+        : await getOrCreateMainLocation(env.DB, companyId);
+      const statements = [env.DB.prepare(
         `INSERT INTO products
            (id, company_id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit,
-            price_mode, barcode, code, billing_basis, is_active)
-         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+            price_mode, barcode, code, billing_basis, purchase_price_paise, discount_type,
+            sale_discount, minimum_stock_qty, default_location_id, is_active)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
       ).bind(
         item.id, companyId, item.name, item.price, item.category, item.kind, item.tax_code,
         item.gst_rate_bps, item.unit, item.price_mode, item.barcode, item.code,
-        billingBasis,
-      ).run();
+        billingBasis, purchase_price_paise, discount_type, sale_discount, minimum_stock_qty, locationId,
+      )];
+      if (opening_stock_qty > 0) {
+        if (item.kind === 'service') throw new Invalid('a service cannot hold opening stock');
+        const voucher = buildVoucher([
+          { account: ACC.STOCK, debit: opening_stock_cost_paise, credit: 0 },
+          { account: '3100', debit: 0, credit: opening_stock_cost_paise },
+        ]);
+        statements.push(lotInsert(env.DB, {
+          productId: item.id, qty: opening_stock_qty, costPaise: opening_stock_cost_paise,
+          receivedAt: '1970-01-02 00:00:00', companyId, locationId,
+        }));
+        statements.push(...voucherStatements(env.DB, {
+          type: 'journal', ref: `opening:${item.id}:${Date.now()}`, narration: `Opening stock ${item.id}`,
+        }, voucher.lines, companyId));
+      }
+      await env.DB.batch(statements);
       created.push(item.id);
     } catch (err) {
       const conflict = uniqueConflict(err);
       if (conflict) errors.push({ line, id: item.id, error: conflict });
+      else if (err instanceof Invalid || err instanceof LocationError) errors.push({ line, id: item.id, error: err.message });
       else throw err;
     }
   }
@@ -2194,7 +2240,7 @@ const partyInvalidToResponse = err => {
 };
 
 const PARTY_COLUMNS = `id, company_id, code, name, party_type, gstin, phone, email,
-  billing_address, state_code, credit_limit_paise, credit_days,
+  billing_address, shipping_address, state_code, credit_limit_paise, credit_days,
   opening_balance_paise, opening_balance_dir, opening_balance_as_on,
   is_active, actor_id, business_date, created_at, group_id`;
 
@@ -3518,13 +3564,13 @@ async function createParty(request, env) {
 
   const insert = env.DB.prepare(
     `INSERT INTO parties
-       (company_id, code, name, party_type, gstin, phone, email, billing_address,
+       (company_id, code, name, party_type, gstin, phone, email, billing_address, shipping_address,
         state_code, credit_limit_paise, credit_days, opening_balance_paise,
         opening_balance_dir, opening_balance_as_on, actor_id, business_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
     companyId, party.code, party.name, party.party_type, gstinEnc,
-    party.phone, party.email, party.billing_address, party.state_code,
+    party.phone, party.email, party.billing_address, party.shipping_address, party.state_code,
     party.credit_limit_paise, party.credit_days, party.opening_balance_paise,
     party.opening_balance_dir, party.opening_balance_as_on, party.actor_id,
     party.business_date,
@@ -3591,7 +3637,10 @@ async function importParties(request, env) {
   } catch {
     return json({ error: 'could not parse CSV' }, 400);
   }
-  const plan = planPartyImport(rows);
+  const url = new URL(request.url);
+  const partyType = url.searchParams.get('party_type');
+  const openingBalanceDir = url.searchParams.get('opening_balance_dir');
+  const plan = planPartyImport(rows, { partyType, openingBalanceDir });
   const companyId = companyIdFor(env);
   const created = [];
   const errors = [...plan.errors];
@@ -3608,13 +3657,13 @@ async function importParties(request, env) {
     const statements = [
       env.DB.prepare(
         `INSERT INTO parties
-           (company_id, code, name, party_type, gstin, phone, email, billing_address,
+           (company_id, code, name, party_type, gstin, phone, email, billing_address, shipping_address,
             state_code, credit_limit_paise, credit_days, opening_balance_paise,
             opening_balance_dir, opening_balance_as_on, actor_id, business_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
         companyId, party.code, party.name, party.party_type, gstinEnc,
-        party.phone, party.email, party.billing_address, party.state_code,
+        party.phone, party.email, party.billing_address, party.shipping_address, party.state_code,
         party.credit_limit_paise, party.credit_days, party.opening_balance_paise,
         party.opening_balance_dir, party.opening_balance_as_on, party.actor_id,
         party.business_date,

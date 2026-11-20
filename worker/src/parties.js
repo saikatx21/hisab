@@ -88,7 +88,7 @@ export function validateParty(body, { partial = false } = {}) {
     out.gstin = null;
   }
 
-  for (const field of ['phone', 'email', 'billing_address', 'state_code']) {
+  for (const field of ['phone', 'email', 'billing_address', 'shipping_address', 'state_code']) {
     if (has(field)) {
       const v = String(body[field]).trim();
       if (v.length > 256) bad(`${field} must be at most 256 chars`);

@@ -151,6 +151,34 @@ export function validateItem(body, { registration = 'regular', partial = false }
     out.category = 'general';
   }
 
+  if (has('purchase_price_paise')) {
+    if (!Number.isInteger(body.purchase_price_paise) || body.purchase_price_paise < 0 || body.purchase_price_paise > 100_000_000) {
+      bad('purchase_price_paise must be a non-negative integer in paise');
+    }
+    out.purchase_price_paise = body.purchase_price_paise;
+  } else if (!partial) out.purchase_price_paise = null;
+
+  for (const [field, max] of [['discount_type', 40], ['sale_discount', 32]]) {
+    if (has(field)) {
+      const value = String(body[field]).trim();
+      if (value.length > max) bad(`${field} must be at most ${max} chars`);
+      out[field] = value || null;
+    } else if (!partial) out[field] = null;
+  }
+
+  if (has('minimum_stock_qty')) {
+    if (!Number.isInteger(body.minimum_stock_qty) || body.minimum_stock_qty < 0 || body.minimum_stock_qty > 2_000_000_000) {
+      bad('minimum_stock_qty must be a non-negative whole number');
+    }
+    out.minimum_stock_qty = body.minimum_stock_qty;
+  } else if (!partial) out.minimum_stock_qty = null;
+
+  if (has('item_location')) {
+    const location = String(body.item_location).trim();
+    if (location.length > 100) bad('item_location must be at most 100 chars');
+    out.item_location = location || null;
+  } else if (!partial) out.item_location = null;
+
   // Restoring a hidden item. Only on a patch: a new item is always active, and
   // creating one pre-hidden would be a way to make an item nobody can find.
   if (partial && has('is_active')) {

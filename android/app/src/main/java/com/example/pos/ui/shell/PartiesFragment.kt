@@ -579,11 +579,28 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     private fun importCsv(uri: Uri) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.parties_title)
+            .setItems(arrayOf("Customer", "Supplier")) { _, typeIndex ->
+                val partyType = if (typeIndex == 0) "customer" else "supplier"
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Opening balance direction")
+                    .setItems(arrayOf("Debit (Dr)", "Credit (Cr)")) { _, directionIndex ->
+                        importCsv(uri, partyType, if (directionIndex == 0) "dr" else "cr")
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun importCsv(uri: Uri, partyType: String, openingBalanceDir: String) {
         viewLifecycleOwner.lifecycleScope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     val upload = ImportFileReader.read(requireContext(), uri)
-                    PosApi.importParties(upload.bytes, upload.contentType)
+                    PosApi.importParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
                 }
             }
             val result = outcome.getOrElse { error ->
