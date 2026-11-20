@@ -10,6 +10,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCsv, planPartyImport, planStockImport, planItemImport } from '../src/bulkimport.js';
+import { workbookToCsv } from '../src/spreadsheet-import.js';
+import * as XLSX from 'xlsx';
 
 // --- parseCsv ---------------------------------------------------------------
 
@@ -43,6 +45,19 @@ test('a row with the wrong column count is still parsed by header position', () 
   assert.equal(rows[0].a, '1');
   assert.equal(rows[0].b, '2');
   assert.equal(rows[0].c, '');
+});
+
+test('reads first-sheet rows from XLS and XLSX workbooks as CSV without consuming demo rows', () => {
+  const sheet = XLSX.utils.aoa_to_sheet([['id', 'name'], ['item-1', 'Only selected upload data']]);
+  for (const bookType of ['xls', 'xlsx']) {
+    const bytes = XLSX.write({ SheetNames: ['Items'], Sheets: { Items: sheet } }, { type: 'array', bookType });
+    assert.equal(workbookToCsv(bytes), 'id,name\nitem-1,Only selected upload data');
+  }
+});
+
+test('rejects empty and oversized workbook uploads', () => {
+  assert.throws(() => workbookToCsv(new Uint8Array()), /valid Excel workbook/);
+  assert.throws(() => workbookToCsv(new Uint8Array(5 * 1024 * 1024 + 1)), /5 MB/);
 });
 
 // --- planPartyImport --------------------------------------------------------

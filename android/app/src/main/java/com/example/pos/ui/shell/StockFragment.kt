@@ -68,16 +68,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
         b.importItems.setOnClickListener {
-            if (!PosApi.signedIn || !PosApi.isAdmin) {
+            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
                 Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
                 showCsvHelp(R.string.item_import, R.string.item_import_format) {
-                    importItemsLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                    importItemsLauncher.launch(arrayOf(
+                        "text/csv", "application/csv", "application/vnd.ms-excel",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                    ))
                 }
             }
         }
         b.importStock.setOnClickListener {
-            if (!PosApi.signedIn || !PosApi.isAdmin) {
+            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
                 Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
                 showCsvHelp(R.string.stock_import, R.string.stock_import_format) {
@@ -224,14 +227,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         // Adjust stock is a real ledger-posting write, so it is offered only for
         // a good (a service holds no stock) and only to a signed-in admin — the
         // same boundary the server enforces (inventory.write via admin.all).
-        if (item.kind == "good" && PosApi.configured && PosApi.signedIn && PosApi.isAdmin) {
+        if (item.kind == "good" && PosApi.configured && PosApi.signedIn && PosApi.canWriteInventory) {
             builder.setNeutralButton(R.string.stock_adjust_action) { _, _ -> showAdjust(item) }
         }
         builder.show().window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun showCreateItem() {
-        if (!PosApi.signedIn || !PosApi.isAdmin) {
+        if (!PosApi.signedIn || !PosApi.canWriteInventory) {
             Snackbar.make(b.root, R.string.item_create_requires_admin, Snackbar.LENGTH_LONG).show()
             return
         }
@@ -312,16 +315,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val csv = requireContext().contentResolver.openInputStream(uri)?.use { input ->
-                        input.bufferedReader().readText()
-                    }.orEmpty()
-                    if (csv.length > 2_000_000) {
-                        throw IllegalArgumentException("CSV file is too large")
-                    }
-                    if (csv.isBlank()) {
-                        throw IllegalArgumentException(getString(R.string.item_import_empty))
-                    }
-                    PosApi.importItems(csv)
+                    val upload = ImportFileReader.read(requireContext(), uri)
+                    PosApi.importItems(upload.bytes, upload.contentType)
                 }
                 when (result) {
                     is PosApi.ItemImportResult.Ok -> {
@@ -394,7 +389,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     private fun showAdjustPicker() {
-        if (!PosApi.signedIn || !PosApi.isAdmin) {
+        if (!PosApi.signedIn || !PosApi.canWriteInventory) {
             Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
             return
         }

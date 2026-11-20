@@ -67,6 +67,10 @@ object PosApi {
     val isAdmin: Boolean
         get() = session?.let { com.example.pos.auth.SessionAuthPolicy.isAdmin(it.role) } == true
 
+    /** Matches server inventory.write, including the dedicated inventory role. */
+    val canWriteInventory: Boolean
+        get() = session?.let { SessionAuthPolicy.canWriteInventory(it.role) } == true
+
     /** The signed-in username, or null. */
     val currentUsername: String? get() = session?.username
 
@@ -981,13 +985,16 @@ object PosApi {
     }
 
     /** Import validated catalogue rows; the Worker returns a per-row report. */
-    fun importItems(csv: String): ItemImportResult {
+    fun importItems(csv: String): ItemImportResult = importItems(csv.toByteArray(Charsets.UTF_8), "text/csv")
+
+    /** Upload CSV or an XLS/XLSX workbook for server-side conversion and row validation. */
+    fun importItems(bytes: ByteArray, contentType: String): ItemImportResult {
         val t = sessionToken ?: return ItemImportResult.NotSignedIn
         val req = Request.Builder()
             .url("$BASE/items/import")
             .header("Authorization", "Bearer $t")
-            .header("Content-Type", "text/csv")
-            .post(csv.toRequestBody("text/csv".toMediaType()))
+            .header("Content-Type", contentType)
+            .post(bytes.toRequestBody(contentType.toMediaType()))
             .build()
         return runCatching {
             http.newCall(req).execute().use { res ->
@@ -1006,6 +1013,44 @@ object PosApi {
                 )
             }
         }.getOrDefault(ItemImportResult.NetworkError)
+    }
+
+    sealed class PartyImportResult {
+        data class Ok(val totalRows: Int, val created: Int, val errors: Int) : PartyImportResult()
+        object NotSignedIn : PartyImportResult()
+        object NetworkError : PartyImportResult()
+        data class Rejected(val code: Int, val message: String) : PartyImportResult()
+    }
+
+    /** Import validated party rows; opening balances are posted by the Worker ledger route. */
+    fun importParties(csv: String): PartyImportResult = importParties(csv.toByteArray(Charsets.UTF_8), "text/csv")
+
+    /** Upload CSV or XLS/XLSX for server-side conversion and party row validation. */
+    fun importParties(bytes: ByteArray, contentType: String): PartyImportResult {
+        val t = sessionToken ?: return PartyImportResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE/parties/import")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", contentType)
+            .post(bytes.toRequestBody(contentType.toMediaType()))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                val body = runCatching { JSONObject(raw) }.getOrNull()
+                if (!res.isSuccessful) {
+                    val message = body?.optString("error", "")?.ifBlank { null }
+                        ?: body?.optJSONArray("errors")?.optJSONObject(0)?.optString("error", "")?.ifBlank { null }
+                        ?: "server error ${res.code}"
+                    return@use PartyImportResult.Rejected(res.code, message)
+                }
+                PartyImportResult.Ok(
+                    totalRows = body?.optInt("total_rows", 0) ?: 0,
+                    created = body?.optInt("created", 0) ?: 0,
+                    errors = body?.optJSONArray("errors")?.length() ?: 0,
+                )
+            }
+        }.getOrDefault(PartyImportResult.NetworkError)
     }
 
     sealed class StockImportResult {

@@ -26,7 +26,7 @@ export class EmailError extends Error {
  * failed to send would leave a user stuck with no code and no error.
  */
 export async function sendEmail({ to, subject, body }, env) {
-  const from = env.RESEND_FROM_ADDRESS || env.EMAIL_FROM || 'Hisab <onboarding@resend.dev>';
+  const from = env.BREVO_FROM_EMAIL || env.FROM_EMAIL || env.RESEND_FROM_ADDRESS || env.EMAIL_FROM || 'Hisab <onboarding@resend.dev>';
   if (typeof to !== 'string' || !to.includes('@')) {
     throw new EmailError('a valid recipient email is required', 400);
   }
@@ -36,6 +36,33 @@ export async function sendEmail({ to, subject, body }, env) {
   // fallback provider when only its key is configured.
   if (env.EMAIL && typeof env.EMAIL.send === 'function') {
     await env.EMAIL.send({ to, from, subject, text: body });
+    return;
+  }
+
+  // Brevo API keys are not SMTP credentials. Send through the HTTPS API when
+  // the Worker is configured with BREVO_API_KEY (or its legacy env alias).
+  const brevoApiKey = env.BREVO_API_KEY || env.BREVO_API_KEY_SECRET;
+  if (typeof brevoApiKey === 'string' && brevoApiKey) {
+    const sender = /^(.+?)\s*<([^<>]+)>$/.exec(from);
+    const senderEmail = sender?.[2] || from;
+    const senderName = sender?.[1]?.trim() || 'Hisab';
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': brevoApiKey,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        sender: { email: senderEmail, name: senderName },
+        to: [{ email: to }],
+        subject,
+        textContent: body,
+      }),
+    });
+    if (!res.ok) {
+      throw new EmailError(`Brevo rejected the email (${res.status})`);
+    }
     return;
   }
 

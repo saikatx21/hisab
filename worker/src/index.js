@@ -70,6 +70,7 @@ import {
   Invalid as InvalidUpi,
 } from './upi.js';
 import { parseCsv, planPartyImport, planStockImport, planItemImport } from './bulkimport.js';
+import { workbookToCsv } from './spreadsheet-import.js';
 import { listLocations, createLocation, getOrCreateMainLocation, LocationError } from './locations.js';
 import { emiAmount, splitEmiPayment, validateLoanTerms, LoanError } from './loans.js';
 import { putItemImage, getImage } from './images.js';
@@ -6188,10 +6189,7 @@ async function listStockAdjustments(url, env) {
   return json(results);
 }
 
-/**
- * Read a CSV import body. Accepts a raw text/csv body or a JSON object
- * { "csv": "..." }. Returns { text } or { error }.
- */
+/** Read CSV or Excel import bodies and normalize to the shared CSV planner input. */
 async function readCsvBody(request) {
   const ct = (request.headers.get('Content-Type') || '').toLowerCase();
   try {
@@ -6200,11 +6198,14 @@ async function readCsvBody(request) {
       if (!body || typeof body.csv !== 'string') return { error: 'JSON body must have a string "csv" field' };
       return { text: body.csv };
     }
+    if (ct.includes('spreadsheet') || ct.includes('excel') || ct.includes('octet-stream')) {
+      return { text: workbookToCsv(new Uint8Array(await request.arrayBuffer())) };
+    }
     const text = await request.text();
     if (!text || !text.trim()) return { error: 'empty CSV body' };
     return { text };
-  } catch {
-    return { error: 'could not read request body' };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'could not read request body' };
   }
 }
 

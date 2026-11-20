@@ -75,6 +75,14 @@ class SessionAuthPolicyTest {
         assertFalse(SessionAuthPolicy.isAdmin("accountant"))
     }
 
+    @Test fun inventoryRoleCanUseItemAndStockWriteActionsButSalesCannot() {
+        assertTrue(SessionAuthPolicy.canWriteInventory("owner"))
+        assertTrue(SessionAuthPolicy.canWriteInventory("admin"))
+        assertTrue(SessionAuthPolicy.canWriteInventory("inventory"))
+        assertFalse(SessionAuthPolicy.canWriteInventory("sales"))
+        assertFalse(SessionAuthPolicy.canWriteInventory("accountant"))
+    }
+
     @Test fun customerLookupAllowsSalesWithoutGrantingAdmin() {
         for (role in listOf("sales", "owner", "admin")) {
             assertTrue(SessionAuthPolicy.canReadCustomers(role))

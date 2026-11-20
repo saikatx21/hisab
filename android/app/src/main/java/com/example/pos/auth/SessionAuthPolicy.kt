@@ -178,6 +178,9 @@ object SessionAuthPolicy {
      */
     fun isAdmin(role: String): Boolean = role == "owner" || role == "admin"
 
+    /** Mirrors the Worker inventory.write grant used by item and stock writes. */
+    fun canWriteInventory(role: String): Boolean = isAdmin(role) || role == "inventory"
+
     /** UI affordance only; GET /customers enforces the live permission on the server. */
     fun canReadCustomers(role: String): Boolean = role == "sales" || isAdmin(role)
 }

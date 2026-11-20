@@ -1,9 +1,11 @@
 package com.example.pos.ui.shell
 
 import android.os.Bundle
+import android.net.Uri
 import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
@@ -35,6 +37,10 @@ import kotlinx.coroutines.withContext
  * truthful secure-sign-in state the old dialog showed.
  */
 class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
+
+    private val importPartiesLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let { importCsv(it) } }
 
     private var searchQuery = ""
     private var selectedType: PartyPolicy.PartyType? = null
@@ -107,6 +113,24 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             getString(R.string.parties_groups),
             getString(R.string.parties_groups_hint),
         ) { showGroups() }
+        Sections.row(
+            actions,
+            R.drawable.ic_nav_stock,
+            getString(R.string.party_import),
+            getString(R.string.party_import_hint),
+        ) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.party_import)
+                .setMessage(R.string.party_import_format)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.choose_file) { _, _ ->
+                    importPartiesLauncher.launch(arrayOf(
+                        "text/csv", "application/csv", "application/vnd.ms-excel",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                    ))
+                }
+                .show()
+        }
 
         val requestSessionId = PosApi.customerLookupSessionId
         val filters = ViewPartyFiltersBinding.inflate(layoutInflater, b.pageBody, false)
@@ -552,5 +576,36 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
         }
         dialog.show()
+    }
+
+    private fun importCsv(uri: Uri) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    val upload = ImportFileReader.read(requireContext(), uri)
+                    PosApi.importParties(upload.bytes, upload.contentType)
+                }
+            }
+            val result = outcome.getOrElse { error ->
+                Toast.makeText(requireContext(), error.message ?: getString(R.string.party_import_empty), Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            when (result) {
+                is PosApi.PartyImportResult.Ok -> {
+                    Toast.makeText(
+                        requireContext(),
+                        getString(R.string.party_import_success, result.created, result.totalRows, result.errors),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    render()
+                }
+                PosApi.PartyImportResult.NotSignedIn ->
+                    Toast.makeText(requireContext(), R.string.parties_not_signed_in, Toast.LENGTH_LONG).show()
+                PosApi.PartyImportResult.NetworkError ->
+                    Toast.makeText(requireContext(), R.string.parties_network_error, Toast.LENGTH_LONG).show()
+                is PosApi.PartyImportResult.Rejected ->
+                    Toast.makeText(requireContext(), getString(R.string.party_import_failed, result.message), Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }

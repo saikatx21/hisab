@@ -117,6 +117,29 @@ test('start sends an OTP and refuses a malformed email', async t => {
   assert.match(otp.sent[0].body, /\d{6}/);
 });
 
+test('signup sends through the configured Brevo API key when no Email binding exists', async t => {
+  const f = fixture(t);
+  f.env.BREVO_API_KEY = 'test-brevo-key';
+  f.env.FROM_EMAIL = 'no-reply@example.invalid';
+  const originalFetch = globalThis.fetch;
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), init });
+    return new Response('{"messageId":"test-message"}', { status: 201 });
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+
+  const res = await start(f, 'brevo@example.com');
+  assert.equal(res.status, 201);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, 'https://api.brevo.com/v3/smtp/email');
+  assert.equal(requests[0].init.headers['api-key'], 'test-brevo-key');
+  const payload = JSON.parse(requests[0].init.body);
+  assert.equal(payload.sender.email, 'no-reply@example.invalid');
+  assert.equal(payload.to[0].email, 'brevo@example.com');
+  assert.match(payload.textContent, /\d{6}/);
+});
+
 test('start returns an indistinguishable challenge for an existing email', async t => {
   const f = fixture(t);
   f.sqlite.exec(

@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import * as XLSX from 'xlsx';
 import worker from '../src/index.js';
 
 const TOKEN = 'test-token';
@@ -69,10 +70,11 @@ function fixture(t) {
     },
   };
   const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
-  const call = (path, { token = ADMIN, method = 'GET', csv, body } = {}) => {
+  const call = (path, { token = ADMIN, method = 'GET', csv, bytes, contentType, body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     let payload;
     if (csv !== undefined) { headers.set('Content-Type', 'text/csv'); payload = csv; }
+    else if (bytes !== undefined) { headers.set('Content-Type', contentType); payload = bytes; }
     else if (body !== undefined) { headers.set('Content-Type', 'application/json'); payload = JSON.stringify(body); }
     return worker.fetch(new Request(`https://worker.test${path}`, { method, headers, body: payload }), env);
   };
@@ -189,6 +191,35 @@ test('an item import with headers but no data rows is a 400', async t => {
   const f = fixture(t);
   const res = await f.call('/items/import', { method: 'POST', csv: 'id,name,price_paise' });
   assert.equal(res.status, 400);
+});
+
+test('item import reads an XLSX workbook through the same validator and creator', async t => {
+  const f = fixture(t);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['id', 'name', 'kind', 'price_paise', 'gst_rate_bps', 'unit', 'tax_code'],
+    ['workbook_item', 'Workbook Item', 'good', 2500, 500, 'PCS', '1001'],
+  ]);
+  const bytes = XLSX.write({ SheetNames: ['Items'], Sheets: { Items: sheet } }, { type: 'buffer', bookType: 'xlsx' });
+  const res = await f.call('/items/import', {
+    method: 'POST', bytes, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created_ids[0], 'workbook_item');
+});
+
+test('party import reads an XLS workbook through the same validator and ledger route', async t => {
+  const f = fixture(t);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['code', 'name', 'party_type'],
+    ['XLS1', 'Workbook Customer', 'customer'],
+  ]);
+  const bytes = XLSX.write({ SheetNames: ['Parties'], Sheets: { Parties: sheet } }, { type: 'buffer', bookType: 'xls' });
+  const res = await f.call('/parties/import', { method: 'POST', bytes, contentType: 'application/vnd.ms-excel' });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM parties WHERE code='XLS1'").get().n, 1);
 });
 
 // --- stock import -----------------------------------------------------------
