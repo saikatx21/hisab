@@ -39,7 +39,7 @@ in a system where **wrong numbers are worse than missing features**.
 | Type check / build | Android: cloud workflow `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug`; Worker: `node --check` |
 | Migrations | `wrangler d1 migrations apply`; inspect and allowlist reviewed migrations only |
 | Main branch | `main` (never work or push there) |
-| Architecture summary | `worker/src/` owns API, ledger, GST, FIFO, reports and refunds; `web/` contains browser clients; `android/` contains the offline-first native client and Room cache |
+| Architecture summary | [`docs/ARCHITECTURE_MAP.md`](docs/ARCHITECTURE_MAP.md) maps features to Worker, Android, web, migrations, and tests; `worker/src/` owns API/domain logic, `web/` the browser clients, and `android/` the offline-first native client and Room cache |
 | **Never touch** | Applied migrations, generated code, vendor, `.env`, secrets, `worker/migrations/0006_user_rbac_audit.sql`, and the functional spec unless asked |
 | **Needs approval** | New dependencies, schema/migration changes, posting/tax/numbering logic, public API changes, deleting files, production actions, and pushes |
 
@@ -113,10 +113,18 @@ production-sale, or approval rules below.
 1. Read this file, the relevant sections of
    `Indian-BookKeeping-Software-Functional-Spec.md` (the current spec in this
    checkout), and `PROGRESS.md`.
-2. Run `git status` and `git log --oneline -10`.
-3. Confirm you are on the correct branch (Section 12). Never work on `main`.
-4. Run the full test suite once to record the **baseline**. Note pre-existing failures.
-5. Confirm which **phase** is active (Section 3).
+2. Read `docs/ARCHITECTURE_MAP.md` for the feature being changed; use its paths to find entry points, storage, and tests before searching the whole repository.
+3. Run `git status` and `git log --oneline -10`.
+4. Confirm you are on the correct branch (Section 12). Never work on `main`.
+5. Run the full test suite once to record the **baseline**. Note pre-existing failures.
+6. Confirm which **phase** is active (Section 3).
+
+### Architecture map maintenance
+
+- `docs/ARCHITECTURE_MAP.md` is the feature-to-file index for the project.
+- When a feature adds, removes, renames, or moves implementation files, update the map in the same change. Include its API/entry point, domain module, UI surface, persistence/migration, and regression tests as applicable.
+- For a new feature, add a feature row and update the source-module or migration index when those lists change. For deletion, remove stale paths.
+- Keep the map concise and accurate. Verify every new path exists (`rg --files`); do not include secrets or sample customer data.
 
 ---
 
