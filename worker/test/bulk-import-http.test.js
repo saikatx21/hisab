@@ -41,6 +41,7 @@ const migrations = [
   '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql',
+  '0049_import_template_fields.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -206,6 +207,64 @@ test('item import reads an XLSX workbook through the same validator and creator'
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
   assert.equal(body.created_ids[0], 'workbook_item');
+});
+
+test('item template import stores optional fields and posts opening stock through FIFO and ledger', async t => {
+  const f = fixture(t);
+  const csv = [
+    'Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
+    '731,Template Item,4901,12.50,8.00,Some type,5.5,3,2,Front,5%,Yes',
+  ].join('\n');
+  const res = await f.call('/items/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  const item = f.sqlite.prepare("SELECT purchase_price_paise, discount_type, sale_discount, minimum_stock_qty, default_location_id FROM products WHERE id='731'").get();
+  assert.equal(item.purchase_price_paise, 800);
+  assert.equal(item.discount_type, 'Some type');
+  assert.equal(item.sale_discount, '5.5');
+  assert.equal(item.minimum_stock_qty, 2);
+  assert.equal(f.sqlite.prepare("SELECT name FROM locations WHERE id=?").get(item.default_location_id).name, 'Front');
+  const lot = f.sqlite.prepare("SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE product_id='731'").get();
+  assert.equal(lot.qty_remaining, 3);
+  assert.equal(lot.cost_remaining_paise, 2400);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE narration='Opening stock 731'").get().n, 1);
+  const net = f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) d FROM voucher_lines').get().d;
+  assert.equal(net, 0);
+});
+
+test('single item creation stores template fields and posts its opening stock atomically', async t => {
+  const f = fixture(t);
+  const res = await f.call('/items', { method: 'POST', body: {
+    id: 'single-template', name: 'Single Template', kind: 'good', price: 1250,
+    gst_rate_bps: 500, unit: 'PCS', tax_code: '4901', price_mode: 'inclusive',
+    purchase_price_paise: 800, discount_type: 'percentage', sale_discount: '5',
+    opening_stock_qty: 3, minimum_stock_qty: 2, item_location: 'Front',
+  } });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  const product = f.sqlite.prepare("SELECT purchase_price_paise, discount_type, sale_discount, minimum_stock_qty FROM products WHERE id='single-template'").get();
+  assert.deepEqual(Object.values(product), [800, 'percentage', '5', 2]);
+  const lot = f.sqlite.prepare("SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE product_id='single-template'").get();
+  assert.deepEqual(Object.values(lot), [3, 2400]);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE narration='Opening stock single-template'").get().n, 1);
+});
+
+test('party template import takes party type and opening direction from explicit options', async t => {
+  const f = fixture(t);
+  const csv = [
+    'Name*,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address',
+    'North Store,9876543210,north@example.test,1 Main Road,1250.50,25/04/2026,2 Delivery Road',
+  ].join('\n');
+  const res = await f.call('/parties/import?party_type=supplier&opening_balance_dir=cr', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  const party = f.sqlite.prepare("SELECT party_type, opening_balance_paise, opening_balance_dir, opening_balance_as_on, shipping_address FROM parties WHERE name='North Store'").get();
+  assert.equal(party.party_type, 'supplier');
+  assert.equal(party.opening_balance_paise, 125050);
+  assert.equal(party.opening_balance_dir, 'cr');
+  assert.equal(party.opening_balance_as_on, '2026-04-25');
+  assert.equal(party.shipping_address, '2 Delivery Road');
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 1);
 });
 
 test('party import reads an XLS workbook through the same validator and ledger route', async t => {

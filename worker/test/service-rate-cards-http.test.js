@@ -24,6 +24,9 @@ const migrations = [
   '0009_service_rate_cards.sql',
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0018_auth_users_sessions.sql', '0019_parties.sql',
+  '0023_party_groups.sql',
+  '0040_locations.sql', '0049_import_template_fields.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
