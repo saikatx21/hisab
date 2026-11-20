@@ -37,6 +37,11 @@ Codemagic `android-fast-verify` now also triggers on pushes to
 `feat/p6-secure-onboarding`, building a signed `com.hisab.pos` artifact with the
 permanent release key. Non-tag branch builds do not create GitHub releases.
 
+**Stock/item visibility fix:** StockFragment now resets catalogue search and
+kind/availability filters after successful single item creation, item import,
+stock import, and stock adjustments before refreshing the cache. This prevents
+new or newly stocked items from being hidden by a previous filter.
+
 **Template fields (headings only; do not import demo rows):** item: Item Code,
 Item Name, HSN, Sale Price, Purchase Price, Discount Type, Sale Discount,
 Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate, Tax

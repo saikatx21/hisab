@@ -158,6 +158,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
     }
 
+    /** Clear stale filters after writes so newly added catalogue/stock rows are visible. */
+    private fun resetCatalogueFilters() {
+        if (b.filters.checkedChipId != R.id.filter_all) b.filters.check(R.id.filter_all)
+        if (!b.catalogueSearch.text.isNullOrEmpty()) b.catalogueSearch.setText("")
+    }
+
     /** Refreshes the device cache without making the Stock screen a valuation report. */
     private fun refreshCatalog(showSuccess: Boolean = true) {
         if (!PosApi.configured) {
@@ -316,6 +322,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         is PosApi.WriteResult.Ok -> {
                             dialog.dismiss()
                             Snackbar.make(b.root, R.string.item_create_success, Snackbar.LENGTH_SHORT).show()
+                            resetCatalogueFilters()
                             refreshCatalog()
                         }
                         is PosApi.WriteResult.NotSignedIn ->
@@ -352,6 +359,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             ),
                             Snackbar.LENGTH_LONG,
                         ).show()
+                        resetCatalogueFilters()
                         refreshCatalog(showSuccess = false)
                     }
                     PosApi.ItemImportResult.NotSignedIn ->
@@ -391,6 +399,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             getString(R.string.stock_import_success, result.added, result.totalRows, result.errors),
                             Snackbar.LENGTH_LONG,
                         ).show()
+                        resetCatalogueFilters()
                         refreshCatalog(showSuccess = false)
                     }
                     PosApi.StockImportResult.NotSignedIn ->
@@ -509,6 +518,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         is PosApi.WriteResult.Ok -> {
                             Snackbar.make(b.root, R.string.adjust_success, Snackbar.LENGTH_SHORT).show()
                             dialog.dismiss()
+                            resetCatalogueFilters()
                             refreshCatalog() // reflect the new quantity from the server
                         }
                         is PosApi.WriteResult.NotSignedIn ->
