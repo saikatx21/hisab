@@ -97,6 +97,7 @@ object PosApi {
     }
 
     data class TotpEnrollment(val secret: String, val uri: String)
+    data class TotpStartResult(val enrollment: TotpEnrollment? = null, val error: String? = null)
 
     /** Store an accepted session and its encrypted persisted copy. */
     private fun acceptSession(json: String): com.example.pos.auth.SessionAuthPolicy.Session? {
@@ -185,8 +186,10 @@ object PosApi {
     }
 
     /** Begin authenticator-app enrollment; the secret is shown once. */
-    fun startTotp(password: String): TotpEnrollment? {
-        if (!configured || sessionToken == null) return null
+    fun startTotp(password: String): TotpStartResult {
+        if (!configured || sessionToken == null) {
+            return TotpStartResult(error = "Sign in again before setting up an authenticator.")
+        }
         val req = Request.Builder()
             .url("$BASE/auth/totp/start")
             .header("Content-Type", "application/json")
@@ -195,13 +198,26 @@ object PosApi {
             .build()
         return runCatching {
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                val json = JSONObject(res.body?.string().orEmpty())
+                val response = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    val serverMessage = runCatching { JSONObject(response).optString("error") }
+                        .getOrNull()?.takeIf(String::isNotBlank)
+                    return@use TotpStartResult(
+                        error = serverMessage ?: "Authenticator setup failed (HTTP ${res.code}).",
+                    )
+                }
+                val json = JSONObject(response)
                 val secret = json.optString("secret")
                 val uri = json.optString("uri")
-                if (secret.isBlank() || uri.isBlank()) null else TotpEnrollment(secret, uri)
+                if (secret.isBlank() || uri.isBlank()) {
+                    TotpStartResult(error = "The server returned incomplete authenticator setup details.")
+                } else {
+                    TotpStartResult(enrollment = TotpEnrollment(secret, uri))
+                }
             }
-        }.getOrNull()
+        }.getOrElse {
+            TotpStartResult(error = "Could not reach the server. Check your connection and try again.")
+        }
     }
 
     /** Confirm an authenticator code and return the one-time recovery codes. */

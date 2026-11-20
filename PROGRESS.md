@@ -2,6 +2,29 @@
 
 **Last Updated:** 2026-11-20
 
+## Latest continuation — email OTP and authenticator UX — 2026-11-20
+
+User reported the app described email OTP verification as an authenticator code,
+and authenticator setup rejected the entered password. Root cause found for
+the misleading OTP prompt: Android reused one failure string that instructed
+users to enter an authenticator or recovery code for email challenges too.
+The client now labels email and TOTP fields/errors separately. Authenticator
+enrollment now displays the Worker's safe error message instead of disguising
+every API failure as a sign-in failure, distinguishing wrong-password
+responses from account/session or network errors. Worker auth flow remains
+unchanged; existing `signup-otp-http.test.js` covers email OTP sign-in and
+successful password-confirmed authenticator enrollment. Android build
+verification is pending because this checkout has no Gradle executable or
+wrapper; rerun the affected flow with the next signed APK to determine whether
+the server reports `incorrect password` or another setup failure. Do not delete
+any account and do not inspect or print secrets.
+
+**Verification for this continuation:** baseline `npm run test:unit` passed
+628/628; targeted `node --test test/signup-otp-http.test.js` passed 11/11;
+Android strings XML parsed and `git diff --check` passed with CRLF-aware Git
+whitespace handling. Android compilation could not run (`gradle` and
+`android/gradlew` are unavailable in this checkout).
+
 ## Current resume card — template mapping and architecture map — 2026-11-20
 
 **Branch:** `feat/p6-secure-onboarding`. Existing worktree contains unrelated

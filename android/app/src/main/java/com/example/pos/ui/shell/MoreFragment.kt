@@ -222,7 +222,15 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     private fun showSecondFactor(challenge: PosApi.LoginResult.Challenge) {
         val context = requireContext()
         var current = challenge
-        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_hint) }
+        val input = TextInputLayout(context).apply {
+            hint = getString(
+                if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) {
+                    R.string.second_factor_email_hint
+                } else {
+                    R.string.second_factor_totp_hint
+                },
+            )
+        }
         val field = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(12))
@@ -249,6 +257,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         current = PosApi.LoginResult.Challenge(
                             next, SessionAuthPolicy.LoginFactor.EMAIL, listOf("email_otp"),
                         )
+                        input.hint = getString(R.string.second_factor_email_hint)
                         status.setText(R.string.second_factor_email_sent)
                     } else {
                         status.setText(R.string.login_failed)
@@ -261,7 +270,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val raw = field.text?.toString()?.trim().orEmpty()
                 val sixDigit = SessionAuthPolicy.verificationCode(raw)
                 if (sixDigit == null && raw.length < 6) {
-                    status.setText(R.string.second_factor_invalid)
+                    status.setText(
+                        if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) {
+                            R.string.second_factor_email_invalid
+                        } else {
+                            R.string.second_factor_totp_invalid
+                        },
+                    )
                     return@setOnClickListener
                 }
                 status.setText(R.string.login_in_progress)
@@ -271,7 +286,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         else PosApi.verifyRecovery(current.challengeId, raw)
                     }
                     if (session == null) {
-                        status.setText(R.string.second_factor_invalid)
+                        status.setText(
+                            if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) {
+                                R.string.second_factor_email_invalid
+                            } else {
+                                R.string.second_factor_totp_invalid
+                            },
+                        )
                     } else {
                         dialog.dismiss()
                         Toast.makeText(
@@ -309,10 +330,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val enrollment = withContext(Dispatchers.IO) {
                         PosApi.startTotp(password.text?.toString().orEmpty())
                     }
-                    if (enrollment == null) {
-                        Toast.makeText(requireContext(), R.string.login_failed, Toast.LENGTH_SHORT).show()
+                    if (enrollment.enrollment == null) {
+                        Toast.makeText(
+                            requireContext(),
+                            enrollment.error ?: getString(R.string.login_failed),
+                            Toast.LENGTH_LONG,
+                        ).show()
                     } else {
-                        showTotpConfirm(enrollment)
+                        showTotpConfirm(enrollment.enrollment)
                     }
                 }
             }
@@ -322,7 +347,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun showTotpConfirm(enrollment: PosApi.TotpEnrollment) {
         val context = requireContext()
-        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_hint) }
+        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_totp_hint) }
         val field = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(6))
@@ -349,14 +374,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = SessionAuthPolicy.verificationCode(field.text?.toString().orEmpty())
                 if (code == null) {
-                    status.setText(R.string.second_factor_invalid)
+                    status.setText(R.string.second_factor_totp_invalid)
                     return@setOnClickListener
                 }
                 status.setText(R.string.login_in_progress)
                 viewLifecycleOwner.lifecycleScope.launch {
                     val codes = withContext(Dispatchers.IO) { PosApi.confirmTotp(code) }
                     if (codes == null) {
-                        status.setText(R.string.second_factor_invalid)
+                        status.setText(R.string.second_factor_totp_invalid)
                     } else {
                         dialog.dismiss()
                         Toast.makeText(requireContext(), R.string.two_factor_enabled, Toast.LENGTH_SHORT).show()
@@ -434,7 +459,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     /** Step 2: the emailed 6-digit code. */
     private fun showSignupVerify(emailAddress: String, challengeId: String) {
         val context = requireContext()
-        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_hint) }
+        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_email_hint) }
         val codeField = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(6))
@@ -461,14 +486,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = SessionAuthPolicy.verificationCode(codeField.text?.toString().orEmpty())
                 if (code == null) {
-                    status.setText(R.string.second_factor_invalid)
+                    status.setText(R.string.second_factor_email_invalid)
                     return@setOnClickListener
                 }
                 status.setText(R.string.login_in_progress)
                 viewLifecycleOwner.lifecycleScope.launch {
                     val token = withContext(Dispatchers.IO) { PosApi.signupVerify(challengeId, code) }
                     if (token == null) {
-                        status.setText(R.string.second_factor_invalid)
+                        status.setText(R.string.second_factor_email_invalid)
                     } else {
                         dialog.dismiss()
                         showSignupIdentity(token)

@@ -320,8 +320,11 @@
     <string name="two_factor_recovery_body">Store these one-time codes somewhere safe. Each works once if the authenticator is unavailable:\n\n%1$s</string>
     <string name="second_factor_title">Verify sign-in</string>
     <string name="second_factor_hint">6-digit code</string>
+    <string name="second_factor_email_hint">Email verification code</string>
+    <string name="second_factor_totp_hint">Authenticator code</string>
     <string name="second_factor_email_sent">A code was sent to your verified email.</string>
-    <string name="second_factor_invalid">Enter the 6-digit code from your authenticator, or an unused recovery code.</string>
+    <string name="second_factor_email_invalid">Enter the 6-digit code sent to your email.</string>
+    <string name="second_factor_totp_invalid">Enter the 6-digit code from your authenticator, or an unused recovery code.</string>
     <string name="second_factor_email_action">Email a code</string>
 
     <string name="more_section_about">About Hisab</string>
