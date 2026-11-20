@@ -227,13 +227,12 @@ export async function createCompanyAndOwner(db, {
          (company_id, username, password_hash, role, display_name)
         VALUES (?, ?, ?, 'owner', ?)`,
     ).bind(companyId, u, passwordHash, String(displayName ?? '')),
+    // A new tenant starts with its own identity only. Copying the legacy
+    // `default` company's settings used to hand a new owner that company's
+    // GSTIN, UPI VPA, invoice series and other business configuration —
+    // cross-tenant data leakage disguised as a convenience default.
     db.prepare(
-      `INSERT INTO settings (company_id, key, value)
-       SELECT ?, key, value FROM settings WHERE company_id = 'default'`,
-    ).bind(companyId),
-    db.prepare(
-      `INSERT INTO settings (company_id, key, value) VALUES (?, 'legal_name', ?)
-       ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value`,
+      `INSERT INTO settings (company_id, key, value) VALUES (?, 'legal_name', ?)`,
     ).bind(companyId, name),
   ]);
   const owner = await db.prepare(

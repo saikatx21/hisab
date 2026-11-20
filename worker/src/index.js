@@ -86,11 +86,18 @@ import {
   createUser, createCompanyAndOwner, findCompanyByCode,
   authenticateLogin, createSession, resolveSession, revokeSession,
   linkCompany, listLinkedCompanies, switchCompany,
-  verifyPassword, ROLES,
+  verifyPassword, hashPassword, validateUsername, validatePassword, hashSessionToken, ROLES,
   AuthError,
 } from './userauth.js';
 import { planReturn, RefundRejection } from './refunds.js';
 import { clientUpdateManifest } from './client-update.js';
+import { encryptField, decryptField, isEncryptedField, FieldCryptoError } from './crypto.js';
+import { sendEmail, otpEmailBody, EmailError } from './email.js';
+import {
+  requestOtp, verifyOtp, createLoginChallenge, issueSignupToken,
+  resolveSignupToken, OtpError,
+} from './otp.js';
+import { generateTotpSecret, verifyTotp, totpUri, TotpError } from './totp.js';
 
 const cors = () => ({
   'Access-Control-Allow-Origin': '*',
@@ -215,11 +222,17 @@ export default {
         route('/settings', 'PUT', 'settings.write', () => putSettings(request, env)) ??
         route('/shop', 'GET', null, () => getShop(env)) ??
         route('/client-update', 'GET', null, () => json(clientUpdateManifest(env))) ??
-        publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??
-        publicRoute('/auth/login', 'POST', () => authLogin(request, env)) ??
+        publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??         publicRoute('/auth/login', 'POST', () => authLogin(request, env)) ??
+         publicRoute('/auth/login/verify', 'POST', () => authLoginVerify(request, env)) ??
+         publicRoute('/auth/login/email-otp', 'POST', () => authLoginEmailOtp(request, env)) ??
+         route('/auth/totp/start', 'POST', null, () => authTotpStart(request, env, auth)) ??
+         route('/auth/totp/confirm', 'POST', null, () => authTotpConfirm(request, env, auth)) ??
          route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
          route('/auth/me', 'GET', null, () => authMe(auth)) ??
          publicRoute('/companies', 'POST', () => authCreateCompany(request, env)) ??
+         publicRoute('/auth/signup/start', 'POST', () => authSignupStart(request, env)) ??
+         publicRoute('/auth/signup/verify', 'POST', () => authSignupVerify(request, env)) ??
+         publicRoute('/auth/signup/complete', 'POST', () => authSignupComplete(request, env)) ??
          route('/auth/linked-companies', 'GET', null, () => authLinkedCompanies(request, env, auth)) ??
          route('/auth/link-company', 'POST', null, () => authLinkCompany(request, env, auth)) ??
          route('/auth/switch-company', 'POST', null, () => authSwitchCompany(request, env, auth)) ??
@@ -322,18 +335,61 @@ async function companyMetadata(db, companyId) {
   }
 }
 
+const ENCRYPTED_SETTING_KEYS = new Set(['gstin', 'merchant_upi_vpa']);
+
+// Universal starter configuration for a tenant that has not overridden a key.
+// These are statutory/formatting defaults, not another tenant's data: unlike
+// the old copy-from-default behavior, nothing company-specific (GSTIN, UPI
+// VPA, invoice series from a live business) is borrowed.
+const TENANT_DEFAULT_SETTINGS = Object.freeze({
+  gst_registration: 'regular',
+  gstin: '',
+  state_code: '19',
+  price_mode: 'inclusive',
+  fy_start: '04-01',
+  invoice_series: 'A',
+  composition_rate_bps: '100',
+  round_off_enabled: '1',
+});
+
+const fieldEncryptionContext = (companyId, table, field, recordId) => ({
+  companyId: String(companyId),
+  table,
+  field,
+  recordId: String(recordId),
+});
+
+/**
+ * Preserve pre-encryption plaintext rows, but never reinterpret a recognized
+ * encrypted envelope as plaintext. Authentication, context, and key failures
+ * must propagate so corruption or a rotation mistake cannot leak ciphertext
+ * through an API response.
+ */
+async function decryptStoredField(value, env, context) {
+  if (!value || !isEncryptedField(value)) return value;
+  return decryptField(value, env, context);
+}
+
 /** Every setting as a plain object. One row per knob, so this is a small read. */
 async function loadSettings(env) {
   const companyId = companyIdFor(env);
-  let { results } = await env.DB.prepare(
+  let settingsCompanyId = companyId;
+  // Never fall back to the legacy `default` company's settings for another
+  // tenant: absent rows mean "not configured yet", not "borrow the demo
+  // company's GSTIN and UPI VPA". Callers already apply safe code defaults.
+  const { results } = await env.DB.prepare(
     'SELECT key, value FROM settings WHERE company_id = ?'
   ).bind(companyId).all();
-  if (!results.length && companyId !== 'default') {
-    ({ results } = await env.DB.prepare(
-      'SELECT key, value FROM settings WHERE company_id = ?'
-    ).bind('default').all());
+  const settings = { ...TENANT_DEFAULT_SETTINGS };
+  for (const row of results) {
+    settings[row.key] = ENCRYPTED_SETTING_KEYS.has(row.key)
+      ? await decryptStoredField(
+          row.value,
+          env,
+          fieldEncryptionContext(settingsCompanyId, 'settings', 'value', row.key),
+        )
+      : row.value;
   }
-  const settings = Object.fromEntries(results.map(r => [r.key, r.value]));
   // Company onboarding owns the legal name. Settings may have been copied from
   // the legacy default company before this tenant existed, so do not show a
   // stale or empty value when the company registry has the real name.
@@ -534,10 +590,118 @@ async function authCreateCompany(request, env) {
   }
 }
 
-/** Verify credentials and issue a session token (shown once). */
+const MAX_TWO_FACTOR_ATTEMPTS = 5;
+
+async function sendOtpCode(env, email, code, purpose) {
+  try {
+    await sendEmail({
+      to: email,
+      subject: 'Your Hisab verification code',
+      body: otpEmailBody(code, purpose),
+    }, env);
+  } catch (err) {
+    if (err instanceof EmailError) return err;
+    throw err;
+  }
+  return null;
+}
+
+/** Find the company-scoped login link for a verified global person. */
+async function findPersonLink(db, personId, companyId = null) {
+  return db.prepare(
+    `SELECT u.id, u.username, u.role, u.display_name, u.company_id,
+            c.code, c.legal_name
+       FROM auth_users u
+       JOIN companies c ON c.id = u.company_id
+      WHERE u.person_id = ? AND u.is_active = 1
+        AND (? IS NULL OR u.company_id = ?)
+      ORDER BY u.id LIMIT 1`
+  ).bind(personId, companyId, companyId).first();
+}
+
+function sessionPayload(link, session) {
+  return {
+    token: session.token,
+    expires_at: session.expiresAt,
+    user: {
+      id: link.id,
+      username: link.username,
+      role: link.role,
+      display_name: link.display_name ?? '',
+      company_id: link.company_id,
+      company_code: link.code ?? null,
+      company_name: link.legal_name ?? null,
+    },
+  };
+}
+
+/**
+ * A person-level login always proves a second factor: TOTP when enrolled,
+ * otherwise a code to the verified email. The session is minted only by
+ * /auth/login/verify, never here.
+ */
+async function personLogin(body, person, env) {
+  const valid = await verifyPassword(body?.password, person.password_hash);
+  if (!valid) throw new AuthError('invalid username or password', 401);
+
+  let companyId = null;
+  if (body?.company_code !== undefined) {
+    const company = await findCompanyByCode(env.DB, body.company_code);
+    if (!company || company.is_active !== 1) {
+      throw new AuthError('invalid company code or username/password', 401);
+    }
+    companyId = company.id;
+  }
+  const link = await findPersonLink(env.DB, person.id, companyId);
+  if (!link) throw new AuthError('invalid company code or username/password', 401);
+
+  const method = person.totp_enabled === 1 ? 'totp' : 'email_otp';
+  let challenge;
+  if (method === 'totp') {
+    challenge = await createLoginChallenge(env.DB, {
+      personId: person.id, companyId: link.company_id, method: 'totp',
+    });
+  } else {
+    challenge = await requestOtp(env.DB, {
+      purpose: 'login_2fa', personId: person.id, companyId: link.company_id,
+      method: 'email_otp',
+    });
+    const sendError = await sendOtpCode(env, person.email, challenge.code, 'login_2fa');
+    if (sendError) throw sendError;
+  }
+
+  return json({
+    twofa_required: true,
+    challenge_id: challenge.challengeId,
+    method,
+    methods: person.totp_enabled === 1 ? ['totp', 'email_otp'] : ['email_otp'],
+  }, 202);
+}
+
+/**
+ * A deployment can briefly serve this code before migration 0048 is applied.
+ * Legacy company logins must keep working in that window, so a missing
+ * `people` table means "no person-level identities yet", not a 500.
+ */
+async function findPersonByUsername(db, username) {
+  try {
+    return await db.prepare('SELECT * FROM people WHERE username = ?')
+      .bind(username.trim()).first();
+  } catch (err) {
+    if (/no such table: people/i.test(err?.message ?? '')) return null;
+    throw err;
+  }
+}
+
+/** Verify credentials. People with 2FA receive a challenge, not a session. */
 async function authLogin(request, env) {
   try {
     const body = await readJson(request);
+    if (typeof body?.username === 'string' && body.username.trim()) {
+      const person = await findPersonByUsername(env.DB, body.username);
+      if (person) return await personLogin(body, person, env);
+    }
+
     let companyId = env.COMPANY_ID || 'default';
     let company = null;
     if (body?.company_code !== undefined) {
@@ -569,8 +733,432 @@ async function authLogin(request, env) {
     });
   } catch (err) {
     if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    if (err instanceof OtpError) return json({ error: err.message }, err.status);
+    if (err instanceof EmailError) return json({ error: err.message }, err.status);
     throw err;
   }
+}
+
+/** Load a login challenge, rejecting consumed/expired/exhausted ones. */
+async function loadLoginChallenge(db, challengeId, nowMs = Date.now()) {
+  if (typeof challengeId !== 'string' || !challengeId) {
+    throw new OtpError('challenge_id is required', 400);
+  }
+  const row = await db.prepare('SELECT * FROM otp_challenges WHERE id = ?')
+    .bind(challengeId).first();
+  if (!row || row.purpose !== 'login_2fa') {
+    throw new OtpError('unknown or expired challenge', 404);
+  }
+  if (row.consumed_at) throw new OtpError('this challenge has already been used', 409);
+  if (!row.expires_at || Date.parse(row.expires_at) <= nowMs) {
+    throw new OtpError('this challenge has expired', 410);
+  }
+  if ((row.attempts ?? 0) >= MAX_TWO_FACTOR_ATTEMPTS) {
+    throw new OtpError('too many incorrect attempts; sign in again', 429);
+  }
+  return row;
+}
+
+function totpSecretContext(personId) {
+  return fieldEncryptionContext(personId, 'people', 'totp_secret', personId);
+}
+
+function recoveryCodeHash(code) {
+  return hashSessionToken(String(code ?? '').trim());
+}
+
+function freshRecoveryCodes(count = 10) {
+  return Array.from({ length: count }, () =>
+    [...crypto.getRandomValues(new Uint8Array(5))]
+      .map(byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase());
+}
+
+/** Complete a 2FA challenge (emailed code, TOTP, or a one-time recovery code). */
+async function authLoginVerify(request, env) {
+  try {
+    const body = await readJson(request);
+    const row = await loadLoginChallenge(env.DB, body?.challenge_id);
+    const person = await env.DB.prepare('SELECT * FROM people WHERE id = ?')
+      .bind(row.person_id).first();
+    if (!person) throw new OtpError('unknown or expired challenge', 404);
+
+    if (body?.recovery_code !== undefined) {
+      const codeHash = await recoveryCodeHash(body.recovery_code);
+      const code = await env.DB.prepare(
+        `SELECT id FROM person_recovery_codes
+          WHERE person_id = ? AND code_hash = ? AND used_at IS NULL`
+      ).bind(person.id, codeHash).first();
+      if (!code) {
+        await env.DB.prepare(
+          'UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?'
+        ).bind(row.id).run();
+        return json({ error: 'incorrect recovery code' }, 401);
+      }
+      await env.DB.prepare(
+        'UPDATE person_recovery_codes SET used_at = ? WHERE id = ?'
+      ).bind(new Date().toISOString(), code.id).run();
+    } else if (row.method === 'totp') {
+      let secret;
+      try {
+        secret = person.totp_secret_enc
+          ? await decryptField(person.totp_secret_enc, env, totpSecretContext(person.id))
+          : null;
+      } catch {
+        secret = null;
+      }
+      if (!secret || !(await verifyTotp(secret, body?.otp))) {
+        await env.DB.prepare(
+          'UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = ?'
+        ).bind(row.id).run();
+        return json({ error: 'incorrect authenticator code' }, 401);
+      }
+    } else {
+      // Email-code path: verifyOtp consumes the challenge and increments
+      // attempts itself, so let its OtpError travel to the catch below.
+      await verifyOtp(env.DB, { challengeId: row.id, code: body?.otp });
+    }
+
+    await env.DB.prepare(
+      'UPDATE otp_challenges SET consumed_at = COALESCE(consumed_at, ?) WHERE id = ?'
+    ).bind(new Date().toISOString(), row.id).run();
+
+    const link = await findPersonLink(env.DB, person.id, row.company_id);
+    if (!link) throw new OtpError('this account has no active company login', 409);
+    const meta = clientMeta(request);
+    const session = await createSession(env.DB, {
+      userId: link.id, companyId: link.company_id,
+      ipAddress: meta.ipAddress, userAgent: meta.userAgent,
+    });
+    return json(sessionPayload(link, session));
+  } catch (err) {
+    if (err instanceof OtpError) return json({ error: err.message }, err.status);
+    if (err instanceof FieldCryptoError) return json({ error: 'two-factor data is unavailable' }, 500);
+    throw err;
+  }
+}
+
+/** Email-OTP fallback when the authenticator app/codes are unavailable. */
+async function authLoginEmailOtp(request, env) {
+  try {
+    const body = await readJson(request);
+    const row = await loadLoginChallenge(env.DB, body?.challenge_id);
+    const person = await env.DB.prepare('SELECT * FROM people WHERE id = ?')
+      .bind(row.person_id).first();
+    if (!person) throw new OtpError('unknown or expired challenge', 404);
+
+    const challenge = await requestOtp(env.DB, {
+      purpose: 'login_2fa', personId: person.id, companyId: row.company_id,
+      method: 'email_otp',
+    });
+    const sendError = await sendOtpCode(env, person.email, challenge.code, 'login_2fa');
+    if (sendError) throw sendError;
+    return json({ challenge_id: challenge.challengeId, method: 'email_otp' }, 201);
+  } catch (err) {
+    if (err instanceof OtpError) return json({ error: err.message }, err.status);
+    if (err instanceof EmailError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+/** The person behind a signed-in session, or null for a staff-only login. */
+async function personForSession(env, auth) {
+  if (!auth || auth.authType !== 'session' || !auth.userId) return null;
+  return env.DB.prepare(
+    `SELECT p.* FROM people p JOIN auth_users u ON u.person_id = p.id
+      WHERE u.id = ?`
+  ).bind(auth.userId).first();
+}
+
+/** Begin TOTP enrollment: generate a secret, but do not enable it yet. */
+async function authTotpStart(request, env, auth) {
+  const person = await personForSession(env, auth);
+  if (!person) return json({ error: 'this account does not use person-level sign-in' }, 400);
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  if (!(await verifyPassword(body?.password, person.password_hash))) {
+    return json({ error: 'incorrect password' }, 401);
+  }
+
+  const secret = generateTotpSecret();
+  const encrypted = await encryptField(secret, env, totpSecretContext(person.id));
+  await env.DB.prepare(
+    `UPDATE people
+        SET totp_secret_enc = ?, totp_enabled = 0, preferred_2fa = 'email_otp'
+      WHERE id = ?`
+  ).bind(encrypted, person.id).run();
+  return json({
+    secret,
+    uri: totpUri(secret, { issuer: 'Hisab', accountLabel: person.email }),
+  });
+}
+
+/** Confirm TOTP with a current code, enable it, and issue recovery codes once. */
+async function authTotpConfirm(request, env, auth) {
+  const person = await personForSession(env, auth);
+  if (!person) return json({ error: 'this account does not use person-level sign-in' }, 400);
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  if (!person.totp_secret_enc) {
+    return json({ error: 'start authenticator setup first' }, 409);
+  }
+  let secret;
+  try {
+    secret = await decryptField(person.totp_secret_enc, env, totpSecretContext(person.id));
+  } catch {
+    return json({ error: 'two-factor data is unavailable' }, 500);
+  }
+  if (!(await verifyTotp(secret, body?.otp))) {
+    return json({ error: 'incorrect authenticator code' }, 401);
+  }
+
+  const codes = freshRecoveryCodes();
+  const nowIso = new Date().toISOString();
+  const codeHashes = await Promise.all(codes.map(code => recoveryCodeHash(code)));
+  await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE people SET totp_enabled = 1, preferred_2fa = 'totp' WHERE id = ?`
+    ).bind(person.id),
+    env.DB.prepare(
+      'DELETE FROM person_recovery_codes WHERE person_id = ? AND used_at IS NULL'
+    ).bind(person.id),
+    ...codes.map((code, index) => env.DB.prepare(
+      `INSERT INTO person_recovery_codes (id, person_id, code_hash, created_at)
+       VALUES (?, ?, ?, ?)`
+    ).bind(crypto.randomUUID(), person.id, codeHashes[index], nowIso)),
+  ]);
+  return json({ enabled: true, recovery_codes: codes });
+}
+
+// ===========================================================================
+// Person-level identity: email+OTP signup (see plan — a "person" is
+// verified once via email, independent of any company; they then create or
+// join companies, same multi-firm linking F44 already built).
+// ===========================================================================
+
+function validateSignupEmail(email) {
+  if (typeof email !== 'string') return null;
+  const e = email.trim().toLowerCase();
+  // Deliberately permissive shape check (not RFC 5322) — the OTP itself is
+  // the real verification; a strict regex here only adds false rejections,
+  // never real security.
+  if (e.length < 3 || e.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return null;
+  return e;
+}
+
+/** Start signup: send an OTP to an email that will become a person's identity. */
+async function authSignupStart(request, env) {
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const email = validateSignupEmail(body?.email);
+  if (!email) return json({ error: 'a valid email is required' }, 400);
+
+  // Deliberately do not reveal whether this email is already registered:
+  // the response and the email cadence are identical either way. /complete
+  // still refuses to create a second person for the same email.
+  let challenge;
+  try {
+    challenge = await requestOtp(env.DB, { purpose: 'signup_email', email });
+  } catch (err) {
+    if (err instanceof OtpError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+  try {
+    await sendEmail({
+      to: email,
+      subject: 'Your Hisab verification code',
+      body: otpEmailBody(challenge.code, 'signup_email'),
+    }, env);
+  } catch (err) {
+    if (err instanceof EmailError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+  return json({ challenge_id: challenge.challengeId }, 201);
+}
+
+/** Verify the signup OTP and issue the separate, short-lived signup token. */
+async function authSignupVerify(request, env) {
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  if (typeof body?.challenge_id !== 'string' || !body.challenge_id) {
+    return json({ error: 'challenge_id is required' }, 400);
+  }
+  try {
+    const result = await verifyOtp(env.DB, { challengeId: body.challenge_id, code: body?.otp });
+    if (result.purpose !== 'signup_email') {
+      return json({ error: 'this challenge is not a signup verification' }, 400);
+    }
+    const signupToken = await issueSignupToken(env.DB, body.challenge_id);
+    return json({ verified: true, email: result.email, signup_token: signupToken });
+  } catch (err) {
+    if (err instanceof OtpError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+/**
+ * Finish signup: now that the email is proven, create the global person,
+ * provision their first company with an owner login linked to that person,
+ * and mint the owner session. Names/emails/passwords are validated here; a
+ * failure before the company exists removes the just-created person so a
+ * retry does not leave an unusable identity behind.
+ */
+async function authSignupComplete(request, env) {
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+
+  let challenge;
+  try {
+    challenge = await resolveSignupToken(env.DB, body?.signup_token);
+  } catch (err) {
+    if (err instanceof OtpError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+
+  const usernameInput = body?.username;
+  const password = body?.password;
+  let username;
+  try {
+    username = validateUsername(usernameInput);
+    validatePassword(password);
+  } catch (err) {
+    return json({ error: err instanceof AuthError ? err.message : 'invalid username or password' }, 400);
+  }
+
+  // Optional business profile. Validated before any row is created so a typo
+  // cannot leave a half-provisioned company behind.
+  const optionalSettings = {};
+  if (body?.gstin !== undefined && String(body.gstin).trim() !== '') {
+    const gstin = String(body.gstin).trim().toUpperCase();
+    if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gstin)) {
+      return json({ error: 'gstin must be a valid 15-character GSTIN' }, 400);
+    }
+    optionalSettings.gstin = gstin;
+  }
+  if (body?.state_code !== undefined && String(body.state_code).trim() !== '') {
+    const stateCode = normalizeStateCode(body.state_code);
+    if (!stateCode) {
+      return json({ error: 'state_code must be a GST state code: 01-38, 97 or 99' }, 400);
+    }
+    optionalSettings.state_code = stateCode;
+  }
+  if (body?.address !== undefined && String(body.address).trim() !== '') {
+    const address = String(body.address).trim();
+    if (address.length > 500) return json({ error: 'address must be at most 500 characters' }, 400);
+    optionalSettings.address = address;
+  }
+
+  const personId = crypto.randomUUID();
+  const passwordHash = await hashPassword(password);
+  try {
+    await env.DB.prepare(
+      `INSERT INTO people
+         (id, email, email_verified_at, username, password_hash, preferred_2fa)
+       VALUES (?, ?, ?, ?, ?, 'email_otp')`
+    ).bind(personId, challenge.email, challenge.consumed_at, username, passwordHash).run();
+  } catch (err) {
+    if (/UNIQUE constraint failed.*people\.email/i.test(err?.message ?? '')) {
+      return json({ error: 'an account with this email already exists' }, 409);
+    }
+    if (/UNIQUE constraint failed.*people\.username/i.test(err?.message ?? '')) {
+      return json({ error: 'that username is already taken' }, 409);
+    }
+    throw err;
+  }
+
+  let company;
+  try {
+    company = await createCompanyAndOwner(env.DB, {
+      companyCode: body?.company_code,
+      legalName: body?.legal_name,
+      username,
+      password,
+    });
+  } catch (err) {
+    await env.DB.prepare('DELETE FROM people WHERE id = ?').bind(personId).run();
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    if (/UNIQUE constraint failed.*companies\.code/i.test(err?.message ?? '')) {
+      return json({ error: 'company_code already exists' }, 409);
+    }
+    throw err;
+  }
+
+  if (Object.keys(optionalSettings).length) {
+    const stmt = env.DB.prepare(
+      `INSERT INTO settings (company_id, key, value) VALUES (?, ?, ?)
+       ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value`
+    );
+    const writes = [];
+    for (const [key, value] of Object.entries(optionalSettings)) {
+      const stored = key === 'gstin'
+        ? await encryptField(value, env, fieldEncryptionContext(company.id, 'settings', 'value', key))
+        : settingValue(key, value);
+      writes.push(stmt.bind(company.id, key, stored));
+    }
+    await env.DB.batch(writes);
+  }
+
+  try {
+    await env.DB.prepare(
+      'UPDATE auth_users SET person_id = ? WHERE company_id = ? AND username = ?'
+    ).bind(personId, company.id, username).run();
+  } catch (err) {
+    // The person is proven; a failed link is recoverable, so keep the account.
+    console.error('signup person link failed', err);
+  }
+
+  const owner = await env.DB.prepare(
+    'SELECT id FROM auth_users WHERE company_id = ? AND username = ?'
+  ).bind(company.id, username).first();
+  const meta = clientMeta(request);
+  const session = await createSession(env.DB, {
+    userId: owner?.id ?? company.userId,
+    companyId: company.id,
+    ipAddress: meta.ipAddress,
+    userAgent: meta.userAgent,
+  });
+
+  // Single-use: the verified challenge cannot be replayed into a second
+  // person/company creation even though its expiry would still be valid.
+  await env.DB.prepare(
+    'UPDATE otp_challenges SET signup_token_hash = NULL WHERE id = ?'
+  ).bind(challenge.id).run();
+
+  return json({
+    token: session.token,
+    expires_at: session.expiresAt,
+    person_id: personId,
+    email: challenge.email,
+    username,
+    user: {
+      id: owner?.id ?? company.userId,
+      username,
+      role: 'owner',
+      display_name: '',
+      company_id: company.id,
+      company_code: company.code,
+      company_name: company.legalName,
+    },
+  }, 201);
 }
 
 /** Revoke the caller's own session token. Requires a session (not a legacy token). */
@@ -873,7 +1461,20 @@ async function putSettings(request, env) {
     `INSERT INTO settings (company_id, key, value) VALUES (?, ?, ?)
      ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value`
   );
-  await env.DB.batch(entries.map(([k, v]) => stmt.bind(companyId, k, settingValue(k, v))));
+  const values = await Promise.all(entries.map(async ([k, v]) => {
+    const canonical = settingValue(k, v);
+    // Sensitive settings are encrypted at rest and never searched. An empty
+    // string stays empty rather than becoming an encrypted empty value.
+    if (ENCRYPTED_SETTING_KEYS.has(k) && canonical) {
+      return await encryptField(
+        canonical,
+        env,
+        fieldEncryptionContext(companyId, 'settings', 'value', k),
+      );
+    }
+    return canonical;
+  }));
+  await env.DB.batch(entries.map(([k], i) => stmt.bind(companyId, k, values[i])));
 
   return json(await loadSettings(env));
 }
@@ -2558,12 +3159,28 @@ function validateBankAccountFields(body) {
   return { name, accountNumber, ifsc, bankName };
 }
 
+/**
+ * account_number is encrypted at rest (never searched/filtered on) — these
+ * two helpers are the only places that cross the plaintext/ciphertext
+ * boundary, so every route below just reads/writes plain account numbers.
+ */
+async function decryptAccountNumber(row, env) {
+  if (!row || !row.account_number) return row;
+  const context = fieldEncryptionContext(
+    companyIdFor(env), 'bank_accounts', 'account_number', row.id,
+  );
+  return {
+    ...row,
+    account_number: await decryptStoredField(row.account_number, env, context),
+  };
+}
+
 async function listBankAccounts(env) {
   const { results } = await env.DB.prepare(
     `SELECT id, account_name, account_number, ifsc, bank_name, is_active, created_at
        FROM bank_accounts WHERE company_id = ? ORDER BY account_name`
   ).bind(companyIdFor(env)).all();
-  return json(results);
+  return json(await Promise.all(results.map(row => decryptAccountNumber(row, env))));
 }
 
 async function getBankAccount(id, env) {
@@ -2573,7 +3190,7 @@ async function getBankAccount(id, env) {
        FROM bank_accounts WHERE id = ? AND company_id = ?`
   ).bind(id, companyId).first();
   if (!account) return json({ error: 'unknown bank account' }, 404);
-  return json(account);
+  return json(await decryptAccountNumber(account, env));
 }
 
 async function createBankAccount(request, env) {
@@ -2588,11 +3205,18 @@ async function createBankAccount(request, env) {
 
   const companyId = companyIdFor(env);
   const id = `bank_${companyId}_${crypto.randomUUID()}`;
+  const accountNumberEnc = fields.accountNumber
+    ? await encryptField(
+        fields.accountNumber,
+        env,
+        fieldEncryptionContext(companyId, 'bank_accounts', 'account_number', id),
+      )
+    : '';
   try {
     await env.DB.prepare(
       `INSERT INTO bank_accounts (id, company_id, account_name, account_number, ifsc, bank_name)
        VALUES (?, ?, ?, ?, ?, ?)`
-    ).bind(id, companyId, fields.name, fields.accountNumber, fields.ifsc, fields.bankName).run();
+    ).bind(id, companyId, fields.name, accountNumberEnc, fields.ifsc, fields.bankName).run();
   } catch (err) {
     throw err;
   }
@@ -2810,6 +3434,19 @@ async function createPartyGroup(request, env) {
  * List parties for this company, newest first, optionally filtered by type and
  * active flag. Read-side; nothing is posted.
  */
+/**
+ * gstin is encrypted at rest (never searched/filtered on — party search
+ * matches name/code/phone only). This is the only place that crosses the
+ * plaintext/ciphertext boundary on the read side.
+ */
+async function decryptPartyGstin(row, env) {
+  if (!row || !row.gstin) return row;
+  const context = fieldEncryptionContext(
+    row.company_id ?? companyIdFor(env), 'parties', 'gstin', row.code,
+  );
+  return { ...row, gstin: await decryptStoredField(row.gstin, env, context) };
+}
+
 async function listParties(url, env) {
   const companyId = companyIdFor(env);
   const where = ['company_id = ?'];
@@ -2826,7 +3463,7 @@ async function listParties(url, env) {
       WHERE ${where.join(' AND ')}
       ORDER BY created_at DESC, id DESC`
   ).bind(...binds).all();
-  return json(results);
+  return json(await Promise.all(results.map(row => decryptPartyGstin(row, env))));
 }
 
 /** Read one party by id, scoped to this company. */
@@ -2840,7 +3477,7 @@ async function getParty(id, env) {
     `SELECT ${PARTY_COLUMNS} FROM parties WHERE id = ? AND company_id = ?`
   ).bind(numeric, companyId).first();
   if (!row) return json({ error: 'unknown party' }, 404);
-  return json(row);
+  return json(await decryptPartyGstin(row, env));
 }
 
 /**
@@ -2870,6 +3507,13 @@ async function createParty(request, env) {
   }
 
   const companyId = companyIdFor(env);
+  const gstinEnc = party.gstin
+    ? await encryptField(
+        party.gstin,
+        env,
+        fieldEncryptionContext(companyId, 'parties', 'gstin', party.code),
+      )
+    : null;
 
   const insert = env.DB.prepare(
     `INSERT INTO parties
@@ -2878,7 +3522,7 @@ async function createParty(request, env) {
         opening_balance_dir, opening_balance_as_on, actor_id, business_date)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).bind(
-    companyId, party.code, party.name, party.party_type, party.gstin,
+    companyId, party.code, party.name, party.party_type, gstinEnc,
     party.phone, party.email, party.billing_address, party.state_code,
     party.credit_limit_paise, party.credit_days, party.opening_balance_paise,
     party.opening_balance_dir, party.opening_balance_as_on, party.actor_id,
@@ -2926,7 +3570,7 @@ async function createParty(request, env) {
   const row = await env.DB.prepare(
     `SELECT ${PARTY_COLUMNS} FROM parties WHERE company_id = ? AND code = ?`
   ).bind(companyId, party.code).first();
-  return json({ ok: true, id: row?.id, code: party.code, party: row }, 201);
+  return json({ ok: true, id: row?.id, code: party.code, party: await decryptPartyGstin(row, env) }, 201);
 }
 
 /**
@@ -2953,6 +3597,13 @@ async function importParties(request, env) {
 
   for (let idx = 0; idx < plan.valid.length; idx += 1) {
     const party = plan.valid[idx];
+    const gstinEnc = party.gstin
+      ? await encryptField(
+          party.gstin,
+          env,
+          fieldEncryptionContext(companyId, 'parties', 'gstin', party.code),
+        )
+      : null;
     const statements = [
       env.DB.prepare(
         `INSERT INTO parties
@@ -2961,7 +3612,7 @@ async function importParties(request, env) {
             opening_balance_dir, opening_balance_as_on, actor_id, business_date)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).bind(
-        companyId, party.code, party.name, party.party_type, party.gstin,
+        companyId, party.code, party.name, party.party_type, gstinEnc,
         party.phone, party.email, party.billing_address, party.state_code,
         party.credit_limit_paise, party.credit_days, party.opening_balance_paise,
         party.opening_balance_dir, party.opening_balance_as_on, party.actor_id,
@@ -3039,9 +3690,10 @@ async function updateParty(id, request, env) {
 
   const companyId = companyIdFor(env);
   const existing = await env.DB
-    .prepare('SELECT id FROM parties WHERE id = ? AND company_id = ?')
+    .prepare('SELECT id, code, gstin FROM parties WHERE id = ? AND company_id = ?')
     .bind(numeric, companyId).first();
   if (!existing) return json({ error: 'unknown party' }, 404);
+  const targetPartyCode = patch.code ?? existing.code;
 
   if (patch.group_id !== undefined && patch.group_id !== null) {
     const grp = await env.DB.prepare(
@@ -3054,7 +3706,31 @@ async function updateParty(id, request, env) {
   const binds = [];
   for (const [k, v] of Object.entries(patch)) {
     sets.push(`${k} = ?`);
-    binds.push(v);
+    // gstin is encrypted at rest; a patch clearing it to null/'' stays as-is
+    // (encryptField already returns null for null/blank input).
+    binds.push(k === 'gstin' && v
+      ? await encryptField(
+          v,
+          env,
+          fieldEncryptionContext(companyId, 'parties', 'gstin', targetPartyCode),
+        )
+      : v);
+  }
+  // The party code is the stable identifier available before an autoincrement
+  // id exists. If that identifier changes, rebind an unchanged GSTIN to the
+  // new context in the same update so the next authenticated read succeeds.
+  if (targetPartyCode !== existing.code && patch.gstin === undefined && existing.gstin) {
+    const plaintextGstin = await decryptStoredField(
+      existing.gstin,
+      env,
+      fieldEncryptionContext(companyId, 'parties', 'gstin', existing.code),
+    );
+    sets.push('gstin = ?');
+    binds.push(await encryptField(
+      plaintextGstin,
+      env,
+      fieldEncryptionContext(companyId, 'parties', 'gstin', targetPartyCode),
+    ));
   }
   binds.push(numeric, companyId);
 
@@ -3666,7 +4342,7 @@ async function recordServiceWipAccrual(request, env) {
     return json({ ok: true, duplicate: true, status: existing.status, total_paise: existing.total_paise }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1') {
     return json({ error: 'accounting framework is not confirmed' }, 409);
@@ -3784,7 +4460,7 @@ async function releaseServiceWip(wipRef, request, env) {
   const released = refundDate(release_date ?? business_date);
   if (!released) return json({ error: 'release_date must be a valid date' }, 400);
   const companyId = companyIdFor(env);
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1')
     return json({ error: 'accounting framework is not confirmed' }, 409);
@@ -4003,7 +4679,7 @@ async function recordServiceRevenueAccrual(request, env) {
     }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1') {
     return json({ error: 'accounting framework is not confirmed' }, 409);
@@ -4212,7 +4888,7 @@ async function recordServiceMilestoneInvoice(request, env) {
     return json({ error: 'client_ref was already used for a different service invoice' }, 409);
   }
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1') {
     return json({ error: 'accounting framework is not confirmed' }, 409);
@@ -4476,7 +5152,7 @@ async function recordServiceInvoice(request, env) {
     return json({ ok: true, duplicate: true, invoice_no: existing.invoice_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
 
   // GATE 1: the entity's accounting framework must be confirmed (CA item 1).
   if (settings.accounting_framework_confirmed !== '1') {
@@ -4693,7 +5369,7 @@ async function recordServiceReceipt(request, env) {
     return json({ ok: true, duplicate: true, receipt_no: existing.receipt_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
 
   // GATE: the entity's accounting framework must be confirmed (CA item 1).
   if (settings.accounting_framework_confirmed !== '1') {
@@ -4878,7 +5554,7 @@ async function recordTdsReceipt(body, env) {
     return json({ ok: true, duplicate: true, receipt_no: existing.receipt_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   if (!['as', 'ind_as'].includes(settings.accounting_framework) ||
       settings.accounting_framework_confirmed !== '1') {
     return json({
@@ -5673,15 +6349,20 @@ export function fyLabel(date, fyStart = '04-01', offsetMinutes = IST_OFFSET_MINU
 // ------------------------------------------------------------------------
 // Helper functions for refunds
 
-async function getSettingsForTransaction(db, companyId = 'default') {
-  let rows = await db.prepare('SELECT key, value FROM settings WHERE company_id = ?')
+async function getSettingsForTransaction(env, companyId = 'default') {
+  const settingsCompanyId = companyId;
+  const rows = await env.DB.prepare('SELECT key, value FROM settings WHERE company_id = ?')
     .bind(companyId).all();
-  if (!(rows.results ?? rows).length && companyId !== 'default') {
-    rows = await db.prepare('SELECT key, value FROM settings WHERE company_id = ?')
-      .bind('default').all();
+  const map = { ...TENANT_DEFAULT_SETTINGS };
+  for (const row of rows.results ?? rows) {
+    map[row.key] = ENCRYPTED_SETTING_KEYS.has(row.key)
+      ? await decryptStoredField(
+          row.value,
+          env,
+          fieldEncryptionContext(settingsCompanyId, 'settings', 'value', row.key),
+        )
+      : row.value;
   }
-  const map = {};
-  for (const r of rows.results ?? rows) map[r.key] = r.value;
   return map;
 }
 
@@ -6439,7 +7120,7 @@ async function recordDebitNoteAtomic(request, env) {
     return json({ ok: true, duplicate: true, debit_note_no: existingNote.note_no }, 200);
   }
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   const series = settings.debit_note_series ?? 'DN';
   if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
     return json({ error: 'debit_note_series would produce a document number longer than 16 characters' }, 500);
@@ -6687,7 +7368,7 @@ async function recordCreditNoteDeferredDraft(request, env) {
 
   // Fetch shop settings for default stock_return_mode if not supplied,
   // and for b2cl threshold, registration snapshot, etc.
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   const effectiveStockMode = stock_return_mode === 'original_lot'
     ? (settings.stock_return_mode ?? 'original_lot')
     : stock_return_mode;
@@ -7052,7 +7733,7 @@ async function recordCreditNoteAtomic(request, env) {
   const issuedDate = refundDate(note_date ?? business_date);
   if (!issuedDate) return json({ error: 'note_date must be a valid date' }, 400);
 
-  const settings = await getSettingsForTransaction(env.DB, companyIdFor(env));
+  const settings = await getSettingsForTransaction(env, companyIdFor(env));
   const effectiveStockMode = stock_return_mode ?? settings.stock_return_mode ?? 'original_lot';
   if (effectiveStockMode !== 'original_lot')
     return json({ error: 'only original_lot credit notes are enabled; damage/new-lot workflows require separate reviewed policy' }, 409);

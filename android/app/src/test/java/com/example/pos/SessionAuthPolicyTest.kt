@@ -108,4 +108,20 @@ class SessionAuthPolicyTest {
         val session = SessionAuthPolicy.parseLogin(json)!!
         assertEquals("default", session.companyId)
     }
+
+    @Test fun loginChallengeRecognizesOnlySupportedFactors() {
+        val email = SessionAuthPolicy.loginChallenge("test-id", "email_otp")!!
+        val totp = SessionAuthPolicy.loginChallenge("test-id", "totp")!!
+        assertEquals(SessionAuthPolicy.LoginFactor.EMAIL, email.factor)
+        assertEquals(SessionAuthPolicy.LoginFactor.TOTP, totp.factor)
+        assertNull(SessionAuthPolicy.loginChallenge("", "totp"))
+        assertNull(SessionAuthPolicy.loginChallenge("test-id", "unknown"))
+    }
+
+    @Test fun verificationCodeKeepsLeadingZeroAndRejectsNonAsciiDigits() {
+        assertEquals("001234", SessionAuthPolicy.verificationCode(" 001234 "))
+        assertNull(SessionAuthPolicy.verificationCode("00123"))
+        assertNull(SessionAuthPolicy.verificationCode("0012345"))
+        assertNull(SessionAuthPolicy.verificationCode("१२३४५६"))
+    }
 }

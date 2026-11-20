@@ -16,6 +16,11 @@ package com.example.pos.auth
  */
 object SessionAuthPolicy {
 
+    enum class LoginFactor { EMAIL, TOTP }
+
+    /** A 2FA challenge returned by /auth/login: no session yet. */
+    data class LoginChallenge(val challengeId: String, val factor: LoginFactor)
+
     /** A signed-in session: the bearer token and who it belongs to. */
     data class Session(
         val token: String,
@@ -51,6 +56,49 @@ object SessionAuthPolicy {
 
     fun loginBody(companyCode: String, username: String, password: String): String =
         """{"company_code":"${esc(companyCode.trim().lowercase())}","username":"${esc(username)}","password":"${esc(password)}"}"""
+
+    fun loginVerifyBody(challengeId: String, code: String): String =
+        """{"challenge_id":"${esc(challengeId)}","otp":"${esc(code)}"}"""
+
+    fun recoveryBody(challengeId: String, recoveryCode: String): String =
+        """{"challenge_id":"${esc(challengeId)}","recovery_code":"${esc(recoveryCode)}"}"""
+
+    fun emailFallbackBody(challengeId: String): String =
+        """{"challenge_id":"${esc(challengeId)}"}"""
+
+    fun totpStartBody(password: String): String =
+        """{"password":"${esc(password)}"}"""
+
+    fun totpConfirmBody(code: String): String =
+        """{"otp":"${esc(code)}"}"""
+
+    /**
+     * Parse the 202 challenge from /auth/login. Only the two factors the app
+     * can actually complete are accepted; an unknown method is a failed login,
+     * not a silent one-factor session.
+     */
+    fun loginChallenge(challengeId: String, method: String): LoginChallenge? {
+        if (challengeId.isBlank()) return null
+        val factor = when (method) {
+            "email_otp" -> LoginFactor.EMAIL
+            "totp" -> LoginFactor.TOTP
+            else -> return null
+        }
+        return LoginChallenge(challengeId, factor)
+    }
+
+    /** A 6-digit ASCII code, preserving leading zeroes and rejecting mixed input. */
+    fun verificationCode(input: String): String? {
+        val value = input.trim()
+        return value.takeIf { Regex("^[0-9]{6}$").matches(it) }
+    }
+
+    /** Pull just the challenge id out of the login challenge JSON. */
+    fun challengeId(json: String): String? =
+        stringField(json, "challenge_id")?.takeIf { it.isNotBlank() }
+
+    fun challengeMethod(json: String): String? =
+        stringField(json, "method")?.takeIf { it.isNotBlank() }
 
     /** Prefer the active company session over the deployment-wide till token. */
     fun preferredBearerToken(sessionToken: String?, legacyToken: String): String =

@@ -1,8 +1,14 @@
 package com.example.pos.ui.shell
 
 import android.os.Bundle
+import android.text.InputFilter
+import android.text.InputType
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.BuildConfig
 import com.example.pos.R
@@ -56,6 +62,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             if (user != null) getString(R.string.login_signed_in, user, "session")
             else getString(R.string.login_signed_out),
         ) { if (user != null) confirmSignOut() else showLogin() }
+        if (user != null) {
+            Sections.row(
+                account,
+                R.drawable.ic_lock,
+                getString(R.string.two_factor_title),
+                getString(R.string.two_factor_subtitle),
+            ) { showTotpSetup() }
+        }
 
         val company = Sections.section(b.pageBody, getString(R.string.more_section_company))
         Sections.row(
@@ -171,19 +185,23 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 content.loginStatus.visibility = View.VISIBLE
                 content.loginStatus.setText(R.string.login_in_progress)
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val session = withContext(Dispatchers.IO) {
+                    when (val result = withContext(Dispatchers.IO) {
                         PosApi.login(companyCode, username, password)
-                    }
-                    if (session != null) {
-                        Toast.makeText(
-                            requireContext(),
-                            getString(R.string.login_success, session.username),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                        dialog.dismiss()
-                        onCompanyChanged(session.companyId)
-                    } else {
-                        content.loginStatus.setText(R.string.login_failed)
+                    }) {
+                        is PosApi.LoginResult.SignedIn -> {
+                            Toast.makeText(
+                                requireContext(),
+                                getString(R.string.login_success, result.session.username),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            dialog.dismiss()
+                            onCompanyChanged(result.session.companyId)
+                        }
+                        is PosApi.LoginResult.Challenge -> {
+                            dialog.dismiss()
+                            showSecondFactor(result)
+                        }
+                        PosApi.LoginResult.Failed -> content.loginStatus.setText(R.string.login_failed)
                     }
                 }
             }
@@ -191,7 +209,349 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             // legal name and returns the first owner session immediately.
             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 dialog.dismiss()
-                showCreateCompany()
+                showSignupChoice()
+            }
+        }
+        dialog.show()
+    }
+
+    /**
+     * Second step of a person-level login. No session exists until the server
+     * accepts the authenticator code, an emailed code, or a recovery code.
+     */
+    private fun showSecondFactor(challenge: PosApi.LoginResult.Challenge) {
+        val context = requireContext()
+        var current = challenge
+        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_hint) }
+        val field = TextInputEditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(12))
+        }
+        input.addView(field)
+        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+            addView(input)
+            addView(status)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.second_factor_title)
+            .setView(body)
+            .setPositiveButton(R.string.login_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        if (challenge.factor == SessionAuthPolicy.LoginFactor.TOTP) {
+            dialog.setButton(android.app.AlertDialog.BUTTON_NEUTRAL, getString(R.string.second_factor_email_action)) { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val next = withContext(Dispatchers.IO) { PosApi.requestEmailCode(current.challengeId) }
+                    if (next != null) {
+                        current = PosApi.LoginResult.Challenge(
+                            next, SessionAuthPolicy.LoginFactor.EMAIL, listOf("email_otp"),
+                        )
+                        status.setText(R.string.second_factor_email_sent)
+                    } else {
+                        status.setText(R.string.login_failed)
+                    }
+                }
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val raw = field.text?.toString()?.trim().orEmpty()
+                val sixDigit = SessionAuthPolicy.verificationCode(raw)
+                if (sixDigit == null && raw.length < 6) {
+                    status.setText(R.string.second_factor_invalid)
+                    return@setOnClickListener
+                }
+                status.setText(R.string.login_in_progress)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val session = withContext(Dispatchers.IO) {
+                        if (sixDigit != null) PosApi.verifyLogin(current.challengeId, sixDigit)
+                        else PosApi.verifyRecovery(current.challengeId, raw)
+                    }
+                    if (session == null) {
+                        status.setText(R.string.second_factor_invalid)
+                    } else {
+                        dialog.dismiss()
+                        Toast.makeText(
+                            requireContext(),
+                            getString(R.string.login_success, session.username),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        onCompanyChanged(session.companyId)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    /** Enroll an authenticator app; the recovery codes are shown exactly once. */
+    private fun showTotpSetup() {
+        val context = requireContext()
+        val input = TextInputLayout(context).apply { hint = getString(R.string.login_password_hint) }
+        val password = TextInputEditText(context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        input.addView(password)
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+            addView(TextView(context).apply { setText(R.string.two_factor_password_prompt) })
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.two_factor_title)
+            .setView(body)
+            .setPositiveButton(R.string.login_action) { _, _ ->
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val enrollment = withContext(Dispatchers.IO) {
+                        PosApi.startTotp(password.text?.toString().orEmpty())
+                    }
+                    if (enrollment == null) {
+                        Toast.makeText(requireContext(), R.string.login_failed, Toast.LENGTH_SHORT).show()
+                    } else {
+                        showTotpConfirm(enrollment)
+                    }
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showTotpConfirm(enrollment: PosApi.TotpEnrollment) {
+        val context = requireContext()
+        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_hint) }
+        val field = TextInputEditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(6))
+        }
+        input.addView(field)
+        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+            addView(TextView(context).apply {
+                text = getString(R.string.two_factor_scan, enrollment.secret)
+                setTextIsSelectable(true)
+            })
+            addView(input)
+            addView(status)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.two_factor_title)
+            .setView(body)
+            .setPositiveButton(R.string.login_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = SessionAuthPolicy.verificationCode(field.text?.toString().orEmpty())
+                if (code == null) {
+                    status.setText(R.string.second_factor_invalid)
+                    return@setOnClickListener
+                }
+                status.setText(R.string.login_in_progress)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val codes = withContext(Dispatchers.IO) { PosApi.confirmTotp(code) }
+                    if (codes == null) {
+                        status.setText(R.string.second_factor_invalid)
+                    } else {
+                        dialog.dismiss()
+                        Toast.makeText(requireContext(), R.string.two_factor_enabled, Toast.LENGTH_SHORT).show()
+                        MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.two_factor_recovery_title)
+                            .setMessage(getString(R.string.two_factor_recovery_body, codes.joinToString("\n")))
+                            .setPositiveButton(R.string.close, null)
+                            .show()
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showSignupChoice() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.signup_choice_title)
+            .setItems(
+                arrayOf(
+                    getString(R.string.signup_choice_email),
+                    getString(R.string.signup_choice_direct),
+                ),
+            ) { _, which ->
+                if (which == 0) showEmailSignup() else showCreateCompany()
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    /** Step 1 of the Vyapar-style onboarding: prove the email first. */
+    private fun showEmailSignup() {
+        val context = requireContext()
+        val input = TextInputLayout(context).apply { hint = getString(R.string.signup_email_hint) }
+        val email = TextInputEditText(context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+        }
+        input.addView(email)
+        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+            addView(TextView(context).apply { setText(R.string.signup_email_prompt) })
+            addView(input)
+            addView(status)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.signup_choice_title)
+            .setView(body)
+            .setPositiveButton(R.string.login_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val address = email.text?.toString()?.trim().orEmpty()
+                if (!address.contains('@') || address.length < 5) {
+                    status.setText(R.string.signup_failed)
+                    return@setOnClickListener
+                }
+                status.setText(R.string.login_in_progress)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val challenge = withContext(Dispatchers.IO) { PosApi.signupStart(address) }
+                    if (challenge == null) {
+                        status.setText(R.string.signup_failed)
+                    } else {
+                        dialog.dismiss()
+                        showSignupVerify(address, challenge)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    /** Step 2: the emailed 6-digit code. */
+    private fun showSignupVerify(emailAddress: String, challengeId: String) {
+        val context = requireContext()
+        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_hint) }
+        val codeField = TextInputEditText(context).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(6))
+        }
+        input.addView(codeField)
+        val status = TextView(context).apply {
+            setPadding(0, 16, 0, 0)
+            setText(R.string.signup_email_sent)
+        }
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+            addView(TextView(context).apply { text = getString(R.string.signup_otp_prompt, emailAddress) })
+            addView(input)
+            addView(status)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.signup_choice_title)
+            .setView(body)
+            .setPositiveButton(R.string.login_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = SessionAuthPolicy.verificationCode(codeField.text?.toString().orEmpty())
+                if (code == null) {
+                    status.setText(R.string.second_factor_invalid)
+                    return@setOnClickListener
+                }
+                status.setText(R.string.login_in_progress)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val token = withContext(Dispatchers.IO) { PosApi.signupVerify(challengeId, code) }
+                    if (token == null) {
+                        status.setText(R.string.second_factor_invalid)
+                    } else {
+                        dialog.dismiss()
+                        showSignupIdentity(token)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    /** Step 3: global username/password and the first company profile. */
+    private fun showSignupIdentity(signupToken: String) {
+        val context = requireContext()
+        fun field(hint: String, kind: Int = InputType.TYPE_CLASS_TEXT): TextInputEditText {
+            val layout = TextInputLayout(context).apply { this.hint = hint }
+            val edit = TextInputEditText(context).apply { inputType = kind }
+            layout.addView(edit)
+            return edit
+        }
+        val username = field(getString(R.string.login_username_hint))
+        val password = field(
+            getString(R.string.login_password_hint),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        )
+        val companyCode = field(getString(R.string.login_company_code_hint))
+        val legalName = field(getString(R.string.company_legal_name_hint))
+        val gstin = field(getString(R.string.signup_gstin_hint))
+        val stateCode = field(
+            getString(R.string.signup_state_hint),
+            InputType.TYPE_CLASS_NUMBER,
+        )
+        val address = field(getString(R.string.signup_address_hint))
+        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 0)
+            addView(TextView(context).apply { setText(R.string.signup_identity_prompt) })
+            listOf(username, password, companyCode, legalName, gstin, stateCode, address).forEach { edit ->
+                addView((edit.parent as View))
+            }
+            addView(status)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.signup_choice_title)
+            .setView(body)
+            .setPositiveButton(R.string.login_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = companyCode.text?.toString()?.trim().orEmpty()
+                val name = legalName.text?.toString()?.trim().orEmpty()
+                val user = username.text?.toString()?.trim().orEmpty()
+                val pass = password.text?.toString().orEmpty()
+                val problem = SessionAuthPolicy.validateCompanyCode(code)
+                    ?: SessionAuthPolicy.validateCompanyName(name)
+                    ?: SessionAuthPolicy.validate(user, pass)
+                if (problem != null) {
+                    status.text = problem
+                    return@setOnClickListener
+                }
+                status.setText(R.string.login_in_progress)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val session = withContext(Dispatchers.IO) {
+                        PosApi.signupComplete(
+                            signupToken, user, pass, code, name,
+                            gstin = gstin.text?.toString().orEmpty(),
+                            stateCode = stateCode.text?.toString().orEmpty(),
+                            address = address.text?.toString().orEmpty(),
+                        )
+                    }
+                    if (session == null) {
+                        status.setText(R.string.signup_failed)
+                    } else {
+                        Toast.makeText(
+                            requireContext(),
+                            getString(R.string.login_success, session.username),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        dialog.dismiss()
+                        onCompanyChanged(session.companyId)
+                    }
+                }
             }
         }
         dialog.show()

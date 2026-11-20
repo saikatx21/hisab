@@ -1,6 +1,66 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-10-29
+**Last Updated:** 2026-11-20
+
+## Current checkpoint — Secure onboarding, 2FA, encrypted fields, native reports — 2026-11-20
+
+**Branch:** `feat/p6-secure-onboarding`. Nothing was committed, deployed, or
+applied to a database in this session.
+
+### Delivered
+
+- **Person-level signup** (migration 0048, unapplied): email OTP start → verify
+  → complete. OTPs are SHA-256 hashed, expire in 10 minutes, rate-limited, and
+  attempts-capped. A verified challenge issues a separate 64-hex signup token;
+  it is single-use and never the challenge id. `complete` creates the global
+  person plus their first company/owner and returns a session.
+- **2FA login**: `/auth/login` returns HTTP 202 `{twofa_required, challenge_id,
+  method, methods}` for person accounts. A session is minted only by
+  `/auth/login/verify` (TOTP, emailed code, or one-time recovery code).
+  `/auth/login/email-otp` is the fallback. Legacy company/staff logins keep
+  their existing single-factor path and still work before 0048 is applied.
+- **TOTP**: RFC 6238, ±1 step, AES-GCM-encrypted secret, `otpauth://` URI,
+  10 one-time recovery codes stored hashed. Endpoints `/auth/totp/start` and
+  `/auth/totp/confirm`.
+- **Field encryption**: AES-GCM v2 envelopes with key id + key rotation for
+  `parties.gstin`, `bank_accounts.account_number`, `settings.gstin`, and
+  `settings.merchant_upi_vpa`. Tampering/wrong key fails closed.
+- **Tenant isolation**: new companies no longer copy the `default` company's
+  settings, and settings reads no longer fall back to `default`. Universal
+  starter values now come from code defaults (`TENANT_DEFAULT_SETTINGS`), not
+  another tenant's rows.
+- **Android**: the account flow now offers email-verified signup (email → OTP
+  → username/password/company) alongside the existing direct company form.
+  Login handles the 2FA challenge (TOTP, email fallback, recovery code) and
+  offers authenticator enrollment with one-time recovery codes. Books reports
+  are native Material views with INR grouping, status chips,
+  Today/Week/Month/FY-quarter/Custom pickers, and CSV/PDF sharing instead of
+  raw JSON.
+
+### Verification actually run
+
+- `cd worker && npm run test:unit` — **615/615 passed, 0 failed** (includes the
+  new signup/2FA and field-encryption suites).
+- Android `:app:testDebugUnitTest :app:assembleDebug :app:lintDebug` with the
+  local Gradle 8.9/JDK 17 toolchain — **BUILD SUCCESSFUL**, **162 tests, 0
+  failures, 0 errors**, lint clean.
+- `node --check` passed for `index.js`, `otp.js`, `email.js`, `userauth.js`.
+
+### Deployment prerequisites (require approval)
+
+1. Review/apply `0048_people_otp_webauthn.sql` (additive; no ledger posting).
+2. Set `FIELD_ENCRYPTION_KEY` (32 random bytes, base64) and either a Workers
+   `EMAIL` binding or `RESEND_API_KEY` + `RESEND_FROM_ADDRESS`.
+3. Deploy the Worker, then the Android build.
+
+### Open questions / follow-ups
+
+- Android signup currently collects company code + legal name. GSTIN, state
+  code and address are not collected in that flow yet; they remain settings
+  writes with GSTIN validation. Confirm the required onboarding fields before
+  adding them.
+- Existing plaintext `gstin`/`account_number`/UPI rows remain readable and are
+  re-encrypted on the next write; a one-off backfill is not included.
 
 ## Paused — Vyapar-wide search parity — 2026-11-17
 

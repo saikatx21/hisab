@@ -12,6 +12,8 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.js';
 
+const FIELD_ENCRYPTION_KEY = Buffer.from('u'.repeat(32)).toString('base64');
+
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
 const migrations = [
@@ -63,7 +65,10 @@ function fixture(t) {
       } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
     },
   };
-  const env = { DB, COMPANY_ID: 'shop-a', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const env = {
+    DB, COMPANY_ID: 'shop-a', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN,
+    FIELD_ENCRYPTION_KEY,
+  };
   const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set('Content-Type', 'application/json');

@@ -81,13 +81,46 @@ object PosApi {
     val customerCacheScope: String?
         get() = session?.takeIf { signedIn && SessionAuthPolicy.canReadCustomers(it.role) }?.companyId
 
+    /** Login outcome: a session, or a pending second-factor challenge. */
+    sealed class LoginResult {
+        data class SignedIn(val session: com.example.pos.auth.SessionAuthPolicy.Session) : LoginResult()
+        data class Challenge(
+            val challengeId: String,
+            val factor: SessionAuthPolicy.LoginFactor,
+            val methods: List<String>,
+        ) : LoginResult()
+        object Failed : LoginResult()
+    }
+
+    data class TotpEnrollment(val secret: String, val uri: String)
+
+    /** Store an accepted session and its encrypted persisted copy. */
+    private fun acceptSession(json: String): com.example.pos.auth.SessionAuthPolicy.Session? {
+        val session = com.example.pos.auth.SessionAuthPolicy.parseLogin(json) ?: return null
+        sessionToken = session.token
+        this.session = session
+        persistenceContext?.let { context ->
+            SessionCredentialStore(context).save(
+                SessionCredentialStore.SavedSession(
+                    token = session.token,
+                    userId = session.userId,
+                    username = session.username,
+                    role = session.role,
+                    displayName = session.displayName,
+                    companyId = session.companyId,
+                ),
+            )
+        }
+        return session
+    }
+
     /**
-     * Log in with a username/password. Returns the Session on success (and
-     * stores its token in memory for subsequent session-authed calls), or null
-     * on bad credentials / failure.
+     * Log in with a username/password. A person-level account returns a 2FA
+     * challenge (HTTP 202) instead of a session; the final session is minted
+     * only by verifyLogin/verifyRecovery.
      */
-    fun login(companyCode: String, username: String, password: String): com.example.pos.auth.SessionAuthPolicy.Session? {
-        if (!configured) return null
+    fun login(companyCode: String, username: String, password: String): LoginResult {
+        if (!configured) return LoginResult.Failed
         val body = com.example.pos.auth.SessionAuthPolicy.loginBody(companyCode, username, password)
         val req = Request.Builder()
             .url("$BASE/auth/login")
@@ -95,26 +128,168 @@ object PosApi {
             .post(body.toRequestBody(JSON))
             .build()
         return http.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return@use null
-            val session = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
-            if (session != null) {
-                sessionToken = session.token
-                this.session = session
-                persistenceContext?.let { context ->
-                    SessionCredentialStore(context).save(
-                        SessionCredentialStore.SavedSession(
-                            token = session.token,
-                            userId = session.userId,
-                            username = session.username,
-                            role = session.role,
-                            displayName = session.displayName,
-                            companyId = session.companyId,
-                        ),
-                    )
-                }
+            val text = res.body?.string().orEmpty()
+            if (res.code == 202) {
+                val challengeId = SessionAuthPolicy.challengeId(text) ?: return@use LoginResult.Failed
+                val method = SessionAuthPolicy.challengeMethod(text) ?: return@use LoginResult.Failed
+                val factor = SessionAuthPolicy.loginChallenge(challengeId, method)
+                    ?: return@use LoginResult.Failed
+                val methods = runCatching {
+                    val array = JSONObject(text).optJSONArray("methods") ?: JSONArray()
+                    (0 until array.length()).mapNotNull { array.optString(it).takeIf(String::isNotBlank) }
+                }.getOrElse { listOf(method) }
+                return@use LoginResult.Challenge(challengeId, factor.factor, methods)
             }
-            session
+            if (!res.isSuccessful) return@use LoginResult.Failed
+            acceptSession(text)?.let(LoginResult::SignedIn) ?: LoginResult.Failed
         }
+    }
+
+    private fun loginVerify(body: String): com.example.pos.auth.SessionAuthPolicy.Session? {
+        if (!configured) return null
+        val req = Request.Builder()
+            .url("$BASE/auth/login/verify")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return http.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return@use null
+            acceptSession(res.body?.string().orEmpty())
+        }
+    }
+
+    fun verifyLogin(challengeId: String, code: String): com.example.pos.auth.SessionAuthPolicy.Session? =
+        loginVerify(SessionAuthPolicy.loginVerifyBody(challengeId, code))
+
+    fun verifyRecovery(challengeId: String, recoveryCode: String): com.example.pos.auth.SessionAuthPolicy.Session? =
+        loginVerify(SessionAuthPolicy.recoveryBody(challengeId, recoveryCode))
+
+    /** Ask the server to email a fallback code; returns its new challenge id. */
+    fun requestEmailCode(challengeId: String): String? {
+        if (!configured) return null
+        val req = Request.Builder()
+            .url("$BASE/auth/login/email-otp")
+            .header("Content-Type", "application/json")
+            .post(SessionAuthPolicy.emailFallbackBody(challengeId).toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                SessionAuthPolicy.challengeId(res.body?.string().orEmpty())
+            }
+        }.getOrNull()
+    }
+
+    /** Begin authenticator-app enrollment; the secret is shown once. */
+    fun startTotp(password: String): TotpEnrollment? {
+        if (!configured || sessionToken == null) return null
+        val req = Request.Builder()
+            .url("$BASE/auth/totp/start")
+            .header("Content-Type", "application/json")
+            .auth()
+            .post(SessionAuthPolicy.totpStartBody(password).toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val json = JSONObject(res.body?.string().orEmpty())
+                val secret = json.optString("secret")
+                val uri = json.optString("uri")
+                if (secret.isBlank() || uri.isBlank()) null else TotpEnrollment(secret, uri)
+            }
+        }.getOrNull()
+    }
+
+    /** Confirm an authenticator code and return the one-time recovery codes. */
+    fun confirmTotp(code: String): List<String>? {
+        if (!configured || sessionToken == null) return null
+        val req = Request.Builder()
+            .url("$BASE/auth/totp/confirm")
+            .header("Content-Type", "application/json")
+            .auth()
+            .post(SessionAuthPolicy.totpConfirmBody(code).toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val array = JSONObject(res.body?.string().orEmpty()).optJSONArray("recovery_codes")
+                    ?: return@use null
+                (0 until array.length()).map { array.optString(it) }
+            }
+        }.getOrNull()
+    }
+
+    /** Step 1 of email signup: request an OTP for this email address. */
+    fun signupStart(email: String): String? {
+        if (!configured) return null
+        val body = JSONObject().put("email", email).toString()
+        val req = Request.Builder()
+            .url("$BASE/auth/signup/start")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                JSONObject(res.body?.string().orEmpty()).optString("challenge_id").takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
+    /** Step 2: prove the email; returns the single-use signup token. */
+    fun signupVerify(challengeId: String, code: String): String? {
+        if (!configured) return null
+        val body = JSONObject()
+            .put("challenge_id", challengeId)
+            .put("otp", code)
+            .toString()
+        val req = Request.Builder()
+            .url("$BASE/auth/signup/verify")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                JSONObject(res.body?.string().orEmpty()).optString("signup_token").takeIf { it.isNotBlank() }
+            }
+        }.getOrNull()
+    }
+
+    /** Step 3: create the person and their first company, then sign in. */
+    fun signupComplete(
+        signupToken: String,
+        username: String,
+        password: String,
+        companyCode: String,
+        legalName: String,
+        gstin: String = "",
+        stateCode: String = "",
+        address: String = "",
+    ): com.example.pos.auth.SessionAuthPolicy.Session? {
+        if (!configured) return null
+        val body = JSONObject()
+            .put("signup_token", signupToken)
+            .put("username", username)
+            .put("password", password)
+            .put("company_code", companyCode)
+            .put("legal_name", legalName)
+        // Optional: omitted keys keep the server's safe defaults.
+        if (gstin.isNotBlank()) body.put("gstin", gstin.trim())
+        if (stateCode.isNotBlank()) body.put("state_code", stateCode.trim())
+        if (address.isNotBlank()) body.put("address", address.trim())
+        val payload = body.toString()
+        val req = Request.Builder()
+            .url("$BASE/auth/signup/complete")
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                acceptSession(res.body?.string().orEmpty())
+            }
+        }.getOrNull()
     }
 
     /** Create a company and its first owner; the Worker returns the first session. */

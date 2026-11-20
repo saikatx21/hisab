@@ -1,19 +1,25 @@
 package com.example.pos.ui.shell
 
-import android.graphics.Typeface
 import android.os.Bundle
 import android.view.View
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.LinearLayout
+import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.net.PosApi
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /** Server-backed books and reports. No report is calculated or cached locally. */
 class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBinding>(com.example.pos.databinding.FragmentPageBinding::inflate) {
@@ -63,22 +69,25 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         }
 
         val financial = Sections.section(b.pageBody, getString(R.string.books_section_financial))
-        reportRow(financial, R.string.report_trial_balance, R.string.report_trial_balance_hint, "/reports/trial-balance")
-        reportRow(financial, R.string.report_day_book, R.string.report_day_book_hint, "/reports/day-book")
-        reportRow(financial, R.string.report_cash_book, R.string.report_cash_book_hint, "/reports/cash-book")
-        reportRow(financial, R.string.report_profit_loss, R.string.report_profit_loss_hint, "/reports/profit-loss")
-        reportRow(financial, R.string.report_balance_sheet, R.string.report_balance_sheet_hint, "/reports/balance-sheet")
+        reportRow(financial, R.string.report_trial_balance, R.string.report_trial_balance_hint, BookReportKind.TRIAL_BALANCE)
+        reportRow(financial, R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK)
+        reportRow(financial, R.string.report_cash_book, R.string.report_cash_book_hint, BookReportKind.CASH_BOOK)
+        reportRow(financial, R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS)
+        reportRow(financial, R.string.report_balance_sheet, R.string.report_balance_sheet_hint, BookReportKind.BALANCE_SHEET)
 
         val documents = Sections.section(b.pageBody, getString(R.string.books_section_documents))
-        reportRow(documents, R.string.report_sales_register, R.string.report_sales_register_hint, "/reports/sales-register")
-        reportRow(documents, R.string.report_purchase_register, R.string.report_purchase_register_hint, "/reports/purchase-register")
+        reportRow(documents, R.string.report_sales_register, R.string.report_sales_register_hint, BookReportKind.SALES_REGISTER)
+        reportRow(documents, R.string.report_purchase_register, R.string.report_purchase_register_hint, BookReportKind.PURCHASE_REGISTER)
         lockedRow(documents, R.string.workspace_purchases, R.string.workspace_purchases_hint)
         lockedRow(documents, R.string.workspace_credit_notes, R.string.workspace_credit_notes_hint)
         lockedRow(documents, R.string.workspace_debit_notes, R.string.workspace_debit_notes_hint)
 
+        val stock = Sections.section(b.pageBody, getString(R.string.report_stock_summary))
+        reportRow(stock, R.string.report_stock_summary, R.string.report_stock_summary_hint, BookReportKind.STOCK_SUMMARY)
+
         val tax = Sections.section(b.pageBody, getString(R.string.books_section_tax))
-        reportRow(tax, R.string.report_gstr1, R.string.report_gstr1_hint, "/reports/gstr1")
-        reportRow(tax, R.string.report_gstr3b, R.string.report_gstr3b_hint, "/reports/gstr3b")
+        reportRow(tax, R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1)
+        reportRow(tax, R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B)
     }
 
     private fun loadCompanyProfile() {
@@ -89,79 +98,149 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         }
     }
 
-    private fun reportRow(container: android.widget.LinearLayout, title: Int, description: Int, path: String) {
+    private fun reportRow(
+        container: LinearLayout,
+        title: Int,
+        description: Int,
+        kind: BookReportKind,
+    ) {
         Sections.row(container, R.drawable.ic_cloud, getString(title), getString(description)) {
             if (!PosApi.signedIn || !PosApi.isAdmin) {
                 lockedRowDialog(title, description)
                 return@row
             }
-            showReport(title, path)
+            showReport(kind)
         }
     }
 
-    private fun showReport(title: Int, path: String) {
-        val output = TextView(requireContext()).apply {
-            setPadding(32, 24, 32, 24)
-            typeface = Typeface.MONOSPACE
-            text = getString(R.string.loading_title)
-            setTextIsSelectable(true)
+    /**
+     * One native report screen: period chips, metric cards, tabular sections,
+     * status chips, and CSV/PDF sharing. Reports are read-only server reads.
+     */
+    private fun showReport(kind: BookReportKind) {
+        val context = requireContext()
+        val chips = ChipGroup(context).apply {
+            isSingleSelection = true
+            setPadding(0, 0, 0, 12)
         }
-        val scroll = ScrollView(requireContext()).apply { addView(output) }
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(title)
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        val inner = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 16, 24, 16)
+            addView(chips)
+            addView(content)
+        }
+        val scroll = NestedScrollView(context).apply { addView(inner) }
+
+        var latest: BookReportPresentation? = null
+        var loading = false
+
+        fun selectedRange(): ReportPeriod.Range = ReportPeriod.thisMonth()
+
+        fun load(period: ReportPeriod) {
+            if (loading) return
+            loading = true
+            content.removeAllViews()
+            content.addView(android.widget.TextView(context).apply {
+                text = context.getString(R.string.loading_title)
+                setPadding(0, 24, 0, 24)
+            })
+            viewLifecycleOwner.lifecycleScope.launch {
+                val body = withContext(Dispatchers.IO) {
+                    PosApi.fetchReport(kind.path(period, preflight = kind == BookReportKind.GSTR1))
+                }
+                loading = false
+                if (!isAdded) return@launch
+                content.removeAllViews()
+                val payload = body?.let { parseReportJson(it) }
+                val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
+                latest = report
+                if (report == null) {
+                    content.addView(android.widget.TextView(context).apply {
+                        text = context.getString(R.string.report_load_failed)
+                        setPadding(0, 24, 0, 24)
+                    })
+                } else {
+                    content.addView(ReportRenderer.buildView(context, report))
+                }
+            }
+        }
+
+        fun applyRange(range: ReportPeriod.Range) {
+            val period = when (kind) {
+                BookReportKind.BALANCE_SHEET -> ReportPeriod.AsOf(range.to)
+                BookReportKind.GSTR1, BookReportKind.GSTR3B ->
+                    ReportPeriod.filingMonthOf(range.to) ?: range
+                else -> range
+            }
+            load(period)
+        }
+
+        fun addPreset(label: Int, range: () -> ReportPeriod.Range) {
+            chips.addView(Chip(context).apply {
+                text = context.getString(label)
+                isCheckable = true
+                isChecked = false
+                setOnClickListener { applyRange(range()) }
+            })
+        }
+        addPreset(R.string.report_filter_today) { ReportPeriod.today() }
+        addPreset(R.string.report_filter_week) { ReportPeriod.thisWeek() }
+        addPreset(R.string.report_filter_month) { ReportPeriod.thisMonth() }
+        addPreset(R.string.report_filter_quarter) { ReportPeriod.fyQuarter() }
+        chips.addView(Chip(context).apply {
+            text = context.getString(R.string.report_filter_custom)
+            isCheckable = false
+            setOnClickListener {
+                val picker = MaterialDatePicker.Builder.dateRangePicker()
+                    .setTitleText(R.string.report_filter_custom)
+                    .build()
+                picker.addOnPositiveButtonClickListener { span ->
+                    // MaterialDatePicker returns UTC midnight millis.
+                    val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                        timeZone = TimeZone.getTimeZone("UTC")
+                    }
+                    val from = format.format(Date(span.first))
+                    val to = format.format(Date(span.second))
+                    val range = ReportPeriod.Range(from, to)
+                    if (range.isValid()) applyRange(range)
+                }
+                picker.show(childFragmentManager, "report-range")
+            }
+        })
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(kind.titleRes)
             .setView(scroll)
-            .setPositiveButton(R.string.close, null)
+            .setPositiveButton(R.string.report_share_csv) { _, _ ->
+                latest?.let { ReportRenderer.shareCsv(context, it) }
+            }
+            .setNeutralButton(R.string.report_share_pdf) { _, _ ->
+                latest?.let { ReportRenderer.sharePdf(context, it) }
+            }
+            .setNegativeButton(R.string.close, null)
             .create()
         dialog.show()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val body = withContext(Dispatchers.IO) { PosApi.fetchReport(path) }
-            if (!dialog.isShowing) return@launch
-            output.text = body?.let(::prettyReport) ?: getString(R.string.report_load_failed)
-        }
+        applyRange(selectedRange())
     }
 
-    private fun prettyReport(body: String): String = runCatching {
-        readableJson(JSONObject(body), 0).trim()
-    }.getOrElse { getString(R.string.report_load_failed) }
+    @Suppress("UNCHECKED_CAST")
+    private fun parseReportJson(body: String): Map<String, Any?>? = runCatching {
+        (jsonValue(JSONObject(body)) as? Map<String, Any?>)
+    }.getOrNull()
 
-    private fun readableJson(value: Any, depth: Int): String {
-        val pad = "  ".repeat(depth)
-        return when (value) {
-            is JSONObject -> buildString {
-                value.keys().forEach { key ->
-                    val child = value.opt(key)
-                    if (child == JSONObject.NULL) return@forEach
-                    append(pad).append(humanLabel(key)).append(": ")
-                    if (child is JSONObject || child is JSONArray) {
-                        append("\n").append(readableJson(child, depth + 1))
-                    } else {
-                        append(displayReportValue(key, child)).append("\n")
-                    }
-                }
-            }
-            is JSONArray -> buildString {
-                for (i in 0 until value.length()) {
-                    append(pad).append("• ")
-                    val child = value.opt(i)
-                    if (child is JSONObject || child is JSONArray) {
-                        append("\n").append(readableJson(child, depth + 1))
-                    } else append(child).append("\n")
-                }
-            }
-            else -> value.toString()
+    private fun jsonValue(value: Any?): Any? = when (value) {
+        is JSONObject -> value.keys().asSequence().associateWith { key ->
+            jsonValue(value.opt(key))
         }
+        is JSONArray -> (0 until value.length()).map { index -> jsonValue(value.opt(index)) }
+        JSONObject.NULL -> null
+        else -> value
     }
 
-    private fun humanLabel(key: String): String = key
-        .replace('_', ' ')
-        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
-
-    private fun displayReportValue(key: String, value: Any): String =
-        if (key.endsWith("_paise") && value is Number) {
-            "₹" + java.math.BigDecimal.valueOf(value.toLong(), 2).toPlainString()
-        } else value.toString()
-
-    private fun lockedRow(container: android.widget.LinearLayout, title: Int, description: Int) {
+    private fun lockedRow(container: LinearLayout, title: Int, description: Int) {
         Sections.row(container, R.drawable.ic_lock, getString(title), getString(description)) {
             lockedRowDialog(title, description)
         }

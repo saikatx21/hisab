@@ -1,0 +1,754 @@
+package com.example.pos.ui.shell
+
+import com.example.pos.R
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * Pure presentation model for the read-only reports endpoints.
+ *
+ * The server remains the only calculator: this file formats values it already
+ * returned (integer paise, rupee strings, GST section names) into rows and
+ * labels. No amount is recomputed from a rule that lives here.
+ */
+enum class BookReportKind(val titleRes: Int) {
+    TRIAL_BALANCE(R.string.report_trial_balance),
+    DAY_BOOK(R.string.report_day_book),
+    CASH_BOOK(R.string.report_cash_book),
+    PROFIT_LOSS(R.string.report_profit_loss),
+    BALANCE_SHEET(R.string.report_balance_sheet),
+    SALES_REGISTER(R.string.report_sales_register),
+    PURCHASE_REGISTER(R.string.report_purchase_register),
+    GSTR1(R.string.report_gstr1),
+    GSTR3B(R.string.report_gstr3b),
+    STOCK_SUMMARY(R.string.report_stock_summary);
+
+    fun path(period: ReportPeriod?, preflight: Boolean = false): String {
+        val base = when (this) {
+            TRIAL_BALANCE -> "/reports/trial-balance"
+            DAY_BOOK -> "/reports/day-book"
+            CASH_BOOK -> "/reports/cash-book"
+            PROFIT_LOSS -> "/reports/profit-loss"
+            BALANCE_SHEET -> "/reports/balance-sheet"
+            SALES_REGISTER -> "/reports/sales-register"
+            PURCHASE_REGISTER -> "/reports/purchase-register"
+            GSTR1 -> "/reports/gstr1"
+            GSTR3B -> "/reports/gstr3b"
+            STOCK_SUMMARY -> "/reports/stock"
+        }
+        val query = when (period) {
+            null -> ""
+            is ReportPeriod.Range -> "from=${period.from}&to=${period.to}"
+            is ReportPeriod.AsOf -> "as_of=${period.date}"
+            is ReportPeriod.FilingMonth -> "period=${period.queryValue()}" +
+                if (preflight && this == GSTR1) "&preflight=1" else ""
+        }
+        return if (query.isEmpty()) base else "$base?$query"
+    }
+}
+
+/** A reporting window. Every date is validated as a real calendar date. */
+sealed class ReportPeriod {
+    abstract fun isValid(): Boolean
+
+    data class Range(val from: String, val to: String) : ReportPeriod() {
+        override fun isValid(): Boolean {
+            val start = calendarDate(from) ?: return false
+            val end = calendarDate(to) ?: return false
+            return !end.before(start)
+        }
+    }
+
+    data class AsOf(val date: String) : ReportPeriod() {
+        override fun isValid(): Boolean = calendarDate(date) != null
+    }
+
+    data class FilingMonth(val year: Int, val month: Int) : ReportPeriod() {
+        override fun isValid(): Boolean = year in 2000..2100 && month in 1..12
+        fun queryValue(): String = month.toString().padStart(2, '0') + year
+    }
+
+    companion object {
+        fun today(today: Date = Date()): Range {
+            val value = dateFormat().format(today)
+            return Range(value, value)
+        }
+
+        fun thisWeek(today: Date = Date()): Range {
+            val calendar = calendar(today)
+            // Calendar.SUNDAY = 1; convert to "days since Monday" so the week
+            // starts on Monday, matching the Indian business week.
+            val sinceMonday = (calendar.get(Calendar.DAY_OF_WEEK) + 5) % 7
+            calendar.add(Calendar.DAY_OF_MONTH, -sinceMonday)
+            return Range(dateFormat().format(calendar.time), dateFormat().format(today))
+        }
+
+        fun thisMonth(today: Date = Date()): Range {
+            val calendar = calendar(today)
+            calendar.set(Calendar.DAY_OF_MONTH, 1)
+            return Range(dateFormat().format(calendar.time), dateFormat().format(today))
+        }
+
+        /**
+         * The Indian financial year quarter containing today: Apr-Jun, Jul-Sep,
+         * Oct-Dec or Jan-Mar. Returns the quarter-to-date range.
+         */
+        fun fyQuarter(today: Date = Date()): Range {
+            val calendar = calendar(today)
+            val month = calendar.get(Calendar.MONTH) + 1
+            val fyStartYear = if (month >= 4) calendar.get(Calendar.YEAR) else calendar.get(Calendar.YEAR) - 1
+            val quarterStartMonth = when (month) {
+                in 4..6 -> 4
+                in 7..9 -> 7
+                in 10..12 -> 10
+                else -> 1
+            }
+            val startYear = if (quarterStartMonth == 1) fyStartYear + 1 else fyStartYear
+            val start = calendar(calendar.time).apply {
+                set(Calendar.YEAR, startYear)
+                set(Calendar.MONTH, quarterStartMonth - 1)
+                set(Calendar.DAY_OF_MONTH, 1)
+            }
+            return Range(dateFormat().format(start.time), dateFormat().format(today))
+        }
+
+        /** The GST filing month for a calendar date, used by GSTR-1/3B. */
+        fun filingMonthOf(date: String): FilingMonth? {
+            val parsed = calendarDate(date) ?: return null
+            val calendar = calendar(parsed)
+            return FilingMonth(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1)
+        }
+
+        private fun calendarDate(value: String): Date? {
+            val format = dateFormat()
+            val parsed = runCatching { format.parse(value) }.getOrNull() ?: return null
+            // Round-trip rejects lenient rollovers such as 2026-02-29 -> Mar 1.
+            return parsed.takeIf { format.format(it) == value }
+        }
+
+        private fun dateFormat(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            isLenient = false
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+
+        private fun calendar(date: Date): Calendar =
+            Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { time = date }
+    }
+}
+
+sealed class ReportValue {
+    data class Text(val value: String) : ReportValue()
+    data class Date(val value: String) : ReportValue()
+    data class Label(val value: Int) : ReportValue()
+    data class Rupees(val value: BigDecimal) : ReportValue()
+    data class Status(val label: Int, val tone: StatusTone) : ReportValue()
+
+    companion object {
+        fun ofPaise(paise: Long): Rupees =
+            Rupees(BigDecimal.valueOf(paise, 2).setScale(2, RoundingMode.HALF_UP))
+
+        fun ofRupees(value: BigDecimal): Rupees =
+            Rupees(value.setScale(2, RoundingMode.HALF_UP))
+    }
+}
+
+/** Semantic chip tone; the UI maps these to high-contrast Material colors. */
+enum class StatusTone { NEUTRAL, POSITIVE, WARNING, NEGATIVE }
+
+data class ReportField(val label: Int, val value: ReportValue)
+
+data class ReportRow(
+    val title: ReportValue,
+    val metadata: List<ReportValue> = emptyList(),
+    val details: List<ReportRow> = emptyList(),
+    val fields: List<ReportField> = emptyList(),
+)
+
+data class ReportSection(val title: Int, val rows: List<ReportRow>)
+
+data class ReportValidationIssue(val message: String, val references: List<String>)
+
+data class BookReportPresentation(
+    val kind: BookReportKind,
+    val period: ReportPeriod?,
+    val notice: Int?,
+    val metrics: List<ReportField>,
+    val sections: List<ReportSection>,
+    val validationIssues: List<ReportValidationIssue>,
+    val isEmpty: Boolean,
+) {
+    companion object {
+        /**
+         * Returns null when a required numeric field is missing or malformed —
+         * including a fractional paise value. Rendering "0" for a broken amount
+         * would be a wrong number on screen.
+         */
+        fun fromResponse(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? =
+            when (kind) {
+                BookReportKind.TRIAL_BALANCE -> trialBalance(kind, payload)
+                BookReportKind.DAY_BOOK -> dayBook(kind, payload)
+                BookReportKind.CASH_BOOK -> cashBook(kind, payload)
+                BookReportKind.PROFIT_LOSS -> profitAndLoss(kind, payload)
+                BookReportKind.BALANCE_SHEET -> balanceSheet(kind, payload)
+                BookReportKind.SALES_REGISTER -> salesRegister(kind, payload)
+                BookReportKind.PURCHASE_REGISTER -> purchaseRegister(kind, payload)
+                BookReportKind.GSTR1 -> gstr1(kind, payload)
+                BookReportKind.GSTR3B -> gstr3b(kind, payload)
+                BookReportKind.STOCK_SUMMARY -> stockSummary(kind, payload)
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Payload helpers. JSON nulls arrive as null; every accessor is total.
+// ---------------------------------------------------------------------------
+
+private fun Map<String, Any?>.obj(key: String): Map<String, Any?>? =
+    (this[key] as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+
+private fun Map<String, Any?>.rows(key: String): List<Map<String, Any?>>? =
+    (this[key] as? List<*>)?.mapNotNull { item ->
+        (item as? Map<*, *>)?.entries?.associate { it.key.toString() to it.value }
+    }
+
+private fun Map<String, Any?>.text(key: String): String? =
+    this[key]?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+
+private fun Map<String, Any?>.bool(key: String): Boolean? = when (val value = this[key]) {
+    is Boolean -> value
+    is Number -> value.toInt() != 0
+    is String -> value == "true" || value == "1"
+    else -> null
+}
+
+/** Integer paise only: a decimal or non-numeric value is malformed, not zero. */
+private fun Map<String, Any?>.paise(key: String): Long? = integralLong(this[key])
+
+private fun integralLong(value: Any?): Long? = when (value) {
+    is Int -> value.toLong()
+    is Long -> value
+    is Short -> value.toLong()
+    is Byte -> value.toLong()
+    is Float -> value.toDouble().takeIf { it % 1.0 == 0.0 }?.toLong()
+    is Double -> value.takeIf { it.isFinite() && it % 1.0 == 0.0 }?.toLong()
+    is String -> value.toLongOrNull()
+    else -> null
+}
+
+/** GST report amounts are already rupee values, not paise. */
+private fun rupeeValue(value: Any?): ReportValue.Rupees? {
+    val amount = when (value) {
+        is Int -> BigDecimal(value)
+        is Long -> BigDecimal.valueOf(value)
+        is Float -> value.toDouble().takeIf { it.isFinite() }?.let(::BigDecimal)
+        is Double -> value.takeIf { it.isFinite() }?.let(::BigDecimal)
+        is String -> value.toBigDecimalOrNull()
+        else -> null
+    } ?: return null
+    return ReportValue.ofRupees(amount)
+}
+
+private fun Map<String, Any?>.rupees(key: String): ReportValue.Rupees? = rupeeValue(this[key])
+
+private fun Map<String, Any?>.periodRange(): ReportPeriod.Range? {
+    val period = obj("period") ?: return null
+    val from = period.text("from") ?: return null
+    val to = period.text("to") ?: return null
+    return ReportPeriod.Range(from, to).takeIf { it.isValid() }
+}
+
+private fun Map<String, Any?>.filingMonth(): ReportPeriod.FilingMonth? {
+    val fp = text("fp") ?: return null
+    if (!Regex("^[0-9]{6}$").matches(fp)) return null
+    val month = fp.substring(0, 2).toIntOrNull() ?: return null
+    val year = fp.substring(2).toIntOrNull() ?: return null
+    return ReportPeriod.FilingMonth(year, month).takeIf { it.isValid() }
+}
+
+/**
+ * Server timestamps are UTC. Indian books display the IST calendar date, so a
+ * 20:00 UTC voucher correctly belongs to the next day in India.
+ */
+private fun istDate(raw: String?): String? {
+    val value = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val dateOnly = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    if (Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(value)) {
+        val parsed = runCatching { dateOnly.parse(value) }.getOrNull() ?: return null
+        return value.takeIf { dateOnly.format(parsed) == value }
+    }
+    // The server stores UTC timestamps. Indian books display the IST calendar
+    // date, so a 20:00 UTC voucher correctly belongs to the next day in India.
+    val timestamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    val parsed = runCatching {
+        timestamp.parse(value.replace('T', ' ').take(19))
+    }.getOrNull() ?: return null
+    val ist = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+    }
+    return ist.format(parsed)
+}
+
+private fun dateValue(raw: String?): ReportValue? =
+    istDate(raw)?.let { ReportValue.Date(it) }
+
+private fun textValue(raw: Any?): ReportValue =
+    ReportValue.Text(raw?.toString().orEmpty())
+
+/** Server-reported document/sync state, rendered as a semantic chip. */
+private fun statusValue(raw: Any?): ReportValue.Status? = when (raw?.toString()?.lowercase()) {
+    "paid" -> ReportValue.Status(R.string.report_status_paid, StatusTone.POSITIVE)
+    "partial", "partially_paid" -> ReportValue.Status(R.string.report_status_partial, StatusTone.WARNING)
+    "overdue" -> ReportValue.Status(R.string.report_status_overdue, StatusTone.NEGATIVE)
+    "synced", "posted" -> ReportValue.Status(R.string.report_status_synced, StatusTone.POSITIVE)
+    "queued", "pending" -> ReportValue.Status(R.string.report_status_queued, StatusTone.NEUTRAL)
+    else -> null
+}
+
+private fun metric(label: Int, value: ReportValue.Rupees): ReportField =
+    ReportField(label, value)
+
+// ---------------------------------------------------------------------------
+// Per-report mapping
+// ---------------------------------------------------------------------------
+
+private fun trialBalance(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val accounts = payload.rows("accounts") ?: return null
+    val totalDebit = payload.paise("totalDebit") ?: return null
+    val totalCredit = payload.paise("totalCredit") ?: return null
+    val net = payload.paise("net") ?: return null
+    val balanced = payload.bool("balanced") ?: return null
+
+    val rows = accounts.map { account ->
+        val debit = account.paise("debit_paise") ?: return null
+        val credit = account.paise("credit_paise") ?: return null
+        val balance = account.paise("balance_paise") ?: return null
+        ReportRow(
+            title = textValue(account.text("name") ?: account.text("code").orEmpty()),
+            metadata = listOfNotNull(account.text("code")?.let(ReportValue::Text)),
+            fields = listOf(
+                ReportField(R.string.report_debit, ReportValue.ofPaise(debit)),
+                ReportField(R.string.report_credit, ReportValue.ofPaise(credit)),
+                ReportField(R.string.report_balance, ReportValue.ofPaise(balance)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = null,
+        notice = if (balanced) R.string.report_balanced else R.string.report_out_of_balance,
+        metrics = listOf(
+            metric(R.string.report_total_debit, ReportValue.ofPaise(totalDebit)),
+            metric(R.string.report_total_credit, ReportValue.ofPaise(totalCredit)),
+            metric(R.string.report_net, ReportValue.ofPaise(net)),
+        ),
+        sections = listOf(ReportSection(R.string.report_accounts, rows)),
+        validationIssues = emptyList(),
+        isEmpty = accounts.isEmpty(),
+    )
+}
+
+private fun dayBook(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val vouchers = payload.rows("vouchers") ?: return null
+    val totals = payload.obj("totals") ?: return null
+    val debit = totals.paise("debit_paise") ?: return null
+    val credit = totals.paise("credit_paise") ?: return null
+
+    val rows = vouchers.map { voucher ->
+        val lines = voucher.rows("lines").orEmpty().map { line ->
+            ReportRow(
+                title = textValue(line.text("account_name") ?: line.text("account_code").orEmpty()),
+                metadata = listOfNotNull(
+                    line.text("account_code")?.let(ReportValue::Text),
+                ),
+                fields = listOf(
+                    ReportField(R.string.report_debit, ReportValue.ofPaise(line.paise("debit_paise") ?: 0)),
+                    ReportField(R.string.report_credit, ReportValue.ofPaise(line.paise("credit_paise") ?: 0)),
+                ),
+            )
+        }
+        ReportRow(
+            title = textValue(voucher.text("ref") ?: voucher.text("type").orEmpty()),
+            metadata = listOfNotNull(
+                dateValue(voucher.text("date")),
+                voucher.text("type")?.let(ReportValue::Text),
+            ),
+            details = lines,
+            fields = listOf(
+                ReportField(R.string.report_debit, ReportValue.ofPaise(voucher.paise("debit_paise") ?: 0)),
+                ReportField(R.string.report_credit, ReportValue.ofPaise(voucher.paise("credit_paise") ?: 0)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = null,
+        metrics = listOf(
+            metric(R.string.report_total_debit, ReportValue.ofPaise(debit)),
+            metric(R.string.report_total_credit, ReportValue.ofPaise(credit)),
+        ),
+        sections = listOf(ReportSection(R.string.report_vouchers, rows)),
+        validationIssues = emptyList(),
+        isEmpty = vouchers.isEmpty(),
+    )
+}
+
+private fun cashBook(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val opening = payload.paise("opening_paise") ?: return null
+    val closing = payload.paise("closing_paise") ?: return null
+    val totals = payload.obj("totals") ?: return null
+    val receipts = totals.paise("receipts_paise") ?: return null
+    val payments = totals.paise("payments_paise") ?: return null
+    val entries = payload.rows("entries") ?: return null
+
+    val rows = entries.map { entry ->
+        val running = entry.paise("running_balance_paise") ?: return null
+        ReportRow(
+            title = textValue(entry.text("ref") ?: entry.text("narration").orEmpty()),
+            metadata = listOfNotNull(dateValue(entry.text("date"))),
+            fields = listOf(
+                ReportField(R.string.report_running_balance, ReportValue.ofPaise(running)),
+                ReportField(R.string.report_receipt, ReportValue.ofPaise(entry.paise("receipt_paise") ?: 0)),
+                ReportField(R.string.report_payment, ReportValue.ofPaise(entry.paise("payment_paise") ?: 0)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = null,
+        metrics = listOf(
+            metric(R.string.report_closing_balance, ReportValue.ofPaise(closing)),
+            metric(R.string.report_opening_balance, ReportValue.ofPaise(opening)),
+            metric(R.string.report_receipts, ReportValue.ofPaise(receipts)),
+            metric(R.string.report_payments, ReportValue.ofPaise(payments)),
+        ),
+        sections = listOf(ReportSection(R.string.report_cash_entries, rows)),
+        validationIssues = emptyList(),
+        isEmpty = entries.isEmpty(),
+    )
+}
+
+private fun profitAndLoss(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val netProfit = payload.paise("net_profit_paise") ?: return null
+    val grossProfit = payload.paise("gross_profit_paise") ?: return null
+    val costOfGoods = payload.paise("cost_of_goods_sold_paise") ?: return null
+    val revenue = payload.obj("revenue")
+    val revenueTotal = revenue?.paise("total_paise") ?: 0L
+    val expenses = payload.rows("expenses").orEmpty()
+
+    val revenueSection = ReportSection(
+        R.string.report_revenue,
+        listOf(
+            ReportRow(
+                title = ReportValue.Label(R.string.report_goods_revenue),
+                fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(revenue?.paise("goods_paise") ?: 0))),
+            ),
+            ReportRow(
+                title = ReportValue.Label(R.string.report_service_revenue),
+                fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(revenue?.paise("services_paise") ?: 0))),
+            ),
+            ReportRow(
+                title = ReportValue.Label(R.string.report_other_revenue),
+                fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(revenue?.paise("other_paise") ?: 0))),
+            ),
+        ),
+    )
+    val costSection = ReportSection(
+        R.string.report_cost_of_sales,
+        listOf(
+            ReportRow(
+                title = ReportValue.Label(R.string.report_cost_of_goods_sold),
+                fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(costOfGoods))),
+            ),
+        ),
+    )
+    val expenseSection = ReportSection(
+        R.string.report_expenses,
+        expenses.map { expense ->
+            ReportRow(
+                title = textValue(expense.text("name") ?: expense.text("code").orEmpty()),
+                metadata = listOfNotNull(expense.text("code")?.let(ReportValue::Text)),
+                fields = listOf(
+                    ReportField(R.string.report_amount, ReportValue.ofPaise(expense.paise("amount_paise") ?: 0)),
+                ),
+            )
+        },
+    )
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = if (payload.bool("zero_cost_opening_stock_caveat") == true) {
+            R.string.report_opening_stock_caveat
+        } else null,
+        metrics = listOf(
+            metric(R.string.report_net_profit, ReportValue.ofPaise(netProfit)),
+            metric(R.string.report_gross_profit, ReportValue.ofPaise(grossProfit)),
+            metric(R.string.report_revenue, ReportValue.ofPaise(revenueTotal)),
+        ),
+        sections = listOf(revenueSection, costSection, expenseSection),
+        validationIssues = emptyList(),
+        isEmpty = revenueTotal == 0L && expenses.isEmpty() && netProfit == 0L,
+    )
+}
+
+private fun balanceSheet(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val asOf = payload.text("as_of") ?: payload.obj("period")?.text("to") ?: return null
+    if (!ReportPeriod.AsOf(asOf).isValid()) return null
+    val balanced = payload.bool("balanced") ?: return null
+    val assets = payload.obj("assets")?.rows("accounts") ?: return null
+    val liabilities = payload.obj("liabilities")?.rows("accounts") ?: return null
+    val equity = payload.obj("equity")?.rows("accounts") ?: return null
+    val earnings = payload.paise("earnings_to_date_paise") ?: 0L
+
+    fun accountRows(accounts: List<Map<String, Any?>>): List<ReportRow>? {
+        val rows = mutableListOf<ReportRow>()
+        for (account in accounts) {
+            val closing = account.paise("closing_paise") ?: return null
+            rows += ReportRow(
+                title = textValue(account.text("name") ?: account.text("code").orEmpty()),
+                metadata = listOfNotNull(account.text("code")?.let(ReportValue::Text)),
+                fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(closing))),
+            )
+        }
+        return rows
+    }
+
+    val sections = listOf(
+        ReportSection(R.string.report_assets, accountRows(assets) ?: return null),
+        ReportSection(R.string.report_liabilities, accountRows(liabilities) ?: return null),
+        ReportSection(R.string.report_equity, accountRows(equity) ?: return null),
+    )
+    val totals = payload.obj("totals")
+    return BookReportPresentation(
+        kind = kind,
+        period = ReportPeriod.AsOf(asOf),
+        notice = if (balanced) R.string.report_balanced else R.string.report_out_of_balance,
+        metrics = listOfNotNull(
+            totals?.paise("assets_paise")?.let { metric(R.string.report_total_assets, ReportValue.ofPaise(it)) },
+            totals?.paise("liabilities_and_equity_paise")?.let {
+                metric(R.string.report_total_liabilities_equity, ReportValue.ofPaise(it))
+            },
+            metric(R.string.report_earnings_to_date, ReportValue.ofPaise(earnings)),
+        ),
+        sections = sections,
+        validationIssues = emptyList(),
+        isEmpty = assets.isEmpty() && liabilities.isEmpty() && equity.isEmpty() && earnings == 0L,
+    )
+}
+
+private fun salesRegister(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val documents = payload.rows("documents") ?: return null
+    val totals = payload.obj("totals")
+    val rows = documents.map { document ->
+        val total = document.paise("total_paise") ?: return null
+        val isCreditNote = document.text("document_type") == "credit_note"
+        ReportRow(
+            title = textValue(document.text("document_no") ?: document.text("invoice_no").orEmpty()),
+            metadata = listOfNotNull(
+                dateValue(document.text("document_date") ?: document.text("sold_at")),
+                ReportValue.Label(
+                    if (isCreditNote) R.string.report_credit_note else R.string.report_invoice,
+                ),
+                statusValue(document.text("status") ?: document.text("payment_status")),
+            ),
+            fields = listOf(ReportField(R.string.report_total, ReportValue.ofPaise(total))),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = null,
+        metrics = listOfNotNull(
+            totals?.paise("total_paise")?.let { metric(R.string.report_total_sales, ReportValue.ofPaise(it)) },
+            totals?.paise("taxable_paise")?.let { metric(R.string.report_taxable_value, ReportValue.ofPaise(it)) },
+        ),
+        sections = listOf(ReportSection(R.string.report_documents, rows)),
+        validationIssues = emptyList(),
+        isEmpty = documents.isEmpty(),
+    )
+}
+
+private fun purchaseRegister(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val purchases = payload.rows("purchases") ?: return null
+    val totals = payload.obj("totals")
+    val rows = purchases.map { purchase ->
+        val total = purchase.paise("total_paise") ?: return null
+        ReportRow(
+            title = textValue(purchase.text("supplier_inv_no").orEmpty()),
+            metadata = listOfNotNull(
+                dateValue(purchase.text("invoice_date")) ?: ReportValue.Text(""),
+                textValue(purchase.text("supplier_name").orEmpty()),
+                statusValue(purchase.text("status") ?: purchase.text("payment_status")),
+            ),
+            fields = listOf(ReportField(R.string.report_total, ReportValue.ofPaise(total))),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = null,
+        metrics = listOfNotNull(
+            totals?.paise("total_paise")?.let { metric(R.string.report_total_purchases, ReportValue.ofPaise(it)) },
+            totals?.paise("taxable_paise")?.let { metric(R.string.report_taxable_value, ReportValue.ofPaise(it)) },
+        ),
+        sections = listOf(ReportSection(R.string.report_documents, rows)),
+        validationIssues = emptyList(),
+        isEmpty = purchases.isEmpty(),
+    )
+}
+
+private fun validationIssues(payload: Map<String, Any?>): Pair<Boolean, List<ReportValidationIssue>> {
+    val validation = payload.obj("validation") ?: return true to emptyList()
+    val ok = validation.bool("ok") != false
+    val issues = validation.rows("errors").orEmpty().map { error ->
+        ReportValidationIssue(
+            message = error.text("message") ?: "",
+            references = (error["client_refs"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
+        )
+    }
+    return ok to issues
+}
+
+private fun gstr1(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val month = payload.filingMonth() ?: return null
+    val (ok, issues) = validationIssues(payload)
+    val data = payload.obj("data")
+
+    fun section(title: Int, key: String, fields: (Map<String, Any?>) -> List<ReportField>): ReportSection? {
+        val rows = data?.rows(key).orEmpty()
+        if (rows.isEmpty()) return null
+        return ReportSection(title, rows.map { row ->
+            ReportRow(
+                title = textValue(
+                    row.text("ctin") ?: row.text("pos") ?: row.text("hsn_sc") ?: row.text("nt_num").orEmpty(),
+                ),
+                fields = fields(row),
+            )
+        })
+    }
+
+    val sections = listOfNotNull(
+        section(R.string.report_gstr_b2b, "b2b") { row ->
+            listOf(ReportField(R.string.report_taxable_value, rupeeOrZero(row.rupees("txval"))))
+        },
+        section(R.string.report_gstr_retail_supplies, "b2cs") { row ->
+            listOf(ReportField(R.string.report_taxable_value, rupeeOrZero(row.rupees("txval"))))
+        },
+        section(R.string.report_gstr_hsn, "hsn_b2c") { row ->
+            listOf(ReportField(R.string.report_taxable_value, rupeeOrZero(row.rupees("txval"))))
+        },
+        section(R.string.report_gstr_cdnr, "cdnr") { row ->
+            listOf(ReportField(R.string.report_taxable_value, rupeeOrZero(row.rupees("txval"))))
+        },
+        section(R.string.report_gstr_doc_issue, "doc_issue") { row ->
+            listOf(ReportField(R.string.report_total, rupeeOrZero(row.rupees("ttl"))))
+        },
+    )
+    return BookReportPresentation(
+        kind = kind,
+        period = month,
+        notice = if (ok) null else R.string.report_gstr_validation_failed,
+        metrics = listOfNotNull(
+            payload.text("gstin")?.let { ReportField(R.string.report_gstin, ReportValue.Text(it)) },
+        ),
+        sections = sections,
+        validationIssues = issues,
+        isEmpty = sections.isEmpty() && issues.isEmpty(),
+    )
+}
+
+private fun gstr3b(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val month = payload.filingMonth() ?: return null
+    val (ok, issues) = validationIssues(payload)
+    val data = payload.obj("data")
+    val outward = data?.obj("osup_det")
+    val itc = data?.obj("itc_elg")?.obj("net_itc")
+    val outwardValue = outward?.rupees("txval") ?: ReportValue.ofRupees(BigDecimal.ZERO)
+
+    fun taxRows(source: Map<String, Any?>?): List<ReportRow> = listOf(
+        Triple("iamt", R.string.report_igst, source?.rupees("iamt")),
+        Triple("camt", R.string.report_cgst, source?.rupees("camt")),
+        Triple("samt", R.string.report_sgst, source?.rupees("samt")),
+        Triple("csamt", R.string.report_cess, source?.rupees("csamt")),
+    ).mapNotNull { (_, label, amount) ->
+        if (amount == null || amount.value.compareTo(BigDecimal.ZERO) == 0) null
+        else ReportRow(
+            title = ReportValue.Label(label),
+            fields = listOf(ReportField(R.string.report_amount, amount)),
+        )
+    }
+
+    val sections = listOfNotNull(
+        outward?.takeIf { it.isNotEmpty() }?.let {
+            ReportSection(
+                R.string.report_gstr_outward,
+                listOf(
+                    ReportRow(
+                        title = ReportValue.Label(R.string.report_taxable_value),
+                        fields = listOf(ReportField(R.string.report_amount, outwardValue)),
+                    ),
+                ),
+            )
+        },
+        itc?.takeIf { it.isNotEmpty() }?.let {
+            val rows = taxRows(it)
+            if (rows.isEmpty()) null else ReportSection(R.string.report_gstr_net_itc, rows)
+        },
+    )
+    return BookReportPresentation(
+        kind = kind,
+        period = month,
+        notice = if (ok) null else R.string.report_gstr_validation_failed,
+        metrics = listOf(metric(R.string.report_gstr_taxable_turnover, outwardValue)),
+        sections = sections,
+        validationIssues = issues,
+        isEmpty = sections.isEmpty() && issues.isEmpty(),
+    )
+}
+
+private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val items = payload.rows("items") ?: return null
+    val totals = payload.obj("totals")
+    val rows = items.map { item ->
+        val quantity = item.paise("qty") ?: return null
+        val value = item.paise("value_paise") ?: return null
+        val low = item.bool("low_stock") == true
+        ReportRow(
+            title = textValue(item.text("name") ?: item.text("item_name").orEmpty()),
+            metadata = listOfNotNull(
+                item.text("code")?.let(ReportValue::Text),
+                if (low) ReportValue.Status(R.string.report_low_stock, StatusTone.WARNING) else null,
+            ),
+            fields = listOf(
+                ReportField(R.string.report_quantity, ReportValue.Text(quantity.toString())),
+                ReportField(R.string.report_value, ReportValue.ofPaise(value)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = null,
+        metrics = listOfNotNull(
+            totals?.paise("value_paise")?.let { metric(R.string.report_stock_value, ReportValue.ofPaise(it)) },
+        ),
+        sections = listOf(ReportSection(R.string.report_stock_items, rows)),
+        validationIssues = emptyList(),
+        isEmpty = items.isEmpty(),
+    )
+}
+
+private fun rupeeOrZero(value: ReportValue.Rupees?): ReportValue =
+    value ?: ReportValue.ofRupees(BigDecimal.ZERO)
