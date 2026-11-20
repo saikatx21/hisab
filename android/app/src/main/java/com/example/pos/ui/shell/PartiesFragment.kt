@@ -609,6 +609,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
             when (result) {
                 is PosApi.PartyImportResult.Ok -> {
+                    // Do not leave the party list scoped to a prior search or
+                    // customer/supplier filter; it can hide rows just imported.
+                    searchQuery = ""
+                    selectedType = null
                     Toast.makeText(
                         requireContext(),
                         getString(R.string.party_import_success, result.created, result.totalRows, result.errors),

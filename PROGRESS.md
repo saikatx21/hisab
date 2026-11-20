@@ -20,13 +20,22 @@ Discount Type and Sale Discount are stored verbatim and do not alter sale price
 or GST. `docs/ARCHITECTURE_MAP.md` now points to these paths and tests; `AGENTS.md`
 already requires updating the map for feature file changes.
 
-**Verified so far:** `node --test test/bulkimport.test.js test/bulk-import-http.test.js`
-passed 31/31; `node --check src/index.js` and `node --check src/items.js` passed.
-Still run the full Worker unit suite, Android verification if SDK is available,
-Wrangler dry-run, inspect the final diff, and decide whether to deploy/push. User
-reports Wrangler login succeeded. Do not print or inspect secret values. The
-earlier unauthenticated `/items` HTTP 401 is the API auth response, not a Wrangler
-CLI login error.
+**Verified:** the Worker unit suite passed 628/628; planner/import route tests
+passed 32/32 for this party-import fix. Wrangler dry-run and the production
+deployment succeeded; migration 0049 is applied. Android build verification and
+a signed APK are still pending because this checkout has neither Gradle nor a
+Gradle wrapper, and Codemagic dashboard access was unavailable. Do not print or
+inspect secret values. The unauthenticated `/items` HTTP 401 is the API auth
+response, not a Wrangler CLI login error.
+
+**Party import visibility fix:** after a successful import, clear stale party
+search/type filters before reloading so new customers/suppliers do not remain
+hidden. The party import prompt now names the sample template fields. Regression
+coverage remains in `worker/test/bulkimport.test.js` and
+`worker/test/bulk-import-http.test.js`; Android build verification is pending.
+Codemagic `android-fast-verify` now also triggers on pushes to
+`feat/p6-secure-onboarding`, building a signed `com.hisab.pos` artifact with the
+permanent release key. Non-tag branch builds do not create GitHub releases.
 
 **Template fields (headings only; do not import demo rows):** item: Item Code,
 Item Name, HSN, Sale Price, Purchase Price, Discount Type, Sale Discount,

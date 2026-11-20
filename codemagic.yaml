@@ -27,8 +27,11 @@
 #      never replace `hisab-upload-key`. Generate it privately with keytool and
 #      keep an independent backup; never commit the keystore or passwords.
 #
-# `android-fast-verify` is triggered by a version tag after the keystore is
-# configured and uses free individual-plan `mac_mini_m2`.
+# `android-fast-verify` builds the stable signed release for the active Phase 6
+# feature branch and for version tags. Branch builds retain the APK as a
+# Codemagic artifact; only tagged builds enter the GitHub Release publishing
+# step. It uses the permanent `hisab-upload-key` and free individual-plan
+# `mac_mini_m2`.
 # Linux X2 is faster but requires a billing-enabled Codemagic plan.
 # Push a v* tag     -> the opt-in release workflow publishes to GitHub Releases.
 
@@ -107,7 +110,11 @@ workflows:
 
     triggering:
       events:
+        - push
         - tag
+      branch_patterns:
+        - pattern: feat/p6-secure-onboarding
+          include: true
       tag_patterns:
         - pattern: 'v*'
           include: true
