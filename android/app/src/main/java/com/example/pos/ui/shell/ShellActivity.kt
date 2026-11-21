@@ -144,6 +144,17 @@ class ShellActivity : AppCompatActivity() {
         if (dest.opensTill) openTill() else nav.selectedItemId = menuIdFor(dest)
     }
 
+    /** Keep the shared-device lock from treating Android's document picker as leaving Hisab. */
+    fun launchDocumentPicker(launch: () -> Unit) {
+        inactivityLock.prepareForDocumentPicker()
+        try {
+            launch()
+        } catch (error: RuntimeException) {
+            inactivityLock.cancelDocumentPickerTransition()
+            throw error
+        }
+    }
+
     /**
      * Push the service workspace as a detail screen over the current tab. It is
      * not a tab itself: it is a read-only Phase 3 presentation reached from More,

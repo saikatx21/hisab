@@ -16,6 +16,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+data class ImportRowIssue(val line: Int?, val message: String)
+
 /**
  * Client for the POS Worker API (Cloudflare Workers + D1).
  *
@@ -38,6 +40,17 @@ object PosApi {
         .build()
 
     private val JSON = "application/json".toMediaType()
+
+    private fun importRowIssues(body: JSONObject?): List<ImportRowIssue> {
+        val errors = body?.optJSONArray("errors") ?: return emptyList()
+        return (0 until errors.length()).mapNotNull { index ->
+            val row = errors.optJSONObject(index) ?: return@mapNotNull null
+            val message = row.optString("error").trim().takeIf(String::isNotBlank)
+                ?: return@mapNotNull null
+            val line = row.optInt("line", 0).takeIf { it > 0 }
+            ImportRowIssue(line, message)
+        }
+    }
 
     /** Session requests must stay in the signed-in company; legacy calls use the till token. */
     private fun Request.Builder.auth() = header(
@@ -1038,10 +1051,19 @@ object PosApi {
     }
 
     sealed class ItemImportResult {
-        data class Ok(val totalRows: Int, val created: Int, val errors: Int) : ItemImportResult()
+        data class Ok(
+            val totalRows: Int,
+            val created: Int,
+            val errors: Int,
+            val issues: List<ImportRowIssue> = emptyList(),
+        ) : ItemImportResult()
         object NotSignedIn : ItemImportResult()
         object NetworkError : ItemImportResult()
-        data class Rejected(val code: Int, val message: String) : ItemImportResult()
+        data class Rejected(
+            val code: Int,
+            val message: String,
+            val issues: List<ImportRowIssue> = emptyList(),
+        ) : ItemImportResult()
     }
 
     /** Import validated catalogue rows; the Worker returns a per-row report. */
@@ -1064,22 +1086,32 @@ object PosApi {
                     val message = body?.optString("error", "")?.ifBlank { null }
                         ?: body?.optJSONArray("errors")?.optJSONObject(0)?.optString("error", "")?.ifBlank { null }
                         ?: "server error ${res.code}"
-                    return@use ItemImportResult.Rejected(res.code, message)
+                    return@use ItemImportResult.Rejected(res.code, message, importRowIssues(body))
                 }
                 ItemImportResult.Ok(
                     totalRows = body?.optInt("total_rows", 0) ?: 0,
                     created = body?.optInt("created", 0) ?: 0,
                     errors = body?.optJSONArray("errors")?.length() ?: 0,
+                    issues = importRowIssues(body),
                 )
             }
         }.getOrDefault(ItemImportResult.NetworkError)
     }
 
     sealed class PartyImportResult {
-        data class Ok(val totalRows: Int, val created: Int, val errors: Int) : PartyImportResult()
+        data class Ok(
+            val totalRows: Int,
+            val created: Int,
+            val errors: Int,
+            val issues: List<ImportRowIssue> = emptyList(),
+        ) : PartyImportResult()
         object NotSignedIn : PartyImportResult()
         object NetworkError : PartyImportResult()
-        data class Rejected(val code: Int, val message: String) : PartyImportResult()
+        data class Rejected(
+            val code: Int,
+            val message: String,
+            val issues: List<ImportRowIssue> = emptyList(),
+        ) : PartyImportResult()
     }
 
     /** Import validated party rows; opening balances are posted by the Worker ledger route. */
@@ -1102,12 +1134,13 @@ object PosApi {
                     val message = body?.optString("error", "")?.ifBlank { null }
                         ?: body?.optJSONArray("errors")?.optJSONObject(0)?.optString("error", "")?.ifBlank { null }
                         ?: "server error ${res.code}"
-                    return@use PartyImportResult.Rejected(res.code, message)
+                    return@use PartyImportResult.Rejected(res.code, message, importRowIssues(body))
                 }
                 PartyImportResult.Ok(
                     totalRows = body?.optInt("total_rows", 0) ?: 0,
                     created = body?.optInt("created", 0) ?: 0,
                     errors = body?.optJSONArray("errors")?.length() ?: 0,
+                    issues = importRowIssues(body),
                 )
             }
         }.getOrDefault(PartyImportResult.NetworkError)

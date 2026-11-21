@@ -124,10 +124,12 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 .setMessage(R.string.party_import_format)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.choose_file) { _, _ ->
-                    importPartiesLauncher.launch(arrayOf(
-                        "text/csv", "application/csv", "application/vnd.ms-excel",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                    ))
+                    launchDocumentPicker {
+                        importPartiesLauncher.launch(arrayOf(
+                            "text/csv", "application/csv", "application/vnd.ms-excel",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                        ))
+                    }
                 }
                 .show()
         }
@@ -642,7 +644,15 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     selectedType = null
                     Toast.makeText(
                         requireContext(),
-                        getString(R.string.party_import_success, result.created, result.totalRows, result.errors),
+                        getString(
+                            R.string.party_import_success,
+                            result.created,
+                            result.totalRows,
+                            result.errors,
+                            ImportReportPolicy.summary(result.issues).let {
+                                if (it.isBlank()) "" else "\n$it"
+                            },
+                        ),
                         Toast.LENGTH_LONG,
                     ).show()
                     render()
@@ -652,8 +662,20 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 PosApi.PartyImportResult.NetworkError ->
                     Toast.makeText(requireContext(), R.string.parties_network_error, Toast.LENGTH_LONG).show()
                 is PosApi.PartyImportResult.Rejected ->
-                    Toast.makeText(requireContext(), getString(R.string.party_import_failed, result.message), Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        requireContext(),
+                        getString(
+                            R.string.party_import_failed,
+                            ImportReportPolicy.failureText(result.message, result.issues),
+                        ),
+                        Toast.LENGTH_LONG,
+                    ).show()
             }
         }
+    }
+
+    private fun launchDocumentPicker(launch: () -> Unit) {
+        val shell = activity as? ShellActivity
+        if (shell == null) launch() else shell.launchDocumentPicker(launch)
     }
 }

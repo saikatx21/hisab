@@ -301,6 +301,9 @@ test('login requires a second factor and creates one scoped session', async t =>
   assert.equal(result.status, 200);
   assert.equal((await result.json()).user.company_id, user.company_id);
   assert.equal((await prove()).status, 409);
+  const rejectedSetup = await post('/auth/totp/start', {password: 'wrong-password'}, token);
+  assert.equal(rejectedSetup.status, 401);
+  assert.equal((await rejectedSetup.json()).error, 'incorrect password');
   const enrollment = await (await post('/auth/totp/start', {password: 'password1'}, token)).json();
   assert.ok(enrollment.uri.startsWith('otpauth://'));
   const codes = await (await post('/auth/totp/confirm', {otp: await generateTotp(enrollment.secret)}, token)).json();

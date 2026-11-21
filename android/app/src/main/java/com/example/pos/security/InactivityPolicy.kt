@@ -16,21 +16,36 @@ class InactivityPolicy(
 
     private var lastActivityAtMs: Long? = null
     private var backgrounded = false
+    private var nextPauseIsInternal = false
 
     fun start(nowMs: Long) {
         lastActivityAtMs = nowMs
         backgrounded = false
+        nextPauseIsInternal = false
     }
 
     fun recordActivity(nowMs: Long) {
         check(lastActivityAtMs != null) { "Policy must be started before activity" }
         lastActivityAtMs = nowMs
         backgrounded = false
+        nextPauseIsInternal = false
+    }
+
+    /** Mark the next Activity pause as an in-app file-picker transition. */
+    fun markNextPauseInternalTransition() {
+        check(lastActivityAtMs != null) { "Policy must be started before a transition" }
+        nextPauseIsInternal = true
+    }
+
+    fun cancelNextPauseInternalTransition() {
+        nextPauseIsInternal = false
     }
 
     fun markBackgrounded(internalTransition: Boolean = false) {
         check(lastActivityAtMs != null) { "Policy must be started before backgrounding" }
-        if (!internalTransition) backgrounded = true
+        val isInternal = internalTransition || nextPauseIsInternal
+        nextPauseIsInternal = false
+        if (!isInternal) backgrounded = true
     }
 
     fun shouldLock(nowMs: Long): Boolean {

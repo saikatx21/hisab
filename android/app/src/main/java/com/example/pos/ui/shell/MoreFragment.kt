@@ -329,10 +329,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         MaterialAlertDialogBuilder(context)
             .setTitle(R.string.two_factor_title)
             .setView(body)
-            .setPositiveButton(R.string.login_action) { _, _ ->
+            .setPositiveButton(R.string.login_action) { dialog, _ ->
+                // Read the field before the dialog closes. The request runs on
+                // Dispatchers.IO after Android detaches the dialog's view tree.
+                val enteredPassword = password.text?.toString().orEmpty()
+                dialog.dismiss()
                 viewLifecycleOwner.lifecycleScope.launch {
                     val enrollment = withContext(Dispatchers.IO) {
-                        PosApi.startTotp(password.text?.toString().orEmpty())
+                        PosApi.startTotp(enteredPassword)
                     }
                     if (enrollment.enrollment == null) {
                         Toast.makeText(

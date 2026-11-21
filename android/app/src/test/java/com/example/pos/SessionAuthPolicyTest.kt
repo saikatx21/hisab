@@ -21,6 +21,13 @@ class SessionAuthPolicyTest {
         assertTrue(body.contains("p\\\\ass"))
     }
 
+    @Test fun authenticatorSetupPreservesPasswordWhitespaceAndEscapesJson() {
+        assertEquals(
+            "{\"password\":\" p\\\"ass\\\\word \"}",
+            SessionAuthPolicy.totpStartBody(" p\"ass\\word "),
+        )
+    }
+
     @Test fun buildsCompanyScopedLoginBody() {
         val body = SessionAuthPolicy.loginBody("Acme-Shop", "owner", "longpass")
         assertTrue(body.contains("\"company_code\":\"acme-shop\""))

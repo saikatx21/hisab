@@ -1,6 +1,19 @@
 # POS Hybrid — Development Progress Tracker
 
-**Last Updated:** 2026-11-20
+**Last Updated:** 2026-11-21
+
+## Current continuation — Android authenticator and bulk import usability — 2026-11-21
+
+**Phase:** 6. **Branch:** feat/p6-secure-onboarding.
+
+- Android document-picker pauses are now marked as internal transitions, so choosing an item, opening-stock, or party spreadsheet does not immediately trigger the shared-device fingerprint lock. A genuine background pause still locks; the picker exemption is consumed once.
+- Authenticator setup snapshots the password before the dialog closes, and the prompt now identifies it as the Hisab account password. The Worker verifies this password against the linked person account; its fixture accepts the correct password and rejects an incorrect one. The user's exact server error is still needed to distinguish an account-link issue from a credential issue.
+- Android bulk imports use the document provider MIME type when a selected file has no extension. Item and party results now show up to three server row errors, including when every row is rejected, to explain why nothing appeared.
+- Item and party opening values continue through existing Worker validations and ledger posting; no posting logic or schema changed.
+
+**Verification:** targeted Worker tests passed 43/43 (signup OTP, bulk import HTTP, and import planning). Full Worker unit suite produced 630 pass and 1 fail: an unrelated field-encryption assertion expects a bank account number at worker/test/field-encryption.test.js line 411. Android unit/build checks are unavailable in this checkout because it has neither Gradle nor android/gradlew; rerun the Android cloud workflow.
+
+**Follow-up:** if authenticator setup still fails, capture the exact error text shown by the app. Do not share the password or recovery codes.
 
 ## Latest continuation — email OTP and authenticator UX — 2026-11-20
 

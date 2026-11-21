@@ -72,10 +72,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
                 showCsvHelp(R.string.item_import, R.string.item_import_format) {
-                    importItemsLauncher.launch(arrayOf(
-                        "text/csv", "application/csv", "application/vnd.ms-excel",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                    ))
+                    launchDocumentPicker {
+                        importItemsLauncher.launch(arrayOf(
+                            "text/csv", "application/csv", "application/vnd.ms-excel",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                        ))
+                    }
                 }
             }
         }
@@ -84,7 +86,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
                 showCsvHelp(R.string.stock_import, R.string.stock_import_format) {
-                    importStockLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                    launchDocumentPicker {
+                        importStockLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                    }
                 }
             }
         }
@@ -363,6 +367,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                                 result.created,
                                 result.totalRows,
                                 result.errors,
+                                ImportReportPolicy.summary(result.issues).let {
+                                    if (it.isBlank()) "" else "\n$it"
+                                },
                             ),
                             Snackbar.LENGTH_LONG,
                         ).show()
@@ -374,7 +381,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     PosApi.ItemImportResult.NetworkError ->
                         Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
                     is PosApi.ItemImportResult.Rejected ->
-                        Snackbar.make(b.root, getString(R.string.item_import_failed, result.message), Snackbar.LENGTH_LONG).show()
+                        Snackbar.make(
+                            b.root,
+                            getString(
+                                R.string.item_import_failed,
+                                ImportReportPolicy.failureText(result.message, result.issues),
+                            ),
+                            Snackbar.LENGTH_LONG,
+                        ).show()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -450,6 +464,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.choose_file) { _, _ -> choose() }
             .show()
+    }
+
+    private fun launchDocumentPicker(launch: () -> Unit) {
+        val shell = activity as? ShellActivity
+        if (shell == null) launch() else shell.launchDocumentPicker(launch)
     }
 
     /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */

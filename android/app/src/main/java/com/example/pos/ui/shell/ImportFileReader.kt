@@ -14,12 +14,8 @@ internal object ImportFileReader {
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0).orEmpty() else "" }
             .orEmpty()
-        val contentType = when (name.substringAfterLast('.', "").lowercase()) {
-            "csv" -> "text/csv"
-            "xls" -> "application/vnd.ms-excel"
-            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            else -> throw IllegalArgumentException("Choose a .csv, .xls or .xlsx file")
-        }
+        val contentType = ImportFileTypePolicy.contentType(name, context.contentResolver.getType(uri))
+            ?: throw IllegalArgumentException("Choose a .csv, .xls or .xlsx file")
         val output = ByteArrayOutputStream()
         context.contentResolver.openInputStream(uri)?.use { input ->
             val chunk = ByteArray(8192)

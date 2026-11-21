@@ -71,7 +71,7 @@
     <string name="item_import_requires_admin">Sign in as owner or admin to import items.</string>
     <string name="item_import_empty">The CSV file is empty.</string>
     <string name="item_import_working">Validating items on the server…</string>
-    <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.</string>
+    <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.%4$s</string>
     <string name="item_import_failed">Could not import items: %1$s</string>
     <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. The app reads the first worksheet of the file you choose and sends it to the server from the app; it does not copy your file into phone storage. Keep the first row as the field headers. Use id,name,kind,price_paise,gst_rate_bps,unit,tax_code. This creates catalogue items with zero stock; use opening stock import next.</string>
     <string name="stock_import">Import opening stock CSV</string>
@@ -313,7 +313,7 @@
 
     <string name="two_factor_title">Two-factor authentication</string>
     <string name="two_factor_subtitle">Require an authenticator code or emailed code when signing in.</string>
-    <string name="two_factor_password_prompt">Confirm your password to change two-factor authentication.</string>
+    <string name="two_factor_password_prompt">Enter the password for your Hisab account sign-in. Your phone PIN or fingerprint is not used for authenticator setup.</string>
     <string name="two_factor_scan">Add this account to Google Authenticator or Microsoft Authenticator, then enter the 6-digit code. Secret: %1$s</string>
     <string name="two_factor_enabled">Two-factor authentication is on.</string>
     <string name="two_factor_recovery_title">Recovery codes</string>

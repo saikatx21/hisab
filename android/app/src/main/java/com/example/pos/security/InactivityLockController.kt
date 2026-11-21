@@ -76,6 +76,14 @@ class InactivityLockController(
         if (!awaitingCredential) policy.markBackgrounded(internalTransition)
     }
 
+    fun prepareForDocumentPicker() {
+        policy.markNextPauseInternalTransition()
+    }
+
+    fun cancelDocumentPickerTransition() {
+        policy.cancelNextPauseInternalTransition()
+    }
+
     fun onUserInteraction() {
         if (!locked) {
             policy.recordActivity(System.currentTimeMillis())

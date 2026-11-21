@@ -45,6 +45,19 @@ class SecurityPolicyTest {
         assertFalse(policy.shouldLock(nowMs = 1_001L))
     }
 
+    @Test
+    fun document_picker_pause_is_internal_once_then_backgrounding_locks() {
+        val policy = InactivityPolicy(timeoutMs = 15_000L)
+        policy.start(nowMs = 1_000L)
+
+        policy.markNextPauseInternalTransition()
+        policy.markBackgrounded()
+        assertFalse(policy.shouldLock(nowMs = 1_001L))
+
+        policy.markBackgrounded()
+        assertTrue(policy.shouldLock(nowMs = 1_002L))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun inactivity_timeout_must_be_positive() {
         InactivityPolicy(timeoutMs = 0L)
