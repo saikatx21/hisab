@@ -73,7 +73,7 @@
     <string name="item_import_working">Validating items on the server…</string>
     <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.</string>
     <string name="item_import_failed">Could not import items: %1$s</string>
-    <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. The first worksheet is read; keep its first row as the field headers. Use id,name,kind,price_paise,gst_rate_bps,unit,tax_code. This creates catalogue items with zero stock; use opening stock import next.</string>
+    <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. The app reads the first worksheet of the file you choose and sends it to the server from the app; it does not copy your file into phone storage. Keep the first row as the field headers. Use id,name,kind,price_paise,gst_rate_bps,unit,tax_code. This creates catalogue items with zero stock; use opening stock import next.</string>
     <string name="stock_import">Import opening stock CSV</string>
     <string name="stock_import_working">Posting opening stock…</string>
     <string name="stock_import_success">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
@@ -387,13 +387,17 @@
 
     <string name="update_available_title">A Hisab update is available</string>
     <string name="update_required_title">Update Hisab to continue</string>
-    <string name="update_available_body">Version %1$s is available.
-
-%2$s
-
-Download it from the trusted Hisab link. The app will not install an APK by itself.</string>
+    <string name="update_available_body">Version %1$s is available.\n\n%2$s\n\nDownload it from the trusted Hisab link. The app will not install an APK by itself.</string>
     <string name="update_no_notes">This update includes improvements and fixes.</string>
     <string name="update_download">Open download link</string>
     <string name="update_later">Later</string>
     <string name="update_open_failed">No browser is available to open the Hisab download link.</string>
+
+    <!-- Sign-in / two-factor errors: the UI now prefers the server error text
+         (PosApi.lastLoginError) so a wrong-password failure, an
+         email-not-configured failure, or a network error each read differently. -->
+    <string name="login_failed">Sign-in failed.</string>
+    <string name="login_failed_check_credentials">Sign-in failed. Check your username and password.</string>
+    <string name="login_failed_email_not_configured">The app could not send your verification email. Ask the account owner to configure an email provider (Resend or Brevo API key) on the server, or use a different second-factor method.</string>
+    <string name="login_failed_reset_device">Could not open your phone’s lock settings. The app is locked by your screen lock; set one in Settings, then sign in again.</string>
 </resources>

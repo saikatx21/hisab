@@ -132,15 +132,17 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 .show()
         }
 
+        // A server-side import can add parties the current filter would hide.
+        // Reset stale search/filter state so the freshly imported rows are visible
+        // even when this fragment is opened from the cold (not directly after an
+        // import dialog dismissed).
+        searchQuery = ""
+        selectedType = null
         val requestSessionId = PosApi.customerLookupSessionId
         val filters = ViewPartyFiltersBinding.inflate(layoutInflater, b.pageBody, false)
         b.pageBody.addView(filters.root)
         filters.partySearch.setText(searchQuery)
-        filters.partyFilters.check(when (selectedType) {
-            PartyPolicy.PartyType.CUSTOMER -> R.id.party_filter_customers
-            PartyPolicy.PartyType.SUPPLIER -> R.id.party_filter_suppliers
-            null -> R.id.party_filter_all
-        })
+        filters.partyFilters.check(R.id.party_filter_all)
         val list = Sections.section(b.pageBody, getString(R.string.parties_section_list))
         var parties: List<PosApi.Party>? = null
         fun showFilteredParties() {
@@ -195,11 +197,36 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
             showFilteredParties()
         }
+        // While loading, also clear any stale state so a signed-in online open
+        // does not keep an old filter active if the user had one before.
+        if (filters.partyFilters.checkedChipId != R.id.party_filter_all) {
+            filters.partyFilters.check(R.id.party_filter_all)
+        }
         filters.refreshParties.setOnClickListener { render() }
         filters.partyResults.setText(R.string.parties_loading)
         Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
-            val loaded = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+            val loadAction = catalogLoadAction(PosApi.configured, PosApi.signedIn)
+            val loaded = when (loadAction) {
+                CatalogLoadAction.REFRESH_ONLINE_ONLY -> {
+                    withContext(Dispatchers.IO) { PosApi.fetchParties() }
+                }
+                else -> {
+                    // First show what is already cached on the device (if any),
+                    // then refresh in the background if the device is online.
+                    val cached = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+                    if (loadAction == CatalogLoadAction.CACHE_THEN_REFRESH) {
+                        // Best-effort background refresh; it must not disturb the
+                        // list the user can already see.
+                        launch {
+                            try {
+                                withContext(Dispatchers.IO) { PosApi.fetchParties() }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                    cached
+                }
+            }
             if (!isAdded) return@launch
             if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
                 render()

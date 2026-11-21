@@ -155,7 +155,13 @@ class InactivityLockController(
     }
 
     private fun showDeviceSecuritySettings() {
-        activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+        try {
+            activity.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+        } catch (_: Exception) {
+            // On some devices/themes this explicit intent is not resolvable.
+            // Failing here would otherwise crash the app while it is locked,
+            // which is worse than simply not opening the settings screen.
+        }
     }
 
     private fun keyguard(): KeyguardManager? =

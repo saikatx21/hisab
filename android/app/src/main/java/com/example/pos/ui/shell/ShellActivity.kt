@@ -18,6 +18,7 @@ import com.example.pos.security.InactivityLockController
 import com.example.pos.security.RootWarningDetector
 import com.example.pos.ui.ThemeManager
 import com.example.pos.update.ClientUpdate
+import com.example.pos.data.PosDb
 import com.example.pos.update.UpdateNoticePolicy
 import com.example.pos.update.UpdateNoticeStore
 import com.google.android.material.navigation.NavigationBarView
@@ -54,6 +55,18 @@ class ShellActivity : AppCompatActivity() {
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
         PosApi.restoreSession(this)
+        // After a restart, the device catalogue may still be scoped to a
+        // previous session. Sync it to the restored company so a freshly
+        // imported catalog/parties are not hidden behind stale scope or filters.
+        // This runs before any tab is shown.
+        lifecycleScope.launch {
+            if (!::inactivityLock.isInitialized) return@launch
+            if (PosApi.signedIn) {
+                withContext(Dispatchers.IO) {
+                    PosDb.switchCatalogScope(applicationContext, PosApi.currentCompanyId)
+                }
+            }
+        }
         // Every tab can show business figures; block screenshots and recordings.
         window.setFlags(
             WindowManager.LayoutParams.FLAG_SECURE,

@@ -110,12 +110,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 catalog = db.dao().products()
                 loaded = true
                 render()
-                if (catalogLoadAction(PosApi.configured) == CatalogLoadAction.CACHE_THEN_REFRESH) {
+                val loadAction = catalogLoadAction(PosApi.configured, PosApi.signedIn)
+                if (loadAction == CatalogLoadAction.CACHE_THEN_REFRESH) {
                     // Stock is also an online catalogue screen. Load the Room
                     // cache immediately, then refresh it without requiring the
                     // operator to discover the button first. A successful load
                     // seeds the same cache used by Sell, so the next offline
                     // visit still has items.
+                    refreshCatalog()
+                } else if (loadAction == CatalogLoadAction.REFRESH_ONLINE_ONLY) {
+                    // Signed in, configured, online: doc changes (imports, item
+                    // creates) are server-authoritative, so refresh the device
+                    // cache from the server instead of relying on a possibly-stale
+                    // Room cache left over from a previous session.
                     refreshCatalog()
                 }
             } catch (e: CancellationException) {

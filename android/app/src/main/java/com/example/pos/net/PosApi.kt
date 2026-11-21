@@ -53,6 +53,14 @@ object PosApi {
     @Volatile private var sessionToken: String? = null
     @Volatile private var session: com.example.pos.auth.SessionAuthPolicy.Session? = null
     @Volatile private var persistenceContext: Context? = null
+
+    /**
+     * The last sign-in / two-factor error text the server returned, so the UI can
+     * tell a wrong-password failure from an email-not-configured failure instead of
+     * always saying "check your username and password". Cleared on a successful
+     * session restore so a stale message does not reappear after a restart.
+     */
+    @Volatile var lastLoginError: String? = null
     /**
      * Fast session-scoped customer cache. The durable cache is tenant-scoped in
      * Room; this copy avoids a database hop when the same login opens the picker
@@ -104,6 +112,7 @@ object PosApi {
         val session = com.example.pos.auth.SessionAuthPolicy.parseLogin(json) ?: return null
         sessionToken = session.token
         this.session = session
+        lastLoginError = null
         persistenceContext?.let { context ->
             SessionCredentialStore(context).save(
                 SessionCredentialStore.SavedSession(
@@ -135,6 +144,7 @@ object PosApi {
         return http.newCall(req).execute().use { res ->
             val text = res.body?.string().orEmpty()
             if (res.code == 202) {
+                lastLoginError = null
                 val challengeId = SessionAuthPolicy.challengeId(text) ?: return@use LoginResult.Failed
                 val method = SessionAuthPolicy.challengeMethod(text) ?: return@use LoginResult.Failed
                 val factor = SessionAuthPolicy.loginChallenge(challengeId, method)
@@ -145,7 +155,12 @@ object PosApi {
                 }.getOrElse { listOf(method) }
                 return@use LoginResult.Challenge(challengeId, factor.factor, methods)
             }
-            if (!res.isSuccessful) return@use LoginResult.Failed
+            if (!res.isSuccessful) {
+                lastLoginError = runCatching {
+                    JSONObject(text).optString("error", "").ifBlank { "Sign-in failed (HTTP ${res.code})." }
+                }.getOrElse { "Sign-in failed (HTTP ${res.code})." }
+                return@use LoginResult.Failed
+            }
             acceptSession(text)?.let(LoginResult::SignedIn) ?: LoginResult.Failed
         }
     }
@@ -206,6 +221,7 @@ object PosApi {
                         error = serverMessage ?: "Authenticator setup failed (HTTP ${res.code}).",
                     )
                 }
+                lastLoginError = null
                 val json = JSONObject(response)
                 val secret = json.optString("secret")
                 val uri = json.optString("uri")
@@ -216,6 +232,7 @@ object PosApi {
                 }
             }
         }.getOrElse {
+            lastLoginError = "Could not reach the server. Check your connection and try again."
             TotpStartResult(error = "Could not reach the server. Check your connection and try again.")
         }
     }
@@ -236,7 +253,10 @@ object PosApi {
                     ?: return@use null
                 (0 until array.length()).map { array.optString(it) }
             }
-        }.getOrNull()
+        }.getOrElse {
+            lastLoginError = "Authenticator setup failed (network or server error)."
+            null
+        }
     }
 
     /** Step 1 of email signup: request an OTP for this email address. */
@@ -253,7 +273,10 @@ object PosApi {
                 if (!res.isSuccessful) return@use null
                 JSONObject(res.body?.string().orEmpty()).optString("challenge_id").takeIf { it.isNotBlank() }
             }
-        }.getOrNull()
+        }.getOrElse {
+            lastLoginError = "Could not reach the server. Check your connection and try again."
+            null
+        }
     }
 
     /** Step 2: prove the email; returns the single-use signup token. */
@@ -273,7 +296,10 @@ object PosApi {
                 if (!res.isSuccessful) return@use null
                 JSONObject(res.body?.string().orEmpty()).optString("signup_token").takeIf { it.isNotBlank() }
             }
-        }.getOrNull()
+        }.getOrElse {
+            lastLoginError = "Could not reach the server. Check your connection and try again."
+            null
+        }
     }
 
     /** Step 3: create the person and their first company, then sign in. */
@@ -307,9 +333,12 @@ object PosApi {
         return runCatching {
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
-                acceptSession(res.body?.string().orEmpty())
+                return@use acceptSession(res.body?.string().orEmpty())
             }
-        }.getOrNull()
+        }.getOrElse {
+            lastLoginError = "Sign-in failed (network or server error)."
+            null
+        }
     }
 
     /** Create a company and its first owner; the Worker returns the first session. */
@@ -367,6 +396,7 @@ object PosApi {
         )
         sessionToken = restored.token
         session = restored
+        lastLoginError = null
     }
 
     /** Revoke the current session server-side and clear it locally. */
