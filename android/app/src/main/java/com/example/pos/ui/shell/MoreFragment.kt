@@ -515,32 +515,50 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     /** Step 3: global username/password and the first company profile. */
     private fun showSignupIdentity(signupToken: String) {
         val context = requireContext()
-        fun field(hint: String, kind: Int = InputType.TYPE_CLASS_TEXT): TextInputEditText {
+        fun field(
+            hint: String,
+            kind: Int = InputType.TYPE_CLASS_TEXT,
+        ): Pair<TextInputLayout, TextInputEditText> {
             val layout = TextInputLayout(context).apply { this.hint = hint }
             val edit = TextInputEditText(context).apply { inputType = kind }
             layout.addView(edit)
-            return edit
+            return layout to edit
         }
-        val username = field(getString(R.string.login_username_hint))
-        val password = field(
+        val usernameField = field(getString(R.string.login_username_hint))
+        val username = usernameField.second
+        val passwordField = field(
             getString(R.string.login_password_hint),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
         )
-        val companyCode = field(getString(R.string.login_company_code_hint))
-        val legalName = field(getString(R.string.company_legal_name_hint))
-        val gstin = field(getString(R.string.signup_gstin_hint))
-        val stateCode = field(
+        val password = passwordField.second
+        val companyCodeField = field(getString(R.string.login_company_code_hint))
+        val companyCode = companyCodeField.second
+        val legalNameField = field(getString(R.string.company_legal_name_hint))
+        val legalName = legalNameField.second
+        val gstinField = field(getString(R.string.signup_gstin_hint))
+        val gstin = gstinField.second
+        val stateCodeField = field(
             getString(R.string.signup_state_hint),
             InputType.TYPE_CLASS_NUMBER,
         )
-        val address = field(getString(R.string.signup_address_hint))
+        val stateCode = stateCodeField.second
+        val addressField = field(getString(R.string.signup_address_hint))
+        val address = addressField.second
         val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
         val body = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 24, 48, 0)
             addView(TextView(context).apply { setText(R.string.signup_identity_prompt) })
-            listOf(username, password, companyCode, legalName, gstin, stateCode, address).forEach { edit ->
-                addView((edit.parent as View))
+            listOf(
+                usernameField,
+                passwordField,
+                companyCodeField,
+                legalNameField,
+                gstinField,
+                stateCodeField,
+                addressField,
+            ).forEach { (layout, _) ->
+                addView(layout)
             }
             addView(status)
         }

@@ -2,6 +2,12 @@
 
 **Last Updated:** 2026-11-21
 
+## Latest continuation — Signup OTP screen crash — 2026-11-21
+
+The app crash after a successful signup OTP was caused by the identity form adding each TextInputEditText internal parent instead of adding its owning TextInputLayout. Material wraps edit fields in an internal child container; reparenting that child into the form can throw a parent-ownership exception. The form helper now returns both the layout and edit field, and the screen adds the owning layouts directly. No Worker API, schema, or ledger behavior changed.
+
+**Verification:** Worker signup OTP HTTP tests passed 11/11. Android compilation and UI tests could not run in this checkout because it has neither Gradle nor android/gradlew. A fresh Android cloud build is still needed to verify the UI transition and produce an installable signed APK.
+
 ## Current continuation — Android authenticator and bulk import usability — 2026-11-21
 
 **Phase:** 6. **Branch:** feat/p6-secure-onboarding.
