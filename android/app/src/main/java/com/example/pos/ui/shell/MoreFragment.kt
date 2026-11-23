@@ -574,6 +574,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val name = legalName.text?.toString()?.trim().orEmpty()
                 val user = username.text?.toString()?.trim().orEmpty()
                 val pass = password.text?.toString().orEmpty()
+                val gstinValue = gstin.text?.toString().orEmpty()
+                val stateCodeValue = stateCode.text?.toString().orEmpty()
+                val addressValue = address.text?.toString().orEmpty()
                 val problem = SessionAuthPolicy.validateCompanyCode(code)
                     ?: SessionAuthPolicy.validateCompanyName(name)
                     ?: SessionAuthPolicy.validate(user, pass)
@@ -586,9 +589,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val session = withContext(Dispatchers.IO) {
                         PosApi.signupComplete(
                             signupToken, user, pass, code, name,
-                            gstin = gstin.text?.toString().orEmpty(),
-                            stateCode = stateCode.text?.toString().orEmpty(),
-                            address = address.text?.toString().orEmpty(),
+                            gstin = gstinValue,
+                            stateCode = stateCodeValue,
+                            address = addressValue,
                         )
                     }
                     if (session == null) {

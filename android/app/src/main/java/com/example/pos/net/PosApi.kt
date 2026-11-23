@@ -345,8 +345,16 @@ object PosApi {
             .build()
         return runCatching {
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
-                return@use acceptSession(res.body?.string().orEmpty())
+                val responseText = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    lastLoginError = runCatching {
+                        JSONObject(responseText).optString("error").trim()
+                    }.getOrNull()?.takeIf(String::isNotBlank)
+                        ?: "Profile creation failed (HTTP ${res.code}). Please check your details and try again."
+                    return@use null
+                }
+                lastLoginError = null
+                return@use acceptSession(responseText)
             }
         }.getOrElse {
             lastLoginError = "Sign-in failed (network or server error)."
