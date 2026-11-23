@@ -360,44 +360,51 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 }
                 when (result) {
                     is PosApi.ItemImportResult.Ok -> {
-                        Snackbar.make(
-                            b.root,
-                            getString(
-                                R.string.item_import_success,
-                                result.created,
-                                result.totalRows,
-                                result.errors,
-                                ImportReportPolicy.summary(result.issues).let {
-                                    if (it.isBlank()) "" else "\n$it"
-                                },
-                            ),
-                            Snackbar.LENGTH_LONG,
-                        ).show()
+                        val message = getString(
+                            R.string.item_import_success,
+                            result.created,
+                            result.totalRows,
+                            result.errors,
+                            ImportReportPolicy.summary(result.issues).let {
+                                if (it.isBlank()) "" else "\n$it"
+                            },
+                        )
+                        if (result.errors > 0) showImportReport(message)
+                        else Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
                         resetCatalogueFilters()
                         refreshCatalog(showSuccess = false)
                     }
                     PosApi.ItemImportResult.NotSignedIn ->
-                        Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
+                        showImportReport(getString(R.string.item_import_requires_admin))
                     PosApi.ItemImportResult.NetworkError ->
-                        Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                        showImportReport(getString(R.string.stock_refresh_failed))
                     is PosApi.ItemImportResult.Rejected ->
-                        Snackbar.make(
-                            b.root,
+                        showImportReport(
                             getString(
                                 R.string.item_import_failed,
                                 ImportReportPolicy.failureText(result.message, result.issues),
                             ),
-                            Snackbar.LENGTH_LONG,
-                        ).show()
+                        )
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Snackbar.make(b.root, getString(R.string.item_import_failed, e.message ?: "could not read file"), Snackbar.LENGTH_LONG).show()
+                showImportReport(
+                    getString(R.string.item_import_failed, e.message ?: "could not read file"),
+                )
             } finally {
                 b.importItems.isEnabled = true
             }
         }
+    }
+
+    private fun showImportReport(message: CharSequence) {
+        if (!isAdded) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.import_report_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
     private fun importStockCsv(uri: Uri) {

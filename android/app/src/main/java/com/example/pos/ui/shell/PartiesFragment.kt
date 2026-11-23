@@ -633,7 +633,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 }
             }
             val result = outcome.getOrElse { error ->
-                Toast.makeText(requireContext(), error.message ?: getString(R.string.party_import_empty), Toast.LENGTH_LONG).show()
+                showImportReport(error.message ?: getString(R.string.party_import_empty))
                 return@launch
             }
             when (result) {
@@ -642,36 +642,41 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     // customer/supplier filter; it can hide rows just imported.
                     searchQuery = ""
                     selectedType = null
-                    Toast.makeText(
-                        requireContext(),
-                        getString(
-                            R.string.party_import_success,
-                            result.created,
-                            result.totalRows,
-                            result.errors,
-                            ImportReportPolicy.summary(result.issues).let {
-                                if (it.isBlank()) "" else "\n$it"
-                            },
-                        ),
-                        Toast.LENGTH_LONG,
-                    ).show()
+                    val message = getString(
+                        R.string.party_import_success,
+                        result.created,
+                        result.totalRows,
+                        result.errors,
+                        ImportReportPolicy.summary(result.issues).let {
+                            if (it.isBlank()) "" else "\n$it"
+                        },
+                    )
+                    if (result.errors > 0) showImportReport(message)
+                    else Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
                     render()
                 }
                 PosApi.PartyImportResult.NotSignedIn ->
-                    Toast.makeText(requireContext(), R.string.parties_not_signed_in, Toast.LENGTH_LONG).show()
+                    showImportReport(getString(R.string.parties_not_signed_in))
                 PosApi.PartyImportResult.NetworkError ->
-                    Toast.makeText(requireContext(), R.string.parties_network_error, Toast.LENGTH_LONG).show()
+                    showImportReport(getString(R.string.parties_network_error))
                 is PosApi.PartyImportResult.Rejected ->
-                    Toast.makeText(
-                        requireContext(),
+                    showImportReport(
                         getString(
                             R.string.party_import_failed,
                             ImportReportPolicy.failureText(result.message, result.issues),
                         ),
-                        Toast.LENGTH_LONG,
-                    ).show()
+                    )
             }
         }
+    }
+
+    private fun showImportReport(message: CharSequence) {
+        if (!isAdded) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.import_report_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
     private fun launchDocumentPicker(launch: () -> Unit) {
