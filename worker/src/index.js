@@ -1719,10 +1719,11 @@ async function createItem(request, env) {
 }
 
 /**
- * Bulk-create catalogue items from CSV. This is master-data setup only: every
- * row is validated with the same rules as POST /items, and no stock or ledger
- * entry is created. A bad row or duplicate is reported without aborting valid
- * rows from the same file.
+ * Bulk-create catalogue items from CSV. This is master-data setup only: rows
+ * use the item validator while allowing blank HSN/SAC metadata for import.
+ * Name, sale price and purchase price remain required; no stock or ledger
+ * entry is created unless opening stock was explicitly supplied. A bad row or
+ * duplicate is reported without aborting valid rows from the same file.
  */
 async function importItems(request, env) {
   const csv = await readCsvBody(request);

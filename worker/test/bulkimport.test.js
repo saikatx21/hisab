@@ -118,10 +118,10 @@ test('stock import rejects non-integer qty/cost', () => {
 
 test('item import plan coerces integer cells and preserves row numbers', () => {
   const rows = parseCsv([
-    'id,name,kind,price_paise,gst_rate_bps,unit,tax_code,billing_basis',
-    'soap,Hand Soap,good,12500,500,PCS,3401,',
-    'consult,Consulting,service,250000,1800,NA,998314,fixed',
-    'bad,Bad Price,good,10.5,500,PCS,3401,',
+    'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,billing_basis',
+    'soap,Hand Soap,good,12500,7000,500,PCS,3401,',
+    'consult,Consulting,service,250000,100000,1800,NA,998314,fixed',
+    'bad,Bad Price,good,10.5,100,500,PCS,3401,',
   ].join('\n'));
   const plan = planItemImport(rows);
   assert.equal(plan.valid.length, 2);
@@ -130,6 +130,38 @@ test('item import plan coerces integer cells and preserves row numbers', () => {
   assert.equal(plan.errors.length, 1);
   assert.equal(plan.errors[0].line, 3);
   assert.match(plan.errors[0].error, /price/);
+});
+
+test('item import allows missing tax metadata but requires name, sale price and purchase price', () => {
+  const optional = planItemImport(parseCsv([
+    'Item Name,Sale Price,Purchase Price',
+    'Notebook,12.50,8.00',
+  ].join('\n')));
+  assert.equal(optional.errors.length, 0);
+  assert.equal(optional.valid.length, 1);
+  assert.equal(optional.valid[0].item.tax_code, '');
+  assert.equal(optional.valid[0].item.gst_rate_bps, 0);
+  assert.equal(optional.valid[0].item.unit, 'PCS');
+  assert.equal(optional.valid[0].purchase_price_paise, 800);
+
+  const required = planItemImport(parseCsv([
+    'Item Name,Sale Price,Purchase Price',
+    ',12.50,8.00',
+    'No sale price,,8.00',
+    'No purchase price,12.50,',
+  ].join('\n')));
+  assert.equal(required.valid.length, 0);
+  assert.equal(required.errors.length, 3);
+  assert.match(required.errors[0].error, /name is required/);
+  assert.match(required.errors[1].error, /price/);
+  assert.match(required.errors[2].error, /purchase price is required/);
+
+  const malformed = planItemImport(parseCsv([
+    'Item Name,Sale Price,Purchase Price,HSN',
+    'Bad code,12.50,8.00,12345',
+  ].join('\n')));
+  assert.equal(malformed.valid.length, 0);
+  assert.match(malformed.errors[0].error, /tax_code/);
 });
 
 test('item import maps the sample workbook headings, parses rupees exactly, and keeps optional fields optional', () => {

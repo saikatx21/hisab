@@ -48,7 +48,7 @@ const bad = msg => { throw new Invalid(msg); };
  * @param registration so a regular dealer is held to the HSN/SAC requirement
  *        while an unregistered shop, which issues no tax invoice, is not
  */
-export function validateItem(body, { registration = 'regular', partial = false } = {}) {
+export function validateItem(body, { registration = 'regular', partial = false, allowMissingTaxCode = false } = {}) {
   const out = {};
   const has = k => body[k] !== undefined && body[k] !== null;
 
@@ -106,15 +106,11 @@ export function validateItem(body, { registration = 'regular', partial = false }
     out.tax_code = code;
   }
 
-  // A registered dealer's invoice must carry an HSN for goods or a SAC for
-  // services. Enforced at creation because retrofitting codes across a catalog
-  // after the first return is filed is far more painful than typing one now.
-  //
-  // Also enforced on a PATCH that sets tax_code explicitly: `has()` treats ''
-  // as present, so without this a PATCH could blank the code on a registered
-  // dealer's item and every later invoice for it would carry no HSN/SAC. Only a
-  // patch that omits the field entirely leaves it alone.
-  if (registration === 'regular' && (!partial || has('tax_code')) && !out.tax_code) {
+  // Direct item creation and explicit tax_code updates still require HSN/SAC
+  // for regular registration. Bulk import can opt into blank tax metadata so
+  // users can complete optional catalog fields later; malformed non-empty
+  // codes are rejected in either path.
+  if (registration === 'regular' && !allowMissingTaxCode && (!partial || has('tax_code')) && !out.tax_code) {
     bad('tax_code (HSN for goods, SAC for services) is required for a GST-registered business');
   }
 

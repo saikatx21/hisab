@@ -136,26 +136,28 @@ test('the till token cannot bulk-import parties', async t => {
 test('item import creates valid catalogue rows and reports row errors', async t => {
   const f = fixture(t);
   const csv = [
-    'id,name,kind,price_paise,gst_rate_bps,unit,tax_code,code,barcode,price_mode,category,billing_basis',
-    'soap,Hand Soap,good,12500,500,PCS,3401,101,89012345,inclusive,household,',
-    'consult,Consulting,service,250000,1800,NA,998314,102,,exclusive,services,fixed',
-    'bad,Missing HSN,good,1000,500,PCS,,,,,,',
+    'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,code,barcode,price_mode,category,billing_basis',
+    'soap,Hand Soap,good,12500,8000,500,PCS,3401,101,89012345,inclusive,household,',
+    'consult,Consulting,service,250000,100000,1800,NA,998314,102,,exclusive,services,fixed',
+    'nohsn,Missing HSN,good,1000,500,500,PCS,,,,,,',
+    'bad,Bad Price,good,10.5,100,500,PCS,3401,,,,,',
   ].join('\n');
   const res = await f.call('/items/import', { method: 'POST', csv });
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
-  assert.equal(body.created, 2);
-  assert.equal(body.created_ids.join(','), 'soap,consult');
+  assert.equal(body.created, 3);
+  assert.equal(body.created_ids.join(','), 'soap,consult,nohsn');
   assert.equal(body.errors.length, 1);
-  assert.equal(body.errors[0].line, 3);
-  assert.match(body.errors[0].error, /tax_code/);
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE id IN ('soap','consult')").get().n, 2);
+  assert.equal(body.errors[0].line, 4);
+  assert.match(body.errors[0].error, /price/);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE id IN ('soap','consult','nohsn')").get().n, 3);
+  assert.equal(f.sqlite.prepare("SELECT tax_code FROM products WHERE id='nohsn'").get().tax_code, '');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE ref LIKE 'import:%'").get().n, 0);
 });
 
 test('item import reports duplicates and keeps another company isolated', async t => {
   const f = fixture(t);
-  const csv = 'id,name,kind,price_paise,gst_rate_bps,unit,tax_code\nshared,Shared,good,1000,0,PCS,1001';
+  const csv = 'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code\nshared,Shared,good,1000,500,0,PCS,1001';
   const first = await f.call('/items/import', { method: 'POST', csv });
   assert.equal(first.status, 201);
 
@@ -168,7 +170,7 @@ test('item import reports duplicates and keeps another company isolated', async 
   f.env.COMPANY_ID = 'company-b';
   const otherCompany = await f.call('/items/import', {
     method: 'POST',
-    csv: 'id, name, kind, price_paise, gst_rate_bps, unit, tax_code\nother,Other,good,1000,0,PCS,1001',
+    csv: 'id, name, kind, price_paise, purchase_price_paise, gst_rate_bps, unit, tax_code\nother,Other,good,1000,500,0,PCS,1001',
   });
   const otherBody = await otherCompany.json();
   assert.equal(otherCompany.status, 201, JSON.stringify(otherBody));
@@ -182,7 +184,7 @@ test('till token cannot bulk-import items', async t => {
   const res = await f.call('/items/import', {
     token: TOKEN,
     method: 'POST',
-    csv: 'id,name,kind,price_paise,gst_rate_bps,unit,tax_code\nsoap,Soap,good,1000,0,PCS,1001',
+    csv: 'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code\nsoap,Soap,good,1000,500,0,PCS,1001',
   });
   assert.equal(res.status, 401);
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE id='soap'").get().n, 0);
@@ -197,8 +199,8 @@ test('an item import with headers but no data rows is a 400', async t => {
 test('item import reads an XLSX workbook through the same validator and creator', async t => {
   const f = fixture(t);
   const sheet = XLSX.utils.aoa_to_sheet([
-    ['id', 'name', 'kind', 'price_paise', 'gst_rate_bps', 'unit', 'tax_code'],
-    ['workbook_item', 'Workbook Item', 'good', 2500, 500, 'PCS', '1001'],
+    ['id', 'name', 'kind', 'price_paise', 'purchase_price_paise', 'gst_rate_bps', 'unit', 'tax_code'],
+    ['workbook_item', 'Workbook Item', 'good', 2500, 1000, 500, 'PCS', '1001'],
   ]);
   const bytes = XLSX.write({ SheetNames: ['Items'], Sheets: { Items: sheet } }, { type: 'buffer', bookType: 'xlsx' });
   const res = await f.call('/items/import', {

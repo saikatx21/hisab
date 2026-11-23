@@ -244,7 +244,9 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       category: row.category || undefined,
     };
     try {
-      const item = validateItem(input, { registration });
+      // Spreadsheet imports may omit HSN/SAC metadata; single-item creation
+      // retains the stricter registered-business validation.
+      const item = validateItem(input, { registration, allowMissingTaxCode: true });
       // Discount semantics are intentionally unspecified by this template.
       // Persist the values verbatim and never include them in tax or sale math.
       const discountType = cell(row, 'discount_type', 'Discount Type') || null;
@@ -254,7 +256,8 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       const purchasePrice = row.purchase_price_paise !== undefined
         ? intCell(row.purchase_price_paise)
         : rupeesToPaise(cell(row, 'Purchase Price'));
-      if (purchasePrice !== undefined && (!Number.isInteger(purchasePrice) || purchasePrice < 0)) {
+      if (purchasePrice === undefined) throw new InvalidItem('purchase price is required');
+      if (!Number.isInteger(purchasePrice) || purchasePrice < 0) {
         throw new InvalidItem('purchase price must be a non-negative amount with at most 2 decimals');
       }
       const openingQty = intCell(cell(row, 'opening_stock_qty', 'Opening Stock Quantity')) ?? 0;
