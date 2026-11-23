@@ -71,15 +71,36 @@ test('plans valid party rows and reports invalid ones by line', () => {
     'C4,Carol,vendor,,,',
   ].join('\n'));
   const plan = planPartyImport(rows);
-  assert.equal(plan.valid.length, 2);
+  assert.equal(plan.valid.length, 3);
   assert.equal(plan.valid[0].code, 'C1');
   assert.equal(plan.valid[1].opening_balance_paise, 100000);
-  assert.equal(plan.errors.length, 2);
+  assert.equal(plan.valid[2].name, 'NoCode');
+  assert.match(plan.valid[2].code, /^P-[0-9a-f-]{36}$/i);
+  assert.equal(plan.errors.length, 1);
   // line numbers are 1-based data rows (header is not counted)
-  assert.equal(plan.errors[0].line, 3);
-  assert.match(plan.errors[0].error, /code/);
-  assert.equal(plan.errors[1].line, 4);
-  assert.match(plan.errors[1].error, /party_type/);
+  assert.equal(plan.errors[0].line, 4);
+  assert.match(plan.errors[0].error, /party_type/);
+});
+
+test('party import requires only a name and defaults missing type to customer', () => {
+  const rows = parseCsv([
+    'Name,Party Type,Phone,Email',
+    'Walk-in,,,',
+    'Regular Customer,customer,9876543210,customer@example.test',
+    'Supplier,supplier,,',
+    ',supplier,,',
+  ].join('\n'));
+  const plan = planPartyImport(rows);
+  assert.equal(plan.valid.length, 3);
+  assert.equal(plan.errors.length, 1);
+  assert.match(plan.errors[0].error, /name is required/);
+  assert.equal(plan.valid[0].name, 'Walk-in');
+  assert.match(plan.valid[0].code, /^P-[0-9a-f-]{36}$/i);
+  assert.equal(plan.valid[0].party_type, 'customer');
+  assert.equal(plan.valid[0].phone, null);
+  assert.equal(plan.valid[0].email, null);
+  assert.equal(plan.valid[1].party_type, 'customer');
+  assert.equal(plan.valid[2].party_type, 'supplier');
 });
 
 test('party import coerces numeric opening balance from CSV strings', () => {

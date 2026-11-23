@@ -608,20 +608,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     private fun importCsv(uri: Uri) {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.parties_title)
-            .setItems(arrayOf("Customer", "Supplier")) { _, typeIndex ->
-                val partyType = if (typeIndex == 0) "customer" else "supplier"
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle("Opening balance direction")
-                    .setItems(arrayOf("Debit (Dr)", "Credit (Cr)")) { _, directionIndex ->
-                        importCsv(uri, partyType, if (directionIndex == 0) "dr" else "cr")
-                    }
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show()
-            }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        importCsv(uri, "customer", "none")
     }
 
     private fun importCsv(uri: Uri, partyType: String, openingBalanceDir: String) {

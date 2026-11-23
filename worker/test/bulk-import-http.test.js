@@ -106,6 +106,23 @@ test('party import creates valid rows and reports bad ones', async t => {
   assert.equal(net, 0, 'trial balance nets to zero');
 });
 
+test('party import accepts only a name and defaults an omitted type to customer', async t => {
+  const f = fixture(t);
+  const res = await f.call('/parties/import?party_type=supplier', {
+    method: 'POST',
+    csv: 'Name,Phone,Email\nWalk-in,,',
+  });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  const row = f.sqlite.prepare("SELECT code, party_type, phone, email FROM parties WHERE name='Walk-in'").get();
+  assert.match(row.code, /^P-[0-9a-f-]{36}$/i);
+  assert.equal(row.party_type, 'customer');
+  assert.equal(row.phone, null);
+  assert.equal(row.email, null);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 0);
+});
+
 test('party import reports a duplicate code without aborting the batch', async t => {
   const f = fixture(t);
   await f.call('/parties/import', { method: 'POST', csv: 'code,name,party_type\nC1,Alice,customer' });
@@ -251,11 +268,11 @@ test('single item creation stores template fields and posts its opening stock at
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE narration='Opening stock single-template'").get().n, 1);
 });
 
-test('party template import takes party type and opening direction from explicit options', async t => {
+test('party template import honors a type in the sheet and an opening direction option', async t => {
   const f = fixture(t);
   const csv = [
-    'Name*,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address',
-    'North Store,9876543210,north@example.test,1 Main Road,1250.50,25/04/2026,2 Delivery Road',
+    'Name*,Party Type,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address',
+    'North Store,supplier,9876543210,north@example.test,1 Main Road,1250.50,25/04/2026,2 Delivery Road',
   ].join('\n');
   const res = await f.call('/parties/import?party_type=supplier&opening_balance_dir=cr', { method: 'POST', csv });
   const body = await res.json();
@@ -321,7 +338,7 @@ test('stock import rejects a service row', async t => {
 
 test('an all-bad party import returns 400', async t => {
   const f = fixture(t);
-  const res = await f.call('/parties/import', { method: 'POST', csv: 'code,name,party_type\n,NoCode,customer' });
+  const res = await f.call('/parties/import', { method: 'POST', csv: 'name,party_type\n,supplier' });
   assert.equal(res.status, 400);
 });
 

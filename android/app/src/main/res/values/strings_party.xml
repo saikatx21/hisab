@@ -28,7 +28,7 @@
     <string name="parties_groups_hint">Review or create region, industry or sales-zone groups.</string>
     <string name="party_import">Import parties from spreadsheet</string>
     <string name="party_import_hint">Add customers or suppliers in bulk from CSV, XLS or XLSX.</string>
-    <string name="party_import_format">Choose a CSV, XLS or XLSX workbook. The first worksheet is read; keep its first row as the field headers. The supplied template uses Name*, Contact No., Email ID, Address, Opening Balance, Opening Date, and Shipping Address. Choose customer or supplier and an opening-balance Dr or Cr direction in the next steps. Opening balances post to the party ledger.</string>
+    <string name="party_import_format">Choose a CSV, XLS or XLSX workbook. The first worksheet is read; keep its first row as the field headers. Name* is the only required field; missing party codes are generated. If Party Type is blank or omitted, the party is imported as a customer. Use customer or supplier in Party Type to set it in the sheet. Contact, email, addresses, GSTIN, and other details are optional. Opening balances post to the party ledger and need a valid amount, direction, and date.</string>
     <string name="party_import_empty">The CSV file is empty.</string>
     <string name="party_import_success">Imported %1$d of %2$d parties; %3$d rows need attention.%4$s</string>
     <string name="party_import_failed">Could not import parties: %1$s</string>

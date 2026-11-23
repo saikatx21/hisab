@@ -3639,9 +3639,8 @@ async function importParties(request, env) {
     return json({ error: 'could not parse CSV' }, 400);
   }
   const url = new URL(request.url);
-  const partyType = url.searchParams.get('party_type');
   const openingBalanceDir = url.searchParams.get('opening_balance_dir');
-  const plan = planPartyImport(rows, { partyType, openingBalanceDir });
+  const plan = planPartyImport(rows, { openingBalanceDir });
   const companyId = companyIdFor(env);
   const created = [];
   const errors = [...plan.errors];

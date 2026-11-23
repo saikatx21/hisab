@@ -136,21 +136,21 @@ function dateCell(value) {
 
 /**
  * Build a party-import plan: validated inputs + per-line errors. Reuses
- * validateParty so a bulk row is held to the same rules as a single create.
+ * validateParty while generating an omitted code and defaulting an omitted
+ * party type to customer for spreadsheet setup.
  * Line numbers are 1-based over the DATA rows (header excluded).
  */
-export function planPartyImport(rows, { partyType, openingBalanceDir } = {}) {
+export function planPartyImport(rows, { openingBalanceDir } = {}) {
   const valid = [];
   const errors = [];
   rows.forEach((row, idx) => {
     const line = idx + 1;
     const name = cell(row, 'name', 'Name*', 'Name');
     const rawCode = cell(row, 'code', 'Code');
-    const isSampleTemplate = row['Name*'] !== undefined || row['Contact No.'] !== undefined || row['Email ID'] !== undefined;
     const input = {
-      code: rawCode || (isSampleTemplate ? `P-${crypto.randomUUID()}` : undefined),
+      code: rawCode || `P-${crypto.randomUUID()}`,
       name,
-      party_type: cell(row, 'party_type', 'Party Type') || partyType,
+      party_type: cell(row, 'party_type', 'Party Type') || 'customer',
     };
     const phone = cell(row, 'phone', 'Contact No.', 'Contact Number');
     const email = cell(row, 'email', 'Email ID', 'Email');
