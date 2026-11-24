@@ -199,10 +199,10 @@ class ShellActivity : AppCompatActivity() {
     }
 
     /** Push a read-only cached catalogue item detail page over Stock. */
-    fun openItemDetails(item: com.example.pos.data.ProductEntity) {
+    fun openItemDetails(item: com.example.pos.data.ProductEntity, isActive: Boolean = true) {
         supportFragmentManager.beginTransaction()
             .setReorderingAllowed(true)
-            .replace(R.id.shell_content, ItemDetailsFragment.newInstance(item), TAG_ITEM_DETAILS)
+            .replace(R.id.shell_content, ItemDetailsFragment.newInstance(item, isActive), TAG_ITEM_DETAILS)
             .addToBackStack(TAG_ITEM_DETAILS)
             .commit()
     }

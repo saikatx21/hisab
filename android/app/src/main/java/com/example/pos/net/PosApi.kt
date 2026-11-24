@@ -504,17 +504,19 @@ object PosApi {
      * carries no GST rate, HSN, entry code or image. This client needs all of
      * those, and gets an honest null stock for a service.
      */
-    fun fetchProducts(): List<ProductEntity> {
-        val req = Request.Builder().url("$BASE/items").auth().build()
+    fun fetchProducts(includeInactive: Boolean = false): List<ProductEntity> {
+        val suffix = if (includeInactive) "?all=1" else ""
+        val req = Request.Builder().url("$BASE/items$suffix").auth().build()
 
         http.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
             require(res.isSuccessful) { "items ${res.code}: $body" }
 
             val arr = JSONArray(body)
-            return List(arr.length()) { i ->
+            val rows = List(arr.length()) { i ->
                 val o = arr.getJSONObject(i)
-                ProductEntity(
+                val active = o.optInt("is_active", 1) == 1
+                active to ProductEntity(
                     id = o.getString("id"),
                     name = o.getString("name"),
                     pricePaise = o.getInt("price_paise"),
@@ -530,7 +532,20 @@ object PosApi {
                     imageKey = o.optStringOrNull("image_key"),
                 )
             }
+            return rows.filter { (active, _) -> active != includeInactive }.map { it.second }
         }
+    }
+
+    /** Patch item master fields; no stock quantity or ledger balance is changed. */
+    fun updateItem(itemId: String, fields: JSONObject): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val encodedId = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
+        return sessionPatch("/items/$encodedId", fields.toString())
+    }
+
+    /** Toggle item availability while preserving its stock lots and valuation. */
+    fun setItemActive(itemId: String, active: Boolean): WriteResult {
+        return updateItem(itemId, JSONObject().put("is_active", active))
     }
 
     /**
@@ -720,6 +735,12 @@ object PosApi {
     fun restoreParty(id: Int): WriteResult {
         val t = sessionToken ?: return WriteResult.NotSignedIn
         return sessionPatch("/parties/$id", JSONObject().put("is_active", true).toString())
+    }
+
+    /** Hide a party from active lists without deleting its ledger history. */
+    fun deactivateParty(id: Int): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        return sessionPatch("/parties/$id", JSONObject().put("is_active", false).toString())
     }
 
     /** The current server-selected company; this deployment does not allow client-side switching. */

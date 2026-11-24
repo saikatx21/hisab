@@ -96,6 +96,17 @@
         android:text="@string/item_import"
         android:textAllCaps="false" />
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/view_inactive_items"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="4dp"
+        android:text="@string/item_view_inactive"
+        android:textAllCaps="false"
+        android:visibility="gone" />
+
     <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

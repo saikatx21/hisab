@@ -502,6 +502,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .setTitle(R.string.parties_edit)
             .setView(content.root)
             .setPositiveButton(R.string.parties_edit_action, null)
+            .setNeutralButton(R.string.party_delete_action, null)
             .setNegativeButton(R.string.close, null)
             .create()
         dialog.setOnShowListener {
@@ -536,6 +537,33 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             content.partyStatus.text = getString(R.string.parties_edit_failed, result.message)
                     }
                 }
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.party_delete_confirm_title)
+                    .setMessage(R.string.party_delete_confirm_message)
+                    .setPositiveButton(R.string.party_delete_action) { _, _ ->
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                PosApi.deactivateParty(party.id)
+                            }
+                            when (result) {
+                                is PosApi.WriteResult.Ok -> {
+                                    dialog.dismiss()
+                                    Toast.makeText(requireContext(), R.string.party_deactivated, Toast.LENGTH_LONG).show()
+                                    render()
+                                }
+                                is PosApi.WriteResult.NotSignedIn ->
+                                    showImportReport(getString(R.string.parties_not_signed_in))
+                                is PosApi.WriteResult.NetworkError ->
+                                    showImportReport(getString(R.string.parties_network_error))
+                                is PosApi.WriteResult.Rejected ->
+                                    showImportReport(getString(R.string.party_deactivate_failed, result.message))
+                            }
+                        }
+                    }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
             }
         }
         dialog.show()

@@ -54,6 +54,11 @@
     <string name="parties_new_hint">Create a customer or supplier. Opening balances are added in a separate reviewed flow.</string>
     <string name="parties_create_action">Create party</string>
     <string name="parties_edit">Edit party</string>
+    <string name="party_delete_action">Delete party</string>
+    <string name="party_delete_confirm_title">Delete this party?</string>
+    <string name="party_delete_confirm_message">This hides the party from active lists and blocks new transactions. Existing ledger history is kept; you can restore the party from the recycle bin.</string>
+    <string name="party_deactivated">Party moved to the recycle bin.</string>
+    <string name="party_deactivate_failed">Could not delete party: %1$s</string>
     <string name="parties_edit_action">Save changes</string>
     <string name="parties_editing">Saving party changes…</string>
     <string name="parties_edit_failed">Could not update party: %1$s</string>

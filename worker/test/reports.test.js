@@ -105,7 +105,8 @@ db.exec(`
     name TEXT NOT NULL,
     kind TEXT NOT NULL DEFAULT 'good',
     unit TEXT NOT NULL DEFAULT 'PCS',
-    tax_code TEXT NOT NULL DEFAULT ''
+    tax_code TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1
   );
 `);
 // Add the three empty refund tables using their actual reviewed definitions.
@@ -280,9 +281,10 @@ test('purchase register returns seeded purchases', async () => {
 
 test('stock register and Stock in Hand reconcile exactly', async () => {
   // Two receipts and one sale were inserted above.
+  db.prepare("UPDATE products SET is_active = 0 WHERE id = 'espresso'").run();
   const sr = await reportStockRegister(dbBind, { as_of: '2026-04-30' });
   const item = sr.items.find(r => r.id === 'espresso');
-  assert.ok(item, 'stocked good should appear');
+  assert.ok(item, 'stocked inactive good should remain in the stock valuation report');
   assert.equal(item.opening_qty, 0);
   assert.equal(item.received_qty, 40);
   assert.equal(item.sold_qty, 5);

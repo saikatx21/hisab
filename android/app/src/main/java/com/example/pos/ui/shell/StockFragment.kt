@@ -67,6 +67,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
+        b.viewInactiveItems.setOnClickListener { showInactiveItems() }
         b.importItems.setOnClickListener {
             if (!PosApi.signedIn || !PosApi.canWriteInventory) {
                 Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
@@ -103,6 +104,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     override fun onResume() {
         super.onResume()
+        b.viewInactiveItems.isVisible = PosApi.canWriteInventory
         loaded = false
         empty(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
         viewLifecycleOwner.lifecycleScope.launch {
@@ -248,6 +250,45 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             builder.setNeutralButton(R.string.stock_adjust_action) { _, _ -> showAdjust(item) }
         }
         builder.show().window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    private fun showInactiveItems() {
+        if (!PosApi.signedIn || !PosApi.canWriteInventory) {
+            Snackbar.make(b.root, R.string.item_create_requires_admin, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        b.viewInactiveItems.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { PosApi.fetchProducts(includeInactive = true) }
+            }
+            if (!isAdded) return@launch
+            b.viewInactiveItems.isEnabled = true
+            val items = result.getOrNull()
+            if (items == null) {
+                Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            if (items.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.item_view_inactive)
+                    .setMessage(R.string.item_inactive_empty)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val labels = items.map { item ->
+                val code = item.code?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                "${displayName(item.name)}$code"
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.item_view_inactive)
+                .setItems(labels.toTypedArray()) { _, index ->
+                    (activity as? ShellActivity)?.openItemDetails(items[index], isActive = false)
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
     }
 
     private fun showCreateItem() {
