@@ -69,8 +69,9 @@ function fixture(t) {
     },
   };
   const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
-  const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
+  const call = (path, { token = ADMIN, method = 'GET', body, headers: extraHeaders = {} } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
+    for (const [key, value] of Object.entries(extraHeaders)) headers.set(key, value);
     if (body !== undefined) headers.set('Content-Type', 'application/json');
     return worker.fetch(new Request(`https://worker.test${path}`, {
       method, headers, body: body === undefined ? undefined : JSON.stringify(body),
@@ -81,6 +82,10 @@ function fixture(t) {
 
 const adjust = (f, body, token = ADMIN) =>
   f.call('/stock-adjustments', { method: 'POST', token, body });
+const reconcile = (f, csv, batchRef = 'reconcile-batch-1', token = ADMIN, query = '') =>
+  f.call(`/stock-adjustments/reconcile${query}`, {
+    method: 'POST', token, body: { csv }, headers: { 'X-Batch-Ref': batchRef },
+  });
 
 const trialNet = sqlite => {
   const r = sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0) d, COALESCE(SUM(credit_paise),0) c FROM voucher_lines').get();
@@ -149,6 +154,64 @@ test('a stock-out beyond available stock is a 409 and writes nothing', async t =
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM stock_adjustments WHERE direction='out'").get().n, 0);
 });
 
+test('bulk stock reconciliation removes by FIFO and requires explicit cost for increases', async t => {
+  const f = fixture(t); seedGood(f);
+  await adjust(f, { product_id: PID, direction: 'in', qty: 10, cost_paise: 5000, reason: 'found', client_ref: 'RECON-SEED', txn_date: '2026-04-10' });
+
+  const preview = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,6,', 'reconcile-preview', ADMIN, '?preview=1');
+  const previewBody = await preview.json();
+  assert.equal(preview.status, 200, JSON.stringify(previewBody));
+  assert.equal(previewBody.preview, true);
+  assert.equal(previewBody.proposed_items[0].cost_paise, 2000);
+  assert.equal(onHand(f.sqlite, PID).q, 10, 'preview must not change inventory');
+
+  const down = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,6,');
+  const downBody = await down.json();
+  assert.equal(down.status, 200, JSON.stringify(downBody));
+  assert.equal(onHand(f.sqlite, PID).q, 6, JSON.stringify(downBody));
+  assert.equal(onHand(f.sqlite, PID).v, 3000);
+  assert.equal(acc(f.sqlite, '5100', 'debit_paise'), 2000);
+  const retryDown = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,6,', 'reconcile-batch-1');
+  assert.equal((await retryDown.json()).unchanged, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 2, 'retry cannot post a second write-off');
+
+  const increaseMissingCost = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,8,', 'missing-cost');
+  assert.equal(increaseMissingCost.status, 200);
+  assert.equal((await increaseMissingCost.json()).errors[0].error, 'cost_paise is required for an increase');
+  assert.equal(onHand(f.sqlite, PID).q, 6, 'no stock moves without an explicit increase cost');
+
+  const upPreview = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,8,600', 'reconcile-up-preview', ADMIN, '?preview=1');
+  const upPreviewBody = await upPreview.json();
+  assert.equal(upPreviewBody.proposed_items[0].cost_paise, 600);
+  assert.equal(onHand(f.sqlite, PID).q, 6, 'increase preview must not add a lot');
+
+  const up = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,8,600', 'reconcile-up');
+  assert.equal(up.status, 200, await up.text());
+  assert.equal(onHand(f.sqlite, PID).q, 8);
+  assert.equal(onHand(f.sqlite, PID).v, 3600);
+  assert.equal(acc(f.sqlite, '1200', 'debit_paise'), 5600);
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('bulk reconciliation reports duplicate rows and cannot read another company item', async t => {
+  const f = fixture(t); seedGood(f);
+  f.sqlite.prepare(
+    "INSERT INTO products (id, name, price, stock, category, kind, company_id) VALUES ('foreign-widget','Other tenant',1000,0,'misc','good','other-company')"
+  ).run();
+  const response = await reconcile(
+    f,
+    'product_id,actual_qty,cost_paise\nwidget,1,100\nwidget,2,200\nforeign-widget,1,100',
+    'reconcile-isolation',
+  );
+  const body = await response.json();
+  assert.equal(body.adjusted, 1);
+  assert.equal(body.errors.length, 2);
+  assert.match(body.errors[0].error, /duplicate/);
+  assert.equal(body.errors[1].error, 'unknown item');
+  assert.equal(onHand(f.sqlite, PID).q, 1);
+  assert.equal(onHand(f.sqlite, 'foreign-widget').q, 0);
+});
+
 // --- compliance gate --------------------------------------------------------
 
 test('ITC-reversal reasons (damage/theft/free_sample/expiry) are refused', async t => {
@@ -207,6 +270,8 @@ test('the till token cannot record or list adjustments', async t => {
     product_id: PID, direction: 'in', qty: 1, cost_paise: 100, reason: 'found', client_ref: 'T1', txn_date: '2026-04-10',
   }, TOKEN);
   assert.equal(post.status, 401);
+  const reconcilePost = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,1,100', 'till-reconcile', TOKEN);
+  assert.equal(reconcilePost.status, 401);
   // listing is inventory.read, which the till DOES have, so it can read — assert 200
   const list = await f.call('/stock-adjustments', { token: TOKEN });
   assert.equal(list.status, 200);

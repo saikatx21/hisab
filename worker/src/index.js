@@ -303,6 +303,7 @@ export default {
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         route('/stock-adjustments', 'GET', 'inventory.read', () => listStockAdjustments(url, env)) ??
+        route('/stock-adjustments/reconcile', 'POST', 'inventory.write', () => reconcileStock(request, env)) ??
         route('/stock-adjustments', 'POST', 'inventory.write', () => recordStockAdjustment(request, env)) ??
         route('/stock/import', 'POST', 'inventory.write', () => importStock(request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
@@ -6216,6 +6217,116 @@ async function recordStockAdjustment(request, env) {
     ok: true, product_id, direction, qty, reason, cost_paise: costPaise, client_ref,
     txn_date: txnDbDate,
   }, 201);
+}
+
+/**
+ * Reconcile physical counts from product_id,actual_qty,cost_paise rows.
+ * Increases require a total cost in paise; decreases use the existing FIFO
+ * write-off path. Each row posts through recordStockAdjustment so inventory
+ * and its balanced ledger voucher are changed together.
+ */
+async function reconcileStock(request, env) {
+  const csv = await readCsvBody(request);
+  if (csv.error) return json({ error: csv.error }, 400);
+  if (new TextEncoder().encode(csv.text).byteLength > 5_000_000) {
+    return json({ error: 'stock count file must be 5 MB or smaller' }, 413);
+  }
+  let rows;
+  try { rows = parseCsv(csv.text); }
+  catch { return json({ error: 'could not parse CSV' }, 400); }
+  if (rows.length === 0) return json({ error: 'file has no data rows' }, 400);
+  if (rows.length > 500) return json({ error: 'at most 500 stock rows can be reconciled at once' }, 400);
+
+  const batchRef = request.headers.get('X-Batch-Ref') ?? '';
+  if (!/^[A-Za-z0-9._:-]{1,80}$/.test(batchRef)) {
+    return json({ error: 'X-Batch-Ref must be a unique 1-80 character batch identifier' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const previewOnly = new URL(request.url).searchParams.get('preview') === '1';
+  const seen = new Set();
+  const errors = [];
+  const adjusted = [];
+  const unchanged = [];
+  const proposed = [];
+
+  for (const [index, row] of rows.entries()) {
+    const line = index + 1;
+    const productId = String(row.product_id ?? '').trim();
+    const targetText = String(row.actual_qty ?? '').trim();
+    const costText = String(row.cost_paise ?? '').trim();
+    if (!productId) { errors.push({ line, error: 'product_id is required' }); continue; }
+    if (seen.has(productId)) { errors.push({ line, product_id: productId, error: 'duplicate product_id in file' }); continue; }
+    seen.add(productId);
+    if (!/^\d+$/.test(targetText) || !Number.isSafeInteger(Number(targetText)) || Number(targetText) > MAX_LINE_QTY) {
+      errors.push({ line, product_id: productId, error: `actual_qty must be a whole number from 0 to ${MAX_LINE_QTY}` });
+      continue;
+    }
+    const targetQty = Number(targetText);
+    let costPaise;
+    if (costText !== '') {
+      if (!/^\d+$/.test(costText) || !Number.isSafeInteger(Number(costText))) {
+        errors.push({ line, product_id: productId, error: 'cost_paise must be a non-negative whole number of paise' });
+        continue;
+      }
+      costPaise = Number(costText);
+    }
+
+    const item = await env.DB.prepare(
+      `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS current_qty
+         FROM products p LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
+        WHERE p.id = ? AND p.company_id = ? GROUP BY p.id, p.kind`
+    ).bind(productId, companyId).first();
+    if (!item) { errors.push({ line, product_id: productId, error: 'unknown item' }); continue; }
+    if (item.kind === 'service') { errors.push({ line, product_id: productId, error: 'a service cannot hold stock' }); continue; }
+    const delta = targetQty - item.current_qty;
+    if (delta === 0) {
+      unchanged.push({ line, product_id: productId, qty: targetQty });
+      continue;
+    }
+    if (delta > 0 && costPaise === undefined) {
+      errors.push({ line, product_id: productId, error: 'cost_paise is required for an increase' });
+      continue;
+    }
+
+    const direction = delta > 0 ? 'in' : 'out';
+    if (previewOnly) {
+      let estimatedCost = costPaise;
+      if (direction === 'out') {
+        try {
+          estimatedCost = (await planConsume(env.DB, item, Math.abs(delta))).cogsPaise;
+          if (estimatedCost <= 0) throw new Error('stock-out adjustment has zero cost; nothing to remove');
+        } catch (err) {
+          errors.push({ line, product_id: productId, error: err instanceof Error ? err.message : 'could not estimate FIFO cost' });
+          continue;
+        }
+      }
+      proposed.push({ line, product_id: productId, current_qty: item.current_qty, actual_qty: targetQty,
+        direction, qty: Math.abs(delta), cost_paise: estimatedCost });
+      continue;
+    }
+    const adjustmentBody = {
+      product_id: productId,
+      direction,
+      qty: Math.abs(delta),
+      ...(direction === 'in' ? { cost_paise: costPaise } : {}),
+      reason: direction === 'in' ? 'recount_up' : 'recount_down',
+      client_ref: `${batchRef}:${line}`,
+      txn_date: row.txn_date || new Date(Date.now() + IST_OFFSET_MINUTES * 60_000).toISOString().slice(0, 10),
+      narration: `Bulk stock count reconciliation, row ${line}`,
+    };
+    const result = await recordStockAdjustment(new Request('https://worker.internal/stock-adjustments', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(adjustmentBody),
+    }), env);
+    const responseBody = await result.json();
+    if (!result.ok) {
+      errors.push({ line, product_id: productId, error: responseBody.error ?? 'stock adjustment failed' });
+      continue;
+    }
+    adjusted.push({ line, product_id: productId, direction, qty: Math.abs(delta), cost_paise: responseBody.cost_paise });
+  }
+  return json({ ok: errors.length === 0, preview: previewOnly, total_rows: rows.length,
+    adjusted: adjusted.length, unchanged: unchanged.length, errors,
+    proposed_items: proposed, adjusted_items: adjusted, unchanged_items: unchanged });
 }
 
 /** List stock adjustments for this company, newest first, optional filters. */

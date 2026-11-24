@@ -44,7 +44,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private val importStockLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        uri?.let { importStockCsv(it) }
+        uri?.let { previewStockReconciliation(it) }
     }
 
     // Barcode scanning (F10). Decoded text fills the same search box the
@@ -88,7 +88,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             } else {
                 showCsvHelp(R.string.stock_import, R.string.stock_import_format) {
                     launchDocumentPicker {
-                        importStockLauncher.launch(arrayOf("text/csv", "text/*", "application/csv"))
+                        importStockLauncher.launch(arrayOf(
+                            "text/csv", "application/csv", "application/vnd.ms-excel",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                        ))
                     }
                 }
             }
@@ -448,40 +451,76 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             .show()
     }
 
-    private fun importStockCsv(uri: Uri) {
+    private fun previewStockReconciliation(uri: Uri) {
         b.importStock.isEnabled = false
-        Snackbar.make(b.root, R.string.stock_import_working, Snackbar.LENGTH_SHORT).show()
+        b.catalogueStatus.setText(R.string.stock_reconcile_previewing)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val result = withContext(Dispatchers.IO) {
-                    val csv = requireContext().contentResolver.openInputStream(uri)?.use { input ->
-                        input.bufferedReader().readText()
-                    }.orEmpty()
-                    if (csv.length > 2_000_000) throw IllegalArgumentException("CSV file is too large")
-                    if (csv.isBlank()) throw IllegalArgumentException(getString(R.string.item_import_empty))
-                    PosApi.importStock(csv)
+                val (upload, batchRef) = withContext(Dispatchers.IO) {
+                    ImportFileReader.read(requireContext(), uri) to UUID.randomUUID().toString()
                 }
-                when (result) {
-                    is PosApi.StockImportResult.Ok -> {
-                        Snackbar.make(
-                            b.root,
-                            getString(R.string.stock_import_success, result.added, result.totalRows, result.errors),
-                            Snackbar.LENGTH_LONG,
-                        ).show()
-                        resetCatalogueFilters()
-                        refreshCatalog(showSuccess = false)
+                when (val result = withContext(Dispatchers.IO) {
+                    PosApi.reconcileStock(upload.bytes, upload.contentType, batchRef, preview = true)
+                }) {
+                    is PosApi.StockReconcileCall.Ok -> {
+                        val summary = result.result.messages.joinToString("\n").ifBlank {
+                            getString(R.string.stock_reconcile_no_changes)
+                        }
+                        val hasChanges = result.result.messages.any { it.contains(": Add ") || it.contains(": Remove ") }
+                        if (!hasChanges) {
+                            showImportReport(summary)
+                        } else {
+                            MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(R.string.stock_reconcile_preview_title)
+                                .setMessage(summary)
+                                .setNegativeButton(R.string.close, null)
+                                .setPositiveButton(R.string.stock_reconcile_apply) { _, _ ->
+                                    applyStockReconciliation(upload, batchRef)
+                                }
+                                .show()
+                        }
                     }
-                    PosApi.StockImportResult.NotSignedIn ->
-                        showImportReport(getString(R.string.stock_adjust_requires_admin))
-                    PosApi.StockImportResult.NetworkError ->
-                        showImportReport(getString(R.string.stock_import_failed_network))
-                    is PosApi.StockImportResult.Rejected ->
-                        showImportReport(getString(R.string.stock_import_failed, result.message))
+                    PosApi.StockReconcileCall.NotSignedIn -> showImportReport(getString(R.string.stock_adjust_requires_admin))
+                    PosApi.StockReconcileCall.NetworkError -> showImportReport(getString(R.string.stock_import_failed_network))
+                    is PosApi.StockReconcileCall.Rejected -> showImportReport(getString(R.string.stock_import_failed, result.message))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 showImportReport(getString(R.string.stock_import_failed, e.message ?: "could not read file"))
+            } finally {
+                b.importStock.isEnabled = true
+            }
+        }
+    }
+
+    private fun applyStockReconciliation(upload: ImportFileReader.Upload, batchRef: String) {
+        b.importStock.isEnabled = false
+        b.catalogueStatus.setText(R.string.stock_import_working)
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                when (val result = withContext(Dispatchers.IO) {
+                    PosApi.reconcileStock(upload.bytes, upload.contentType, batchRef, preview = false)
+                }) {
+                    is PosApi.StockReconcileCall.Ok -> {
+                        val details = result.result.messages.joinToString("\n")
+                        val summary = getString(
+                            R.string.stock_reconcile_result,
+                            result.result.adjusted,
+                            result.result.totalRows,
+                        ) + if (details.isBlank()) "" else "\n\n$details"
+                        showImportReport(summary)
+                        resetCatalogueFilters()
+                        refreshCatalog(showSuccess = false)
+                    }
+                    PosApi.StockReconcileCall.NotSignedIn -> showImportReport(getString(R.string.stock_adjust_requires_admin))
+                    PosApi.StockReconcileCall.NetworkError -> showImportReport(getString(R.string.stock_import_failed_network))
+                    is PosApi.StockReconcileCall.Rejected -> showImportReport(getString(R.string.stock_import_failed, result.message))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showImportReport(getString(R.string.stock_import_failed, e.message ?: "could not post stock count"))
             } finally {
                 b.importStock.isEnabled = true
             }

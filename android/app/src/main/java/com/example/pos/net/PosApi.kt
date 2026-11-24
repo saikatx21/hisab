@@ -1210,6 +1210,83 @@ object PosApi {
         }.getOrDefault(StockImportResult.NetworkError)
     }
 
+    data class StockReconcileResult(
+        val totalRows: Int,
+        val adjusted: Int,
+        val unchanged: Int,
+        val preview: Boolean,
+        val messages: List<String>,
+    )
+
+    sealed class StockReconcileCall {
+        data class Ok(val result: StockReconcileResult) : StockReconcileCall()
+        object NotSignedIn : StockReconcileCall()
+        object NetworkError : StockReconcileCall()
+        data class Rejected(val code: Int, val message: String) : StockReconcileCall()
+    }
+
+    /** Preview or apply a physical count through ledger-backed stock adjustments. */
+    fun reconcileStock(
+        bytes: ByteArray,
+        contentType: String,
+        batchRef: String,
+        preview: Boolean,
+    ): StockReconcileCall {
+        val token = sessionToken ?: return StockReconcileCall.NotSignedIn
+        val query = if (preview) "?preview=1" else ""
+        val request = Request.Builder()
+            .url("$BASE/stock-adjustments/reconcile$query")
+            .header("Authorization", "Bearer $token")
+            .header("X-Batch-Ref", batchRef)
+            .header("Content-Type", contentType)
+            .post(bytes.toRequestBody(contentType.toMediaType()))
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                val body = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
+                if (!response.isSuccessful) {
+                    return@use StockReconcileCall.Rejected(
+                        response.code,
+                        body?.optString("error")?.ifBlank { null } ?: "server error ${response.code}",
+                    )
+                }
+                val messages = mutableListOf<String>()
+                val proposed = body?.optJSONArray("proposed_items")
+                if (proposed != null) for (i in 0 until proposed.length()) {
+                    val row = proposed.getJSONObject(i)
+                    val direction = if (row.optString("direction") == "in") "Add" else "Remove"
+                    val cost = java.math.BigDecimal.valueOf(row.optLong("cost_paise"), 2).toPlainString()
+                    messages += "${row.optString("product_id")}: $direction ${row.optInt("qty")} units; value ₹$cost"
+                }
+                val unchangedRows = body?.optJSONArray("unchanged_items")
+                if (unchangedRows != null) for (i in 0 until unchangedRows.length()) {
+                    val row = unchangedRows.getJSONObject(i)
+                    messages += "${row.optString("product_id")}: already at ${row.optInt("qty")} units"
+                }
+                val adjustedRows = body?.optJSONArray("adjusted_items")
+                if (adjustedRows != null) for (i in 0 until adjustedRows.length()) {
+                    val row = adjustedRows.getJSONObject(i)
+                    val direction = if (row.optString("direction") == "in") "Added" else "Removed"
+                    messages += "${row.optString("product_id")}: $direction ${row.optInt("qty")} units"
+                }
+                val errors = body?.optJSONArray("errors")
+                if (errors != null) for (i in 0 until errors.length()) {
+                    val row = errors.getJSONObject(i)
+                    messages += "Row ${row.optInt("line")}, ${row.optString("product_id")}: ${row.optString("error")}"
+                }
+                StockReconcileCall.Ok(
+                    StockReconcileResult(
+                        totalRows = body?.optInt("total_rows") ?: 0,
+                        adjusted = body?.optInt("adjusted") ?: 0,
+                        unchanged = body?.optInt("unchanged") ?: 0,
+                        preview = body?.optBoolean("preview") ?: preview,
+                        messages = messages,
+                    ),
+                )
+            }
+        }.getOrDefault(StockReconcileCall.NetworkError)
+    }
+
     /** Minimal cashier projection. No contact, tax, supplier or financial fields. */
     data class Customer(val id: Int, val code: String, val name: String)
 
