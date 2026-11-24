@@ -472,16 +472,16 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         refreshCatalog(showSuccess = false)
                     }
                     PosApi.StockImportResult.NotSignedIn ->
-                        Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+                        showImportReport(getString(R.string.stock_adjust_requires_admin))
                     PosApi.StockImportResult.NetworkError ->
-                        Snackbar.make(b.root, R.string.stock_import_failed_network, Snackbar.LENGTH_LONG).show()
+                        showImportReport(getString(R.string.stock_import_failed_network))
                     is PosApi.StockImportResult.Rejected ->
-                        Snackbar.make(b.root, getString(R.string.stock_import_failed, result.message), Snackbar.LENGTH_LONG).show()
+                        showImportReport(getString(R.string.stock_import_failed, result.message))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Snackbar.make(b.root, getString(R.string.stock_import_failed, e.message ?: "could not read file"), Snackbar.LENGTH_LONG).show()
+                showImportReport(getString(R.string.stock_import_failed, e.message ?: "could not read file"))
             } finally {
                 b.importStock.isEnabled = true
             }
