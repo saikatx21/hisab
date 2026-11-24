@@ -71,8 +71,9 @@ function fixture(t) {
     },
   };
   const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
-  const call = (path, { token = ADMIN, method = 'GET', csv, bytes, contentType, body } = {}) => {
+  const call = (path, { token = ADMIN, method = 'GET', csv, bytes, contentType, body, headers: extraHeaders = {} } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
+    for (const [key, value] of Object.entries(extraHeaders)) headers.set(key, value);
     let payload;
     if (csv !== undefined) { headers.set('Content-Type', 'text/csv'); payload = csv; }
     else if (bytes !== undefined) { headers.set('Content-Type', contentType); payload = bytes; }
@@ -152,6 +153,27 @@ test('demo party workbook headers import opening balances when a direction is se
   assert.equal(party.opening_balance_dir, 'dr');
   assert.equal(party.opening_balance_as_on, '2026-04-25');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 1);
+});
+
+test('party import accepts the provided demo sheet with duplicate opening-date columns', async t => {
+  const f = fixture(t);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['Name*', 'Contact No.', 'Email ID', 'Address', 'Opening Balance', 'Opening Date (dd/MM/yyyy)', 'Opening Date (dd/MM/yyyy)', 'Opening Date (dd/MM/yyyy)', 'Shipping Address'],
+    ['Party 1', '1234567890', 'abc@xyz.com', 'XYZ Street, Bangalore', '200', '26/08/2016', '26/08/2017', '26/08/2018', 'XYZ Street, Bangalore'],
+    ['Party 2', '1234567891', 'abc1@xyz.com', 'XYZ Street, Bangalore', '300', '08/08/2016', '08/08/2017', '08/08/2018', 'XYZ Street, Bangalore'],
+    ['Party 3', '1234567892', 'abc2@xyz.com', 'XYZ Street, Bangalore', '400', '26/08/2016', '26/08/2017', '26/08/2018', 'XYZ Street, Bangalore'],
+    ['Party 4', '1234567893', 'abc3@xyz.com', 'XYZ Street, Bangalore', '500', '08/08/2016', '08/08/2017', '08/08/2018', 'XYZ Street, Bangalore'],
+    ['Party 5', '1234567894', 'abc4@xyz.com', 'XYZ Street, Bangalore', '600', '26/08/2016', '26/08/2017', '26/08/2018', 'XYZ Street, Bangalore'],
+  ]);
+  const bytes = XLSX.write({ SheetNames: ['Sheet1'], Sheets: { Sheet1: sheet } }, { type: 'buffer', bookType: 'xls' });
+  const res = await f.call('/parties/import?opening_balance_dir=dr', {
+    method: 'POST', bytes, contentType: 'application/vnd.ms-excel',
+  });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 5);
+  const party = f.sqlite.prepare("SELECT opening_balance_paise, opening_balance_dir, opening_balance_as_on FROM parties WHERE name='Party 1'").get();
+  assert.deepEqual(Object.values(party), [20000, 'dr', '2016-08-26']);
 });
 
 test('party import reports a duplicate code without aborting the batch', async t => {
@@ -257,6 +279,24 @@ test('item import reads an XLSX workbook through the same validator and creator'
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
   assert.equal(body.created_ids[0], 'workbook_item');
+});
+
+test('item import accepts the provided demo-sheet headers and tax labels', async t => {
+  const f = fixture(t);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['Item Code', 'Item Name', 'HSN', 'Sale Price', 'Purchase Price', 'Discount Type', 'Sale Discount', 'Opening Stock Quantity', 'Minimum Stock Quantity', 'Item Location', 'Tax Rate', 'Tax Inclusive'],
+    ['a101', 'Item 1', 'H001', '5', '4', 'Discount Amount', '1', '20', '5', 'Store 1', 'IGST@0%', 'N'],
+  ]);
+  const bytes = XLSX.write({ SheetNames: ['Sheet0'], Sheets: { Sheet0: sheet } }, { type: 'buffer', bookType: 'xls' });
+  const res = await f.call('/items/import', { method: 'POST', bytes, contentType: 'application/vnd.ms-excel' });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  const row = f.sqlite.prepare("SELECT id, price, purchase_price_paise, gst_rate_bps, tax_code FROM products WHERE id='a101'").get();
+  assert.deepEqual(Object.values(row), ['a101', 500, 400, 0, '']);
+  assert.equal(body.warnings.length, 1);
+  assert.match(body.warnings[0].warning, /left blank/);
+  assert.equal(f.sqlite.prepare("SELECT qty_remaining FROM stock_lots WHERE product_id='a101'").get().qty_remaining, 20);
 });
 
 test('item template import stores optional fields and posts opening stock through FIFO and ledger', async t => {
@@ -365,6 +405,47 @@ test('stock import rejects a service row', async t => {
   assert.equal(body.added, 0);
   assert.equal(res.status, 400, 'all rows failed');
   assert.match(body.errors[0].error, /service/);
+});
+
+test('stock reconciliation accepts the provided item sheet layout and previews purchase-price valuation', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind) VALUES ('a101','Item 1',500,0,'general','good')").run();
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind,code) VALUES ('internal-item-code','Code Item',500,0,'general','good','1001')").run();
+  const seeded = await f.call('/stock-adjustments', { method: 'POST', body: {
+    product_id: 'a101', direction: 'in', qty: 5, cost_paise: 2000,
+    reason: 'found', client_ref: 'reconcile-layout-seed', txn_date: '2026-04-10',
+  } });
+  assert.equal(seeded.status, 201, await seeded.text());
+
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['Item Code', 'Item Name', 'HSN', 'Sale Price', 'Purchase Price', 'Discount Type', 'Sale Discount', 'Opening Stock Quantity', 'Minimum Stock Quantity', 'Item Location', 'Tax Rate', 'Tax Inclusive'],
+    ['a101', 'Item 1', 'H001', '5', '4', 'Discount Amount', '1', '20', '5', 'Store 1', 'IGST@0%', 'N'],
+    ['1001', 'Code Item', '', '5', '2', '', '', '3', '', '', '0%', 'N'],
+  ]);
+  const bytes = XLSX.write({ SheetNames: ['Sheet0'], Sheets: { Sheet0: sheet } }, { type: 'buffer', bookType: 'xls' });
+  const headers = { 'X-Batch-Ref': 'demo-sheet-reconcile' };
+  const preview = await f.call('/stock-adjustments/reconcile?preview=1', {
+    method: 'POST', bytes, contentType: 'application/vnd.ms-excel', headers,
+  });
+  const plan = await preview.json();
+  assert.equal(preview.status, 200, JSON.stringify(plan));
+  assert.equal(plan.proposed_items[0].actual_qty, 20);
+  assert.equal(plan.proposed_items[0].qty, 15);
+  assert.equal(plan.proposed_items[0].cost_paise, 6000);
+  assert.equal(plan.proposed_items[1].cost_paise, 600);
+  assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='a101'").get().q, 5,
+    'the preview does not change stock');
+
+  const applied = await f.call('/stock-adjustments/reconcile', {
+    method: 'POST', bytes, contentType: 'application/vnd.ms-excel', headers,
+  });
+  const result = await applied.json();
+  assert.equal(applied.status, 200, JSON.stringify(result));
+  assert.equal(result.adjusted, 2);
+  const stock = f.sqlite.prepare("SELECT SUM(qty_remaining) q, SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='a101'").get();
+  assert.deepEqual(Object.values(stock), [20, 8000]);
+  const codeStock = f.sqlite.prepare("SELECT SUM(qty_remaining) q, SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='internal-item-code'").get();
+  assert.deepEqual(Object.values(codeStock), [3, 600]);
 });
 
 test('an all-bad party import returns 400', async t => {

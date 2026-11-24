@@ -9,7 +9,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCsv, planPartyImport, planStockImport, planItemImport } from '../src/bulkimport.js';
+import { parseCsv, planPartyImport, planStockImport, planItemImport, planStockReconciliation } from '../src/bulkimport.js';
 import { workbookToCsv } from '../src/spreadsheet-import.js';
 import * as XLSX from 'xlsx';
 
@@ -204,6 +204,18 @@ test('item import maps the sample workbook headings, parses rupees exactly, and 
   assert.equal(plan.valid[0].opening_stock_cost_paise, 2400);
   assert.equal(plan.valid[0].minimum_stock_qty, 2);
   assert.equal(plan.valid[0].item_location, 'Front');
+});
+
+test('stock reconciliation maps the item demo layout and derives added-stock cost from its purchase price', () => {
+  const rows = parseCsv([
+    'Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
+    'a101,Item 1,H001,5,4,Discount Amount,1,20,5,Store 1,IGST@0%,N',
+  ].join('\n'));
+  const plan = planStockReconciliation(rows);
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid[0].product_id, 'a101');
+  assert.equal(plan.valid[0].actual_qty, 20);
+  assert.equal(plan.valid[0].unit_cost_paise, 400);
 });
 
 test('party import maps template fields and an opening balance uses explicit import settings', () => {

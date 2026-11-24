@@ -41,8 +41,8 @@ object PosApi {
 
     private val JSON = "application/json".toMediaType()
 
-    private fun importRowIssues(body: JSONObject?): List<ImportRowIssue> {
-        val errors = body?.optJSONArray("errors") ?: return emptyList()
+    private fun importRowIssues(body: JSONObject?, field: String = "errors"): List<ImportRowIssue> {
+        val errors = body?.optJSONArray(field) ?: return emptyList()
         return (0 until errors.length()).mapNotNull { index ->
             val row = errors.optJSONObject(index) ?: return@mapNotNull null
             val message = row.optString("error").trim().takeIf(String::isNotBlank)
@@ -1085,6 +1085,7 @@ object PosApi {
             val created: Int,
             val errors: Int,
             val issues: List<ImportRowIssue> = emptyList(),
+            val warnings: List<ImportRowIssue> = emptyList(),
         ) : ItemImportResult()
         object NotSignedIn : ItemImportResult()
         object NetworkError : ItemImportResult()
@@ -1122,6 +1123,7 @@ object PosApi {
                     created = body?.optInt("created", 0) ?: 0,
                     errors = body?.optJSONArray("errors")?.length() ?: 0,
                     issues = importRowIssues(body),
+                    warnings = importRowIssues(body, "warnings"),
                 )
             }
         }.getOrDefault(ItemImportResult.NetworkError)

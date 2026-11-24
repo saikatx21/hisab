@@ -74,13 +74,13 @@
     <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.%4$s</string>
     <string name="item_import_failed">Could not import items: %1$s</string>
     <string name="import_report_title">Import report</string>
-    <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. The app reads the first worksheet of the file you choose and sends it to the server from the app; it does not copy your file into phone storage. Required fields: item name, sale price and purchase price. Tax code and other metadata are optional; when omitted, the tax code stays blank and fields with a catalogue default use that default. This creates catalogue items with zero stock; use opening stock import next.</string>
+    <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. Headers such as Item Code, Item Name, HSN, Sale Price, Purchase Price, Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate and Tax Inclusive are accepted. Only Item Name, Sale Price and Purchase Price are required. Tax labels such as IGST@0% are understood. Invalid placeholder HSN text is left blank and reported so you can enter a valid HSN/SAC later.</string>
     <string name="stock_import">Reconcile stock count</string>
     <string name="stock_import_working">Applying stock count…</string>
     <string name="stock_import_success">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
     <string name="stock_import_failed">Could not import stock: %1$s</string>
     <string name="stock_import_failed_network">Network error. No stock was changed.</string>
-    <string name="stock_import_format">Use headers: product_id,actual_qty,cost_paise. Example: rice,20,8000. product_id must match the item ID. actual_qty is the counted whole-unit quantity. cost_paise is the total cost in paise for any increase; leave it blank when stock is unchanged or reduced. The app previews changes before posting.</string>
+    <string name="stock_import_format">Use product_id,actual_qty,cost_paise or the item sheet columns Item Code,Opening Stock Quantity,Purchase Price. Item Code must match the imported item ID or code. Purchase Price is rupees per unit and values an increase if no total cost in paise is supplied. Decreases use FIFO. The app previews changes before posting.</string>
     <string name="stock_reconcile_previewing">Checking current stock and preparing a preview…</string>
     <string name="stock_reconcile_preview_title">Review stock count changes</string>
     <string name="stock_reconcile_apply">Apply changes</string>

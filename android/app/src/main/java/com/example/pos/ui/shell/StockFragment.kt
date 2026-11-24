@@ -409,11 +409,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             result.created,
                             result.totalRows,
                             result.errors,
-                            ImportReportPolicy.summary(result.issues).let {
+                            ImportReportPolicy.summary(result.issues + result.warnings).let {
                                 if (it.isBlank()) "" else "\n$it"
                             },
                         )
-                        if (result.errors > 0) showImportReport(message)
+                        if (result.errors > 0 || result.warnings.isNotEmpty()) showImportReport(message)
                         else Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
                         resetCatalogueFilters()
                         refreshCatalog(showSuccess = false)

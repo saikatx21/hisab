@@ -69,7 +69,7 @@ import {
   buildUpiUri, validateUpiVpa,
   Invalid as InvalidUpi,
 } from './upi.js';
-import { parseCsv, planPartyImport, planStockImport, planItemImport } from './bulkimport.js';
+import { parseCsv, planPartyImport, planStockImport, planItemImport, planStockReconciliation } from './bulkimport.js';
 import { workbookToCsv } from './spreadsheet-import.js';
 import { listLocations, createLocation, getOrCreateMainLocation, getOrCreateLocation, LocationError } from './locations.js';
 import { emiAmount, splitEmiPayment, validateLoanTerms, LoanError } from './loans.js';
@@ -1743,6 +1743,7 @@ async function importItems(request, env) {
   const companyId = companyIdFor(env);
   const created = [];
   const errors = [...plan.errors];
+  const warnings = [...plan.warnings];
 
   for (const planned of plan.valid) {
     const { item, billing_basis: billingBasisRaw, line, purchase_price_paise, discount_type, sale_discount,
@@ -1804,6 +1805,7 @@ async function importItems(request, env) {
     created: created.length,
     created_ids: created,
     errors,
+    warnings,
   }, errors.length && created.length === 0 ? 400 : 201);
 }
 
@@ -6163,7 +6165,7 @@ async function recordStockAdjustment(request, env) {
     // Consume FIFO lots; the cost removed is what the ledger credits to Stock.
     let plan;
     try {
-      plan = await planConsume(env.DB, item, qty);
+      plan = await planConsume(env.DB, item, qty, companyId);
     } catch (err) {
       if (err instanceof InsufficientStock) {
         return json({ error: err.message, product: err.productId, available: err.available }, 409);
@@ -6237,6 +6239,7 @@ async function reconcileStock(request, env) {
   if (rows.length === 0) return json({ error: 'file has no data rows' }, 400);
   if (rows.length > 500) return json({ error: 'at most 500 stock rows can be reconciled at once' }, 400);
 
+  const plan = planStockReconciliation(rows);
   const batchRef = request.headers.get('X-Batch-Ref') ?? '';
   if (!/^[A-Za-z0-9._:-]{1,80}$/.test(batchRef)) {
     return json({ error: 'X-Batch-Ref must be a unique 1-80 character batch identifier' }, 400);
@@ -6244,48 +6247,47 @@ async function reconcileStock(request, env) {
   const companyId = companyIdFor(env);
   const previewOnly = new URL(request.url).searchParams.get('preview') === '1';
   const seen = new Set();
-  const errors = [];
+  const seenItems = new Set();
+  const errors = [...plan.errors];
   const adjusted = [];
   const unchanged = [];
   const proposed = [];
 
-  for (const [index, row] of rows.entries()) {
-    const line = index + 1;
-    const productId = String(row.product_id ?? '').trim();
-    const targetText = String(row.actual_qty ?? '').trim();
-    const costText = String(row.cost_paise ?? '').trim();
-    if (!productId) { errors.push({ line, error: 'product_id is required' }); continue; }
-    if (seen.has(productId)) { errors.push({ line, product_id: productId, error: 'duplicate product_id in file' }); continue; }
-    seen.add(productId);
-    if (!/^\d+$/.test(targetText) || !Number.isSafeInteger(Number(targetText)) || Number(targetText) > MAX_LINE_QTY) {
-      errors.push({ line, product_id: productId, error: `actual_qty must be a whole number from 0 to ${MAX_LINE_QTY}` });
+  for (const row of plan.valid) {
+    const { line, product_id: productId, actual_qty: targetQty } = row;
+    if (targetQty > MAX_LINE_QTY) {
+      errors.push({ line, product_id: productId, error: `actual quantity must not exceed ${MAX_LINE_QTY}` });
       continue;
     }
-    const targetQty = Number(targetText);
-    let costPaise;
-    if (costText !== '') {
-      if (!/^\d+$/.test(costText) || !Number.isSafeInteger(Number(costText))) {
-        errors.push({ line, product_id: productId, error: 'cost_paise must be a non-negative whole number of paise' });
-        continue;
-      }
-      costPaise = Number(costText);
-    }
+    if (seen.has(productId)) { errors.push({ line, product_id: productId, error: 'duplicate product_id in file' }); continue; }
+    seen.add(productId);
+    let costPaise = row.cost_paise;
 
     const item = await env.DB.prepare(
       `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS current_qty
          FROM products p LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
-        WHERE p.id = ? AND p.company_id = ? GROUP BY p.id, p.kind`
-    ).bind(productId, companyId).first();
+        WHERE (p.id = ? OR (? IS NOT NULL AND p.code = ?)) AND p.company_id = ?
+        GROUP BY p.id, p.kind ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END LIMIT 1`
+    ).bind(productId, row.product_code ?? null, row.product_code ?? null, companyId, productId).first();
     if (!item) { errors.push({ line, product_id: productId, error: 'unknown item' }); continue; }
+    if (seenItems.has(item.id)) { errors.push({ line, product_id: productId, error: 'duplicate item in file' }); continue; }
+    seenItems.add(item.id);
     if (item.kind === 'service') { errors.push({ line, product_id: productId, error: 'a service cannot hold stock' }); continue; }
     const delta = targetQty - item.current_qty;
     if (delta === 0) {
       unchanged.push({ line, product_id: productId, qty: targetQty });
       continue;
     }
-    if (delta > 0 && costPaise === undefined) {
+    if (delta > 0 && costPaise === undefined && row.unit_cost_paise === undefined) {
       errors.push({ line, product_id: productId, error: 'cost_paise is required for an increase' });
       continue;
+    }
+    if (delta > 0 && costPaise === undefined) {
+      costPaise = delta * row.unit_cost_paise;
+      if (!Number.isSafeInteger(costPaise)) {
+        errors.push({ line, product_id: productId, error: 'added stock cost is too large' });
+        continue;
+      }
     }
 
     const direction = delta > 0 ? 'in' : 'out';
@@ -6293,7 +6295,7 @@ async function reconcileStock(request, env) {
       let estimatedCost = costPaise;
       if (direction === 'out') {
         try {
-          estimatedCost = (await planConsume(env.DB, item, Math.abs(delta))).cogsPaise;
+          estimatedCost = (await planConsume(env.DB, item, Math.abs(delta), companyId)).cogsPaise;
           if (estimatedCost <= 0) throw new Error('stock-out adjustment has zero cost; nothing to remove');
         } catch (err) {
           errors.push({ line, product_id: productId, error: err instanceof Error ? err.message : 'could not estimate FIFO cost' });
@@ -6305,7 +6307,7 @@ async function reconcileStock(request, env) {
       continue;
     }
     const adjustmentBody = {
-      product_id: productId,
+      product_id: item.id,
       direction,
       qty: Math.abs(delta),
       ...(direction === 'in' ? { cost_paise: costPaise } : {}),

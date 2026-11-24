@@ -112,7 +112,9 @@ function rupeesToPaise(value) {
 /** Percent cells become basis points (5% => 500) using integer arithmetic. */
 function percentToBps(value) {
   if (value === undefined || value === null || String(value).trim() === '') return undefined;
-  const text = String(value).trim().replace(/%/g, '').replace(/\s/g, '');
+  const text = String(value).trim()
+    .replace(/^(?:(?:IGST|CGST|SGST|GST)(?:\s*\+\s*(?:CGST|SGST))?)(?:\s*[@:]\s*|\s+)/i, '')
+    .replace(/%/g, '').replace(/\s/g, '');
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text);
   if (!match) return NaN;
   const hundredths = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0') || 0);
@@ -217,6 +219,57 @@ export function planStockImport(rows) {
 }
 
 /**
+ * Normalise the supplied item workbook (or a focused stock ledger) into
+ * physical-count rows. Item Code follows the same slug-to-item-id mapping as
+ * item creation; purchase price is an explicit per-unit cost fallback for an
+ * increase when no total cost in paise is supplied.
+ */
+export function planStockReconciliation(rows) {
+  const valid = [];
+  const errors = [];
+  rows.forEach((row, idx) => {
+    const line = idx + 1;
+    const directId = cell(row, 'product_id', 'item_id', 'Item ID', 'id');
+    const itemCode = cell(row, 'item_code', 'Item Code', 'Item Code*', 'Code');
+    const name = cell(row, 'Item Name', 'name', 'Name');
+    const productId = directId || ((itemCode || name) ? sampleId(itemCode, name, line) : '');
+    const quantityText = cell(row, 'actual_qty', 'Actual Quantity', 'Opening Stock Quantity', 'Closing Quantity', 'Quantity');
+    const actualQty = intCell(quantityText);
+    const totalCostCell = cell(row, 'cost_paise', 'total_cost_paise', 'Additional Stock Cost Paise');
+    const totalCostPaise = intCell(totalCostCell);
+    const purchasePriceCell = row.purchase_price_paise !== undefined
+      ? row.purchase_price_paise
+      : cell(row, 'Purchase Price');
+    const unitCostPaise = row.purchase_price_paise !== undefined
+      ? intCell(purchasePriceCell)
+      : rupeesToPaise(purchasePriceCell);
+
+    if (!productId) { errors.push({ line, error: 'product_id or Item Code is required' }); return; }
+    if (quantityText === '') { errors.push({ line, product_id: productId, error: 'actual_qty or Opening Stock Quantity is required' }); return; }
+    if (!Number.isSafeInteger(actualQty) || actualQty < 0) {
+      errors.push({ line, product_id: productId, error: 'actual quantity must be a non-negative whole number' }); return;
+    }
+    if (totalCostCell !== '' && (!Number.isSafeInteger(totalCostPaise) || totalCostPaise < 0)) {
+      errors.push({ line, product_id: productId, error: 'cost_paise must be a non-negative whole number of paise' }); return;
+    }
+    if (purchasePriceCell !== '' && (!Number.isSafeInteger(unitCostPaise) || unitCostPaise < 0)) {
+      errors.push({ line, product_id: productId, error: 'Purchase Price must be a non-negative amount with at most 2 decimal places' }); return;
+    }
+    valid.push({
+      line,
+      product_id: productId,
+      product_code: itemCode || undefined,
+      actual_qty: actualQty,
+      cost_paise: totalCostCell === '' ? undefined : totalCostPaise,
+      unit_cost_paise: purchasePriceCell === '' ? undefined : unitCostPaise,
+      txn_date: cell(row, 'txn_date', 'Count Date'),
+      name,
+    });
+  });
+  return { valid, errors };
+}
+
+/**
  * Build an item-import plan. Numeric fields are integer cells: prices are
  * paise and GST is basis points, so CSV import cannot introduce floating-point
  * money or an unrecognised tax rate. The route validates billing_basis because
@@ -225,10 +278,20 @@ export function planStockImport(rows) {
 export function planItemImport(rows, { registration = 'regular' } = {}) {
   const valid = [];
   const errors = [];
+  const warnings = [];
   rows.forEach((row, idx) => {
     const line = idx + 1;
     const name = cell(row, 'name', 'Item Name', 'Item Name*');
     const sourceCode = cell(row, 'code', 'Item Code', 'Item Code*');
+    const rawTaxCode = cell(row, 'tax_code', 'HSN');
+    const taxCode = /^[A-Za-z][A-Za-z0-9_-]*$/.test(rawTaxCode) ? '' : rawTaxCode;
+    if (rawTaxCode && !taxCode) {
+      warnings.push({
+        line,
+        id: sampleId(sourceCode, name, line),
+        warning: 'non-numeric HSN/SAC placeholder was left blank; enter a valid 4, 6 or 8 digit code before GST reporting',
+      });
+    }
     const input = {
       id: cell(row, 'id') || sampleId(sourceCode, name, line),
       name,
@@ -236,7 +299,7 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       price: row.price_paise !== undefined ? intCell(row.price_paise) : rupeesToPaise(cell(row, 'Sale Price')),
       gst_rate_bps: row.gst_rate_bps !== undefined ? intCell(row.gst_rate_bps) : percentToBps(cell(row, 'Tax Rate')),
       unit: row.unit || undefined,
-      tax_code: cell(row, 'tax_code', 'HSN'),
+      tax_code: taxCode,
       code: /^\d{1,6}$/.test(sourceCode) ? sourceCode : (row.code || undefined),
       barcode: row.barcode || undefined,
       price_mode: row.price_mode || (cell(row, 'Tax Inclusive').toLowerCase() === 'yes' ? 'inclusive' :
@@ -289,5 +352,5 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       else throw err;
     }
   });
-  return { valid, errors };
+  return { valid, errors, warnings };
 }

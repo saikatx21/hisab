@@ -676,9 +676,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             if (it.isBlank()) "" else "\n$it"
                         },
                     )
-                    if (result.errors > 0) showImportReport(message)
-                    else Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
                     render()
+                    showImportReport(message)
                 }
                 PosApi.PartyImportResult.NotSignedIn ->
                     showImportReport(getString(R.string.parties_not_signed_in))
