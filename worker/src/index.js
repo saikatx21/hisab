@@ -91,7 +91,8 @@ import {
   AuthError,
 } from './userauth.js';
 import { planReturn, RefundRejection } from './refunds.js';
-import { clientUpdateManifest } from './client-update.js';
+import { clientUpdateManifestFromBucket, clientUpdateApk } from './client-update.js';
+import { buildCompanyExport, encodeCompanyExportXls } from './company-export.js';
 import { encryptField, decryptField, isEncryptedField, FieldCryptoError } from './crypto.js';
 import { sendEmail, otpEmailBody, EmailError } from './email.js';
 import {
@@ -222,7 +223,10 @@ export default {
         route('/settings', 'GET', 'settings.read', () => getSettings(env)) ??
         route('/settings', 'PUT', 'settings.write', () => putSettings(request, env)) ??
         route('/shop', 'GET', null, () => getShop(env)) ??
-        route('/client-update', 'GET', null, () => json(clientUpdateManifest(env))) ??
+        route('/company/export', 'GET', 'admin.all', () => exportCompanyData(url, env)) ??
+        route('/client-update', 'GET', 'inventory.read', async () =>
+          json(await clientUpdateManifestFromBucket(env, request.url))) ??
+        route('/client-update/apk', 'GET', 'inventory.read', () => clientUpdateApk(env, request.url)) ??
         publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??         publicRoute('/auth/login', 'POST', () => authLogin(request, env)) ??
          publicRoute('/auth/login/verify', 'POST', () => authLoginVerify(request, env)) ??
          publicRoute('/auth/login/email-otp', 'POST', () => authLoginEmailOtp(request, env)) ??
@@ -8191,6 +8195,38 @@ function reportOptions(url) {
   return Object.fromEntries(['from', 'to', 'as_of']
     .filter(key => url.searchParams.has(key))
     .map(key => [key, url.searchParams.get(key)]));
+}
+
+async function exportCompanyData(url, env) {
+  const format = url.searchParams.get('format') ?? 'json';
+  if (!['json', 'xls'].includes(format)) return json({ error: 'format must be json or xls' }, 400);
+  const companyId = companyIdFor(env);
+  const backup = await buildCompanyExport(env.DB, env, companyId);
+  if (format === 'xls') {
+    let workbook;
+    try {
+      workbook = encodeCompanyExportXls(backup);
+    } catch (error) {
+      if (error instanceof RangeError) return json({ error: error.message }, 413);
+      throw error;
+    }
+    return new Response(workbook, {
+      headers: {
+        'Content-Type': 'application/vnd.ms-excel',
+        'Content-Disposition': 'attachment; filename="hisab-company-backup.xls"',
+        'Cache-Control': 'no-store',
+        ...cors(),
+      },
+    });
+  }
+  return new Response(JSON.stringify(backup), {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Content-Disposition': 'attachment; filename="hisab-company-backup.json"',
+      'Cache-Control': 'no-store',
+      ...cors(),
+    },
+  });
 }
 
 async function reportResponse(url, env, builder) {

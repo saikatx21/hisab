@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
+import androidx.core.content.FileProvider
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.activity.OnBackPressedCallback
@@ -276,8 +277,11 @@ class ShellActivity : AppCompatActivity() {
             .setTitle(if (required) R.string.update_required_title else R.string.update_available_title)
             .setMessage(getString(R.string.update_available_body, update.latestVersionName, notes))
             .setPositiveButton(R.string.update_download) { _, _ ->
-                if (!required) updateNoticeStore.dismiss(update.latestVersionCode)
-                openUpdateDownload(update.downloadUrl)
+                if (update.sha256.isBlank()) {
+                    openUpdateDownload(update.downloadUrl)
+                } else {
+                    downloadAndInstallUpdate(update, required)
+                }
             }
 
         if (!required) {
@@ -306,6 +310,36 @@ class ShellActivity : AppCompatActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {
             Toast.makeText(this, R.string.update_open_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun downloadAndInstallUpdate(update: ClientUpdate, required: Boolean) {
+        val progress = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.update_download)
+            .setMessage(R.string.update_downloading)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        lifecycleScope.launch {
+            val apk = withContext(Dispatchers.IO) {
+                PosApi.downloadClientUpdate(applicationContext, update)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            progress.dismiss()
+            if (apk == null) {
+                Toast.makeText(this@ShellActivity, R.string.update_download_failed, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            try {
+                val uri = FileProvider.getUriForFile(this@ShellActivity, "$packageName.fileprovider", apk)
+                val install = Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                startActivity(install)
+                if (!required) updateNoticeStore.dismiss(update.latestVersionCode)
+            } catch (_: Exception) {
+                Toast.makeText(this@ShellActivity, R.string.update_install_failed, Toast.LENGTH_LONG).show()
+            }
         }
     }
 

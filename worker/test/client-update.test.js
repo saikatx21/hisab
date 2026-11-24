@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clientUpdateManifest } from '../src/client-update.js';
+import { clientUpdateManifest, clientUpdateManifestFromBucket, clientUpdateApk } from '../src/client-update.js';
 
 const env = {
   POS_TOKEN: 'test-token',
@@ -156,4 +156,72 @@ test('the update route never becomes public', async () => {
   );
 
   assert.equal(response.status, 401);
+});
+
+test('R2 release pointer returns a same-origin, checksummed update URL', async () => {
+  const env = {
+    IMAGES: {
+      async get(key) {
+        if (key.endsWith('.json')) return { json: async () => ({
+          latest_version_code: 18,
+          latest_version_name: '1.2.0',
+          minimum_version_code: 0,
+          sha256: 'a'.repeat(64),
+          release_notes: 'Faster stock search',
+        }) };
+        assert.equal(key, 'releases/18.apk');
+        return { body: new ReadableStream(), size: 10 };
+      },
+    },
+  };
+  assert.deepEqual(await clientUpdateManifestFromBucket(env, 'https://api.hisab.example/client-update'), {
+    schema_version: 1,
+    latest_version_code: 18,
+    latest_version_name: '1.2.0',
+    minimum_version_code: 0,
+    download_url: 'https://api.hisab.example/client-update/apk?version=18',
+    sha256: 'a'.repeat(64),
+    release_notes: 'Faster stock search',
+    announcement_version: 0,
+    announcement_title: '',
+    announcement_message: '',
+  });
+});
+
+test('APK endpoint streams a private R2 object without a public bucket URL', async () => {
+  const response = await clientUpdateApk({ IMAGES: {
+    async get(key) {
+      assert.equal(key, 'releases/18.apk');
+      return { body: new Response('signed apk bytes').body, size: 16 };
+    },
+  } }, 'https://worker.test/client-update/apk?version=18');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('content-type'), 'application/vnd.android.package-archive');
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.equal(await response.text(), 'signed apk bytes');
+});
+
+test('APK endpoint rejects an invalid version before looking in R2', async () => {
+  let called = false;
+  const response = await clientUpdateApk({ IMAGES: { async get() { called = true; } } },
+    'https://worker.test/client-update/apk?version=../../latest');
+  assert.equal(response.status, 404);
+  assert.equal(called, false);
+});
+
+test('the APK download route requires the ordinary authenticated app credential', async () => {
+  const { default: worker } = await import('../src/index.js');
+  const r2 = { IMAGES: { async get(key) {
+    assert.equal(key, 'releases/18.apk');
+    return { body: new Response('apk').body, size: 3 };
+  } } };
+  const denied = await worker.fetch(new Request('https://worker.test/client-update/apk?version=18'), {
+    ...env, ...r2,
+  });
+  assert.equal(denied.status, 401);
+  const allowed = await worker.fetch(new Request('https://worker.test/client-update/apk?version=18', {
+    headers: { Authorization: 'Bearer test-token' },
+  }), { ...env, ...r2 });
+  assert.equal(allowed.status, 200);
+  assert.equal(await allowed.text(), 'apk');
 });

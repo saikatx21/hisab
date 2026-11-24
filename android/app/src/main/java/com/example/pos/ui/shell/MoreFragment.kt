@@ -1,6 +1,7 @@
 package com.example.pos.ui.shell
 
 import android.os.Bundle
+import android.net.Uri
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
@@ -10,6 +11,7 @@ import android.widget.Toast
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import androidx.lifecycle.lifecycleScope
+import androidx.activity.result.contract.ActivityResultContracts
 import com.example.pos.BuildConfig
 import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
@@ -19,6 +21,9 @@ import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.DialogUpiSettingsBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.data.PosDb
+import com.example.pos.data.CompanyBackupPdf
+import com.example.pos.data.CompanyExportBlockReason
+import com.example.pos.data.companyExportBlockReason
 import com.example.pos.net.PosApi
 import com.example.pos.ui.ThemeDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -31,6 +36,22 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private var merchantUpiVpa: String? = null
     private var companyProfile: PosApi.CompanyProfile? = null
+    private var pendingCompanyExport: ByteArray? = null
+    private val jsonExportDestinationLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri == null) pendingCompanyExport = null else saveCompanyExport(uri)
+    }
+    private val excelExportDestinationLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.ms-excel"),
+    ) { uri ->
+        if (uri == null) pendingCompanyExport = null else saveCompanyExport(uri)
+    }
+    private val pdfExportDestinationLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("application/pdf"),
+    ) { uri ->
+        if (uri == null) pendingCompanyExport = null else saveCompanyExport(uri)
+    }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -141,6 +162,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     getString(R.string.recycle_bin_title),
                     getString(R.string.recycle_bin_subtitle),
                 ) { showRecycleBin() }
+                val export = Sections.section(b.pageBody, getString(R.string.more_section_export))
+                Sections.row(
+                    export,
+                    R.drawable.ic_cloud,
+                    getString(R.string.company_export_title),
+                    getString(R.string.company_export_subtitle),
+                ) { prepareCompanyExport() }
             }
         }
 
@@ -151,6 +179,125 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.app_name),
             getString(R.string.more_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
         )
+    }
+
+    private fun prepareCompanyExport() {
+        val context = requireContext()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val queueState = withContext(Dispatchers.IO) {
+                val dao = PosDb.get(context).dao()
+                dao.pendingCount() to dao.failedCount()
+            }
+            when (companyExportBlockReason(
+                signedIn = PosApi.signedIn,
+                isAdmin = PosApi.isAdmin,
+                pendingSales = queueState.first,
+                failedSales = queueState.second,
+            )) {
+                CompanyExportBlockReason.SIGN_IN_REQUIRED -> showCompanyExportMessage(R.string.company_export_signin_required)
+                CompanyExportBlockReason.ADMIN_REQUIRED -> showCompanyExportMessage(R.string.company_export_admin_required)
+                CompanyExportBlockReason.PENDING_SALES -> showCompanyExportMessage(R.string.company_export_pending_sales)
+                CompanyExportBlockReason.FAILED_SALES -> showCompanyExportMessage(R.string.company_export_failed_sales)
+                null -> chooseCompanyExportFormat()
+            }
+        }
+    }
+
+    private fun chooseCompanyExportFormat() {
+        val labels = arrayOf(
+            getString(R.string.company_export_json),
+            getString(R.string.company_export_excel),
+            getString(R.string.company_export_pdf),
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_export_choose_format)
+            .setItems(labels) { _, index ->
+                val formats = listOf("json", "xls", "pdf")
+                confirmCompanyExport(formats[index])
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun confirmCompanyExport(format: String) {
+        val message = buildString {
+            append(getString(R.string.company_export_confirm_body))
+            if (format == "xls") {
+                append("\n\n")
+                append(getString(R.string.company_export_excel_limit_note))
+            }
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_export_title)
+            .setMessage(message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.company_export_continue) { _, _ -> downloadCompanyExport(format) }
+            .show()
+    }
+
+    private fun downloadCompanyExport(format: String) {
+        val context = requireContext()
+        val progress = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.company_export_title)
+            .setMessage(R.string.company_export_loading)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val backup = withContext(Dispatchers.IO) {
+                when (format) {
+                    "xls" -> PosApi.fetchCompanyExportXls()
+                    "pdf" -> PosApi.fetchCompanyExport()?.let(CompanyBackupPdf::render)
+                    else -> PosApi.fetchCompanyExport()?.toByteArray(Charsets.UTF_8)
+                }
+            }
+            if (!isAdded) return@launch
+            progress.dismiss()
+            if (backup == null) {
+                showCompanyExportMessage(R.string.company_export_download_failed)
+                return@launch
+            }
+            pendingCompanyExport = backup
+            val fileName = "hisab-company-backup.${format}"
+            val launchPicker = {
+                when (format) {
+                    "xls" -> excelExportDestinationLauncher.launch(fileName)
+                    "pdf" -> pdfExportDestinationLauncher.launch(fileName)
+                    else -> jsonExportDestinationLauncher.launch(fileName)
+                }
+            }
+            val shellActivity = activity as? ShellActivity
+            if (shellActivity == null) launchPicker() else shellActivity.launchDocumentPicker(launchPicker)
+        }
+    }
+
+    private fun saveCompanyExport(uri: Uri) {
+        val payload = pendingCompanyExport ?: return
+        pendingCompanyExport = null
+        val resolver = requireContext().contentResolver
+        viewLifecycleOwner.lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    resolver.openOutputStream(uri, "w")?.use { it.write(payload) }
+                        ?: error("Could not open the selected file")
+                }.isSuccess
+            }
+            if (!isAdded) return@launch
+            if (saved) {
+                Toast.makeText(requireContext(), R.string.company_export_saved, Toast.LENGTH_LONG).show()
+            } else {
+                showCompanyExportMessage(R.string.company_export_save_failed)
+            }
+        }
+    }
+
+    private fun showCompanyExportMessage(message: Int) {
+        if (!isAdded) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_export_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
     private fun showLogin() {

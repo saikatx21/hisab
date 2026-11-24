@@ -37,6 +37,7 @@ Legacy web ──┘                                      │
 | GST returns and tax reports | `worker/src/gst.js`, `worker/src/gstr.js`, `worker/src/reports.js`, `worker/src/ledger.js`, routes in `index.js` | `android/.../ui/shell/BooksFragment.kt`, `ReportRenderer.kt`, `BookReportPresentation.kt`, `web/reports.js`, `web/reports.html` | `worker/test/gst.test.js`, `gstr.test.js`, `reports.test.js`, `api-report-http.test.js`, `new-reports-http.test.js`, `report-recovery.test.js` |
 | Trial balance, P&L, balance sheet, registers and operational reports | `worker/src/reports.js`, `worker/src/ledger.js`, routes in `index.js` | `android/.../ui/shell/BooksFragment.kt`, `ReportRenderer.kt`, `web/reports.js`, `web/reports.html` | `worker/test/ledger.test.js`, `fy.test.js`, `reports.test.js`, `new-reports-http.test.js`, `api-report-http.test.js`, `report-recovery.test.js` |
 | Banking, loans, expenses and fixed assets | `worker/src/loans.js`, `worker/src/reports.js`, `worker/src/ledger.js`, routes in `index.js` | `android/.../ui/shell/BooksFragment.kt`, `ReportRenderer.kt` | `worker/test/banking-http.test.js`, `loans-http.test.js`, `expenses-http.test.js`, `fixed-assets-http.test.js`, `reports.test.js`; migrations `0039`, `0041`–`0044` |
+| Company backup export and private signed APK updates | `worker/src/company-export.js` exports JSON and XLS; `worker/src/client-update.js` serves private APKs; routes in `worker/src/index.js`; Codemagic uploads the verified APK and checksum manifest to private `IMAGES` R2 | `android/.../net/PosApi.kt` downloads/checks APK and XLS; `MoreFragment.kt` saves JSON/XLS or renders a PDF backup; `data/CompanyBackupPdf.kt` paginates PDF records; `ShellActivity.kt` opens Android's user-confirmed APK installer; `data/CompanyExportPolicy.kt` protects export preconditions | `worker/test/company-export.test.js`, `worker/test/client-update.test.js`; Android `CompanyExportPolicyTest`, `UpdateNoticePolicyTest`; no migration |
 | TDS/TCS, vendor tax and reconciliation | `worker/src/services.js`, `worker/src/ledger.js`, `worker/src/index.js` | `android/.../ui/shell/BooksFragment.kt`, `ReportRenderer.kt` | `worker/test/tds.test.js`, `tds-receipt-ledger.test.js`, `service-tds-receipt-http.test.js`, `vendor-tds-tcs-http.test.js`, `advance-receipt-ledger.test.js`; migration `0047` |
 | Android navigation, dashboard, offline sync, search, settings, theme and device security | Worker API modules above; `worker/src/auth.js`, `client-update.js` | `android/.../MainActivity.kt`, `ShellActivity.kt`, `ShellDestination.kt`, `HomeFragment.kt`, `GlobalSearchFragment.kt`, `MoreFragment.kt`, `DisplayText.kt`, `ThemeManager.kt`, `ThemeDialog.kt`, `sync/SyncWorker.kt`, `QueueRecoveryPolicy.kt`, `security/InactivityLockController.kt`, `InactivityPolicy.kt`, `RootWarningDetector.kt`, `update/UpdateNoticePolicy.kt`, `UpdateNoticeStore.kt`, `data/Db.kt`, `CatalogScopePolicy.kt` | Android tests in `android/app/src/test/java/com/example/pos/`; Worker auth/recovery/client-update tests above |
 
@@ -51,7 +52,7 @@ Legacy web ──┘                                      │
 | `items.js`, `parties.js`, `bulkimport.js`, `spreadsheet-import.js`, `images.js`, `locations.js` | Master validation; CSV/workbook row parsing; image storage; stock locations |
 | `services.js`, `projects.js`, `upi.js`, `loans.js` | Service billing/tax rules; projects and timesheets; UPI helpers; loan calculations |
 | `reports.js`, `gstr.js` | Ledger and operations reports; GST return data |
-| `client-update.js` | Native client release/update metadata |
+| `client-update.js`, `company-export.js` | Private APK release metadata/streaming and company-scoped JSON backup snapshots |
 
 ## Android source module index
 
@@ -60,15 +61,15 @@ All paths below start at `android/app/src/main/java/com/example/pos/`.
 | Package / files | Responsibility |
 |---|---|
 | `MainActivity.kt`; `net/PosApi.kt`, `net/ServiceWorkspaceData.kt` | App entry and Worker API client/data adapters |
-| `ui/shell/ShellActivity.kt`, `ShellDestination.kt`, `BindingFragment.kt`, `Sections.kt` | Navigation shell, destinations, fragment binding and common cards/rows |
-| `ui/shell/HomeFragment.kt`, `GlobalSearchFragment.kt`, `MoreFragment.kt` | Dashboard, search, settings/account/admin hub |
+| `ui/shell/ShellActivity.kt`, `ShellDestination.kt`, `BindingFragment.kt`, `Sections.kt` | Navigation shell, destinations, fragment binding, common cards/rows and user-confirmed signed APK update install flow |
+| `ui/shell/HomeFragment.kt`, `GlobalSearchFragment.kt`, `MoreFragment.kt` | Dashboard, search, settings/account/admin hub and company backup export |
 | `ui/shell/StockFragment.kt`, `CatalogAdapter.kt`, `ItemDetailsFragment.kt`, `ImportFileReader.kt`, `ImportFileTypePolicy.kt`, `ImportReportPolicy.kt`, `CatalogLoadPolicy.kt` | Catalogue, item create/edit, stock operations, import and cache loading |
 | `ui/shell/PartiesFragment.kt`, `PartyDetailsFragment.kt`, `ImportFileReader.kt`, `ImportFileTypePolicy.kt`, `ImportReportPolicy.kt`; `res/values/strings_party.xml` | Party list, import, ledger and transaction screens and text |
 | `ui/shell/ServicesFragment.kt`, `ServiceWorkspacePolicy.kt` | Service, project and timesheet workspace |
 | `ui/shell/BooksFragment.kt`, `ReportRenderer.kt`, `BookReportPresentation.kt` | Books, report requests and report display |
 | `ui/Adapters.kt`, `DisplayText.kt`, `BillPrinter.kt`, `Totals.kt`, `ThemeManager.kt`, `ThemeDialog.kt` | Shared UI presentation, receipt printing, totals and theme |
 | `auth/SessionCredentialStore.kt`, `auth/SessionAuthPolicy.kt` | Local secure session state and role-aware UI affordances |
-| `data/Db.kt`, `data/CatalogScopePolicy.kt` | Room offline catalogue and tenant/company cache scope |
+| `data/Db.kt`, `data/CatalogScopePolicy.kt`, `data/CompanyExportPolicy.kt`, `data/CompanyBackupPdf.kt` | Room offline catalogue and tenant/company cache scope; guards and PDF rendering for company backup export |
 | `sync/SyncWorker.kt`, `sync/QueueRecoveryPolicy.kt` | Background upload and offline queue recovery |
 | `payment/Payment.kt`, `PaymentDraft.kt`, `CreditSalePolicy.kt`, `UpiQrPolicy.kt` | Payment models, draft validation and payment policy |
 | `party/PartyPolicy.kt`, `PartyDetailsPolicy.kt`, `PartyGroupPolicy.kt`, `PartyTransactionPolicy.kt`, `CustomerLookupPolicy.kt`, `CustomerCachePolicy.kt` | Party validation, transaction, group, search and cache rules |

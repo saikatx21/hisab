@@ -181,6 +181,37 @@ workflows:
             shasum -a 256 "$OUT"
           } > "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release-manifest.txt"
 
+      - name: Publish private in-app update to R2
+        script: |
+          set -eu
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            echo "R2 update publishing skipped: configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secure Codemagic variables."
+            exit 0
+          fi
+          APK="android/app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
+          BADGING="/tmp/hisab-release-badging.txt"
+          VERSION_CODE="$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" "$BADGING")"
+          VERSION_NAME="$(sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" "$BADGING")"
+          SHA256="$(shasum -a 256 "$APK" | awk '{print $1}')"
+          test -n "$VERSION_CODE" && test -n "$VERSION_NAME" && test -n "$SHA256"
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$SHA256" <<'PY' > /tmp/hisab-update.json
+          import json, sys
+          print(json.dumps({
+              "latest_version_code": int(sys.argv[1]),
+              "latest_version_name": sys.argv[2],
+              "minimum_version_code": 0,
+              "sha256": sys.argv[3],
+              "release_notes": "",
+          }, separators=(",", ":")))
+          PY
+          npm ci --prefix worker --ignore-scripts --no-audit --no-fund
+          worker/node_modules/.bin/wrangler r2 object put "pos-images/releases/${VERSION_CODE}.apk" \
+            --file "$APK" --content-type application/vnd.android.package-archive --remote \
+            --config worker/wrangler.jsonc
+          worker/node_modules/.bin/wrangler r2 object put pos-images/releases/latest.json \
+            --file /tmp/hisab-update.json --content-type application/json --remote \
+            --config worker/wrangler.jsonc
+
     artifacts:
       - android/app/build/outputs/hisab/hisab-*.apk
       - android/app/build/outputs/hisab/hisab-*-manifest.txt

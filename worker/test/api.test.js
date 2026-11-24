@@ -271,6 +271,23 @@ test('till token cannot read or write settings', async () => {
   })).status, 401);
 });
 
+test('company backup is admin-only and excludes authentication secrets', async () => {
+  assert.equal((await call('/company/export')).status, 401);
+  assert.equal((await fetch(`${BASE}/company/export`)).status, 401);
+
+  const response = await call('/company/export', {}, ADMIN);
+  assert.equal(response.status, 200);
+  const backup = await response.json();
+  assert.equal(backup.format, 'hisab-company-backup');
+  assert.equal(backup.schema_version, 1);
+  for (const dataset of ['products', 'parties', 'stock_lots', 'sales', 'vouchers', 'voucher_lines']) {
+    assert.ok(Array.isArray(backup.datasets[dataset]), `missing ${dataset} dataset`);
+  }
+  for (const forbidden of ['users', 'auth_users', 'auth_sessions', 'api_keys', 'people', 'otp_challenges', 'audit_log']) {
+    assert.ok(!(forbidden in backup.datasets), `${forbidden} must never be exported`);
+  }
+});
+
 test('a boolean setting actually takes effect', async () => {
   // String(false) is 'false', which is not the '0' the read side compares
   // against — so a naive write would be accepted, echoed back, and change

@@ -5,6 +5,7 @@ data class ClientUpdate(
     val latestVersionName: String = "",
     val minimumVersionCode: Int = 0,
     val downloadUrl: String = "",
+    val sha256: String = "",
     val releaseNotes: String = "",
     val announcementVersion: Int = 0,
     val announcementTitle: String = "",

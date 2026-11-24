@@ -83,3 +83,68 @@ export function clientUpdateManifest(env) {
     ...announcement,
   };
 }
+
+/**
+ * Read the CI-published release pointer from private R2. The Worker only
+ * exposes this metadata and streams the APK after normal app authentication.
+ */
+export async function clientUpdateManifestFromBucket(env, requestUrl) {
+  const object = await env.IMAGES?.get?.('releases/latest.json');
+  if (!object) return clientUpdateManifest(env);
+
+  let release;
+  try {
+    release = await object.json();
+  } catch {
+    return clientUpdateManifest({});
+  }
+  if (!release || typeof release !== 'object' || Array.isArray(release)) {
+    return clientUpdateManifest({});
+  }
+  const latestVersionCode = configuredVersionCode(release.latest_version_code);
+  const minimumVersionCode = configuredVersionCode(release.minimum_version_code ?? 0);
+  const latestVersionName = boundedText(release.latest_version_name, MAX_VERSION_NAME_LENGTH);
+  const sha256 = boundedText(release.sha256, 64).toLowerCase();
+  if (
+    !latestVersionCode || minimumVersionCode === null ||
+    minimumVersionCode > latestVersionCode || !latestVersionName ||
+    !/^[a-f0-9]{64}$/.test(sha256)
+  ) return clientUpdateManifest({});
+  const apkKey = `releases/${latestVersionCode}.apk`;
+  const apk = await env.IMAGES?.get?.(apkKey);
+  if (!apk) return clientUpdateManifest({});
+
+  return {
+    schema_version: 1,
+    latest_version_code: latestVersionCode,
+    latest_version_name: latestVersionName,
+    minimum_version_code: minimumVersionCode,
+    download_url: new URL(`/client-update/apk?version=${latestVersionCode}`, requestUrl).toString(),
+    sha256,
+    release_notes: boundedText(release.release_notes, MAX_RELEASE_NOTES_LENGTH),
+    announcement_version: 0,
+    announcement_title: '',
+    announcement_message: '',
+  };
+}
+
+export async function clientUpdateApk(env, url) {
+  const versionCode = configuredVersionCode(new URL(url).searchParams.get('version'));
+  if (!versionCode) return new Response(JSON.stringify({ error: 'update not available' }), {
+    status: 404,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+  const object = await env.IMAGES?.get?.(`releases/${versionCode}.apk`);
+  if (!object) return new Response(JSON.stringify({ error: 'update not available' }), {
+    status: 404,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+  return new Response(object.body, {
+    headers: {
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Length': String(object.size),
+      'Content-Disposition': 'attachment; filename="hisab-update.apk"',
+      'Cache-Control': 'private, no-store',
+    },
+  });
+}

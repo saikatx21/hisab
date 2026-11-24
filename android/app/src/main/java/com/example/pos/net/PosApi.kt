@@ -15,6 +15,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 
 data class ImportRowIssue(val line: Int?, val message: String)
 
@@ -608,6 +611,7 @@ object PosApi {
             val minimumCode = o.optInt("minimum_version_code", 0)
             val versionName = o.optString("latest_version_name", "").trim()
             val downloadUrl = o.optString("download_url", "").trim()
+            val sha256 = o.optString("sha256", "").trim().lowercase()
             val releaseNotes = o.optString("release_notes", "").trim().take(2_000)
             val announcementVersion = o.optInt("announcement_version", 0)
             val announcementTitle = o.optString("announcement_title", "").trim().take(80)
@@ -628,6 +632,7 @@ object PosApi {
                 latestVersionName = versionName.take(64),
                 minimumVersionCode = if (hasUpdate) minimumCode else 0,
                 downloadUrl = if (hasUpdate) downloadUrl else "",
+                sha256 = if (sha256.matches(Regex("^[a-f0-9]{64}$"))) sha256 else "",
                 releaseNotes = releaseNotes,
                 announcementVersion = if (hasAnnouncement) announcementVersion else 0,
                 announcementTitle = if (hasAnnouncement) announcementTitle else "",
@@ -642,6 +647,44 @@ object PosApi {
             !uri.host.isNullOrBlank() &&
             uri.userInfo == null
     }.getOrDefault(false)
+
+    /** Fetch the signed APK into private cache and verify its published digest before install. */
+    fun downloadClientUpdate(context: Context, update: ClientUpdate): File? {
+        if (!update.sha256.matches(Regex("^[a-f0-9]{64}$"))) return null
+        val updateUri = runCatching { java.net.URI(update.downloadUrl) }.getOrNull() ?: return null
+        val apiUri = runCatching { java.net.URI(BASE) }.getOrNull() ?: return null
+        if (updateUri.scheme != "https" || updateUri.host != apiUri.host || updateUri.userInfo != null) return null
+        val request = Request.Builder().url(update.downloadUrl)
+            .auth().build()
+        val directory = File(context.cacheDir, "updates")
+        if (!directory.exists() && !directory.mkdirs()) return null
+        val apk = File(directory, "hisab-update.apk")
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = response.body ?: return@use null
+                if (body.contentLength() > 100L * 1024 * 1024) return@use null
+                val digest = MessageDigest.getInstance("SHA-256")
+                body.byteStream().use { input ->
+                    FileOutputStream(apk).use { output ->
+                        val buffer = ByteArray(32 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            if (total > 100L * 1024 * 1024) error("APK is too large")
+                            digest.update(buffer, 0, count)
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+                val actual = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                if (actual != update.sha256 || apk.length() == 0L) error("APK checksum mismatch")
+                apk
+            }
+        }.getOrNull().also { result -> if (result == null) apk.delete() }
+    }
 
     /**
      * `registration` decides whether the till charges tax at all. A composition
@@ -1557,6 +1600,21 @@ object PosApi {
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
                 res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    /** Download the admin-only company backup as raw JSON for the Android save picker. */
+    fun fetchCompanyExport(): String? = fetchReport("/company/export")
+
+    /** Download the same admin-only snapshot as an Excel workbook. */
+    fun fetchCompanyExportXls(): ByteArray? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/company/export?format=xls")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) null else response.body?.bytes()
             }
         }.getOrNull()
     }

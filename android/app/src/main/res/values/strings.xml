@@ -424,4 +424,26 @@
     <string name="login_failed_check_credentials">Sign-in failed. Check your username and password.</string>
     <string name="login_failed_email_not_configured">The app could not send your verification email. Ask the account owner to configure an email provider (Resend or Brevo API key) on the server, or use a different second-factor method.</string>
     <string name="login_failed_reset_device">Could not open your phone’s lock settings. The app is locked by your screen lock; set one in Settings, then sign in again.</string>
+
+    <string name="more_section_export">Data export</string>
+    <string name="company_export_title">Export company backup</string>
+    <string name="company_export_subtitle">Save items, parties, stock and company transactions as JSON, Excel or PDF.</string>
+    <string name="company_export_choose_format">Choose backup format</string>
+    <string name="company_export_json">JSON backup</string>
+    <string name="company_export_excel">Excel workbook (.xls)</string>
+    <string name="company_export_pdf">PDF backup</string>
+    <string name="company_export_excel_limit_note">Legacy .xls supports up to 65,535 rows and 256 columns per sheet. If a sheet exceeds this, use JSON or PDF to include everything.</string>
+    <string name="company_export_confirm_body">This backup includes sensitive party, bank and financial records. Save it in a secure location. Authentication credentials and access tokens are excluded. Sync all sales and resolve rejected sales before exporting.</string>
+    <string name="company_export_continue">Choose location</string>
+    <string name="company_export_loading">Preparing the company backup…</string>
+    <string name="company_export_signin_required">Sign in with the company owner or an administrator to export company data.</string>
+    <string name="company_export_admin_required">Only the company owner or an administrator can export company data.</string>
+    <string name="company_export_pending_sales">There are sales waiting to sync on this device. Sync them before creating a complete backup.</string>
+    <string name="company_export_failed_sales">This device has rejected sales that need review. Resolve them before exporting a complete backup.</string>
+    <string name="company_export_download_failed">Could not retrieve the company backup. Check the connection and sign-in, then try again.</string>
+    <string name="company_export_save_failed">Could not save the backup to that location. Choose another location and try again.</string>
+    <string name="company_export_saved">Company backup saved.</string>
+    <string name="update_downloading">Downloading and verifying the signed Hisab update…</string>
+    <string name="update_download_failed">Could not download or verify the update. Check your connection and try again.</string>
+    <string name="update_install_failed">The update was verified but Android could not open the installer. Open the downloaded update again or check your install permissions.</string>
 </resources>
