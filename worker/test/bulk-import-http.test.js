@@ -123,6 +123,37 @@ test('party import accepts only a name and defaults an omitted type to customer'
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 0);
 });
 
+test('demo party workbook headers import opening balances when a direction is selected', async t => {
+  const f = fixture(t);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['Name*', 'Contact No.', 'Email ID', 'Address', 'Opening Balance',
+      'Opening Date (dd/MM/yyyy)', 'Opening Date (dd/MM/yyyy)', 'Opening Date (dd/MM/yyyy)', 'Shipping Address'],
+    ['Demo Customer', '', '', '', 1250.50, '25/04/2026', '25/04/2026', '25/04/2026', ''],
+  ]);
+  const bytes = XLSX.write({ SheetNames: ['Sheet1'], Sheets: { Sheet1: sheet } }, { type: 'buffer', bookType: 'xlsx' });
+
+  const missingDirection = await f.call('/parties/import?opening_balance_dir=none', {
+    method: 'POST', bytes, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const missingBody = await missingDirection.json();
+  assert.equal(missingDirection.status, 400);
+  assert.match(missingBody.errors[0].error, /opening_balance_paise must be 0/);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM parties').get().n, 0);
+
+  const selectedDirection = await f.call('/parties/import?opening_balance_dir=dr', {
+    method: 'POST', bytes, contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const selectedBody = await selectedDirection.json();
+  assert.equal(selectedDirection.status, 201, JSON.stringify(selectedBody));
+  assert.equal(selectedBody.created, 1);
+  const party = f.sqlite.prepare("SELECT party_type, opening_balance_paise, opening_balance_dir, opening_balance_as_on FROM parties WHERE name='Demo Customer'").get();
+  assert.equal(party.party_type, 'customer');
+  assert.equal(party.opening_balance_paise, 125050);
+  assert.equal(party.opening_balance_dir, 'dr');
+  assert.equal(party.opening_balance_as_on, '2026-04-25');
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 1);
+});
+
 test('party import reports a duplicate code without aborting the batch', async t => {
   const f = fixture(t);
   await f.call('/parties/import', { method: 'POST', csv: 'code,name,party_type\nC1,Alice,customer' });

@@ -608,7 +608,17 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     private fun importCsv(uri: Uri) {
-        importCsv(uri, "customer", "none")
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_import_opening_direction_title)
+            .setMessage(R.string.party_import_opening_direction_hint)
+            .setItems(arrayOf(
+                getString(R.string.party_import_opening_direction_debit),
+                getString(R.string.party_import_opening_direction_credit),
+            )) { _, directionIndex ->
+                importCsv(uri, "customer", if (directionIndex == 0) "dr" else "cr")
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun importCsv(uri: Uri, partyType: String, openingBalanceDir: String) {
