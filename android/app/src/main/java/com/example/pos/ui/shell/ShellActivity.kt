@@ -24,6 +24,7 @@ import com.example.pos.update.UpdateNoticePolicy
 import com.example.pos.update.UpdateNoticeStore
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -122,7 +123,16 @@ class ShellActivity : AppCompatActivity() {
         super.onResume()
         openingTill = false
         inactivityLock.onResume()
+        cleanupInstalledUpdateApk()
         checkForUpdate()
+    }
+
+    private fun cleanupInstalledUpdateApk() {
+        val requestedVersion = updateNoticeStore.pendingInstallVersionCode() ?: return
+        if (!UpdateNoticePolicy.shouldDeleteDownloadedApk(BuildConfig.VERSION_CODE, requestedVersion)) return
+
+        File(cacheDir, "updates/hisab-update.apk").delete()
+        updateNoticeStore.clearPendingInstall()
     }
 
     override fun onPause() {
@@ -335,9 +345,11 @@ class ShellActivity : AppCompatActivity() {
                 val install = Intent(Intent.ACTION_VIEW)
                     .setDataAndType(uri, "application/vnd.android.package-archive")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                updateNoticeStore.markInstallPending(update.latestVersionCode)
                 startActivity(install)
-                if (!required) updateNoticeStore.dismiss(update.latestVersionCode)
             } catch (_: Exception) {
+                updateNoticeStore.clearPendingInstall()
+                apk.delete()
                 Toast.makeText(this@ShellActivity, R.string.update_install_failed, Toast.LENGTH_LONG).show()
             }
         }

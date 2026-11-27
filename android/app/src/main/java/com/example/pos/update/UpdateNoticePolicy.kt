@@ -13,6 +13,11 @@ data class ClientUpdate(
 )
 
 object UpdateNoticePolicy {
+    fun shouldDeleteDownloadedApk(installedVersionCode: Int, requestedVersionCode: Int?): Boolean =
+        requestedVersionCode != null &&
+            requestedVersionCode > 0 &&
+            installedVersionCode >= requestedVersionCode
+
     fun shouldPrompt(
         currentVersionCode: Int,
         update: ClientUpdate,

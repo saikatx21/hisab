@@ -14,6 +14,14 @@ class UpdateNoticePolicyTest {
     )
 
     @Test
+    fun downloaded_apk_is_deleted_only_after_requested_version_is_installed() {
+        assertTrue(UpdateNoticePolicy.shouldDeleteDownloadedApk(4, 4))
+        assertTrue(UpdateNoticePolicy.shouldDeleteDownloadedApk(5, 4))
+        assertFalse(UpdateNoticePolicy.shouldDeleteDownloadedApk(3, 4))
+        assertFalse(UpdateNoticePolicy.shouldDeleteDownloadedApk(4, null))
+    }
+
+    @Test
     fun newer_version_prompts_once_until_dismissed() {
         assertTrue(UpdateNoticePolicy.shouldPrompt(2, update, null))
         assertFalse(UpdateNoticePolicy.shouldPrompt(2, update, 3))
