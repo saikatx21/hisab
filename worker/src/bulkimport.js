@@ -17,6 +17,20 @@
 import { validateParty, Invalid as InvalidParty } from './parties.js';
 import { validateItem, Invalid as InvalidItem } from './items.js';
 
+function normalizeHeaderKey(value) {
+  return String(value ?? '').normalize('NFKC').replace(/^\uFEFF/, '')
+    .toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+const IMPORT_HEADER_KEYS = new Set([
+  'name', 'name*', 'partyname', 'nameofparty', 'ledgername', 'customername', 'suppliername',
+  'itemname', 'productname', 'nameofitem', 'stockitemname', 'itemdescription',
+  'uniqueid', 'productid', 'hisabproductid', 'itemid', 'itemcode', 'code',
+  'saleprice', 'purchaseprice', 'itemstockqty', 'openingstockquantity', 'actualqty', 'quantity',
+  'itemstockvalue', 'openingbalance', 'drcr', 'contactno', 'contactnumber', 'email', 'emailid',
+  'category', 'itemcategory', 'costpaise', 'totalcostpaise',
+]);
+
 /**
  * Parse CSV text into an array of header-keyed row objects.
  *
@@ -63,15 +77,25 @@ export function parseCsv(text) {
   const nonEmpty = records.filter(r => r.some(v => v.trim() !== '') || r.length > 1);
   if (nonEmpty.length === 0) return [];
 
+  // Some customer workbooks place a title or company heading above the actual
+  // column row. Pick the first strong header candidate near the top instead
+  // of treating that title as a single-column header and rejecting every row.
+  let headerIndex = 0;
+  for (let idx = 0; idx < Math.min(nonEmpty.length, 20); idx += 1) {
+    const score = nonEmpty[idx].reduce((count, value) =>
+      count + (IMPORT_HEADER_KEYS.has(normalizeHeaderKey(value)) ? 1 : 0), 0);
+    if (score >= 2) { headerIndex = idx; break; }
+  }
+
   const headerCounts = new Map();
-  const header = nonEmpty[0].map(raw => {
+  const header = nonEmpty[headerIndex].map(raw => {
     const name = raw.trim();
     const count = (headerCounts.get(name) ?? 0) + 1;
     headerCounts.set(name, count);
     return count === 1 ? name : `${name}__${count}`;
   });
   const rows = [];
-  for (let r = 1; r < nonEmpty.length; r += 1) {
+  for (let r = headerIndex + 1; r < nonEmpty.length; r += 1) {
     const cols = nonEmpty[r];
     // skip a blank data line
     if (cols.length === 1 && cols[0].trim() === '') continue;
@@ -94,6 +118,16 @@ function cell(row, ...names) {
   for (const name of names) {
     const value = row[name];
     if (value !== undefined && String(value).trim() !== '') return String(value).trim();
+  }
+  // Imported workbook headers vary between sheets (for example `Item Name`,
+  // `item name`, `Item Name *`, and `Name of Item`). Match labels by their
+  // meaningful characters so capitalization, BOMs, punctuation, and spacing
+  // do not turn valid rows into misleading "name is required" errors.
+  const aliases = new Set(names.map(normalizeHeaderKey));
+  for (const [header, value] of Object.entries(row)) {
+    if (aliases.has(normalizeHeaderKey(header)) && value !== undefined && String(value).trim() !== '') {
+      return String(value).trim();
+    }
   }
   return '';
 }
@@ -147,7 +181,7 @@ export function planPartyImport(rows, { openingBalanceDir } = {}) {
   const errors = [];
   rows.forEach((row, idx) => {
     const line = idx + 1;
-    const name = cell(row, 'name', 'Name*', 'Name');
+    const name = cell(row, 'name', 'Name*', 'Name', 'Party Name', 'Name of Party', 'Ledger Name', 'Customer Name', 'Supplier Name');
     const rawCode = cell(row, 'code', 'Code');
     const balanceSide = cell(row, 'Dr/Cr', 'DR/CR', 'Dr Cr', 'Balance Type').toUpperCase();
     if (balanceSide && !['DR', 'CR'].includes(balanceSide)) {
@@ -295,7 +329,7 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
   const warnings = [];
   rows.forEach((row, idx) => {
     const line = idx + 1;
-    const name = cell(row, 'name', 'Item Name', 'Item Name*');
+    const name = cell(row, 'name', 'Item Name', 'Item Name*', 'Product Name', 'Name of Item', 'Stock Item Name', 'Item Description');
     const sourceCode = cell(row, 'code', 'Item Code', 'Item Code*');
     const rawTaxCode = cell(row, 'tax_code', 'HSN');
     const taxCode = /^[A-Za-z][A-Za-z0-9_-]*$/.test(rawTaxCode) ? '' : rawTaxCode;

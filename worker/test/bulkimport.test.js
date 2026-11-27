@@ -236,6 +236,26 @@ test('item import supports the unified seven-column sheet and uses a unique Hisa
   assert.equal(plan.valid[0].stock_qty_supplied, true);
 });
 
+test('item import resolves common workbook name header variants', () => {
+  const plan = planItemImport(parseCsv([
+    '\uFEFFUnique ID,PRODUCT NAME,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    ',Tea Box,125.00,80.00,0,0,Groceries',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid[0].item.name, 'Tea Box');
+});
+
+test('item import skips a title row before its column headings', () => {
+  const plan = planItemImport(parseCsv([
+    'Hisab Stock Upload,,,,,,',
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    ',Tea Box,125.00,80.00,0,0,Groceries',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid.length, 1);
+  assert.equal(plan.valid[0].item.name, 'Tea Box');
+});
+
 test('stock reconciliation maps the item demo layout and derives added-stock cost from its purchase price', () => {
   const rows = parseCsv([
     'Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
@@ -297,6 +317,28 @@ test('party import maps template fields and an opening balance uses explicit imp
   assert.equal(party.opening_balance_paise, 125050);
   assert.equal(party.opening_balance_dir, 'dr');
   assert.equal(party.opening_balance_as_on, '2026-04-25');
+});
+
+test('party import resolves common name header variants and punctuation', () => {
+  const plan = planPartyImport(parseCsv([
+    'Party Name,DR / CR,Contact No.',
+    'North Store,DR,9876543210',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid[0].name, 'North Store');
+  assert.equal(plan.valid[0].party_type, 'customer');
+  assert.equal(plan.valid[0].phone, '9876543210');
+});
+
+test('party import skips a title row before its column headings', () => {
+  const plan = planPartyImport(parseCsv([
+    'Party List,,,,',
+    'Party Name,DR / CR,Contact No.,Opening Balance,Opening Date',
+    'North Store,DR,9876543210,0,',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid.length, 1);
+  assert.equal(plan.valid[0].name, 'North Store');
 });
 
 test('template party optional fields may be blank without inventing an opening balance', () => {
