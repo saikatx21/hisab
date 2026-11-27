@@ -79,11 +79,12 @@
             android:id="@+id/import_stock"
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
             android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:text="@string/stock_import"
-            android:textAllCaps="false" />
+            android:textAllCaps="false"
+            android:visibility="gone" />
     </LinearLayout>
 
     <LinearLayout
@@ -96,9 +97,8 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/import_items"
             style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="@string/item_import"
             android:textAllCaps="false" />
 
@@ -106,11 +106,12 @@
             android:id="@+id/bulk_add_stock"
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="0dp"
             android:layout_marginStart="8dp"
-            android:layout_weight="1"
+            android:layout_weight="0"
             android:text="@string/stock_bulk_add"
-            android:textAllCaps="false" />
+            android:textAllCaps="false"
+            android:visibility="gone" />
     </LinearLayout>
 
     <com.google.android.material.button.MaterialButton

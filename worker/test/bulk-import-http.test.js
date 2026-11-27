@@ -233,9 +233,10 @@ test('item import reports duplicates and keeps another company isolated', async 
 
   const duplicate = await f.call('/items/import', { method: 'POST', csv });
   const duplicateBody = await duplicate.json();
-  assert.equal(duplicate.status, 400);
+  assert.equal(duplicate.status, 201);
   assert.equal(duplicateBody.created, 0);
-  assert.match(duplicateBody.errors[0].error, /already exists/);
+  assert.equal(duplicateBody.skipped, 1);
+  assert.equal(duplicateBody.errors.length, 0);
 
   f.env.COMPANY_ID = 'company-b';
   const otherCompany = await f.call('/items/import', {
@@ -321,6 +322,57 @@ test('item template import stores optional fields and posts opening stock throug
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE narration='Opening stock 731'").get().n, 1);
   const net = f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) d FROM voucher_lines').get().d;
   assert.equal(net, 0);
+});
+
+test('unified item sheet issues an app ID and posts the sheet total stock value', async t => {
+  const f = fixture(t);
+  const csv = [
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    ',Unified Import Item,125.00,80.00,3,210.00,Stationery',
+  ].join('\n');
+  const res = await f.call('/items/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  assert.match(body.created_ids[0], /^item-[0-9a-f-]{36}$/);
+  const product = f.sqlite.prepare('SELECT name, price, purchase_price_paise, category FROM products WHERE id=?').get(body.created_ids[0]);
+  assert.deepEqual(Object.values(product), ['Unified Import Item', 12500, 8000, 'Stationery']);
+  const lot = f.sqlite.prepare('SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE product_id=?').get(body.created_ids[0]);
+  assert.deepEqual(Object.values(lot), [3, 21000]);
+  const net = f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) d FROM voucher_lines').get().d;
+  assert.equal(net, 0);
+});
+
+test('existing item is skipped by default and reconciled only with the explicit flag using FIFO value', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind,purchase_price_paise) VALUES ('existing-unified','Existing Unified',10000,0,'old','good',8000)").run();
+  const seeded = await f.call('/stock-adjustments', { method: 'POST', body: {
+    product_id: 'existing-unified', direction: 'in', qty: 2, cost_paise: 16000,
+    reason: 'found', client_ref: 'unified-import-seed', txn_date: '2026-04-10',
+  } });
+  assert.equal(seeded.status, 201, await seeded.text());
+  const csv = [
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    ',Existing Unified,120.00,80.00,5,500.00,New Category',
+  ].join('\n');
+
+  const skippedResponse = await f.call('/items/import', { method: 'POST', csv });
+  const skippedBody = await skippedResponse.json();
+  assert.equal(skippedResponse.status, 201, JSON.stringify(skippedBody));
+  assert.equal(skippedBody.created, 0);
+  assert.equal(skippedBody.skipped, 1);
+  assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='existing-unified'").get().q, 2);
+
+  const reconciledResponse = await f.call('/items/import?reconcile_stock=1', { method: 'POST', csv });
+  const reconciledBody = await reconciledResponse.json();
+  assert.equal(reconciledResponse.status, 201, JSON.stringify(reconciledBody));
+  assert.equal(reconciledBody.reconciled, 1);
+  assert.equal(reconciledBody.value_mismatches.length, 1);
+  assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='existing-unified'").get().q, 5);
+  assert.equal(f.sqlite.prepare("SELECT SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='existing-unified'").get().v, 40000,
+    'sheet value mismatch is reported while FIFO remains authoritative');
+  assert.equal(f.sqlite.prepare("SELECT price FROM products WHERE id='existing-unified'").get().price, 10000,
+    'reconciliation changes stock only, not master price fields');
 });
 
 test('single item creation stores template fields and posts its opening stock atomically', async t => {
@@ -496,6 +548,16 @@ test('an all-bad party import returns 400', async t => {
   const f = fixture(t);
   const res = await f.call('/parties/import', { method: 'POST', csv: 'name,party_type\n,supplier' });
   assert.equal(res.status, 400);
+});
+
+test('party import rejects a header-only sheet instead of reporting a successful zero-row import', async t => {
+  const f = fixture(t);
+  const res = await f.call('/parties/import', {
+    method: 'POST', csv: 'Name*,Dr/Cr,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address',
+  });
+  const body = await res.json();
+  assert.equal(res.status, 400);
+  assert.match(body.error, /at least one party row/);
 });
 
 test('an empty CSV body is a 400', async t => {

@@ -28,6 +28,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -665,47 +666,55 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     private fun importCsv(uri: Uri, partyType: String, openingBalanceDir: String) {
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_import)
+            .setMessage(R.string.party_import_working)
+            .setCancelable(false)
+            .create()
+        progress.show()
         viewLifecycleOwner.lifecycleScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching {
+            try {
+                val result = withContext(Dispatchers.IO) {
                     val upload = ImportFileReader.read(requireContext(), uri)
                     PosApi.importParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
                 }
-            }
-            val result = outcome.getOrElse { error ->
-                showImportReport(error.message ?: getString(R.string.party_import_empty))
-                return@launch
-            }
-            when (result) {
-                is PosApi.PartyImportResult.Ok -> {
-                    // Do not leave the party list scoped to a prior search or
-                    // customer/supplier filter; it can hide rows just imported.
-                    searchQuery = ""
-                    selectedType = null
-                    launch { refreshImportedCustomerCache() }
-                    val message = getString(
-                        R.string.party_import_success,
-                        result.created,
-                        result.totalRows,
-                        result.errors,
-                        ImportReportPolicy.summary(result.issues).let {
-                            if (it.isBlank()) "" else "\n$it"
-                        },
-                    )
-                    render()
-                    showImportReport(message)
+                progress.dismiss()
+                when (result) {
+                    is PosApi.PartyImportResult.Ok -> {
+                        searchQuery = ""
+                        selectedType = null
+                        launch { refreshImportedCustomerCache() }
+                        val message = getString(
+                            R.string.party_import_success,
+                            result.created,
+                            result.totalRows,
+                            result.errors,
+                            ImportReportPolicy.summary(result.issues).let {
+                                if (it.isBlank()) "" else "\n$it"
+                            },
+                        )
+                        render()
+                        showImportReport(message)
+                    }
+                    PosApi.PartyImportResult.NotSignedIn ->
+                        showImportReport(getString(R.string.parties_not_signed_in))
+                    PosApi.PartyImportResult.NetworkError ->
+                        showImportReport(getString(R.string.parties_network_error))
+                    is PosApi.PartyImportResult.Rejected ->
+                        showImportReport(
+                            getString(
+                                R.string.party_import_failed,
+                                ImportReportPolicy.failureText(result.message, result.issues),
+                            ),
+                        )
                 }
-                PosApi.PartyImportResult.NotSignedIn ->
-                    showImportReport(getString(R.string.parties_not_signed_in))
-                PosApi.PartyImportResult.NetworkError ->
-                    showImportReport(getString(R.string.parties_network_error))
-                is PosApi.PartyImportResult.Rejected ->
-                    showImportReport(
-                        getString(
-                            R.string.party_import_failed,
-                            ImportReportPolicy.failureText(result.message, result.issues),
-                        ),
-                    )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                progress.dismiss()
+                showImportReport(e.message ?: getString(R.string.party_import_empty))
+            } finally {
+                progress.dismiss()
             }
         }
     }

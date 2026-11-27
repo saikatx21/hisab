@@ -307,7 +307,8 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       });
     }
     const input = {
-      id: cell(row, 'product_id', 'Product ID', 'Hisab Product ID', 'id') || sampleId(sourceCode, name, line),
+      id: cell(row, 'product_id', 'Unique ID', 'Unique Id', 'Product ID', 'Hisab Product ID', 'id')
+        .toLowerCase() || (sourceCode ? sampleId(sourceCode, name, line) : `item-${crypto.randomUUID()}`),
       name,
       kind: row.kind || undefined,
       price: row.price_paise !== undefined ? intCell(row.price_paise) : rupeesToPaise(cell(row, 'Sale Price')),
@@ -318,7 +319,7 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       barcode: row.barcode || undefined,
       price_mode: row.price_mode || (cell(row, 'Tax Inclusive').toLowerCase() === 'yes' ? 'inclusive' :
         (cell(row, 'Tax Inclusive') ? 'exclusive' : undefined)),
-      category: row.category || undefined,
+      category: cell(row, 'category', 'Item Category') || undefined,
     };
     try {
       // Spreadsheet imports may omit HSN/SAC metadata; single-item creation
@@ -337,7 +338,8 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       if (!Number.isInteger(purchasePrice) || purchasePrice < 0) {
         throw new InvalidItem('purchase price must be a non-negative amount with at most 2 decimals');
       }
-      const openingQty = intCell(cell(row, 'opening_stock_qty', 'Opening Stock Quantity')) ?? 0;
+      const stockQtyText = cell(row, 'opening_stock_qty', 'Opening Stock Quantity', 'Item Stock Qty');
+      const openingQty = intCell(stockQtyText) ?? 0;
       if (!Number.isInteger(openingQty) || openingQty < 0) {
         throw new InvalidItem('opening stock quantity must be a non-negative whole number');
       }
@@ -349,15 +351,30 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       if (minimumStockQty !== undefined && (!Number.isInteger(minimumStockQty) || minimumStockQty < 0)) {
         throw new InvalidItem('minimum stock quantity must be a non-negative whole number');
       }
-      const openingCost = openingQty * (purchasePrice ?? 0);
+      const stockValueCell = cell(row, 'opening_stock_cost_paise', 'Item Stock Value');
+      const stockValue = row.opening_stock_cost_paise !== undefined
+        ? intCell(row.opening_stock_cost_paise)
+        : rupeesToPaise(stockValueCell);
+      if (stockValue !== undefined && (!Number.isSafeInteger(stockValue) || stockValue < 0)) {
+        throw new InvalidItem('item stock value must be a non-negative amount with at most 2 decimals');
+      }
+      if (openingQty === 0 && stockValue !== undefined && stockValue !== 0) {
+        throw new InvalidItem('item stock value must be 0 when item stock quantity is 0');
+      }
+      const openingCost = stockValue ?? openingQty * (purchasePrice ?? 0);
       if (!Number.isSafeInteger(openingCost)) throw new InvalidItem('opening stock value is too large');
+      if (openingQty > 0 && openingCost <= 0) {
+        throw new InvalidItem('item stock value must be positive when item stock quantity is greater than zero');
+      }
       valid.push({
         line, item, billing_basis: row.billing_basis || undefined,
         purchase_price_paise: purchasePrice ?? null,
         discount_type: discountType,
         sale_discount: saleDiscount,
         opening_stock_qty: openingQty,
+        stock_qty_supplied: stockQtyText !== '',
         opening_stock_cost_paise: openingCost,
+        stock_value_paise: stockValue,
         minimum_stock_qty: minimumStockQty ?? null,
         item_location: cell(row, 'item_location', 'Item Location') || null,
       });

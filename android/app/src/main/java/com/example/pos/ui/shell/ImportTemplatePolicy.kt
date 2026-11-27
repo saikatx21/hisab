@@ -11,15 +11,13 @@ internal object ImportTemplatePolicy {
     )
 
     fun stockReconciliation(): String = csv(
-        "Product ID", "Item Code", "Item Name", "HSN", "Sale Price", "Purchase Price",
-        "Discount Type", "Sale Discount", "Opening Stock Quantity", "Minimum Stock Quantity",
-        "Item Location", "Tax Rate", "Tax Inclusive",
+        "Unique ID", "Item Name", "Sale Price", "Purchase Price",
+        "Item Stock Qty", "Item Stock Value", "Item Category",
     )
 
     fun items(): String = csv(
-        "Product ID", "Item Code", "Item Name", "HSN", "Sale Price", "Purchase Price",
-        "Discount Type", "Sale Discount", "Opening Stock Quantity", "Minimum Stock Quantity",
-        "Item Location", "Tax Rate", "Tax Inclusive",
+        "Unique ID", "Item Name", "Sale Price", "Purchase Price",
+        "Item Stock Qty", "Item Stock Value", "Item Category",
     )
 
     fun stockAddition(): String = csv("product_id", "qty", "cost_paise")

@@ -12,13 +12,13 @@ class ImportTemplatePolicyTest {
         )
     }
 
-    @Test fun `item and reconciliation templates match the sample workbook layout and include Product ID`() {
+    @Test fun `item import and reconciliation use the unified seven column layout`() {
         assertEquals(
-            "Product ID,Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive\r\n",
+            "Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category\r\n",
             ImportTemplatePolicy.stockReconciliation(),
         )
         assertEquals(
-            "Product ID,Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive\r\n",
+            "Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category\r\n",
             ImportTemplatePolicy.items(),
         )
     }

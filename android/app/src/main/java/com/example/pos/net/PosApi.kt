@@ -1125,6 +1125,10 @@ object PosApi {
         data class Ok(
             val totalRows: Int,
             val created: Int,
+            val reconciled: Int,
+            val unchanged: Int,
+            val skipped: Int,
+            val valueMismatches: Int,
             val errors: Int,
             val issues: List<ImportRowIssue> = emptyList(),
             val warnings: List<ImportRowIssue> = emptyList(),
@@ -1142,10 +1146,10 @@ object PosApi {
     fun importItems(csv: String): ItemImportResult = importItems(csv.toByteArray(Charsets.UTF_8), "text/csv")
 
     /** Upload CSV or an XLS/XLSX workbook for server-side conversion and row validation. */
-    fun importItems(bytes: ByteArray, contentType: String): ItemImportResult {
+    fun importItems(bytes: ByteArray, contentType: String, reconcileExistingStock: Boolean = false): ItemImportResult {
         val t = sessionToken ?: return ItemImportResult.NotSignedIn
         val req = Request.Builder()
-            .url("$BASE/items/import")
+            .url("$BASE/items/import?reconcile_stock=${if (reconcileExistingStock) 1 else 0}")
             .header("Authorization", "Bearer $t")
             .header("Content-Type", contentType)
             .post(bytes.toRequestBody(contentType.toMediaType()))
@@ -1163,9 +1167,13 @@ object PosApi {
                 ItemImportResult.Ok(
                     totalRows = body?.optInt("total_rows", 0) ?: 0,
                     created = body?.optInt("created", 0) ?: 0,
+                    reconciled = body?.optInt("reconciled", 0) ?: 0,
+                    unchanged = body?.optInt("unchanged", 0) ?: 0,
+                    skipped = body?.optInt("skipped", 0) ?: 0,
+                    valueMismatches = body?.optJSONArray("value_mismatches")?.length() ?: 0,
                     errors = body?.optJSONArray("errors")?.length() ?: 0,
                     issues = importRowIssues(body),
-                    warnings = importRowIssues(body, "warnings"),
+                    warnings = importRowIssues(body, "warnings") + importRowIssues(body, "value_mismatches"),
                 )
             }
         }.getOrDefault(ItemImportResult.NetworkError)

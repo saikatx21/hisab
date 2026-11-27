@@ -39,8 +39,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private val importItemsLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        uri?.let { importCsv(it) }
+        uri?.let { importCsv(it, pendingReconcileExistingStock) }
     }
+
+    private var pendingReconcileExistingStock = false
 
     private val importStockLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -86,57 +88,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             if (!PosApi.signedIn || !PosApi.canWriteInventory) {
                 Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
-                showCsvHelp(
-                    R.string.item_import,
-                    R.string.item_import_format,
-                    "hisab-item-import-template.csv",
-                    ImportTemplatePolicy.items(),
-                ) {
-                    launchDocumentPicker {
-                        importItemsLauncher.launch(arrayOf(
-                            "text/csv", "application/csv", "application/vnd.ms-excel",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                        ))
-                    }
-                }
-            }
-        }
-        b.importStock.setOnClickListener {
-            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
-                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
-            } else {
-                showCsvHelp(
-                    R.string.stock_import,
-                    R.string.stock_import_format,
-                    "hisab-stock-reconciliation-template.csv",
-                    ImportTemplatePolicy.stockReconciliation(),
-                ) {
-                    launchDocumentPicker {
-                        importStockLauncher.launch(arrayOf(
-                            "text/csv", "application/csv", "application/vnd.ms-excel",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                        ))
-                    }
-                }
-            }
-        }
-        b.bulkAddStock.setOnClickListener {
-            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
-                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
-            } else {
-                showCsvHelp(
-                    R.string.stock_bulk_add,
-                    R.string.stock_bulk_add_format,
-                    "hisab-stock-addition-template.csv",
-                    ImportTemplatePolicy.stockAddition(),
-                ) {
-                    launchDocumentPicker {
-                        bulkAddStockLauncher.launch(arrayOf(
-                            "text/csv", "application/csv", "application/vnd.ms-excel",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                        ))
-                    }
-                }
+                showUnifiedItemImport()
             }
         }
         b.adjustStock.setOnClickListener { showAdjustPicker() }
@@ -436,27 +388,57 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         dialog.show()
     }
 
-    private fun importCsv(uri: Uri) {
+    private fun showUnifiedItemImport() {
+        val reconciliation = booleanArrayOf(false)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.item_import)
+            .setMessage(R.string.item_import_format)
+            .setMultiChoiceItems(
+                arrayOf(getString(R.string.item_import_reconcile_option)),
+                reconciliation,
+            ) { _, which, checked -> reconciliation[which] = checked }
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.choose_file) { _, _ ->
+                pendingReconcileExistingStock = reconciliation[0]
+                launchDocumentPicker {
+                    importItemsLauncher.launch(arrayOf(
+                        "text/csv", "application/csv", "application/vnd.ms-excel",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                    ))
+                }
+            }
+            .setNeutralButton(R.string.import_download_template) { _, _ ->
+                pendingTemplate = ImportTemplatePolicy.items()
+                saveTemplateLauncher.launch("hisab-item-import-template.csv")
+            }
+        dialog.show()
+    }
+
+    private fun importCsv(uri: Uri, reconcileExistingStock: Boolean) {
         b.importItems.isEnabled = false
         Snackbar.make(b.root, R.string.item_import_working, Snackbar.LENGTH_SHORT).show()
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
                     val upload = ImportFileReader.read(requireContext(), uri)
-                    PosApi.importItems(upload.bytes, upload.contentType)
+                    PosApi.importItems(upload.bytes, upload.contentType, reconcileExistingStock)
                 }
                 when (result) {
                     is PosApi.ItemImportResult.Ok -> {
                         val message = getString(
                             R.string.item_import_success,
                             result.created,
+                            result.reconciled,
+                            result.unchanged,
+                            result.skipped,
                             result.totalRows,
                             result.errors,
+                            result.valueMismatches,
                             ImportReportPolicy.summary(result.issues + result.warnings).let {
                                 if (it.isBlank()) "" else "\n$it"
                             },
                         )
-                        if (result.errors > 0 || result.warnings.isNotEmpty()) showImportReport(message)
+                        if (result.errors > 0 || result.warnings.isNotEmpty() || result.valueMismatches > 0) showImportReport(message)
                         else Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
                         resetCatalogueFilters()
                         refreshCatalog(showSuccess = false)

@@ -219,6 +219,23 @@ test('item import accepts a Hisab Product ID and issues a stable ID when it is b
   assert.equal(issued.valid[0].item.id, '008');
 });
 
+test('item import supports the unified seven-column sheet and uses a unique Hisab ID and total stock value', () => {
+  const plan = planItemImport(parseCsv([
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    ',New Stock Item,125.00,80.00,3,210.00,Stationery',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.match(plan.valid[0].item.id, /^item-[0-9a-f-]{36}$/);
+  assert.equal(plan.valid[0].item.name, 'New Stock Item');
+  assert.equal(plan.valid[0].item.price, 12500);
+  assert.equal(plan.valid[0].purchase_price_paise, 8000);
+  assert.equal(plan.valid[0].opening_stock_qty, 3);
+  assert.equal(plan.valid[0].opening_stock_cost_paise, 21000);
+  assert.equal(plan.valid[0].stock_value_paise, 21000);
+  assert.equal(plan.valid[0].item.category, 'Stationery');
+  assert.equal(plan.valid[0].stock_qty_supplied, true);
+});
+
 test('stock reconciliation maps the item demo layout and derives added-stock cost from its purchase price', () => {
   const rows = parseCsv([
     'Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',

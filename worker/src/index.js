@@ -1745,13 +1745,21 @@ async function importItems(request, env) {
   const settings = await loadSettings(env);
   const plan = planItemImport(rows, { registration: settings.gst_registration ?? 'regular' });
   const companyId = companyIdFor(env);
+  const reconcileExisting = new URL(request.url).searchParams.get('reconcile_stock') === '1';
+  const batchRef = request.headers.get('X-Batch-Ref') || crypto.randomUUID();
   const created = [];
+  const reconciled = [];
+  const unchanged = [];
+  const skipped = [];
+  const valueMismatches = [];
   const errors = [...plan.errors];
   const warnings = [...plan.warnings];
+  const processedItems = new Set();
 
   for (const planned of plan.valid) {
     const { item, billing_basis: billingBasisRaw, line, purchase_price_paise, discount_type, sale_discount,
-      opening_stock_qty, opening_stock_cost_paise, minimum_stock_qty, item_location } = planned;
+      opening_stock_qty, stock_qty_supplied, opening_stock_cost_paise, stock_value_paise,
+      minimum_stock_qty, item_location } = planned;
     let billingBasis;
     try {
       billingBasis = validateBillingBasis(billingBasisRaw);
@@ -1765,6 +1773,93 @@ async function importItems(request, env) {
     }
 
     try {
+      const matches = await env.DB.prepare(
+        `SELECT p.id, p.name, p.code, p.kind,
+                COALESCE(SUM(l.qty_remaining), 0) AS current_qty,
+                COALESCE(SUM(l.cost_remaining_paise), 0) AS current_value_paise
+           FROM products p
+           LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
+          WHERE p.company_id = ? AND
+                (p.id = ? OR (? IS NOT NULL AND p.code = ?) OR lower(trim(p.name)) = lower(trim(?)))
+          GROUP BY p.id, p.name, p.code, p.kind
+          LIMIT 5`
+      ).bind(companyId, item.id, item.code ?? null, item.code ?? null, item.name).all();
+      const candidates = matches.results ?? [];
+      const existing = candidates.find(row => row.id === item.id) ??
+        (item.code ? candidates.find(row => row.code === item.code) : null) ??
+        (() => {
+          const byName = candidates.filter(row => row.name.trim().toLocaleLowerCase() === item.name.trim().toLocaleLowerCase());
+          if (byName.length > 1) throw new InvalidItem('multiple items match this name; use the Unique ID');
+          return byName[0] ?? null;
+        })();
+
+      if (existing) {
+        if (processedItems.has(existing.id)) {
+          errors.push({ line, id: existing.id, error: 'duplicate item in file' });
+          continue;
+        }
+        processedItems.add(existing.id);
+        if (!reconcileExisting) {
+          skipped.push({ line, id: existing.id, name: existing.name });
+          continue;
+        }
+        if (existing.kind === 'service') {
+          errors.push({ line, id: existing.id, error: 'a service cannot hold stock' });
+          continue;
+        }
+        if (!stock_qty_supplied) {
+          errors.push({ line, id: existing.id, error: 'Item Stock Qty is required to reconcile an existing item' });
+          continue;
+        }
+        const delta = opening_stock_qty - existing.current_qty;
+        if (delta === 0) {
+          unchanged.push({ line, id: existing.id, qty: opening_stock_qty });
+        } else {
+          let adjustmentCost;
+          if (delta > 0) {
+            adjustmentCost = delta * purchase_price_paise;
+            if (!Number.isSafeInteger(adjustmentCost) || adjustmentCost <= 0) {
+              errors.push({ line, id: existing.id, error: 'a positive Purchase Price is required when reconciliation adds stock' });
+              continue;
+            }
+          }
+          const adjustmentResponse = await recordStockAdjustment(new Request('https://worker.internal/stock-adjustments', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              product_id: existing.id,
+              direction: delta > 0 ? 'in' : 'out',
+              qty: Math.abs(delta),
+              ...(delta > 0 ? { cost_paise: adjustmentCost } : {}),
+              reason: delta > 0 ? 'recount_up' : 'recount_down',
+              client_ref: `bulk-item-reconcile:${batchRef}:${line}`,
+              txn_date: new Date(Date.now() + IST_OFFSET_MINUTES * 60_000).toISOString().slice(0, 10),
+              narration: `Bulk item reconciliation row ${line}`,
+            }),
+          }), env);
+          const adjustmentBody = await adjustmentResponse.json();
+          if (!adjustmentResponse.ok) {
+            errors.push({ line, id: existing.id, error: adjustmentBody.error ?? 'stock reconciliation failed' });
+            continue;
+          }
+          reconciled.push(existing.id);
+        }
+
+        if (stock_value_paise !== undefined) {
+          const currentValue = await env.DB.prepare(
+            'SELECT COALESCE(SUM(cost_remaining_paise), 0) AS value_paise FROM stock_lots WHERE product_id = ? AND company_id = ?'
+          ).bind(existing.id, companyId).first();
+          if ((currentValue?.value_paise ?? 0) !== stock_value_paise) {
+            valueMismatches.push({
+              line, id: existing.id, sheet_value_paise: stock_value_paise,
+              fifo_value_paise: currentValue?.value_paise ?? 0,
+              error: 'sheet stock value differs from the FIFO carrying value; FIFO value was kept',
+            });
+          }
+        }
+        continue;
+      }
+
       const locationId = item_location
         ? await getOrCreateLocation(env.DB, companyId, item_location)
         : await getOrCreateMainLocation(env.DB, companyId);
@@ -1795,6 +1890,7 @@ async function importItems(request, env) {
       }
       await env.DB.batch(statements);
       created.push(item.id);
+      processedItems.add(item.id);
     } catch (err) {
       const conflict = uniqueConflict(err);
       if (conflict) errors.push({ line, id: item.id, error: conflict });
@@ -1808,9 +1904,16 @@ async function importItems(request, env) {
     total_rows: rows.length,
     created: created.length,
     created_ids: created,
+    reconciled: reconciled.length,
+    unchanged: unchanged.length,
+    skipped: skipped.length,
+    skipped_items: skipped,
+    unchanged_items: unchanged,
+    value_mismatches: valueMismatches,
     errors,
     warnings,
-  }, errors.length && created.length === 0 ? 400 : 201);
+  }, errors.length && created.length === 0 && reconciled.length === 0 &&
+      unchanged.length === 0 && skipped.length === 0 ? 400 : 201);
 }
 
 /**
@@ -3645,6 +3748,7 @@ async function importParties(request, env) {
   } catch {
     return json({ error: 'could not parse CSV' }, 400);
   }
+  if (!rows.length) return json({ error: 'CSV must contain at least one party row' }, 400);
   const url = new URL(request.url);
   const openingBalanceDir = url.searchParams.get('opening_balance_dir');
   const plan = planPartyImport(rows, { openingBalanceDir });
