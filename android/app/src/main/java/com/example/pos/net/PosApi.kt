@@ -1227,13 +1227,17 @@ object PosApi {
     }
 
     /** Import opening stock; the Worker posts the FIFO lot and ledger entry. */
-    fun importStock(csv: String): StockImportResult {
+    fun importStock(csv: String): StockImportResult =
+        importStock(csv.toByteArray(Charsets.UTF_8), "text/csv")
+
+    /** Upload a CSV/XLS/XLSX stock-addition sheet through the Worker importer. */
+    fun importStock(bytes: ByteArray, contentType: String): StockImportResult {
         val t = sessionToken ?: return StockImportResult.NotSignedIn
         val req = Request.Builder()
             .url("$BASE/stock/import")
             .header("Authorization", "Bearer $t")
-            .header("Content-Type", "text/csv")
-            .post(csv.toRequestBody("text/csv".toMediaType()))
+            .header("Content-Type", contentType)
+            .post(bytes.toRequestBody(contentType.toMediaType()))
             .build()
         return runCatching {
             http.newCall(req).execute().use { res ->

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import com.google.zxing.integration.android.IntentIntegrator
@@ -47,6 +48,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         uri?.let { previewStockReconciliation(it) }
     }
 
+    private val bulkAddStockLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let { confirmBulkStockAddition(it) } }
+
+    private var pendingTemplate: String? = null
+    private val saveTemplateLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        val csv = pendingTemplate
+        pendingTemplate = null
+        if (uri != null && csv != null) saveTemplate(uri, csv)
+    }
+
     // Barcode scanning (F10). Decoded text fills the same search box the
     // existing name/code/barcode filter already reads.
     private val scanLauncher = registerForActivityResult(
@@ -86,9 +100,33 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             if (!PosApi.signedIn || !PosApi.canWriteInventory) {
                 Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
-                showCsvHelp(R.string.stock_import, R.string.stock_import_format) {
+                showCsvHelp(
+                    R.string.stock_import,
+                    R.string.stock_import_format,
+                    "hisab-stock-reconciliation-template.csv",
+                    ImportTemplatePolicy.stockReconciliation(),
+                ) {
                     launchDocumentPicker {
                         importStockLauncher.launch(arrayOf(
+                            "text/csv", "application/csv", "application/vnd.ms-excel",
+                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                        ))
+                    }
+                }
+            }
+        }
+        b.bulkAddStock.setOnClickListener {
+            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
+                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+            } else {
+                showCsvHelp(
+                    R.string.stock_bulk_add,
+                    R.string.stock_bulk_add_format,
+                    "hisab-stock-addition-template.csv",
+                    ImportTemplatePolicy.stockAddition(),
+                ) {
+                    launchDocumentPicker {
+                        bulkAddStockLauncher.launch(arrayOf(
                             "text/csv", "application/csv", "application/vnd.ms-excel",
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
                         ))
@@ -451,6 +489,63 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             .show()
     }
 
+    private fun confirmBulkStockAddition(uri: Uri) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val upload = withContext(Dispatchers.IO) {
+                    ImportFileReader.read(requireContext(), uri)
+                }
+                if (!isAdded) return@launch
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.stock_bulk_add_confirm_title)
+                    .setMessage(R.string.stock_bulk_add_confirm)
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.stock_bulk_add_post) { _, _ ->
+                        postBulkStockAddition(upload)
+                    }
+                    .show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showImportReport(getString(R.string.stock_import_failed, e.message ?: "could not read file"))
+            }
+        }
+    }
+
+    private fun postBulkStockAddition(upload: ImportFileReader.Upload) {
+        b.bulkAddStock.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                when (val result = withContext(Dispatchers.IO) {
+                    PosApi.importStock(upload.bytes, upload.contentType)
+                }) {
+                    is PosApi.StockImportResult.Ok -> {
+                        showImportReport(getString(
+                            R.string.stock_bulk_add_result,
+                            result.added,
+                            result.totalRows,
+                            result.errors,
+                        ))
+                        resetCatalogueFilters()
+                        refreshCatalog(showSuccess = false)
+                    }
+                    PosApi.StockImportResult.NotSignedIn ->
+                        showImportReport(getString(R.string.stock_adjust_requires_admin))
+                    PosApi.StockImportResult.NetworkError ->
+                        showImportReport(getString(R.string.stock_import_failed_network))
+                    is PosApi.StockImportResult.Rejected ->
+                        showImportReport(getString(R.string.stock_import_failed, result.message))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showImportReport(getString(R.string.stock_import_failed, e.message ?: "could not post stock"))
+            } finally {
+                b.bulkAddStock.isEnabled = true
+            }
+        }
+    }
+
     private fun previewStockReconciliation(uri: Uri) {
         b.importStock.isEnabled = false
         b.catalogueStatus.setText(R.string.stock_reconcile_previewing)
@@ -544,13 +639,35 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             .show()
     }
 
-    private fun showCsvHelp(title: Int, body: Int, choose: () -> Unit) {
-        MaterialAlertDialogBuilder(requireContext())
+    private fun showCsvHelp(
+        title: Int,
+        body: Int,
+        templateName: String? = null,
+        templateCsv: String? = null,
+        choose: () -> Unit,
+    ) {
+        val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(title)
             .setMessage(body)
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.choose_file) { _, _ -> choose() }
-            .show()
+        if (templateName != null && templateCsv != null) {
+            dialog.setNeutralButton(R.string.import_download_template) { _, _ ->
+                pendingTemplate = templateCsv
+                saveTemplateLauncher.launch(templateName)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveTemplate(uri: Uri, csv: String) {
+        runCatching { ImportTemplatePolicy.write(requireContext(), uri, csv) }
+            .onSuccess {
+                Toast.makeText(requireContext(), R.string.import_template_saved, Toast.LENGTH_LONG).show()
+            }
+            .onFailure {
+                Toast.makeText(requireContext(), R.string.import_template_save_failed, Toast.LENGTH_LONG).show()
+            }
     }
 
     private fun launchDocumentPicker(launch: () -> Unit) {

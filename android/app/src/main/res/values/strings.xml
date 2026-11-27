@@ -76,11 +76,20 @@
     <string name="import_report_title">Import report</string>
     <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. Headers such as Item Code, Item Name, HSN, Sale Price, Purchase Price, Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate and Tax Inclusive are accepted. Only Item Name, Sale Price and Purchase Price are required. Tax labels such as IGST@0% are understood. Invalid placeholder HSN text is left blank and reported so you can enter a valid HSN/SAC later.</string>
     <string name="stock_import">Reconcile stock count</string>
+    <string name="stock_bulk_add">Bulk add stock</string>
+    <string name="stock_bulk_add_format">Use product_id,qty,cost_paise. product_id is the existing item ID, qty is the quantity to add, and cost_paise is the total cost for that row in paise (₹1.00 = 100 paise). This posts each accepted row as opening stock through the stock ledger. Review your file before confirming.</string>
+    <string name="stock_bulk_add_confirm_title">Confirm bulk stock addition</string>
+    <string name="stock_bulk_add_confirm">This uploads the selected file and records its valid rows as stock additions with their total cost. Continue only after reviewing the file.</string>
+    <string name="stock_bulk_add_post">Post stock additions</string>
+    <string name="stock_bulk_add_result">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
+    <string name="import_download_template">Download template</string>
+    <string name="import_template_saved">CSV template saved.</string>
+    <string name="import_template_save_failed">Could not save the CSV template.</string>
     <string name="stock_import_working">Applying stock count…</string>
     <string name="stock_import_success">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
     <string name="stock_import_failed">Could not import stock: %1$s</string>
     <string name="stock_import_failed_network">Network error. No stock was changed.</string>
-    <string name="stock_import_format">Use product_id,actual_qty,cost_paise or the item sheet columns Item Code,Opening Stock Quantity,Purchase Price. Item Code must match the imported item ID or code. Purchase Price is rupees per unit and values an increase if no total cost in paise is supplied. Decreases use FIFO. The app previews changes before posting.</string>
+    <string name="stock_import_format">Use Item Code,Item Name,Actual Quantity,Purchase Price,Count Date. Item Code or Item Name must identify an existing item. Actual Quantity is the physical count after reconciliation. Purchase Price is rupees per unit and values an increase if no total cost in paise is supplied. Decreases use FIFO. The app previews changes before posting; download the blank CSV template here.</string>
     <string name="stock_reconcile_previewing">Checking current stock and preparing a preview…</string>
     <string name="stock_reconcile_preview_title">Review stock count changes</string>
     <string name="stock_reconcile_apply">Apply changes</string>

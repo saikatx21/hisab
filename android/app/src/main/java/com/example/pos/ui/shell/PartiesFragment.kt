@@ -44,6 +44,15 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let { importCsv(it) } }
 
+    private var pendingTemplate: String? = null
+    private val savePartyTemplateLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        val csv = pendingTemplate
+        pendingTemplate = null
+        if (uri != null && csv != null) saveTemplate(uri, csv)
+    }
+
     private var searchQuery = ""
     private var selectedType: PartyPolicy.PartyType? = null
     private var filterSessionId: String? = null
@@ -132,6 +141,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
                         ))
                     }
+                }
+                .setNeutralButton(R.string.import_download_template) { _, _ ->
+                    pendingTemplate = ImportTemplatePolicy.parties()
+                    savePartyTemplateLauncher.launch("hisab-party-import-template.csv")
                 }
                 .show()
         }
@@ -722,6 +735,16 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .setMessage(message)
             .setPositiveButton(R.string.close, null)
             .show()
+    }
+
+    private fun saveTemplate(uri: Uri, csv: String) {
+        runCatching { ImportTemplatePolicy.write(requireContext(), uri, csv) }
+            .onSuccess {
+                Toast.makeText(requireContext(), R.string.import_template_saved, Toast.LENGTH_LONG).show()
+            }
+            .onFailure {
+                Toast.makeText(requireContext(), R.string.import_template_save_failed, Toast.LENGTH_LONG).show()
+            }
     }
 
     private fun launchDocumentPicker(launch: () -> Unit) {
