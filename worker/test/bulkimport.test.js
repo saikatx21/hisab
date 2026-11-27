@@ -250,6 +250,17 @@ test('stock reconciliation accepts the sample item layout and optional Hisab Pro
   assert.equal(withId.valid[0].product_id, 'hisab-book-1');
 });
 
+test('stock reconciliation allows matching an existing item by name when Product ID and Item Code are blank', () => {
+  const plan = planStockReconciliation(parseCsv([
+    'Product ID,Item Code,Item Name,Opening Stock Quantity,Purchase Price',
+    ',,Uncoded Product,7,12.00',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid[0].product_id, '');
+  assert.equal(plan.valid[0].name, 'Uncoded Product');
+  assert.equal(plan.valid[0].actual_qty, 7);
+});
+
 test('party import maps template fields and an opening balance uses explicit import settings', () => {
   const rows = parseCsv([
     'Name*,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address',

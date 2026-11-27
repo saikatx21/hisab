@@ -449,6 +449,7 @@ test('stock reconciliation accepts the provided item sheet layout and previews p
   const f = fixture(t);
   f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind) VALUES ('a101','Item 1',500,0,'general','good')").run();
   f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind,code) VALUES ('internal-item-code','Code Item',500,0,'general','good','1001')").run();
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind) VALUES ('uncoded-product-id','Uncoded Product',500,0,'general','good')").run();
   const seeded = await f.call('/stock-adjustments', { method: 'POST', body: {
     product_id: 'a101', direction: 'in', qty: 5, cost_paise: 2000,
     reason: 'found', client_ref: 'reconcile-layout-seed', txn_date: '2026-04-10',
@@ -459,6 +460,7 @@ test('stock reconciliation accepts the provided item sheet layout and previews p
     ['Product ID', 'Item Code', 'Item Name', 'HSN', 'Sale Price', 'Purchase Price', 'Discount Type', 'Sale Discount', 'Opening Stock Quantity', 'Minimum Stock Quantity', 'Item Location', 'Tax Rate', 'Tax Inclusive'],
     ['', 'a101', 'Item 1', 'H001', '5', '4', 'Discount Amount', '1', '20', '5', 'Store 1', 'IGST@0%', 'N'],
     ['', '1001', 'Code Item', '', '5', '2', '', '', '3', '', '', '0%', 'N'],
+    ['', '', 'Uncoded Product', '', '5', '3', '', '', '4', '', '', '', ''],
   ]);
   const bytes = XLSX.write({ SheetNames: ['Sheet0'], Sheets: { Sheet0: sheet } }, { type: 'buffer', bookType: 'xls' });
   const headers = { 'X-Batch-Ref': 'demo-sheet-reconcile' };
@@ -472,6 +474,7 @@ test('stock reconciliation accepts the provided item sheet layout and previews p
   assert.equal(plan.proposed_items[0].cost_paise, 6000);
   assert.equal(plan.proposed_items[1].cost_paise, 600);
   assert.equal(plan.proposed_items[1].product_id, 'internal-item-code');
+  assert.equal(plan.proposed_items[2].product_id, 'uncoded-product-id');
   assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='a101'").get().q, 5,
     'the preview does not change stock');
 
@@ -480,11 +483,13 @@ test('stock reconciliation accepts the provided item sheet layout and previews p
   });
   const result = await applied.json();
   assert.equal(applied.status, 200, JSON.stringify(result));
-  assert.equal(result.adjusted, 2);
+  assert.equal(result.adjusted, 3);
   const stock = f.sqlite.prepare("SELECT SUM(qty_remaining) q, SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='a101'").get();
   assert.deepEqual(Object.values(stock), [20, 8000]);
   const codeStock = f.sqlite.prepare("SELECT SUM(qty_remaining) q, SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='internal-item-code'").get();
   assert.deepEqual(Object.values(codeStock), [3, 600]);
+  const nameStock = f.sqlite.prepare("SELECT SUM(qty_remaining) q, SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='uncoded-product-id'").get();
+  assert.deepEqual(Object.values(nameStock), [4, 1200]);
 });
 
 test('an all-bad party import returns 400', async t => {

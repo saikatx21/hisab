@@ -232,9 +232,9 @@ export function planStockImport(rows) {
 
 /**
  * Normalise the supplied item workbook (or a focused stock ledger) into
- * physical-count rows. Item Code follows the same slug-to-item-id mapping as
- * item creation; purchase price is an explicit per-unit cost fallback for an
- * increase when no total cost in paise is supplied.
+ * physical-count rows. Product ID or Item Code is preferred; when both are
+ * blank the route resolves an existing item by its name. Purchase price is an
+ * explicit per-unit cost fallback for an increase without total paise cost.
  */
 export function planStockReconciliation(rows) {
   const valid = [];
@@ -244,7 +244,7 @@ export function planStockReconciliation(rows) {
     const directId = cell(row, 'product_id', 'Product ID', 'Hisab Product ID', 'item_id', 'Item ID', 'id');
     const itemCode = cell(row, 'item_code', 'Item Code', 'Item Code*', 'Code');
     const name = cell(row, 'Item Name', 'name', 'Name');
-    const productId = directId || ((itemCode || name) ? sampleId(itemCode, name, line) : '');
+    const productId = directId || (itemCode ? sampleId(itemCode, name, line) : '');
     const quantityText = cell(row, 'actual_qty', 'Actual Quantity', 'Opening Stock Quantity', 'Closing Quantity', 'Quantity');
     const actualQty = intCell(quantityText);
     const totalCostCell = cell(row, 'cost_paise', 'total_cost_paise', 'Additional Stock Cost Paise');
@@ -256,7 +256,9 @@ export function planStockReconciliation(rows) {
       ? intCell(purchasePriceCell)
       : rupeesToPaise(purchasePriceCell);
 
-    if (!productId) { errors.push({ line, error: 'product_id or Item Code is required' }); return; }
+    if (!productId && !itemCode && !name) {
+      errors.push({ line, error: 'Product ID, Item Code or Item Name is required' }); return;
+    }
     if (quantityText === '') { errors.push({ line, product_id: productId, error: 'actual_qty or Opening Stock Quantity is required' }); return; }
     if (!Number.isSafeInteger(actualQty) || actualQty < 0) {
       errors.push({ line, product_id: productId, error: 'actual quantity must be a non-negative whole number' }); return;

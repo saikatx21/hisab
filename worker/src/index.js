@@ -6263,16 +6263,27 @@ async function reconcileStock(request, env) {
       errors.push({ line, product_id: productId, error: `actual quantity must not exceed ${MAX_LINE_QTY}` });
       continue;
     }
-    if (seen.has(productId)) { errors.push({ line, product_id: productId, error: 'duplicate product_id in file' }); continue; }
-    seen.add(productId);
+    const selector = productId || row.product_code || row.name.trim().toLocaleLowerCase();
+    if (seen.has(selector)) { errors.push({ line, product_id: productId, error: 'duplicate item in file' }); continue; }
+    seen.add(selector);
     let costPaise = row.cost_paise;
 
-    const item = await env.DB.prepare(
+    const matches = await env.DB.prepare(
       `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS current_qty
          FROM products p LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
-        WHERE (p.id = ? OR (? IS NOT NULL AND p.code = ?)) AND p.company_id = ?
-        GROUP BY p.id, p.kind ORDER BY CASE WHEN p.id = ? THEN 0 ELSE 1 END LIMIT 1`
-    ).bind(productId, row.product_code ?? null, row.product_code ?? null, companyId, productId).first();
+        WHERE (p.id = ? OR (? IS NOT NULL AND p.code = ?) OR
+               (? IS NOT NULL AND lower(trim(p.name)) = lower(trim(?)))) AND p.company_id = ?
+        GROUP BY p.id, p.kind
+        ORDER BY CASE WHEN p.id = ? THEN 0 WHEN ? IS NOT NULL AND p.code = ? THEN 1 ELSE 2 END LIMIT 2`
+    ).bind(productId, row.product_code ?? null, row.product_code ?? null,
+      !productId && !row.product_code && row.name ? row.name : null,
+      !productId && !row.product_code && row.name ? row.name : null,
+      companyId, productId, row.product_code ?? null, row.product_code ?? null).all();
+    if (matches.results.length > 1 && !productId && !row.product_code) {
+      errors.push({ line, product_id: '', error: 'multiple items match this name; use Product ID or Item Code' });
+      continue;
+    }
+    const item = matches.results[0];
     if (!item) { errors.push({ line, product_id: productId, error: 'unknown item' }); continue; }
     if (seenItems.has(item.id)) { errors.push({ line, product_id: productId, error: 'duplicate item in file' }); continue; }
     seenItems.add(item.id);
