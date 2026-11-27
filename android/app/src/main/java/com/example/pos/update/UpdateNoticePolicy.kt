@@ -13,6 +13,9 @@ data class ClientUpdate(
 )
 
 object UpdateNoticePolicy {
+    fun hasVerifiedDownload(update: ClientUpdate): Boolean =
+        update.sha256.matches(Regex("^[a-f0-9]{64}$"))
+
     fun shouldDeleteDownloadedApk(installedVersionCode: Int, requestedVersionCode: Int?): Boolean =
         requestedVersionCode != null &&
             requestedVersionCode > 0 &&

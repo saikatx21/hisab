@@ -595,9 +595,8 @@ object PosApi {
     }
 
     /**
-     * Reads private-distribution update metadata. This never downloads or
-     * installs an APK; the caller only opens the validated HTTPS URL in a
-     * browser after showing the operator a confirmation dialog.
+     * Reads private-distribution update metadata. The caller downloads only
+     * checksum-bearing APKs and lets Android handle the user-confirmed install.
      */
     fun fetchClientUpdate(): ClientUpdate? = runCatching {
         if (!configured) return@runCatching null

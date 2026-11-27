@@ -22,6 +22,13 @@ class UpdateNoticePolicyTest {
     }
 
     @Test
+    fun in_app_update_requires_a_sha256_checksum() {
+        assertTrue(UpdateNoticePolicy.hasVerifiedDownload(update.copy(sha256 = "a".repeat(64))))
+        assertFalse(UpdateNoticePolicy.hasVerifiedDownload(update.copy(sha256 = "")))
+        assertFalse(UpdateNoticePolicy.hasVerifiedDownload(update.copy(sha256 = "not-a-checksum")))
+    }
+
+    @Test
     fun newer_version_prompts_once_until_dismissed() {
         assertTrue(UpdateNoticePolicy.shouldPrompt(2, update, null))
         assertFalse(UpdateNoticePolicy.shouldPrompt(2, update, 3))

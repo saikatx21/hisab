@@ -411,11 +411,10 @@
 
     <string name="update_available_title">A Hisab update is available</string>
     <string name="update_required_title">Update Hisab to continue</string>
-    <string name="update_available_body">Version %1$s is available.\n\n%2$s\n\nDownload it from the trusted Hisab link. The app will not install an APK by itself.</string>
+    <string name="update_available_body">Version %1$s is available.\n\n%2$s\n\nDownload and verify the update here. Android will ask you to confirm installation.</string>
     <string name="update_no_notes">This update includes improvements and fixes.</string>
-    <string name="update_download">Open download link</string>
+    <string name="update_download">Download now</string>
     <string name="update_later">Later</string>
-    <string name="update_open_failed">No browser is available to open the Hisab download link.</string>
 
     <!-- Sign-in / two-factor errors: the UI now prefers the server error text
          (PosApi.lastLoginError) so a wrong-password failure, an
@@ -443,7 +442,15 @@
     <string name="company_export_download_failed">Could not retrieve the company backup. Check the connection and sign-in, then try again.</string>
     <string name="company_export_save_failed">Could not save the backup to that location. Choose another location and try again.</string>
     <string name="company_export_saved">Company backup saved.</string>
+    <string name="update_progress_title">Downloading update</string>
     <string name="update_downloading">Downloading and verifying the signed Hisab update…</string>
+    <string name="update_download_failed_title">Download failed</string>
     <string name="update_download_failed">Could not download or verify the update. Check your connection and try again.</string>
-    <string name="update_install_failed">The update was verified but Android could not open the installer. Open the downloaded update again or check your install permissions.</string>
+    <string name="update_secure_download_unavailable_title">Secure update unavailable</string>
+    <string name="update_secure_download_unavailable_message">This update is missing its verification checksum. Try again later or contact support.</string>
+    <string name="update_ready_title">Update ready</string>
+    <string name="update_ready_message">Hisab %1$s has downloaded and passed verification. Continue to Android to install it.</string>
+    <string name="update_install">Install update</string>
+    <string name="update_install_failed_title">Could not start installation</string>
+    <string name="update_install_failed">The update was verified but Android could not open the installer. Check your install permissions and try again.</string>
 </resources>

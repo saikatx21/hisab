@@ -1,7 +1,6 @@
 package com.example.pos.ui.shell
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
@@ -287,8 +286,12 @@ class ShellActivity : AppCompatActivity() {
             .setTitle(if (required) R.string.update_required_title else R.string.update_available_title)
             .setMessage(getString(R.string.update_available_body, update.latestVersionName, notes))
             .setPositiveButton(R.string.update_download) { _, _ ->
-                if (update.sha256.isBlank()) {
-                    openUpdateDownload(update.downloadUrl)
+                if (!UpdateNoticePolicy.hasVerifiedDownload(update)) {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.update_secure_download_unavailable_title)
+                        .setMessage(R.string.update_secure_download_unavailable_message)
+                        .setPositiveButton(R.string.close, null)
+                        .show()
                 } else {
                     downloadAndInstallUpdate(update, required)
                 }
@@ -315,17 +318,9 @@ class ShellActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun openUpdateDownload(url: String) {
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
-            Toast.makeText(this, R.string.update_open_failed, Toast.LENGTH_LONG).show()
-        }
-    }
-
     private fun downloadAndInstallUpdate(update: ClientUpdate, required: Boolean) {
         val progress = MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.update_download)
+            .setTitle(R.string.update_progress_title)
             .setMessage(R.string.update_downloading)
             .setCancelable(false)
             .create()
@@ -337,21 +332,41 @@ class ShellActivity : AppCompatActivity() {
             if (isFinishing || isDestroyed) return@launch
             progress.dismiss()
             if (apk == null) {
-                Toast.makeText(this@ShellActivity, R.string.update_download_failed, Toast.LENGTH_LONG).show()
+                MaterialAlertDialogBuilder(this@ShellActivity)
+                    .setTitle(R.string.update_download_failed_title)
+                    .setMessage(R.string.update_download_failed)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
                 return@launch
             }
-            try {
-                val uri = FileProvider.getUriForFile(this@ShellActivity, "$packageName.fileprovider", apk)
-                val install = Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(uri, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                updateNoticeStore.markInstallPending(update.latestVersionCode)
-                startActivity(install)
-            } catch (_: Exception) {
-                updateNoticeStore.clearPendingInstall()
-                apk.delete()
-                Toast.makeText(this@ShellActivity, R.string.update_install_failed, Toast.LENGTH_LONG).show()
-            }
+            val readyDialog = MaterialAlertDialogBuilder(this@ShellActivity)
+                .setTitle(R.string.update_ready_title)
+                .setMessage(getString(R.string.update_ready_message, update.latestVersionName))
+                .setPositiveButton(R.string.update_install) { _, _ ->
+                    installDownloadedUpdate(apk, update)
+                }
+                .setCancelable(!required)
+            if (!required) readyDialog.setNegativeButton(R.string.update_later, null)
+            readyDialog.show()
+        }
+    }
+
+    private fun installDownloadedUpdate(apk: File, update: ClientUpdate) {
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+            val install = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            updateNoticeStore.markInstallPending(update.latestVersionCode)
+            startActivity(install)
+        } catch (_: Exception) {
+            updateNoticeStore.clearPendingInstall()
+            apk.delete()
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.update_install_failed_title)
+                .setMessage(R.string.update_install_failed)
+                .setPositiveButton(R.string.close, null)
+                .show()
         }
     }
 
