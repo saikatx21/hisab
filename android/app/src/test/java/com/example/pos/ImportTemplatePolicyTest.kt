@@ -7,16 +7,23 @@ import org.junit.Test
 class ImportTemplatePolicyTest {
     @Test fun `party template includes customer and supplier type column`() {
         assertEquals(
-            "Name*,Party Type,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address\r\n",
+            "Name*,Dr/Cr,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy),Shipping Address\r\n",
             ImportTemplatePolicy.parties(),
         )
     }
 
-    @Test fun `stock templates use the worker accepted headers`() {
+    @Test fun `item and reconciliation templates match the sample workbook layout and include Product ID`() {
         assertEquals(
-            "Item Code,Item Name,Actual Quantity,Purchase Price,Count Date\r\n",
+            "Product ID,Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive\r\n",
             ImportTemplatePolicy.stockReconciliation(),
         )
+        assertEquals(
+            "Product ID,Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive\r\n",
+            ImportTemplatePolicy.items(),
+        )
+    }
+
+    @Test fun `stock addition template uses worker accepted headers`() {
         assertEquals("product_id,qty,cost_paise\r\n", ImportTemplatePolicy.stockAddition())
     }
 }

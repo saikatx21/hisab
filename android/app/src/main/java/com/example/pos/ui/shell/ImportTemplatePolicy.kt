@@ -6,12 +6,20 @@ import android.net.Uri
 /** Canonical CSV headings for the upload flows shown in the Android app. */
 internal object ImportTemplatePolicy {
     fun parties(): String = csv(
-        "Name*", "Party Type", "Contact No.", "Email ID", "Address",
+        "Name*", "Dr/Cr", "Contact No.", "Email ID", "Address",
         "Opening Balance", "Opening Date (dd/MM/yyyy)", "Shipping Address",
     )
 
     fun stockReconciliation(): String = csv(
-        "Item Code", "Item Name", "Actual Quantity", "Purchase Price", "Count Date",
+        "Product ID", "Item Code", "Item Name", "HSN", "Sale Price", "Purchase Price",
+        "Discount Type", "Sale Discount", "Opening Stock Quantity", "Minimum Stock Quantity",
+        "Item Location", "Tax Rate", "Tax Inclusive",
+    )
+
+    fun items(): String = csv(
+        "Product ID", "Item Code", "Item Name", "HSN", "Sale Price", "Purchase Price",
+        "Discount Type", "Sale Discount", "Opening Stock Quantity", "Minimum Stock Quantity",
+        "Item Location", "Tax Rate", "Tax Inclusive",
     )
 
     fun stockAddition(): String = csv("product_id", "qty", "cost_paise")

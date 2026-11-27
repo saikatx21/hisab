@@ -86,7 +86,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             if (!PosApi.signedIn || !PosApi.canWriteInventory) {
                 Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
             } else {
-                showCsvHelp(R.string.item_import, R.string.item_import_format) {
+                showCsvHelp(
+                    R.string.item_import,
+                    R.string.item_import_format,
+                    "hisab-item-import-template.csv",
+                    ImportTemplatePolicy.items(),
+                ) {
                     launchDocumentPicker {
                         importItemsLauncher.launch(arrayOf(
                             "text/csv", "application/csv", "application/vnd.ms-excel",

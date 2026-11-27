@@ -206,6 +206,19 @@ test('item import maps the sample workbook headings, parses rupees exactly, and 
   assert.equal(plan.valid[0].item_location, 'Front');
 });
 
+test('item import accepts a Hisab Product ID and issues a stable ID when it is blank', () => {
+  const supplied = planItemImport(parseCsv([
+    'Product ID,Item Code,Item Name,Sale Price,Purchase Price',
+    'hisab-007,007,Blue Book,12.50,8.00',
+  ].join('\n')));
+  const issued = planItemImport(parseCsv([
+    'Product ID,Item Code,Item Name,Sale Price,Purchase Price',
+    ',008,Green Book,15.00,9.00',
+  ].join('\n')));
+  assert.equal(supplied.valid[0].item.id, 'hisab-007');
+  assert.equal(issued.valid[0].item.id, '008');
+});
+
 test('stock reconciliation maps the item demo layout and derives added-stock cost from its purchase price', () => {
   const rows = parseCsv([
     'Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
@@ -216,6 +229,25 @@ test('stock reconciliation maps the item demo layout and derives added-stock cos
   assert.equal(plan.valid[0].product_id, 'a101');
   assert.equal(plan.valid[0].actual_qty, 20);
   assert.equal(plan.valid[0].unit_cost_paise, 400);
+});
+
+test('stock reconciliation accepts the sample item layout and optional Hisab Product ID', () => {
+  const plan = planStockReconciliation(parseCsv([
+    'Product ID,Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
+    ',ITEM-22,Notebook,4820,20,12,,,7,,,,',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid[0].product_id, 'item-22');
+  assert.equal(plan.valid[0].product_code, 'ITEM-22');
+  assert.equal(plan.valid[0].actual_qty, 7);
+  assert.equal(plan.valid[0].unit_cost_paise, 1200);
+
+  const withId = planStockReconciliation(parseCsv([
+    'Product ID,Item Code,Item Name,Opening Stock Quantity,Purchase Price',
+    'hisab-book-1,BOOK-1,Book,7,12.00',
+  ].join('\n')));
+  assert.equal(withId.errors.length, 0);
+  assert.equal(withId.valid[0].product_id, 'hisab-book-1');
 });
 
 test('party import maps template fields and an opening balance uses explicit import settings', () => {
@@ -247,4 +279,29 @@ test('template party optional fields may be blank without inventing an opening b
   assert.equal(plan.valid[0].opening_balance_paise, 0);
   assert.equal(plan.valid[0].opening_balance_dir, 'none');
   assert.equal(plan.valid[0].opening_balance_as_on, null);
+});
+
+test('party import maps DR and CR sheet values to debtor and creditor opening balances', () => {
+  const plan = planPartyImport(parseCsv([
+    'Name*,Dr/Cr,Contact No.,Opening Balance,Opening Date (dd/MM/yyyy)',
+    'Customer A,DR,,125.50,25/04/2026',
+    'Supplier B,CR,,75.25,25/04/2026',
+    'Customer C,DR,,,,',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.deepEqual(plan.valid.map(row => [row.party_type, row.opening_balance_dir, row.opening_balance_paise]), [
+    ['customer', 'dr', 12550],
+    ['supplier', 'cr', 7525],
+    ['customer', 'none', 0],
+  ]);
+});
+
+test('party import reports invalid or conflicting Dr/Cr classification', () => {
+  const plan = planPartyImport(parseCsv([
+    'Name*,Dr/Cr,Party Type',
+    'Unknown Side,DEBIT,',
+    'Conflict,CR,customer',
+  ].join('\n')));
+  assert.equal(plan.valid.length, 0);
+  assert.equal(plan.errors.length, 2);
 });

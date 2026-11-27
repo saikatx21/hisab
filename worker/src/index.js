@@ -6279,7 +6279,7 @@ async function reconcileStock(request, env) {
     if (item.kind === 'service') { errors.push({ line, product_id: productId, error: 'a service cannot hold stock' }); continue; }
     const delta = targetQty - item.current_qty;
     if (delta === 0) {
-      unchanged.push({ line, product_id: productId, qty: targetQty });
+      unchanged.push({ line, product_id: item.id, qty: targetQty });
       continue;
     }
     if (delta > 0 && costPaise === undefined && row.unit_cost_paise === undefined) {
@@ -6306,7 +6306,7 @@ async function reconcileStock(request, env) {
           continue;
         }
       }
-      proposed.push({ line, product_id: productId, current_qty: item.current_qty, actual_qty: targetQty,
+      proposed.push({ line, product_id: item.id, current_qty: item.current_qty, actual_qty: targetQty,
         direction, qty: Math.abs(delta), cost_paise: estimatedCost });
       continue;
     }
@@ -6328,7 +6328,7 @@ async function reconcileStock(request, env) {
       errors.push({ line, product_id: productId, error: responseBody.error ?? 'stock adjustment failed' });
       continue;
     }
-    adjusted.push({ line, product_id: productId, direction, qty: Math.abs(delta), cost_paise: responseBody.cost_paise });
+    adjusted.push({ line, product_id: item.id, direction, qty: Math.abs(delta), cost_paise: responseBody.cost_paise });
   }
   return json({ ok: errors.length === 0, preview: previewOnly, total_rows: rows.length,
     adjusted: adjusted.length, unchanged: unchanged.length, errors,

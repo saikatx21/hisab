@@ -302,12 +302,13 @@ test('item import accepts the provided demo-sheet headers and tax labels', async
 test('item template import stores optional fields and posts opening stock through FIFO and ledger', async t => {
   const f = fixture(t);
   const csv = [
-    'Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
-    '731,Template Item,4901,12.50,8.00,Some type,5.5,3,2,Front,5%,Yes',
+    'Product ID,Item Code,Item Name,HSN,Sale Price,Purchase Price,Discount Type,Sale Discount,Opening Stock Quantity,Minimum Stock Quantity,Item Location,Tax Rate,Tax Inclusive',
+    ',731,Template Item,4901,12.50,8.00,Some type,5.5,3,2,Front,5%,Yes',
   ].join('\n');
   const res = await f.call('/items/import', { method: 'POST', csv });
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
+  assert.deepEqual(body.created_ids, ['731']);
   const item = f.sqlite.prepare("SELECT purchase_price_paise, discount_type, sale_discount, minimum_stock_qty, default_location_id FROM products WHERE id='731'").get();
   assert.equal(item.purchase_price_paise, 800);
   assert.equal(item.discount_type, 'Some type');
@@ -355,6 +356,43 @@ test('party template import honors a type in the sheet and an opening direction 
   assert.equal(party.opening_balance_as_on, '2026-04-25');
   assert.equal(party.shipping_address, '2 Delivery Road');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 1);
+});
+
+test('party Dr/Cr import assigns customer/debtor and supplier/creditor per row', async t => {
+  const f = fixture(t);
+  const sheet = XLSX.utils.aoa_to_sheet([
+    ['Name*', 'Dr/Cr', 'Contact No.', 'Email ID', 'Address', 'Opening Balance', 'Opening Date (dd/MM/yyyy)', 'Shipping Address'],
+    ['Debtor Row', 'DR', '', '', '', '100.00', '25/04/2026', ''],
+    ['Creditor Row', 'CR', '', '', '', '50.00', '25/04/2026', ''],
+  ]);
+  const bytes = XLSX.write({ SheetNames: ['Parties'], Sheets: { Parties: sheet } }, { type: 'buffer', bookType: 'xls' });
+  const res = await f.call('/parties/import?opening_balance_dir=dr', {
+    method: 'POST', bytes, contentType: 'application/vnd.ms-excel',
+  });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 2);
+  const parties = f.sqlite.prepare(
+    "SELECT name, party_type, opening_balance_paise, opening_balance_dir FROM parties WHERE name IN ('Debtor Row','Creditor Row') ORDER BY name"
+  ).all();
+  assert.deepEqual(parties.map(row => [row.party_type, row.opening_balance_paise, row.opening_balance_dir]), [
+    ['supplier', 5000, 'cr'],
+    ['customer', 10000, 'dr'],
+  ]);
+  const debtorCode = f.sqlite.prepare("SELECT code FROM parties WHERE name='Debtor Row'").get().code;
+  const creditorCode = f.sqlite.prepare("SELECT code FROM parties WHERE name='Creditor Row'").get().code;
+  const debtorLines = f.sqlite.prepare(
+    "SELECT vl.account_code, vl.debit_paise, vl.credit_paise FROM voucher_lines vl JOIN vouchers v ON v.id=vl.voucher_id WHERE v.ref=? ORDER BY vl.account_code"
+  ).all(`OB-${debtorCode}`);
+  const creditorLines = f.sqlite.prepare(
+    "SELECT vl.account_code, vl.debit_paise, vl.credit_paise FROM voucher_lines vl JOIN vouchers v ON v.id=vl.voucher_id WHERE v.ref=? ORDER BY vl.account_code"
+  ).all(`OB-${creditorCode}`);
+  assert.deepEqual(debtorLines.map(row => [row.account_code, row.debit_paise, row.credit_paise]), [
+    ['1100', 10000, 0], ['3200', 0, 10000],
+  ]);
+  assert.deepEqual(creditorLines.map(row => [row.account_code, row.debit_paise, row.credit_paise]), [
+    ['2000', 0, 5000], ['3200', 5000, 0],
+  ]);
 });
 
 test('party import reads an XLS workbook through the same validator and ledger route', async t => {
@@ -418,9 +456,9 @@ test('stock reconciliation accepts the provided item sheet layout and previews p
   assert.equal(seeded.status, 201, await seeded.text());
 
   const sheet = XLSX.utils.aoa_to_sheet([
-    ['Item Code', 'Item Name', 'HSN', 'Sale Price', 'Purchase Price', 'Discount Type', 'Sale Discount', 'Opening Stock Quantity', 'Minimum Stock Quantity', 'Item Location', 'Tax Rate', 'Tax Inclusive'],
-    ['a101', 'Item 1', 'H001', '5', '4', 'Discount Amount', '1', '20', '5', 'Store 1', 'IGST@0%', 'N'],
-    ['1001', 'Code Item', '', '5', '2', '', '', '3', '', '', '0%', 'N'],
+    ['Product ID', 'Item Code', 'Item Name', 'HSN', 'Sale Price', 'Purchase Price', 'Discount Type', 'Sale Discount', 'Opening Stock Quantity', 'Minimum Stock Quantity', 'Item Location', 'Tax Rate', 'Tax Inclusive'],
+    ['', 'a101', 'Item 1', 'H001', '5', '4', 'Discount Amount', '1', '20', '5', 'Store 1', 'IGST@0%', 'N'],
+    ['', '1001', 'Code Item', '', '5', '2', '', '', '3', '', '', '0%', 'N'],
   ]);
   const bytes = XLSX.write({ SheetNames: ['Sheet0'], Sheets: { Sheet0: sheet } }, { type: 'buffer', bookType: 'xls' });
   const headers = { 'X-Batch-Ref': 'demo-sheet-reconcile' };
@@ -433,6 +471,7 @@ test('stock reconciliation accepts the provided item sheet layout and previews p
   assert.equal(plan.proposed_items[0].qty, 15);
   assert.equal(plan.proposed_items[0].cost_paise, 6000);
   assert.equal(plan.proposed_items[1].cost_paise, 600);
+  assert.equal(plan.proposed_items[1].product_id, 'internal-item-code');
   assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='a101'").get().q, 5,
     'the preview does not change stock');
 

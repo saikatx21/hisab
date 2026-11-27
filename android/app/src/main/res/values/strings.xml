@@ -74,7 +74,7 @@
     <string name="item_import_success">Imported %1$d of %2$d items; %3$d rows need attention.%4$s</string>
     <string name="item_import_failed">Could not import items: %1$s</string>
     <string name="import_report_title">Import report</string>
-    <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. Headers such as Item Code, Item Name, HSN, Sale Price, Purchase Price, Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate and Tax Inclusive are accepted. Only Item Name, Sale Price and Purchase Price are required. Tax labels such as IGST@0% are understood. Invalid placeholder HSN text is left blank and reported so you can enter a valid HSN/SAC later.</string>
+    <string name="item_import_format">Choose a CSV, XLS or XLSX workbook. The sample layout is accepted: Product ID, Item Code, Item Name, HSN, Sale Price, Purchase Price, Discount Type, Sale Discount, Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate and Tax Inclusive. Product ID is optional; when blank, Hisab issues an ID from Item Code (or Item Name if no code is given). Only Item Name, Sale Price and Purchase Price are required. Tax labels such as IGST@0% are understood. Invalid placeholder HSN text is left blank and reported so you can enter a valid HSN/SAC later.</string>
     <string name="stock_import">Reconcile stock count</string>
     <string name="stock_bulk_add">Bulk add stock</string>
     <string name="stock_bulk_add_format">Use product_id,qty,cost_paise. product_id is the existing item ID, qty is the quantity to add, and cost_paise is the total cost for that row in paise (₹1.00 = 100 paise). This posts each accepted row as opening stock through the stock ledger. Review your file before confirming.</string>
@@ -89,7 +89,7 @@
     <string name="stock_import_success">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
     <string name="stock_import_failed">Could not import stock: %1$s</string>
     <string name="stock_import_failed_network">Network error. No stock was changed.</string>
-    <string name="stock_import_format">Use Item Code,Item Name,Actual Quantity,Purchase Price,Count Date. Item Code or Item Name must identify an existing item. Actual Quantity is the physical count after reconciliation. Purchase Price is rupees per unit and values an increase if no total cost in paise is supplied. Decreases use FIFO. The app previews changes before posting; download the blank CSV template here.</string>
+    <string name="stock_import_format">Use the item sheet layout: Product ID, Item Code, Item Name, HSN, Sale Price, Purchase Price, Discount Type, Sale Discount, Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate and Tax Inclusive. Product ID is the Hisab item ID and is optional when Item Code identifies an existing item. Opening Stock Quantity is the counted final quantity, not the amount to add. Purchase Price is rupees per unit and values an increase. Decreases use FIFO. The app previews changes before posting. Unknown items are reported; reconciliation does not create catalogue items.</string>
     <string name="stock_reconcile_previewing">Checking current stock and preparing a preview…</string>
     <string name="stock_reconcile_preview_title">Review stock count changes</string>
     <string name="stock_reconcile_apply">Apply changes</string>

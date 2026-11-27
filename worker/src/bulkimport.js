@@ -149,10 +149,21 @@ export function planPartyImport(rows, { openingBalanceDir } = {}) {
     const line = idx + 1;
     const name = cell(row, 'name', 'Name*', 'Name');
     const rawCode = cell(row, 'code', 'Code');
+    const balanceSide = cell(row, 'Dr/Cr', 'DR/CR', 'Dr Cr', 'Balance Type').toUpperCase();
+    if (balanceSide && !['DR', 'CR'].includes(balanceSide)) {
+      errors.push({ line, error: 'Dr/Cr must be DR (sundry debtor) or CR (sundry creditor)' });
+      return;
+    }
+    const declaredType = cell(row, 'party_type', 'Party Type').toLowerCase();
+    const sideType = balanceSide === 'DR' ? 'customer' : balanceSide === 'CR' ? 'supplier' : '';
+    if (sideType && declaredType && sideType !== declaredType) {
+      errors.push({ line, error: `Dr/Cr ${balanceSide} conflicts with Party Type ${declaredType}` });
+      return;
+    }
     const input = {
       code: rawCode || `P-${crypto.randomUUID()}`,
       name,
-      party_type: cell(row, 'party_type', 'Party Type') || 'customer',
+      party_type: declaredType || sideType || 'customer',
     };
     const phone = cell(row, 'phone', 'Contact No.', 'Contact Number');
     const email = cell(row, 'email', 'Email ID', 'Email');
@@ -174,7 +185,8 @@ export function planPartyImport(rows, { openingBalanceDir } = {}) {
     const ob = row.opening_balance_paise !== undefined
       ? intCell(row.opening_balance_paise)
       : rupeesToPaise(rawOpening);
-    const dir = cell(row, 'opening_balance_dir', 'Opening Balance Direction') || openingBalanceDir;
+    const dir = balanceSide.toLowerCase() ||
+      cell(row, 'opening_balance_dir', 'Opening Balance Direction') || openingBalanceDir;
     if (ob !== undefined && ob !== 0) {
       input.opening_balance_paise = ob;
       input.opening_balance_dir = dir || undefined;
@@ -229,7 +241,7 @@ export function planStockReconciliation(rows) {
   const errors = [];
   rows.forEach((row, idx) => {
     const line = idx + 1;
-    const directId = cell(row, 'product_id', 'item_id', 'Item ID', 'id');
+    const directId = cell(row, 'product_id', 'Product ID', 'Hisab Product ID', 'item_id', 'Item ID', 'id');
     const itemCode = cell(row, 'item_code', 'Item Code', 'Item Code*', 'Code');
     const name = cell(row, 'Item Name', 'name', 'Name');
     const productId = directId || ((itemCode || name) ? sampleId(itemCode, name, line) : '');
@@ -293,7 +305,7 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       });
     }
     const input = {
-      id: cell(row, 'id') || sampleId(sourceCode, name, line),
+      id: cell(row, 'product_id', 'Product ID', 'Hisab Product ID', 'id') || sampleId(sourceCode, name, line),
       name,
       kind: row.kind || undefined,
       price: row.price_paise !== undefined ? intCell(row.price_paise) : rupeesToPaise(cell(row, 'Sale Price')),
