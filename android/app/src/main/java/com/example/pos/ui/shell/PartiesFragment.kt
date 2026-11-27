@@ -9,6 +9,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
+import com.example.pos.data.CustomerEntity
+import com.example.pos.data.PosDb
 import com.example.pos.databinding.DialogPartyCreateBinding
 import com.example.pos.databinding.DialogPartyGroupCreateBinding
 import com.example.pos.databinding.DialogPartyLedgerBinding
@@ -667,6 +669,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     // customer/supplier filter; it can hide rows just imported.
                     searchQuery = ""
                     selectedType = null
+                    launch { refreshImportedCustomerCache() }
                     val message = getString(
                         R.string.party_import_success,
                         result.created,
@@ -691,6 +694,24 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         ),
                     )
             }
+        }
+    }
+
+    /** Keep the POS's offline customer list aligned with customers just imported. */
+    private suspend fun refreshImportedCustomerCache() {
+        val scope = PosApi.customerCacheScope ?: return
+        val sessionId = PosApi.customerLookupSessionId ?: return
+        val result = withContext(Dispatchers.IO) { PosApi.fetchCustomers() }
+        if (result !is PosApi.CustomerLookupResult.Loaded ||
+            result.sessionId != sessionId ||
+            scope != PosApi.customerCacheScope
+        ) return
+
+        runCatching {
+            PosDb.get(requireContext()).dao().replaceCustomerCache(
+                scope,
+                result.customers.map { CustomerEntity(scope, it.id, it.code, it.name) },
+            )
         }
     }
 
