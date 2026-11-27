@@ -216,12 +216,13 @@ test('item import creates valid catalogue rows and reports row errors', async t 
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
   assert.equal(body.created, 3);
-  assert.equal(body.created_ids.join(','), 'soap,consult,nohsn');
+  assert.equal(body.created_ids.length, 3);
+  assert.ok(body.created_ids.every(id => /^item-[0-9a-f-]{36}$/.test(id)));
   assert.equal(body.errors.length, 1);
   assert.equal(body.errors[0].line, 4);
   assert.match(body.errors[0].error, /price/);
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE id IN ('soap','consult','nohsn')").get().n, 3);
-  assert.equal(f.sqlite.prepare("SELECT tax_code FROM products WHERE id='nohsn'").get().tax_code, '');
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE name IN ('Hand Soap','Consulting','Missing HSN')").get().n, 3);
+  assert.equal(f.sqlite.prepare("SELECT tax_code FROM products WHERE name='Missing HSN'").get().tax_code, '');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE ref LIKE 'import:%'").get().n, 0);
 });
 
@@ -246,8 +247,8 @@ test('item import reports duplicates and keeps another company isolated', async 
   const otherBody = await otherCompany.json();
   assert.equal(otherCompany.status, 201, JSON.stringify(otherBody));
   assert.equal(otherBody.created, 1);
-  assert.equal(f.sqlite.prepare("SELECT company_id FROM products WHERE id='shared'").get().company_id, 'default');
-  assert.equal(f.sqlite.prepare("SELECT company_id FROM products WHERE id='other'").get().company_id, 'company-b');
+  assert.equal(f.sqlite.prepare("SELECT company_id FROM products WHERE name='Shared'").get().company_id, 'default');
+  assert.equal(f.sqlite.prepare("SELECT company_id FROM products WHERE name='Other'").get().company_id, 'company-b');
 });
 
 test('till token cannot bulk-import items', async t => {
@@ -258,7 +259,7 @@ test('till token cannot bulk-import items', async t => {
     csv: 'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code\nsoap,Soap,good,1000,500,0,PCS,1001',
   });
   assert.equal(res.status, 401);
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE id='soap'").get().n, 0);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM products WHERE name='Soap'").get().n, 0);
 });
 
 test('an item import with headers but no data rows is a 400', async t => {
@@ -279,7 +280,8 @@ test('item import reads an XLSX workbook through the same validator and creator'
   });
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
-  assert.equal(body.created_ids[0], 'workbook_item');
+  assert.match(body.created_ids[0], /^item-[0-9a-f-]{36}$/);
+  assert.equal(f.sqlite.prepare("SELECT id FROM products WHERE name='Workbook Item'").get().id, body.created_ids[0]);
 });
 
 test('item import accepts the provided demo-sheet headers and tax labels', async t => {
@@ -293,11 +295,12 @@ test('item import accepts the provided demo-sheet headers and tax labels', async
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
   assert.equal(body.created, 1);
-  const row = f.sqlite.prepare("SELECT id, price, purchase_price_paise, gst_rate_bps, tax_code FROM products WHERE id='a101'").get();
-  assert.deepEqual(Object.values(row), ['a101', 500, 400, 0, '']);
+  const row = f.sqlite.prepare("SELECT id, price, purchase_price_paise, gst_rate_bps, tax_code FROM products WHERE name='Item 1'").get();
+  assert.match(row.id, /^item-[0-9a-f-]{36}$/);
+  assert.deepEqual([row.price, row.purchase_price_paise, row.gst_rate_bps, row.tax_code], [500, 400, 0, '']);
   assert.equal(body.warnings.length, 1);
   assert.match(body.warnings[0].warning, /left blank/);
-  assert.equal(f.sqlite.prepare("SELECT qty_remaining FROM stock_lots WHERE product_id='a101'").get().qty_remaining, 20);
+  assert.equal(f.sqlite.prepare('SELECT qty_remaining FROM stock_lots WHERE product_id=?').get(row.id).qty_remaining, 20);
 });
 
 test('item template import stores optional fields and posts opening stock through FIFO and ledger', async t => {
@@ -309,17 +312,19 @@ test('item template import stores optional fields and posts opening stock throug
   const res = await f.call('/items/import', { method: 'POST', csv });
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
-  assert.deepEqual(body.created_ids, ['731']);
-  const item = f.sqlite.prepare("SELECT purchase_price_paise, discount_type, sale_discount, minimum_stock_qty, default_location_id FROM products WHERE id='731'").get();
+  assert.equal(body.created_ids.length, 1);
+  const itemId = body.created_ids[0];
+  assert.match(itemId, /^item-[0-9a-f-]{36}$/);
+  const item = f.sqlite.prepare("SELECT purchase_price_paise, discount_type, sale_discount, minimum_stock_qty, default_location_id FROM products WHERE id=?").get(itemId);
   assert.equal(item.purchase_price_paise, 800);
   assert.equal(item.discount_type, 'Some type');
   assert.equal(item.sale_discount, '5.5');
   assert.equal(item.minimum_stock_qty, 2);
   assert.equal(f.sqlite.prepare("SELECT name FROM locations WHERE id=?").get(item.default_location_id).name, 'Front');
-  const lot = f.sqlite.prepare("SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE product_id='731'").get();
+  const lot = f.sqlite.prepare('SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE product_id=?').get(itemId);
   assert.equal(lot.qty_remaining, 3);
   assert.equal(lot.cost_remaining_paise, 2400);
-  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE narration='Opening stock 731'").get().n, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers WHERE narration=?').get(`Opening stock ${itemId}`).n, 1);
   const net = f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) d FROM voucher_lines').get().d;
   assert.equal(net, 0);
 });
@@ -341,6 +346,42 @@ test('unified item sheet issues an app ID and posts the sheet total stock value'
   assert.deepEqual(Object.values(lot), [3, 21000]);
   const net = f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) d FROM voucher_lines').get().d;
   assert.equal(net, 0);
+});
+
+test('unified item import ignores sheet IDs and preserves the ID of a matched existing item', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind) VALUES ('hisab-assigned-id','Existing Item',500,0,'general','good')").run();
+  const csv = [
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    'untrusted-sheet-id,Existing Item,125.00,80.00,0,0,Stationery',
+    'another-untrusted-id,New Item,125.00,80.00,0,0,Stationery',
+  ].join('\n');
+  const res = await f.call('/items/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  assert.equal(body.skipped, 1);
+  const stored = f.sqlite.prepare("SELECT id FROM products WHERE name='Existing Item'").get();
+  assert.equal(stored.id, 'hisab-assigned-id');
+  assert.ok(!['untrusted-sheet-id', 'another-untrusted-id'].includes(body.created_ids[0]));
+  assert.match(body.created_ids[0], /^item-[0-9a-f-]{36}$/);
+});
+
+test('zero-quantity item does not post sheet stock value or reject the item', async t => {
+  const f = fixture(t);
+  const vouchersBefore = f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n;
+  const lotsBefore = f.sqlite.prepare('SELECT COUNT(*) n FROM stock_lots').get().n;
+  const csv = [
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    'untrusted-id,Zero Stock Item,125.00,80.00,0,210.00,Stationery',
+  ].join('\n');
+  const res = await f.call('/items/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  assert.match(body.warnings[0].warning, /ignored because Item Stock Qty is 0/);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_lots').get().n, lotsBefore);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, vouchersBefore);
 });
 
 test('existing item is skipped by default and reconciled only with the explicit flag using FIFO value', async t => {

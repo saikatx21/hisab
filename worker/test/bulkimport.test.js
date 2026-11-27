@@ -193,7 +193,7 @@ test('item import maps the sample workbook headings, parses rupees exactly, and 
   const plan = planItemImport(rows);
   assert.equal(plan.errors.length, 0);
   assert.equal(plan.valid.length, 1);
-  assert.equal(plan.valid[0].item.id, '007');
+  assert.match(plan.valid[0].item.id, /^item-[0-9a-f-]{36}$/);
   assert.equal(plan.valid[0].item.name, 'Blue Book');
   assert.equal(plan.valid[0].item.price, 1250);
   assert.equal(plan.valid[0].item.tax_code, '4901');
@@ -206,7 +206,7 @@ test('item import maps the sample workbook headings, parses rupees exactly, and 
   assert.equal(plan.valid[0].item_location, 'Front');
 });
 
-test('item import accepts a Hisab Product ID and issues a stable ID when it is blank', () => {
+test('item import ignores spreadsheet IDs and always issues a Hisab-owned ID', () => {
   const supplied = planItemImport(parseCsv([
     'Product ID,Item Code,Item Name,Sale Price,Purchase Price',
     'hisab-007,007,Blue Book,12.50,8.00',
@@ -215,8 +215,11 @@ test('item import accepts a Hisab Product ID and issues a stable ID when it is b
     'Product ID,Item Code,Item Name,Sale Price,Purchase Price',
     ',008,Green Book,15.00,9.00',
   ].join('\n')));
-  assert.equal(supplied.valid[0].item.id, 'hisab-007');
-  assert.equal(issued.valid[0].item.id, '008');
+  assert.match(supplied.valid[0].item.id, /^item-[0-9a-f-]{36}$/);
+  assert.match(issued.valid[0].item.id, /^item-[0-9a-f-]{36}$/);
+  assert.notEqual(supplied.valid[0].item.id, 'hisab-007');
+  assert.notEqual(issued.valid[0].item.id, '008');
+  assert.notEqual(supplied.valid[0].item.id, issued.valid[0].item.id);
 });
 
 test('item import supports the unified seven-column sheet and uses a unique Hisab ID and total stock value', () => {
@@ -243,6 +246,19 @@ test('item import resolves common workbook name header variants', () => {
   ].join('\n')));
   assert.equal(plan.errors.length, 0);
   assert.equal(plan.valid[0].item.name, 'Tea Box');
+});
+
+test('item import ignores nonzero sheet stock value when stock quantity is zero', () => {
+  const plan = planItemImport(parseCsv([
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    'untrusted-id,Tea Box,125.00,80.00,0,210.00,Groceries',
+  ].join('\n')));
+  assert.equal(plan.errors.length, 0);
+  assert.equal(plan.valid.length, 1);
+  assert.equal(plan.valid[0].opening_stock_qty, 0);
+  assert.equal(plan.valid[0].opening_stock_cost_paise, 0);
+  assert.equal(plan.valid[0].stock_value_paise, 21000);
+  assert.match(plan.warnings[0].warning, /ignored because Item Stock Qty is 0/);
 });
 
 test('item import skips a title row before its column headings', () => {

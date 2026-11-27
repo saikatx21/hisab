@@ -341,8 +341,10 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       });
     }
     const input = {
-      id: cell(row, 'product_id', 'Unique ID', 'Unique Id', 'Product ID', 'Hisab Product ID', 'id')
-        .toLowerCase() || (sourceCode ? sampleId(sourceCode, name, line) : `item-${crypto.randomUUID()}`),
+      // IDs are owned by Hisab. Never trust a spreadsheet ID or derive a
+      // database ID from a user-facing item code; existing items are resolved
+      // by code/name in the route and retain their persisted ID.
+      id: `item-${crypto.randomUUID()}`,
       name,
       kind: row.kind || undefined,
       price: row.price_paise !== undefined ? intCell(row.price_paise) : rupeesToPaise(cell(row, 'Sale Price')),
@@ -393,9 +395,12 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
         throw new InvalidItem('item stock value must be a non-negative amount with at most 2 decimals');
       }
       if (openingQty === 0 && stockValue !== undefined && stockValue !== 0) {
-        throw new InvalidItem('item stock value must be 0 when item stock quantity is 0');
+        warnings.push({
+          line, id: item.id,
+          warning: 'Item Stock Value was ignored because Item Stock Qty is 0; no inventory value was posted',
+        });
       }
-      const openingCost = stockValue ?? openingQty * (purchasePrice ?? 0);
+      const openingCost = openingQty === 0 ? 0 : (stockValue ?? openingQty * (purchasePrice ?? 0));
       if (!Number.isSafeInteger(openingCost)) throw new InvalidItem('opening stock value is too large');
       if (openingQty > 0 && openingCost <= 0) {
         throw new InvalidItem('item stock value must be positive when item stock quantity is greater than zero');
