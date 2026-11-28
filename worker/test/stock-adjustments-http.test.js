@@ -39,6 +39,8 @@ const migrations = [
   '0020_party_transactions.sql',
   '0021_party_invoices.sql',
   '0022_stock_adjustments.sql',
+  '0050_quantity_milliunits.sql',
+  '0051_stock_adjustment_quantity_milli.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 

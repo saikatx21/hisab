@@ -70,6 +70,7 @@ import {
   Invalid as InvalidUpi,
 } from './upi.js';
 import { parseCsv, planPartyImport, planStockImport, planItemImport, planStockReconciliation } from './bulkimport.js';
+import { parseQuantityMilli, quantityFromMilli, paiseForQuantity } from './quantity.js';
 import { workbookToCsv } from './spreadsheet-import.js';
 import { listLocations, createLocation, getOrCreateMainLocation, getOrCreateLocation, LocationError } from './locations.js';
 import { emiAmount, splitEmiPayment, validateLoanTerms, LoanError } from './loans.js';
@@ -1654,10 +1655,10 @@ async function createItem(request, env) {
 
   const settings = await loadSettings(env);
   const companyId = companyIdFor(env);
-  const openingQty = body.opening_stock_qty ?? 0;
-  if (!Number.isInteger(openingQty) || openingQty < 0 || openingQty > MAX_LINE_QTY) {
-    return json({ error: `opening_stock_qty must be a whole number from 0 through ${MAX_LINE_QTY}` }, 400);
-  }
+  let openingQtyMilli;
+  try { openingQtyMilli = parseQuantityMilli(body.opening_stock_qty ?? 0, { maxMilli: MAX_LINE_QTY * 1000 }); }
+  catch { return json({ error: 'opening_stock_qty must be non-negative with at most 3 decimal places' }, 400); }
+  const openingQty = quantityFromMilli(openingQtyMilli);
 
   let item;
   try {
@@ -1699,7 +1700,7 @@ async function createItem(request, env) {
       item.minimum_stock_qty, locationId,
     )];
     if (openingQty > 0) {
-      const totalCost = openingQty * item.purchase_price_paise;
+      const totalCost = paiseForQuantity(item.purchase_price_paise, openingQtyMilli);
       if (!Number.isSafeInteger(totalCost)) return json({ error: 'opening stock value is too large' }, 400);
       const voucher = buildVoucher([
         { account: ACC.STOCK, debit: totalCost, credit: 0 },
@@ -1828,7 +1829,9 @@ async function importItems(request, env) {
         } else {
           let adjustmentCost;
           if (delta > 0) {
-            adjustmentCost = delta * purchase_price_paise;
+            adjustmentCost = paiseForQuantity(purchase_price_paise, parseQuantityMilli(delta, {
+              allowZero: false, maxMilli: MAX_LINE_QTY * 1000,
+            }));
             if (!Number.isSafeInteger(adjustmentCost) || adjustmentCost <= 0) {
               errors.push({ line, id: existing.id, error: 'a positive Purchase Price is required when reconciliation adds stock' });
               continue;
@@ -6252,9 +6255,10 @@ async function recordStockAdjustment(request, env) {
   if (direction !== 'in' && direction !== 'out') {
     return json({ error: "direction must be 'in' or 'out'" }, 400);
   }
-  if (!Number.isInteger(qty) || qty <= 0 || qty > MAX_LINE_QTY) {
-    return json({ error: `qty must be a positive integer up to ${MAX_LINE_QTY}` }, 400);
-  }
+  let qtyMilli;
+  try { qtyMilli = parseQuantityMilli(qty, { allowZero: false, maxMilli: MAX_LINE_QTY * 1000 }); }
+  catch { return json({ error: `qty must be positive with at most 3 decimal places, up to ${MAX_LINE_QTY}` }, 400); }
+  const normalizedQty = quantityFromMilli(qtyMilli);
   if (typeof reason !== 'string') {
     return json({ error: 'reason is required' }, 400);
   }
@@ -6288,10 +6292,11 @@ async function recordStockAdjustment(request, env) {
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, direction, product_id, qty FROM stock_adjustments WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, direction, product_id, qty, qty_milli FROM stock_adjustments WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.direction !== direction || prior.product_id !== product_id || prior.qty !== qty) {
+    if (prior.direction !== direction || prior.product_id !== product_id ||
+        (prior.qty_milli ?? Math.round(prior.qty * 1000)) !== qtyMilli) {
       return json({ error: 'client_ref already used for a different adjustment' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -6314,12 +6319,12 @@ async function recordStockAdjustment(request, env) {
       { account: ACC.STOCK, debit: costPaise, credit: 0 },
       { account: '3100', debit: 0, credit: costPaise },
     ]);
-    movementStatements = [lotInsert(env.DB, { productId: product_id, qty, costPaise, companyId })];
+    movementStatements = [lotInsert(env.DB, { productId: product_id, qty: normalizedQty, costPaise, companyId })];
   } else {
     // Consume FIFO lots; the cost removed is what the ledger credits to Stock.
     let plan;
     try {
-      plan = await planConsume(env.DB, item, qty, companyId);
+      plan = await planConsume(env.DB, item, normalizedQty, companyId);
     } catch (err) {
       if (err instanceof InsufficientStock) {
         return json({ error: err.message, product: err.productId, available: err.available }, 409);
@@ -6340,11 +6345,11 @@ async function recordStockAdjustment(request, env) {
   const statements = [
     env.DB.prepare(
       `INSERT INTO stock_adjustments
-         (company_id, product_id, direction, qty, cost_paise, reason, txn_date,
+         (company_id, product_id, direction, qty, qty_milli, cost_paise, reason, txn_date,
           narration, client_ref, voucher_ref, actor_id, business_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
-      companyId, product_id, direction, qty, costPaise, reason, txnDbDate,
+      companyId, product_id, direction, normalizedQty, qtyMilli, costPaise, reason, txnDbDate,
       narration, client_ref, ref, actor_id, business_date,
     ),
     ...movementStatements,
@@ -6370,7 +6375,7 @@ async function recordStockAdjustment(request, env) {
     throw err;
   }
   return json({
-    ok: true, product_id, direction, qty, reason, cost_paise: costPaise, client_ref,
+    ok: true, product_id, direction, qty: normalizedQty, reason, cost_paise: costPaise, client_ref,
     txn_date: txnDbDate,
   }, 201);
 }
@@ -6448,7 +6453,9 @@ async function reconcileStock(request, env) {
       continue;
     }
     if (delta > 0 && costPaise === undefined) {
-      costPaise = delta * row.unit_cost_paise;
+      costPaise = paiseForQuantity(row.unit_cost_paise, parseQuantityMilli(delta, {
+        allowZero: false, maxMilli: MAX_LINE_QTY * 1000,
+      }));
       if (!Number.isSafeInteger(costPaise)) {
         errors.push({ line, product_id: productId, error: 'added stock cost is too large' });
         continue;

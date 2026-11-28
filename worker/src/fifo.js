@@ -1,4 +1,5 @@
 import { divRound } from "./gst.js";
+import { parseQuantityMilli, quantityFromMilli } from './quantity.js';
 
 function assert(cond) { if (!cond) throw new Error("Assertion failed"); }
 
@@ -56,6 +57,8 @@ export async function planConsume(db, item, qty, companyId = null, locationId = 
     return { allocations: [], cogsPaise: 0, statements: [] };
   }
 
+  const requestedMilli = parseQuantityMilli(qty, { allowZero: false, maxMilli: 100_000_000 });
+
   const companyWhere = companyId === null ? '' : ' AND company_id = ?';
   const locationWhere = locationId === null ? '' : ' AND location_id = ?';
   const binds = [item.id];
@@ -63,35 +66,37 @@ export async function planConsume(db, item, qty, companyId = null, locationId = 
   if (locationId !== null) binds.push(locationId);
   const { results: lots } = await db
     .prepare(
-      `SELECT id, qty_remaining, cost_remaining_paise
+      `SELECT id, qty_remaining_milli, cost_remaining_paise
          FROM stock_lots
-        WHERE product_id = ?${companyWhere}${locationWhere} AND qty_remaining > 0
+        WHERE product_id = ?${companyWhere}${locationWhere} AND qty_remaining_milli > 0
         ORDER BY received_at, id`   // this ordering is the FIFO queue
     )
     .bind(...binds)
     .all();
 
-  const available = lots.reduce((s, l) => s + l.qty_remaining, 0);
-  if (available < qty) throw new InsufficientStock(item.id, qty, available);
+  const available = lots.reduce((s, l) => s + l.qty_remaining_milli, 0);
+  if (available < requestedMilli) {
+    throw new InsufficientStock(item.id, quantityFromMilli(requestedMilli), quantityFromMilli(available));
+  }
 
   const allocations = [];
   const statements = [];
-  let need = qty;
+  let need = requestedMilli;
   let cogsPaise = 0;
 
   for (const lot of lots) {
     if (need === 0) break;
 
-    const take = Math.min(need, lot.qty_remaining);
+    const take = Math.min(need, lot.qty_remaining_milli);
 
     // Taking the whole lot takes the whole remaining cost. Computing it as a
     // proportion instead could round to a paisa less and strand it in a lot
     // with zero quantity, where it would sit in the stock valuation forever.
-    const cost = take === lot.qty_remaining
+    const cost = take === lot.qty_remaining_milli
       ? lot.cost_remaining_paise
-      : divRound(lot.cost_remaining_paise * take, lot.qty_remaining);
+      : divRound(lot.cost_remaining_paise * take, lot.qty_remaining_milli);
 
-    allocations.push({ lotId: lot.id, qty: take, costPaise: cost });
+    allocations.push({ lotId: lot.id, qty: quantityFromMilli(take), qty_milli: take, costPaise: cost });
 
     // Unguarded subtraction, deliberately: the CHECK constraints on
     // stock_lots (qty_remaining >= 0, cost_remaining_paise >= 0) are the
@@ -111,7 +116,7 @@ export async function planConsume(db, item, qty, companyId = null, locationId = 
     statements.push(
       db.prepare(
         `UPDATE stock_lots
-            SET qty_remaining = qty_remaining - ?,
+            SET qty_remaining_milli = qty_remaining_milli - ?,
                 cost_remaining_paise = cost_remaining_paise - ?
           WHERE id = ?${companyUpdate}`
       ).bind(...updateBinds)
@@ -277,19 +282,21 @@ export async function stockReport(db, companyId = null) {
 export function lotInsert(db, {
   productId, qty, costPaise, receivedAt = null, linkPurchaseLine = false, companyId = null, locationId = null,
 }) {
+  const qtyMilli = parseQuantityMilli(qty, { allowZero: false, maxMilli: 100_000_000 });
   const purchaseLine = linkPurchaseLine ? '(SELECT MAX(id) FROM purchase_lines)' : 'NULL';
   const companyColumn = companyId === null ? '' : ', company_id';
   const companyValue = companyId === null ? '' : ', ?';
   const locationColumn = locationId === null ? '' : ', location_id';
   const locationValue = locationId === null ? '' : ', ?';
-  const binds = [productId, qty, qty, costPaise, costPaise, receivedAt];
+  const binds = [productId, qty, qty, qtyMilli, qtyMilli, costPaise, costPaise, receivedAt];
   if (companyId !== null) binds.push(companyId);
   if (locationId !== null) binds.push(locationId);
   return db.prepare(
     `INSERT INTO stock_lots
-       (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise,
+       (product_id, qty_in, qty_remaining, qty_in_milli, qty_remaining_milli,
+        cost_in_paise, cost_remaining_paise,
          purchase_line_id, received_at${companyColumn}${locationColumn})
-     VALUES (?, ?, ?, ?, ?, ${purchaseLine}, COALESCE(?, CURRENT_TIMESTAMP)${companyValue}${locationValue})`
+     VALUES (?, ?, ?, ?, ?, ?, ?, ${purchaseLine}, COALESCE(?, CURRENT_TIMESTAMP)${companyValue}${locationValue})`
   ).bind(...binds);
 }
 

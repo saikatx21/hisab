@@ -25,6 +25,7 @@ function fakeDb(lots) {
     id: i + 1,
     product_id: l.product_id,
     qty_remaining: l.qty,
+    qty_remaining_milli: Math.round(l.qty * 1000),
     cost_remaining_paise: l.cost,
     received_at: l.at ?? `2026-01-0${i + 1} 00:00:00`,
   }));
@@ -38,7 +39,7 @@ function fakeDb(lots) {
         bind(...b) { this.binds = b; return this; },
         async all() {
           const productId = this.binds[0];
-          const matching = rows.filter(r => r.product_id === productId && r.qty_remaining > 0);
+          const matching = rows.filter(r => r.product_id === productId && r.qty_remaining_milli > 0);
 
           // Honour the ORDER BY the SQL actually asks for, rather than assuming
           // ascending.
@@ -61,9 +62,10 @@ function fakeDb(lots) {
     /** Apply planned UPDATEs, as batch() would. */
     apply(statements) {
       for (const s of statements) {
-        const [qty, cost, id] = s.binds;
+        const [qtyMilli, cost, id] = s.binds;
         const row = rows.find(r => r.id === id);
-        row.qty_remaining -= qty;
+        row.qty_remaining_milli -= qtyMilli;
+        row.qty_remaining = row.qty_remaining_milli / 1000;
         row.cost_remaining_paise -= cost;
       }
     },
@@ -85,6 +87,17 @@ test('consumes the oldest lot first', async () => {
   assert.equal(plan.allocations.length, 1, 'should draw from one lot only');
   assert.equal(plan.allocations[0].lotId, 1, 'the older lot');
   assert.equal(plan.cogsPaise, 400);
+});
+
+test('FIFO consumes fractional stock exactly in milli-units', async () => {
+  const db = fakeDb([{ product_id: 'p1', qty: 0.9, cost: 7200 }]);
+  const first = await planConsume(db, GOOD, 0.25);
+  assert.equal(first.allocations[0].qty_milli, 250);
+  assert.equal(first.cogsPaise, 2000);
+  db.apply(first.statements);
+  const rest = await planConsume(db, GOOD, 0.65);
+  assert.equal(rest.allocations[0].qty_milli, 650);
+  assert.equal(rest.cogsPaise, 5200);
 });
 
 test('a sale spanning two lots costs the weighted sum, cheaper lot first', async () => {

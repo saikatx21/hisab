@@ -123,16 +123,17 @@ test('plans valid stock rows and reports invalid ones', () => {
   ].join('\n'));
   const plan = planStockImport(rows);
   assert.equal(plan.valid.length, 1);
-  assert.deepEqual({ ...plan.valid[0] }, { product_id: 'espresso', qty: 10, cost_paise: 5000 });
+  assert.deepEqual({ ...plan.valid[0] }, { product_id: 'espresso', qty: 10, qty_milli: 10000, cost_paise: 5000 });
   assert.equal(plan.errors.length, 3);
   assert.equal(plan.errors[0].line, 2);
 });
 
-test('stock import rejects non-integer qty/cost', () => {
+test('stock import accepts three-decimal qty but rejects fractional paise', () => {
   const rows = parseCsv('product_id,qty,cost_paise\nx,1.5,100\ny,2,10.5');
   const plan = planStockImport(rows);
-  assert.equal(plan.valid.length, 0);
-  assert.equal(plan.errors.length, 2);
+  assert.equal(plan.valid.length, 1);
+  assert.equal(plan.valid[0].qty_milli, 1500);
+  assert.equal(plan.errors.length, 1);
 });
 
 // --- planItemImport ----------------------------------------------------------

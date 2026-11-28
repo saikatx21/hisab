@@ -42,6 +42,8 @@ const migrations = [
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql',
   '0049_import_template_fields.sql',
+  '0050_quantity_milliunits.sql',
+  '0051_stock_adjustment_quantity_milli.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -420,6 +422,21 @@ test('unified item sheet issues an app ID and posts the sheet total stock value'
   assert.equal(net, 0);
 });
 
+test('item import accepts three-decimal opening quantities and persists exact milli-units', async t => {
+  const f = fixture(t);
+  const csv = [
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    ',Fractional Opening,125.00,80.00,0.9,72.00,Stationery',
+  ].join('\n');
+  const res = await f.call('/items/import', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  const lot = f.sqlite.prepare('SELECT qty_remaining, qty_remaining_milli, cost_remaining_paise FROM stock_lots WHERE product_id=?').get(body.created_ids[0]);
+  assert.deepEqual(Object.values(lot), [0.9, 900, 7200]);
+  assert.equal(f.sqlite.prepare('SELECT SUM(debit_paise) d FROM voucher_lines').get().d, 7200);
+});
+
 test('unified item import ignores sheet IDs and preserves the ID of a matched existing item', async t => {
   const f = fixture(t);
   f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind) VALUES ('hisab-assigned-id','Existing Item',500,0,'general','good')").run();
@@ -527,6 +544,18 @@ test('single item creation stores template fields and posts its opening stock at
   const lot = f.sqlite.prepare("SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE product_id='single-template'").get();
   assert.deepEqual(Object.values(lot), [3, 2400]);
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE narration='Opening stock single-template'").get().n, 1);
+});
+
+test('single item creation accepts fractional opening stock', async t => {
+  const f = fixture(t);
+  const res = await f.call('/items', { method: 'POST', body: {
+    id: 'fractional-single', name: 'Fractional Single', price: 12500,
+    purchase_price_paise: 8000, opening_stock_qty: 3.25, category: 'general', tax_code: '1234',
+  } });
+  const body = await res.json();
+  assert.equal(res.status, 201, JSON.stringify(body));
+  const lot = f.sqlite.prepare('SELECT qty_remaining, qty_remaining_milli, cost_remaining_paise FROM stock_lots WHERE product_id=?').get('fractional-single');
+  assert.deepEqual(Object.values(lot), [3.25, 3250, 26000]);
 });
 
 test('party template import honors a type in the sheet and an opening direction option', async t => {

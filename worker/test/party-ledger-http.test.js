@@ -42,6 +42,7 @@ const migrations = [
   '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql', '0049_import_template_fields.sql',
+  '0050_quantity_milliunits.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {

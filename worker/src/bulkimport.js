@@ -16,6 +16,7 @@
 
 import { validateParty, Invalid as InvalidParty } from './parties.js';
 import { validateItem, Invalid as InvalidItem } from './items.js';
+import { parseQuantityMilli, quantityFromMilli, paiseForQuantity, InvalidQuantity } from './quantity.js';
 
 function normalizeHeaderKey(value) {
   return String(value ?? '').normalize('NFKC').replace(/^\uFEFF/, '')
@@ -282,12 +283,13 @@ export function planStockImport(rows) {
   rows.forEach((row, idx) => {
     const line = idx + 1;
     const productId = (row.product_id ?? '').trim();
-    const qty = intCell(row.qty);
+    let qtyMilli;
+    try { qtyMilli = parseQuantityMilli(row.qty, { allowZero: false, maxMilli: 100_000_000 }); }
+    catch { errors.push({ line, error: 'qty must be positive with at most 3 decimal places' }); return; }
     const cost = intCell(row.cost_paise);
     if (!productId) { errors.push({ line, error: 'product_id is required' }); return; }
-    if (!Number.isInteger(qty) || qty <= 0) { errors.push({ line, error: 'qty must be a positive integer' }); return; }
     if (!Number.isInteger(cost) || cost < 0) { errors.push({ line, error: 'cost_paise must be a non-negative integer' }); return; }
-    valid.push({ product_id: productId, qty, cost_paise: cost });
+    valid.push({ product_id: productId, qty: quantityFromMilli(qtyMilli), qty_milli: qtyMilli, cost_paise: cost });
   });
   return { valid, errors };
 }
@@ -308,7 +310,9 @@ export function planStockReconciliation(rows) {
     const name = cell(row, 'Item Name', 'name', 'Name');
     const productId = directId || (itemCode ? sampleId(itemCode, name, line) : '');
     const quantityText = cell(row, 'actual_qty', 'Actual Quantity', 'Opening Stock Quantity', 'Closing Quantity', 'Quantity');
-    const actualQty = intCell(quantityText);
+    let actualQtyMilli;
+    try { actualQtyMilli = parseQuantityMilli(quantityText, { maxMilli: 100_000_000 }); }
+    catch { actualQtyMilli = NaN; }
     const totalCostCell = cell(row, 'cost_paise', 'total_cost_paise', 'Additional Stock Cost Paise');
     const totalCostPaise = intCell(totalCostCell);
     const purchasePriceCell = row.purchase_price_paise !== undefined
@@ -322,8 +326,8 @@ export function planStockReconciliation(rows) {
       errors.push({ line, error: 'Product ID, Item Code or Item Name is required' }); return;
     }
     if (quantityText === '') { errors.push({ line, product_id: productId, error: 'actual_qty or Opening Stock Quantity is required' }); return; }
-    if (!Number.isSafeInteger(actualQty) || actualQty < 0) {
-      errors.push({ line, product_id: productId, error: 'actual quantity must be a non-negative whole number' }); return;
+    if (!Number.isSafeInteger(actualQtyMilli)) {
+      errors.push({ line, product_id: productId, error: 'actual quantity must be non-negative with at most 3 decimal places' }); return;
     }
     if (totalCostCell !== '' && (!Number.isSafeInteger(totalCostPaise) || totalCostPaise < 0)) {
       errors.push({ line, product_id: productId, error: 'cost_paise must be a non-negative whole number of paise' }); return;
@@ -335,7 +339,8 @@ export function planStockReconciliation(rows) {
       line,
       product_id: productId,
       product_code: itemCode || undefined,
-      actual_qty: actualQty,
+      actual_qty: quantityFromMilli(actualQtyMilli),
+      actual_qty_milli: actualQtyMilli,
       cost_paise: totalCostCell === '' ? undefined : totalCostPaise,
       unit_cost_paise: purchasePriceCell === '' ? undefined : unitCostPaise,
       txn_date: cell(row, 'txn_date', 'Count Date'),
@@ -407,11 +412,14 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
         'Item Stock quantity', 'Stock Quantity', 'Stock Quantity*',
       );
       if (stockQtyText === '') throw new InvalidItem('Item Stock Qty is required');
-      const openingQty = intCell(stockQtyText) ?? 0;
-      if (!Number.isInteger(openingQty) || openingQty < 0) {
-        throw new InvalidItem('opening stock quantity must be a non-negative whole number');
+      let openingQtyMilli;
+      try { openingQtyMilli = parseQuantityMilli(stockQtyText, { maxMilli: 100_000_000 }); }
+      catch (err) {
+        if (err instanceof InvalidQuantity) throw new InvalidItem('opening stock quantity must be non-negative with at most 3 decimal places');
+        throw err;
       }
-      if (openingQty > 0 && (!Number.isInteger(purchasePrice) || purchasePrice <= 0)) {
+      const openingQty = quantityFromMilli(openingQtyMilli);
+      if (openingQtyMilli > 0 && (!Number.isInteger(purchasePrice) || purchasePrice <= 0)) {
         throw new InvalidItem('purchase price is required when opening stock quantity is greater than zero');
       }
       const minQtyCell = cell(row, 'minimum_stock_qty', 'Minimum Stock Quantity');
@@ -432,7 +440,7 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
           warning: 'Item Stock Value was ignored because Item Stock Qty is 0; no inventory value was posted',
         });
       }
-      const openingCost = openingQty === 0 ? 0 : (stockValue ?? openingQty * (purchasePrice ?? 0));
+      const openingCost = openingQtyMilli === 0 ? 0 : (stockValue ?? paiseForQuantity(purchasePrice ?? 0, openingQtyMilli));
       if (!Number.isSafeInteger(openingCost)) throw new InvalidItem('opening stock value is too large');
       if (openingQty > 0 && openingCost <= 0) {
         throw new InvalidItem('item stock value must be positive when item stock quantity is greater than zero');
@@ -443,6 +451,7 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
         discount_type: discountType,
         sale_discount: saleDiscount,
         opening_stock_qty: openingQty,
+        opening_stock_qty_milli: openingQtyMilli,
         stock_qty_supplied: stockQtyText !== '',
         opening_stock_cost_paise: openingCost,
         stock_value_paise: stockValue,
