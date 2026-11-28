@@ -1745,9 +1745,12 @@ async function importItems(request, env) {
   const settings = await loadSettings(env);
   const plan = planItemImport(rows, { registration: settings.gst_registration ?? 'regular' });
   const companyId = companyIdFor(env);
-  const reconcileExisting = new URL(request.url).searchParams.get('reconcile_stock') === '1';
+  const importUrl = new URL(request.url);
+  const reconcileExisting = importUrl.searchParams.get('reconcile_stock') === '1';
+  const preview = importUrl.searchParams.get('preview') === '1';
   const batchRef = request.headers.get('X-Batch-Ref') || crypto.randomUUID();
   const created = [];
+  const updated = [];
   const reconciled = [];
   const unchanged = [];
   const skipped = [];
@@ -1755,6 +1758,7 @@ async function importItems(request, env) {
   const errors = [...plan.errors];
   const warnings = [...plan.warnings];
   const processedItems = new Set();
+  const actions = [];
 
   for (const planned of plan.valid) {
     const { item, billing_basis: billingBasisRaw, line, purchase_price_paise, discount_type, sale_discount,
@@ -1774,24 +1778,18 @@ async function importItems(request, env) {
 
     try {
       const matches = await env.DB.prepare(
-        `SELECT p.id, p.name, p.code, p.kind,
+        `SELECT p.id, p.name, p.code, p.kind, p.price, p.purchase_price_paise, p.category,
                 COALESCE(SUM(l.qty_remaining), 0) AS current_qty,
                 COALESCE(SUM(l.cost_remaining_paise), 0) AS current_value_paise
            FROM products p
            LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
-          WHERE p.company_id = ? AND
-                (p.id = ? OR (? IS NOT NULL AND p.code = ?) OR lower(trim(p.name)) = lower(trim(?)))
+          WHERE p.company_id = ? AND lower(trim(p.name)) = lower(trim(?))
           GROUP BY p.id, p.name, p.code, p.kind
           LIMIT 5`
-      ).bind(companyId, item.id, item.code ?? null, item.code ?? null, item.name).all();
+      ).bind(companyId, item.name).all();
       const candidates = matches.results ?? [];
-      const existing = candidates.find(row => row.id === item.id) ??
-        (item.code ? candidates.find(row => row.code === item.code) : null) ??
-        (() => {
-          const byName = candidates.filter(row => row.name.trim().toLocaleLowerCase() === item.name.trim().toLocaleLowerCase());
-          if (byName.length > 1) throw new InvalidItem('multiple items match this name; use the Unique ID');
-          return byName[0] ?? null;
-        })();
+      if (candidates.length > 1) throw new InvalidItem('multiple existing items match this name; resolve duplicates before importing');
+      const existing = candidates[0] ?? null;
 
       if (existing) {
         if (processedItems.has(existing.id)) {
@@ -1799,6 +1797,19 @@ async function importItems(request, env) {
           continue;
         }
         processedItems.add(existing.id);
+        actions.push({ line, id: existing.id, name: existing.name, action: 'update' });
+        if (preview) continue;
+        const itemPatch = { price: item.price, purchase_price_paise };
+        if (item.category !== undefined) itemPatch.category = item.category;
+        const itemUpdate = await updateItem(existing.id, new Request('https://worker.internal/items/import-update', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(itemPatch),
+        }), env);
+        if (!itemUpdate.ok) {
+          const updateBody = await itemUpdate.json();
+          errors.push({ line, id: existing.id, error: updateBody.error ?? 'item update failed' });
+          continue;
+        }
+        updated.push(existing.id);
         if (!reconcileExisting) {
           skipped.push({ line, id: existing.id, name: existing.name });
           continue;
@@ -1860,6 +1871,8 @@ async function importItems(request, env) {
         continue;
       }
 
+      actions.push({ line, id: item.id, name: item.name, action: 'new' });
+      if (preview) continue;
       const locationId = item_location
         ? await getOrCreateLocation(env.DB, companyId, item_location)
         : await getOrCreateMainLocation(env.DB, companyId);
@@ -1902,8 +1915,11 @@ async function importItems(request, env) {
   return json({
     ok: true,
     total_rows: rows.length,
+    preview,
     created: created.length,
     created_ids: created,
+    updated: updated.length,
+    updated_ids: updated,
     reconciled: reconciled.length,
     unchanged: unchanged.length,
     skipped: skipped.length,
@@ -1912,8 +1928,9 @@ async function importItems(request, env) {
     value_mismatches: valueMismatches,
     errors,
     warnings,
-  }, errors.length && created.length === 0 && reconciled.length === 0 &&
-      unchanged.length === 0 && skipped.length === 0 ? 400 : 201);
+    actions,
+  }, preview ? 200 : (errors.length && created.length === 0 && updated.length === 0 && reconciled.length === 0 &&
+      unchanged.length === 0 && skipped.length === 0 ? 400 : 201));
 }
 
 /**
@@ -3753,74 +3770,103 @@ async function importParties(request, env) {
   const openingBalanceDir = url.searchParams.get('opening_balance_dir');
   const plan = planPartyImport(rows, { openingBalanceDir });
   const companyId = companyIdFor(env);
+  const preview = url.searchParams.get('preview') === '1';
   const created = [];
+  const updated = [];
   const errors = [...plan.errors];
+  const warnings = [];
+  const actions = [];
 
-  for (let idx = 0; idx < plan.valid.length; idx += 1) {
-    const party = plan.valid[idx];
-    const gstinEnc = party.gstin
-      ? await encryptField(
-          party.gstin,
-          env,
-          fieldEncryptionContext(companyId, 'parties', 'gstin', party.code),
-        )
-      : null;
-    const statements = [
-      env.DB.prepare(
-        `INSERT INTO parties
-           (company_id, code, name, party_type, gstin, phone, email, billing_address, shipping_address,
-            state_code, credit_limit_paise, credit_days, opening_balance_paise,
-            opening_balance_dir, opening_balance_as_on, actor_id, business_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).bind(
-        companyId, party.code, party.name, party.party_type, gstinEnc,
-        party.phone, party.email, party.billing_address, party.shipping_address, party.state_code,
-        party.credit_limit_paise, party.credit_days, party.opening_balance_paise,
-        party.opening_balance_dir, party.opening_balance_as_on, party.actor_id,
-        party.business_date,
-      ),
-    ];
-    if (party.opening_balance_dir !== 'none') {
-      let voucher;
-      try {
-        voucher = partyOpeningBalanceVoucherLines({
-          partyType: party.party_type, dir: party.opening_balance_dir,
-          amountPaise: party.opening_balance_paise,
-        });
-      } catch (err) {
-        errors.push({ code: party.code, error: err.message });
+  for (const party of plan.valid) {
+    const metadata = party._import;
+    const line = metadata?.line ?? null;
+    try {
+      const matches = await env.DB.prepare(
+        `SELECT id, code, name, party_type, opening_balance_paise,
+                opening_balance_dir, opening_balance_as_on
+           FROM parties
+          WHERE company_id = ? AND lower(trim(name)) = lower(trim(?))
+          ORDER BY id LIMIT 2`
+      ).bind(companyId, party.name).all();
+      const existing = matches.results ?? [];
+      if (existing.length > 1) {
+        errors.push({ line, name: party.name, error: 'multiple existing parties match this name; resolve duplicates before importing' });
+        actions.push({ line, name: party.name, action: 'error' });
         continue;
       }
-      statements.push(...voucherStatements(
-        env.DB,
-        {
-          type: 'party_opening_balance', ref: `OB-${party.code}`,
-          narration: `Opening balance ${party.party_type} ${party.code}`,
-          date: dbDate(refundDate(party.opening_balance_as_on)),
-        },
-        voucher.lines,
-        companyIdFor(env),
-      ));
-    }
-    try {
-      await env.DB.batch(statements);
+
+      if (existing.length === 1) {
+        const current = existing[0];
+        const action = { line, id: current.id, name: party.name, action: 'update' };
+        actions.push(action);
+        if (preview) continue;
+
+        const patch = { name: party.name };
+        for (const field of [
+          'code', 'gstin', 'phone', 'email', 'billing_address', 'shipping_address',
+          'state_code', 'credit_limit_paise', 'credit_days',
+        ]) {
+          if (metadata?.supplied?.[field]) patch[field] = party[field];
+        }
+        if (metadata?.supplied?.party_type && party.party_type !== current.party_type) {
+          errors.push({
+            line, id: current.id,
+            error: 'Dr/Cr classification differs from the existing party type; review and change it manually before importing',
+          });
+          continue;
+        }
+        if (metadata?.openingBalanceSupplied && party.opening_balance_paise > 0 &&
+            (party.opening_balance_paise !== current.opening_balance_paise ||
+             party.opening_balance_dir !== current.opening_balance_dir)) {
+          warnings.push({
+            line, id: current.id,
+            warning: 'opening balance was kept unchanged because its original ledger entry is already posted',
+          });
+        }
+
+        const result = await updateParty(current.id, new Request('https://worker.internal/parties/import-update', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch),
+        }), env);
+        if (!result.ok) {
+          const body = await result.json();
+          errors.push({ line, id: current.id, error: body.error ?? 'party update failed' });
+          continue;
+        }
+        updated.push({ line, id: current.id, code: current.code });
+        continue;
+      }
+
+      actions.push({ line, code: party.code, name: party.name, action: 'new', party_type: party.party_type });
+      if (preview) continue;
+
+      const result = await createParty(new Request('https://worker.internal/parties/import-create', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(party),
+      }), env);
+      if (!result.ok) {
+        const body = await result.json();
+        errors.push({ line, code: party.code, error: body.error ?? 'party creation failed' });
+        continue;
+      }
       created.push(party.code);
     } catch (err) {
-      if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? '')) {
-        errors.push({ code: party.code, error: 'a party with that code already exists' });
-      } else {
-        throw err;
-      }
+      if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? ''))
+        errors.push({ line, code: party.code, error: 'a party with that code already exists' });
+      else throw err;
     }
   }
 
   return json({
     ok: true,
+    preview,
     total_rows: rows.length,
     created: created.length,
     created_codes: created,
+    updated: updated.length,
+    updated_parties: updated,
     errors,
-  }, errors.length && created.length === 0 ? 400 : 201);
+    warnings,
+    actions,
+  }, preview ? 200 : (errors.length && created.length === 0 && updated.length === 0 ? 400 : 201));
 }
 
 /**

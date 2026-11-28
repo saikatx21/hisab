@@ -139,10 +139,10 @@ test('stock import rejects non-integer qty/cost', () => {
 
 test('item import plan coerces integer cells and preserves row numbers', () => {
   const rows = parseCsv([
-    'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,billing_basis',
-    'soap,Hand Soap,good,12500,7000,500,PCS,3401,',
-    'consult,Consulting,service,250000,100000,1800,NA,998314,fixed',
-    'bad,Bad Price,good,10.5,100,500,PCS,3401,',
+    'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,billing_basis,opening_stock_qty',
+    'soap,Hand Soap,good,12500,7000,500,PCS,3401,,0',
+    'consult,Consulting,service,250000,100000,1800,NA,998314,fixed,0',
+    'bad,Bad Price,good,10.5,100,500,PCS,3401,,0',
   ].join('\n'));
   const plan = planItemImport(rows);
   assert.equal(plan.valid.length, 2);
@@ -153,10 +153,10 @@ test('item import plan coerces integer cells and preserves row numbers', () => {
   assert.match(plan.errors[0].error, /price/);
 });
 
-test('item import allows missing tax metadata but requires name, sale price and purchase price', () => {
+test('item import allows missing tax metadata but requires name, prices and quantity', () => {
   const optional = planItemImport(parseCsv([
-    'Item Name,Sale Price,Purchase Price',
-    'Notebook,12.50,8.00',
+    'Item Name,Sale Price,Purchase Price,Item Stock Qty',
+    'Notebook,12.50,8.00,0',
   ].join('\n')));
   assert.equal(optional.errors.length, 0);
   assert.equal(optional.valid.length, 1);
@@ -166,10 +166,10 @@ test('item import allows missing tax metadata but requires name, sale price and 
   assert.equal(optional.valid[0].purchase_price_paise, 800);
 
   const required = planItemImport(parseCsv([
-    'Item Name,Sale Price,Purchase Price',
-    ',12.50,8.00',
-    'No sale price,,8.00',
-    'No purchase price,12.50,',
+    'Item Name,Sale Price,Purchase Price,Item Stock Qty',
+    ',12.50,8.00,0',
+    'No sale price,,8.00,0',
+    'No purchase price,12.50,,0',
   ].join('\n')));
   assert.equal(required.valid.length, 0);
   assert.equal(required.errors.length, 3);
@@ -177,9 +177,15 @@ test('item import allows missing tax metadata but requires name, sale price and 
   assert.match(required.errors[1].error, /price/);
   assert.match(required.errors[2].error, /purchase price is required/);
 
+  const noQuantity = planItemImport(parseCsv([
+    'Item Name,Sale Price,Purchase Price,Item Stock Qty',
+    'No quantity,12.50,8.00,',
+  ].join('\n')));
+  assert.match(noQuantity.errors[0].error, /stock qty is required/i);
+
   const malformed = planItemImport(parseCsv([
-    'Item Name,Sale Price,Purchase Price,HSN',
-    'Bad code,12.50,8.00,12345',
+    'Item Name,Sale Price,Purchase Price,HSN,Item Stock Qty',
+    'Bad code,12.50,8.00,12345,0',
   ].join('\n')));
   assert.equal(malformed.valid.length, 0);
   assert.match(malformed.errors[0].error, /tax_code/);
@@ -208,12 +214,12 @@ test('item import maps the sample workbook headings, parses rupees exactly, and 
 
 test('item import ignores spreadsheet IDs and always issues a Hisab-owned ID', () => {
   const supplied = planItemImport(parseCsv([
-    'Product ID,Item Code,Item Name,Sale Price,Purchase Price',
-    'hisab-007,007,Blue Book,12.50,8.00',
+    'Product ID,Item Code,Item Name,Sale Price,Purchase Price,Item Stock Qty',
+    'hisab-007,007,Blue Book,12.50,8.00,0',
   ].join('\n')));
   const issued = planItemImport(parseCsv([
-    'Product ID,Item Code,Item Name,Sale Price,Purchase Price',
-    ',008,Green Book,15.00,9.00',
+    'Product ID,Item Code,Item Name,Sale Price,Purchase Price,Item Stock Qty',
+    ',008,Green Book,15.00,9.00,0',
   ].join('\n')));
   assert.match(supplied.valid[0].item.id, /^item-[0-9a-f-]{36}$/);
   assert.match(issued.valid[0].item.id, /^item-[0-9a-f-]{36}$/);

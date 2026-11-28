@@ -71,10 +71,15 @@
     <string name="item_import_requires_admin">Sign in as owner or admin to import items.</string>
     <string name="item_import_empty">The CSV file is empty.</string>
     <string name="item_import_working">Validating items on the server…</string>
-    <string name="item_import_success">Created %1$d; reconciled %2$d; unchanged %3$d; skipped %4$d. %5$d of %6$d rows need attention; %7$d stock-value mismatches kept at FIFO value.%8$s</string>
+    <string name="item_import_success">Added %1$d; updated %2$d; reconciled stock %3$d; unchanged %4$d; stock skipped %5$d. %6$d of %7$d rows failed; %8$d stock-value mismatches kept at FIFO value.%9$s</string>
+    <string name="item_import_preview_title">Review item import</string>
+    <string name="item_import_preview_counts">New: %1$d; updates: %2$d; rows with issues: %3$d</string>
+    <string name="item_import_preview_more">…and %1$d more rows</string>
+    <string name="item_import_confirm">Save import</string>
+    <string name="item_import_preview_failed">Could not prepare the import preview. Please retry.</string>
     <string name="item_import_failed">Could not import items: %1$s</string>
     <string name="import_report_title">Import report</string>
-    <string name="item_import_format">Choose a CSV, XLS or XLSX sheet with these columns: Unique ID, Item Name, Sale Price, Purchase Price, Item Stock Qty, Item Stock Value and Item Category. Hisab ignores sheet IDs and issues its own ID for each new item; existing items keep their current ID. New items are added. Existing items are skipped unless you enable Reconcile existing stock. New stock value is the total paise value posted through the ledger; if blank, quantity multiplied by purchase price is used. If quantity is 0, any nonzero sheet stock value is ignored and reported. Existing stock always keeps its FIFO carrying value; any difference from the sheet is reported and not revalued.</string>
+    <string name="item_import_format">Choose a CSV, XLS or XLSX sheet with these columns: Unique ID, Item Name, Sale Price, Purchase Price, Item Stock Qty, Item Stock Value and Item Category. Hisab ignores sheet IDs and issues its own ID for each new item; existing items are matched by name and keep their current ID. Sale and purchase prices update from the sheet. Enable Reconcile existing stock to set existing quantities to the sheet count through ledger adjustments. Existing stock keeps its FIFO carrying value; differences are reported, not revalued. For new items, blank Stock Value means quantity × purchase price. Nonzero Stock Value is ignored and reported when quantity is 0.</string>
     <string name="item_import_reconcile_option">Reconcile existing stock quantities to this sheet</string>
     <string name="stock_import">Reconcile stock count</string>
     <string name="stock_bulk_add">Bulk add stock</string>

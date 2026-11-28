@@ -418,16 +418,91 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.importItems.isEnabled = false
         Snackbar.make(b.root, R.string.item_import_working, Snackbar.LENGTH_SHORT).show()
         viewLifecycleOwner.lifecycleScope.launch {
+            var awaitingPreviewDecision = false
             try {
-                val result = withContext(Dispatchers.IO) {
-                    val upload = ImportFileReader.read(requireContext(), uri)
-                    PosApi.importItems(upload.bytes, upload.contentType, reconcileExistingStock)
+                val upload = withContext(Dispatchers.IO) {
+                    ImportFileReader.read(requireContext(), uri)
                 }
-                when (result) {
+                when (val result = withContext(Dispatchers.IO) {
+                    PosApi.importItems(upload.bytes, upload.contentType, reconcileExistingStock, preview = true)
+                }) {
+                    is PosApi.ItemImportResult.Preview -> {
+                        awaitingPreviewDecision = true
+                        showItemImportPreview(result, upload, reconcileExistingStock)
+                    }
+                    is PosApi.ItemImportResult.Ok -> showImportReport(getString(R.string.item_import_preview_failed))
+                    PosApi.ItemImportResult.NotSignedIn ->
+                        showImportReport(getString(R.string.item_import_requires_admin))
+                    PosApi.ItemImportResult.NetworkError ->
+                        showImportReport(getString(R.string.stock_refresh_failed))
+                    is PosApi.ItemImportResult.Rejected -> showImportReport(
+                        getString(R.string.item_import_failed, ImportReportPolicy.failureText(result.message, result.issues)),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showImportReport(getString(R.string.item_import_failed, e.message ?: "could not read file"))
+            } finally {
+                if (!awaitingPreviewDecision) b.importItems.isEnabled = true
+            }
+        }
+    }
+
+    private fun showItemImportPreview(
+        preview: PosApi.ItemImportResult.Preview,
+        upload: ImportFileReader.Upload,
+        reconcileExistingStock: Boolean,
+    ) {
+        val details = buildList {
+            add(getString(R.string.item_import_preview_counts, preview.newRows, preview.updatedRows, preview.issues.size))
+            preview.rowSummary.take(20).forEach { add(it) }
+            if (preview.rowSummary.size > 20) add(getString(R.string.item_import_preview_more, preview.rowSummary.size - 20))
+            if (preview.issues.isNotEmpty()) {
+                add("")
+                add(ImportReportPolicy.summary(preview.issues))
+            }
+        }.joinToString("\n")
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.item_import_preview_title)
+            .setMessage(details)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.item_import_confirm, null)
+            .create()
+        dialog.setCancelable(false)
+        dialog.setOnShowListener {
+            val button = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            button.isEnabled = preview.newRows + preview.updatedRows > 0
+            button.setOnClickListener {
+                dialog.dismiss()
+                applyItemImport(upload, reconcileExistingStock)
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                dialog.dismiss()
+                b.importItems.isEnabled = true
+            }
+        }
+        dialog.show()
+    }
+
+    private fun applyItemImport(upload: ImportFileReader.Upload, reconcileExistingStock: Boolean) {
+        b.importItems.isEnabled = false
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.item_import)
+            .setMessage(R.string.item_import_working)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                when (val result = withContext(Dispatchers.IO) {
+                    PosApi.importItems(upload.bytes, upload.contentType, reconcileExistingStock)
+                }) {
                     is PosApi.ItemImportResult.Ok -> {
                         val message = getString(
                             R.string.item_import_success,
                             result.created,
+                            result.updated,
                             result.reconciled,
                             result.unchanged,
                             result.skipped,
@@ -462,6 +537,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     getString(R.string.item_import_failed, e.message ?: "could not read file"),
                 )
             } finally {
+                progress.dismiss()
                 b.importItems.isEnabled = true
             }
         }

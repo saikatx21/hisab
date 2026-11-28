@@ -668,6 +668,86 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private fun importCsv(uri: Uri, partyType: String, openingBalanceDir: String) {
         val progress = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.party_import)
+            .setMessage(R.string.party_import_preview_working)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val upload = withContext(Dispatchers.IO) {
+                    val upload = ImportFileReader.read(requireContext(), uri)
+                    upload
+                }
+                val result = withContext(Dispatchers.IO) {
+                    PosApi.previewParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
+                }
+                progress.dismiss()
+                when (result) {
+                    is PosApi.PartyImportResult.Preview -> showPartyImportPreview(
+                        result, upload, partyType, openingBalanceDir,
+                    )
+                    is PosApi.PartyImportResult.Ok -> showImportReport(getString(R.string.party_import_preview_failed))
+                    PosApi.PartyImportResult.NotSignedIn ->
+                        showImportReport(getString(R.string.parties_not_signed_in))
+                    PosApi.PartyImportResult.NetworkError ->
+                        showImportReport(getString(R.string.parties_network_error))
+                    is PosApi.PartyImportResult.Rejected -> showImportReport(
+                        getString(
+                            R.string.party_import_failed,
+                            ImportReportPolicy.failureText(result.message, result.issues),
+                        ),
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                progress.dismiss()
+                showImportReport(e.message ?: getString(R.string.party_import_empty))
+            } finally {
+                progress.dismiss()
+            }
+        }
+    }
+
+    private fun showPartyImportPreview(
+        preview: PosApi.PartyImportResult.Preview,
+        upload: ImportFileReader.Upload,
+        partyType: String,
+        openingBalanceDir: String,
+    ) {
+        val lines = buildList {
+            add(getString(R.string.party_import_preview_counts, preview.newRows, preview.updatedRows, preview.issues.size))
+            preview.rowSummary.take(20).forEach { add(it) }
+            if (preview.rowSummary.size > 20) add(getString(R.string.party_import_preview_more, preview.rowSummary.size - 20))
+            if (preview.issues.isNotEmpty()) {
+                add("")
+                add(ImportReportPolicy.summary(preview.issues))
+            }
+        }.joinToString("\n")
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_import_preview_title)
+            .setMessage(lines)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.party_import_confirm, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled =
+                preview.newRows + preview.updatedRows > 0
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                importPartiesConfirmed(upload, partyType, openingBalanceDir)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun importPartiesConfirmed(
+        upload: ImportFileReader.Upload,
+        partyType: String,
+        openingBalanceDir: String,
+    ) {
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_import)
             .setMessage(R.string.party_import_working)
             .setCancelable(false)
             .create()
@@ -675,7 +755,6 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    val upload = ImportFileReader.read(requireContext(), uri)
                     PosApi.importParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
                 }
                 progress.dismiss()
@@ -687,9 +766,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         val message = getString(
                             R.string.party_import_success,
                             result.created,
+                            result.updated,
                             result.totalRows,
                             result.errors,
-                            ImportReportPolicy.summary(result.issues).let {
+                            ImportReportPolicy.summary(result.issues + result.warnings).let {
                                 if (it.isBlank()) "" else "\n$it"
                             },
                         )

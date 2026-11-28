@@ -1122,9 +1122,17 @@ object PosApi {
     }
 
     sealed class ItemImportResult {
+        data class Preview(
+            val totalRows: Int,
+            val newRows: Int,
+            val updatedRows: Int,
+            val issues: List<ImportRowIssue>,
+            val rowSummary: List<String>,
+        ) : ItemImportResult()
         data class Ok(
             val totalRows: Int,
             val created: Int,
+            val updated: Int,
             val reconciled: Int,
             val unchanged: Int,
             val skipped: Int,
@@ -1146,10 +1154,10 @@ object PosApi {
     fun importItems(csv: String): ItemImportResult = importItems(csv.toByteArray(Charsets.UTF_8), "text/csv")
 
     /** Upload CSV or an XLS/XLSX workbook for server-side conversion and row validation. */
-    fun importItems(bytes: ByteArray, contentType: String, reconcileExistingStock: Boolean = false): ItemImportResult {
+    fun importItems(bytes: ByteArray, contentType: String, reconcileExistingStock: Boolean = false, preview: Boolean = false): ItemImportResult {
         val t = sessionToken ?: return ItemImportResult.NotSignedIn
         val req = Request.Builder()
-            .url("$BASE/items/import?reconcile_stock=${if (reconcileExistingStock) 1 else 0}")
+            .url("$BASE/items/import?reconcile_stock=${if (reconcileExistingStock) 1 else 0}&preview=${if (preview) 1 else 0}")
             .header("Authorization", "Bearer $t")
             .header("Content-Type", contentType)
             .post(bytes.toRequestBody(contentType.toMediaType()))
@@ -1164,9 +1172,31 @@ object PosApi {
                         ?: "server error ${res.code}"
                     return@use ItemImportResult.Rejected(res.code, message, importRowIssues(body))
                 }
+                if (preview) {
+                    val actions = body?.optJSONArray("actions") ?: JSONArray()
+                    val creates = mutableListOf<String>()
+                    val updates = mutableListOf<String>()
+                    for (index in 0 until actions.length()) {
+                        val action = actions.optJSONObject(index) ?: continue
+                        val line = action.optInt("line", index + 1)
+                        val name = action.optString("name", "").ifBlank { "(unnamed row)" }
+                        when (action.optString("action")) {
+                            "new" -> creates += "Row $line · New · $name"
+                            "update" -> updates += "Row $line · Update · $name"
+                        }
+                    }
+                    return@use ItemImportResult.Preview(
+                        totalRows = body?.optInt("total_rows", 0) ?: 0,
+                        newRows = creates.size,
+                        updatedRows = updates.size,
+                        issues = importRowIssues(body),
+                        rowSummary = creates + updates,
+                    )
+                }
                 ItemImportResult.Ok(
                     totalRows = body?.optInt("total_rows", 0) ?: 0,
                     created = body?.optInt("created", 0) ?: 0,
+                    updated = body?.optInt("updated", 0) ?: 0,
                     reconciled = body?.optInt("reconciled", 0) ?: 0,
                     unchanged = body?.optInt("unchanged", 0) ?: 0,
                     skipped = body?.optInt("skipped", 0) ?: 0,
@@ -1180,11 +1210,20 @@ object PosApi {
     }
 
     sealed class PartyImportResult {
+        data class Preview(
+            val totalRows: Int,
+            val newRows: Int,
+            val updatedRows: Int,
+            val issues: List<ImportRowIssue>,
+            val rowSummary: List<String>,
+        ) : PartyImportResult()
         data class Ok(
             val totalRows: Int,
             val created: Int,
+            val updated: Int,
             val errors: Int,
             val issues: List<ImportRowIssue> = emptyList(),
+            val warnings: List<ImportRowIssue> = emptyList(),
         ) : PartyImportResult()
         object NotSignedIn : PartyImportResult()
         object NetworkError : PartyImportResult()
@@ -1198,11 +1237,20 @@ object PosApi {
     /** Import validated party rows; opening balances are posted by the Worker ledger route. */
     fun importParties(csv: String): PartyImportResult = importParties(csv.toByteArray(Charsets.UTF_8), "text/csv")
 
+    fun previewParties(bytes: ByteArray, contentType: String, partyType: String = "customer", openingBalanceDir: String = "dr"):
+        PartyImportResult = importParties(bytes, contentType, partyType, openingBalanceDir, preview = true)
+
     /** Upload CSV or XLS/XLSX for server-side conversion and party row validation. */
-    fun importParties(bytes: ByteArray, contentType: String, partyType: String = "customer", openingBalanceDir: String = "dr"): PartyImportResult {
+    fun importParties(
+        bytes: ByteArray,
+        contentType: String,
+        partyType: String = "customer",
+        openingBalanceDir: String = "dr",
+        preview: Boolean = false,
+    ): PartyImportResult {
         val t = sessionToken ?: return PartyImportResult.NotSignedIn
         val req = Request.Builder()
-            .url("$BASE/parties/import?party_type=$partyType&opening_balance_dir=$openingBalanceDir")
+            .url("$BASE/parties/import?party_type=$partyType&opening_balance_dir=$openingBalanceDir&preview=${if (preview) 1 else 0}")
             .header("Authorization", "Bearer $t")
             .header("Content-Type", contentType)
             .post(bytes.toRequestBody(contentType.toMediaType()))
@@ -1217,11 +1265,35 @@ object PosApi {
                         ?: "server error ${res.code}"
                     return@use PartyImportResult.Rejected(res.code, message, importRowIssues(body))
                 }
+                if (preview) {
+                    val actions = body?.optJSONArray("actions") ?: JSONArray()
+                    val newRows = mutableListOf<String>()
+                    val updatedRows = mutableListOf<String>()
+                    for (index in 0 until actions.length()) {
+                        val action = actions.optJSONObject(index) ?: continue
+                        val line = action.optInt("line", index + 1)
+                        val name = action.optString("name", "").ifBlank { "(unnamed row)" }
+                        when (action.optString("action")) {
+                            "new" -> newRows += "Row $line · New · $name"
+                            "update" -> updatedRows += "Row $line · Update · $name"
+                            "error" -> Unit
+                        }
+                    }
+                    return@use PartyImportResult.Preview(
+                        totalRows = body?.optInt("total_rows", 0) ?: 0,
+                        newRows = newRows.size,
+                        updatedRows = updatedRows.size,
+                        issues = importRowIssues(body),
+                        rowSummary = newRows + updatedRows,
+                    )
+                }
                 PartyImportResult.Ok(
                     totalRows = body?.optInt("total_rows", 0) ?: 0,
                     created = body?.optInt("created", 0) ?: 0,
+                    updated = body?.optInt("updated", 0) ?: 0,
                     errors = body?.optJSONArray("errors")?.length() ?: 0,
                     issues = importRowIssues(body),
+                    warnings = importRowIssues(body, "warnings"),
                 )
             }
         }.getOrDefault(PartyImportResult.NetworkError)

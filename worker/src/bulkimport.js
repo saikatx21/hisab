@@ -26,7 +26,8 @@ const IMPORT_HEADER_KEYS = new Set([
   'name', 'name*', 'partyname', 'nameofparty', 'ledgername', 'customername', 'suppliername',
   'itemname', 'productname', 'nameofitem', 'stockitemname', 'itemdescription',
   'uniqueid', 'productid', 'hisabproductid', 'itemid', 'itemcode', 'code',
-  'saleprice', 'purchaseprice', 'itemstockqty', 'openingstockquantity', 'actualqty', 'quantity',
+  'saleprice', 'purchaseprice', 'itemstockqty', 'itemstockquantity', 'stockquantity',
+  'openingstockquantity', 'actualqty', 'quantity',
   'itemstockvalue', 'openingbalance', 'drcr', 'contactno', 'contactnumber', 'email', 'emailid',
   'category', 'itemcategory', 'costpaise', 'totalcostpaise',
 ]);
@@ -165,6 +166,13 @@ function dateCell(value) {
   if (!value) return undefined;
   const text = String(value).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
+  if (/^\d+(?:\.0+)?$/.test(text)) {
+    const serial = Number(text);
+    if (Number.isSafeInteger(serial) && serial >= 1 && serial <= 2_958_465) {
+      const date = new Date(Date.UTC(1899, 11, 30) + serial * 86_400_000);
+      return date.toISOString().slice(0, 10);
+    }
+  }
   const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(text);
   if (!dmy) return text;
   return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
@@ -233,7 +241,27 @@ export function planPartyImport(rows, { openingBalanceDir } = {}) {
     }
 
     try {
-      valid.push(validateParty(input));
+      const party = validateParty(input);
+      Object.defineProperty(party, '_import', {
+        enumerable: false,
+        value: {
+          line,
+          supplied: {
+            code: Boolean(rawCode),
+            party_type: Boolean(balanceSide || declaredType),
+            gstin: Boolean(cell(row, 'gstin')),
+            phone: Boolean(phone),
+            email: Boolean(email),
+            billing_address: Boolean(address),
+            shipping_address: Boolean(shippingAddress),
+            state_code: Boolean(cell(row, 'state_code')),
+            credit_limit_paise: row.credit_limit_paise !== undefined && row.credit_limit_paise !== '',
+            credit_days: row.credit_days !== undefined && row.credit_days !== '',
+          },
+          openingBalanceSupplied: rawOpening !== '',
+        },
+      });
+      valid.push(party);
     } catch (err) {
       if (err instanceof InvalidParty) errors.push({ line, error: err.message });
       else throw err;
@@ -374,7 +402,11 @@ export function planItemImport(rows, { registration = 'regular' } = {}) {
       if (!Number.isInteger(purchasePrice) || purchasePrice < 0) {
         throw new InvalidItem('purchase price must be a non-negative amount with at most 2 decimals');
       }
-      const stockQtyText = cell(row, 'opening_stock_qty', 'Opening Stock Quantity', 'Item Stock Qty');
+      const stockQtyText = cell(
+        row, 'opening_stock_qty', 'Opening Stock Quantity', 'Item Stock Qty',
+        'Item Stock quantity', 'Stock Quantity', 'Stock Quantity*',
+      );
+      if (stockQtyText === '') throw new InvalidItem('Item Stock Qty is required');
       const openingQty = intCell(stockQtyText) ?? 0;
       if (!Number.isInteger(openingQty) || openingQty < 0) {
         throw new InvalidItem('opening stock quantity must be a non-negative whole number');

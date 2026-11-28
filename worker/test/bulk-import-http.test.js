@@ -124,6 +124,43 @@ test('party import accepts only a name and defaults an omitted type to customer'
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 0);
 });
 
+test('party import preview classifies create/update rows without writing parties or vouchers', async t => {
+  const f = fixture(t);
+  const manual = await f.call('/parties', { method: 'POST', body: {
+    code: 'MANUAL', name: 'Existing Party', party_type: 'customer', phone: '1112223333',
+  } });
+  assert.equal(manual.status, 201, await manual.text());
+  const before = f.sqlite.prepare('SELECT COUNT(*) n FROM parties').get().n;
+  const csv = 'Name*,Contact No.\nExisting Party,,\nNew Party,9998887777';
+  const res = await f.call('/parties/import?preview=1', { method: 'POST', csv });
+  const body = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(body));
+  assert.equal(body.preview, true);
+  assert.deepEqual(body.actions.map(row => row.action), ['update', 'new']);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM parties').get().n, before);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 0);
+});
+
+test('reimporting a party updates supplied fields, preserves blanks, and never posts opening balance twice', async t => {
+  const f = fixture(t);
+  const first = 'Name*,Dr/Cr,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy)\nAcme,DR,9876543210,old@example.test,Old Road,125.50,01/04/2026';
+  const created = await f.call('/parties/import', { method: 'POST', csv: first });
+  const createdBody = await created.json();
+  assert.equal(created.status, 201, JSON.stringify(createdBody));
+  assert.equal(createdBody.created, 1);
+
+  const second = 'Name*,Dr/Cr,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy)\n acme ,,,,New Road,,';
+  const updated = await f.call('/parties/import', { method: 'POST', csv: second });
+  const updatedBody = await updated.json();
+  assert.equal(updated.status, 201, JSON.stringify(updatedBody));
+  assert.equal(updatedBody.created, 0);
+  assert.equal(updatedBody.updated, 1);
+  const stored = f.sqlite.prepare('SELECT name, party_type, phone, email, billing_address, opening_balance_paise, opening_balance_dir FROM parties').get();
+  assert.deepEqual(Object.values(stored), ['acme', 'customer', '9876543210', 'old@example.test', 'New Road', 12550, 'dr']);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM parties').get().n, 1);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 1);
+});
+
 test('demo party workbook headers import opening balances when a direction is selected', async t => {
   const f = fixture(t);
   const sheet = XLSX.utils.aoa_to_sheet([
@@ -206,11 +243,11 @@ test('the till token cannot bulk-import parties', async t => {
 test('item import creates valid catalogue rows and reports row errors', async t => {
   const f = fixture(t);
   const csv = [
-    'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,code,barcode,price_mode,category,billing_basis',
-    'soap,Hand Soap,good,12500,8000,500,PCS,3401,101,89012345,inclusive,household,',
-    'consult,Consulting,service,250000,100000,1800,NA,998314,102,,exclusive,services,fixed',
-    'nohsn,Missing HSN,good,1000,500,500,PCS,,,,,,',
-    'bad,Bad Price,good,10.5,100,500,PCS,3401,,,,,',
+    'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,code,barcode,price_mode,category,billing_basis,opening_stock_qty',
+    'soap,Hand Soap,good,12500,8000,500,PCS,3401,101,89012345,inclusive,household,,0',
+    'consult,Consulting,service,250000,100000,1800,NA,998314,102,,exclusive,services,fixed,0',
+    'nohsn,Missing HSN,good,1000,500,500,PCS,,,,,,,0',
+    'bad,Bad Price,good,10.5,100,500,PCS,3401,,,,,,0',
   ].join('\n');
   const res = await f.call('/items/import', { method: 'POST', csv });
   const body = await res.json();
@@ -228,7 +265,7 @@ test('item import creates valid catalogue rows and reports row errors', async t 
 
 test('item import reports duplicates and keeps another company isolated', async t => {
   const f = fixture(t);
-  const csv = 'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code\nshared,Shared,good,1000,500,0,PCS,1001';
+  const csv = 'id,name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,opening_stock_qty\nshared,Shared,good,1000,500,0,PCS,1001,0';
   const first = await f.call('/items/import', { method: 'POST', csv });
   assert.equal(first.status, 201);
 
@@ -242,7 +279,7 @@ test('item import reports duplicates and keeps another company isolated', async 
   f.env.COMPANY_ID = 'company-b';
   const otherCompany = await f.call('/items/import', {
     method: 'POST',
-    csv: 'id, name, kind, price_paise, purchase_price_paise, gst_rate_bps, unit, tax_code\nother,Other,good,1000,500,0,PCS,1001',
+    csv: 'id, name, kind, price_paise, purchase_price_paise, gst_rate_bps, unit, tax_code, opening_stock_qty\nother,Other,good,1000,500,0,PCS,1001,0',
   });
   const otherBody = await otherCompany.json();
   assert.equal(otherCompany.status, 201, JSON.stringify(otherBody));
@@ -271,8 +308,8 @@ test('an item import with headers but no data rows is a 400', async t => {
 test('item import reads an XLSX workbook through the same validator and creator', async t => {
   const f = fixture(t);
   const sheet = XLSX.utils.aoa_to_sheet([
-    ['id', 'name', 'kind', 'price_paise', 'purchase_price_paise', 'gst_rate_bps', 'unit', 'tax_code'],
-    ['workbook_item', 'Workbook Item', 'good', 2500, 1000, 500, 'PCS', '1001'],
+    ['id', 'name', 'kind', 'price_paise', 'purchase_price_paise', 'gst_rate_bps', 'unit', 'tax_code', 'opening_stock_qty'],
+    ['workbook_item', 'Workbook Item', 'good', 2500, 1000, 500, 'PCS', '1001', 0],
   ]);
   const bytes = XLSX.write({ SheetNames: ['Items'], Sheets: { Items: sheet } }, { type: 'buffer', bookType: 'xlsx' });
   const res = await f.call('/items/import', {
@@ -301,6 +338,41 @@ test('item import accepts the provided demo-sheet headers and tax labels', async
   assert.equal(body.warnings.length, 1);
   assert.match(body.warnings[0].warning, /left blank/);
   assert.equal(f.sqlite.prepare('SELECT qty_remaining FROM stock_lots WHERE product_id=?').get(row.id).qty_remaining, 20);
+});
+
+test('item stock quantity header accepts both workbook capitalizations and title rows', async t => {
+  const f = fixture(t);
+  const csv = [
+    'Generated on: 28/11/2026',
+    '',
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock quantity,Item Stock Value,Item Category',
+    'ignored,Quantity Lowercase,10.00,5.00,0,12.00,',
+    '',
+  ].join('\n');
+  const response = await f.call('/items/import', { method: 'POST', csv });
+  const body = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  assert.equal(body.warnings.length, 1, 'nonzero value with zero quantity is reported and ignored');
+  assert.equal(f.sqlite.prepare("SELECT stock FROM products WHERE name='Quantity Lowercase'").get().stock, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_lots WHERE product_id = ?').get(body.created_ids[0]).n, 0);
+});
+
+test('item import rejects a missing stock quantity but accepts a zero quantity', async t => {
+  const f = fixture(t);
+  const csv = [
+    'Item Name,Sale Price,Purchase Price,Item Stock Qty',
+    'Missing Quantity,10.00,5.00,',
+    'Zero Quantity,0,0,0',
+  ].join('\n');
+  const response = await f.call('/items/import', { method: 'POST', csv });
+  const body = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 1);
+  assert.equal(body.errors.length, 1);
+  assert.equal(body.errors[0].line, 1);
+  assert.match(body.errors[0].error, /stock qty is required/i);
+  assert.equal(f.sqlite.prepare("SELECT price FROM products WHERE name='Zero Quantity'").get().price, 0);
 });
 
 test('item template import stores optional fields and posts opening stock through FIFO and ledger', async t => {
@@ -384,7 +456,29 @@ test('zero-quantity item does not post sheet stock value or reject the item', as
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, vouchersBefore);
 });
 
-test('existing item is skipped by default and reconciled only with the explicit flag using FIFO value', async t => {
+test('item import preview identifies name-matched updates and new rows without writing', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind,purchase_price_paise) VALUES ('server-id','Preview Existing',10000,0,'old','good',8000)").run();
+  const before = f.sqlite.prepare('SELECT COUNT(*) n FROM products').get().n;
+  const csv = [
+    'Unique ID,Item Name,Sale Price,Purchase Price,Item Stock Qty,Item Stock Value,Item Category',
+    'untrusted-id,Preview Existing,120.00,80.00,0,0,new',
+    ',Preview New,0,0,0,123.45,',
+  ].join('\n');
+  const response = await f.call('/items/import?preview=1', { method: 'POST', csv });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.preview, true);
+  assert.equal(body.actions[0].action, 'update');
+  assert.equal(body.actions[0].id, 'server-id');
+  assert.equal(body.actions[1].action, 'new');
+  assert.match(body.actions[1].id, /^item-/);
+  assert.notEqual(body.actions[1].id, 'untrusted-id');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM products').get().n, before);
+  assert.equal(f.sqlite.prepare("SELECT price FROM products WHERE id='server-id'").get().price, 10000);
+});
+
+test('existing item keeps its app ID, updates supplied master fields, and reconciles stock only when requested', async t => {
   const f = fixture(t);
   f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind,purchase_price_paise) VALUES ('existing-unified','Existing Unified',10000,0,'old','good',8000)").run();
   const seeded = await f.call('/stock-adjustments', { method: 'POST', body: {
@@ -402,6 +496,7 @@ test('existing item is skipped by default and reconciled only with the explicit 
   assert.equal(skippedResponse.status, 201, JSON.stringify(skippedBody));
   assert.equal(skippedBody.created, 0);
   assert.equal(skippedBody.skipped, 1);
+  assert.equal(skippedBody.updated, 1);
   assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='existing-unified'").get().q, 2);
 
   const reconciledResponse = await f.call('/items/import?reconcile_stock=1', { method: 'POST', csv });
@@ -412,8 +507,9 @@ test('existing item is skipped by default and reconciled only with the explicit 
   assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='existing-unified'").get().q, 5);
   assert.equal(f.sqlite.prepare("SELECT SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='existing-unified'").get().v, 40000,
     'sheet value mismatch is reported while FIFO remains authoritative');
-  assert.equal(f.sqlite.prepare("SELECT price FROM products WHERE id='existing-unified'").get().price, 10000,
-    'reconciliation changes stock only, not master price fields');
+  const master = f.sqlite.prepare("SELECT id, price, purchase_price_paise, category FROM products WHERE id='existing-unified'").get();
+  assert.deepEqual(Object.values(master), ['existing-unified', 12000, 8000, 'New Category'],
+    'the app ID remains stable while sheet master values are updated');
 });
 
 test('single item creation stores template fields and posts its opening stock atomically', async t => {

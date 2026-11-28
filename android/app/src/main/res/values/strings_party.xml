@@ -28,6 +28,12 @@
     <string name="parties_groups_hint">Review or create region, industry or sales-zone groups.</string>
     <string name="party_import">Import parties from spreadsheet</string>
     <string name="party_import_hint">Add customers or suppliers in bulk from CSV, XLS or XLSX.</string>
+    <string name="party_import_preview_working">Reading the sheet and preparing a preview…</string>
+    <string name="party_import_preview_title">Review party import</string>
+    <string name="party_import_preview_counts">New: %1$d; updates: %2$d; rows with issues: %3$d</string>
+    <string name="party_import_preview_more">…and %1$d more rows</string>
+    <string name="party_import_confirm">Save import</string>
+    <string name="party_import_preview_failed">Could not prepare the import preview. Please retry.</string>
     <string name="party_import_working">Reading the sheet and importing parties…</string>
     <string name="party_import_format">Choose a CSV, XLS or XLSX workbook using the uploaded party sheet layout. The sample template adds a Dr/Cr column: enter DR for a sundry debtor (customer) or CR for a sundry creditor (supplier). Keep the amount in Opening Balance; the DR/CR value determines its ledger direction for that row. Name* is the only required field. Blank Dr/Cr defaults to customer. Contact, email, addresses, GSTIN, and other details are optional. Opening Balance can be blank; if supplied, it needs a valid date. Repeated Opening Date columns from the sample sheet are accepted. Use Download template to save a blank CSV.</string>
     <string name="party_import_opening_direction_title">Opening balance direction</string>
@@ -35,7 +41,7 @@
     <string name="party_import_opening_direction_debit">Debit (Dr)</string>
     <string name="party_import_opening_direction_credit">Credit (Cr)</string>
     <string name="party_import_empty">The CSV file is empty.</string>
-    <string name="party_import_success">Imported %1$d of %2$d parties; %3$d rows need attention.%4$s</string>
+    <string name="party_import_success">Added %1$d and updated %2$d of %3$d parties; %4$d rows failed.%5$s</string>
     <string name="party_import_failed">Could not import parties: %1$s</string>
     <string name="party_groups_title">Party groups</string>
     <string name="party_groups_empty">No party groups have been created.</string>
