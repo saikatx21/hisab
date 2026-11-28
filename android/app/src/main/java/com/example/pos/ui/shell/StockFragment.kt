@@ -529,6 +529,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                                 ImportReportPolicy.failureText(result.message, result.issues),
                             ),
                         )
+                    is PosApi.ItemImportResult.Preview ->
+                        showImportReport(getString(R.string.item_import_preview_failed))
                 }
             } catch (e: CancellationException) {
                 throw e

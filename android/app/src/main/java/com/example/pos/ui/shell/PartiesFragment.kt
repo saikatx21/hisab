@@ -787,6 +787,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                                 ImportReportPolicy.failureText(result.message, result.issues),
                             ),
                         )
+                    is PosApi.PartyImportResult.Preview ->
+                        showImportReport(getString(R.string.party_import_preview_failed))
                 }
             } catch (e: CancellationException) {
                 throw e
