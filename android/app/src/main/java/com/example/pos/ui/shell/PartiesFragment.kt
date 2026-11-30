@@ -196,9 +196,27 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         append(p.code).append(" · ").append(typeLabel)
                         p.phone?.let { append(" · ").append(it) }
                     }
-                    Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle) {
-                        if (requestSessionId == PosApi.customerLookupSessionId && PosApi.isAdmin) showLedger(p)
+                    val applyPartyUpdate: (PosApi.Party) -> Unit = { updated ->
+                        parties = parties.orEmpty().map { current ->
+                            if (current.id == updated.id) updated else current
+                        }
+                        showFilteredParties()
+                    }
+                    val row = Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle) {
+                        if (requestSessionId == PosApi.customerLookupSessionId && PosApi.isAdmin) {
+                            showLedger(p, applyPartyUpdate)
+                        }
                         else render()
+                    }
+                    // Open the editor directly instead of fetching the full
+                    // ledger first; this avoids an unnecessary network round trip.
+                    row.rowTrailing.text = getString(R.string.parties_edit)
+                    row.rowTrailing.isVisible = PosApi.isAdmin
+                    row.rowTrailing.setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    row.rowTrailing.setOnClickListener {
+                        if (requestSessionId == PosApi.customerLookupSessionId && PosApi.isAdmin) {
+                            showEdit(p, applyPartyUpdate)
+                        }
                     }
                 }
             }
@@ -400,7 +418,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         dialog.show()
     }
 
-    private fun showLedger(party: PosApi.Party) {
+    private fun showLedger(
+        party: PosApi.Party,
+        onPartyUpdated: (PosApi.Party) -> Unit = { render() },
+    ) {
         viewLifecycleOwner.lifecycleScope.launch {
             val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
             if (!isAdded) return@launch
@@ -458,22 +479,26 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 }
                 dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
                     dialog.dismiss()
-                    showEdit(party)
+                    showEdit(party, onPartyUpdated)
                 }
             }
             dialog.show()
         }
     }
 
-    private fun showEdit(party: PosApi.Party) {
+    private fun showEdit(party: PosApi.Party, onPartyUpdated: (PosApi.Party) -> Unit) {
         viewLifecycleOwner.lifecycleScope.launch {
             val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
             if (!isAdded) return@launch
-            showEditDialog(party, groups)
+            showEditDialog(party, groups, onPartyUpdated)
         }
     }
 
-    private fun showEditDialog(party: PosApi.Party, groups: List<PosApi.PartyGroup>?) {
+    private fun showEditDialog(
+        party: PosApi.Party,
+        groups: List<PosApi.PartyGroup>?,
+        onPartyUpdated: (PosApi.Party) -> Unit,
+    ) {
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
         var type = if (party.partyType == PartyPolicy.PartyType.SUPPLIER.wire) {
             PartyPolicy.PartyType.SUPPLIER
@@ -543,7 +568,16 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         is PosApi.WriteResult.Ok -> {
                             Toast.makeText(requireContext(), R.string.parties_updated, Toast.LENGTH_SHORT).show()
                             dialog.dismiss()
-                            render()
+                            onPartyUpdated(
+                                party.copy(
+                                    code = code.trim(),
+                                    name = name.trim(),
+                                    partyType = type.wire,
+                                    gstin = gstin.trim().ifBlank { null },
+                                    phone = phone.trim().ifBlank { null },
+                                    groupId = selectedGroupId,
+                                ),
+                            )
                         }
                         is PosApi.WriteResult.NotSignedIn ->
                             content.partyStatus.setText(R.string.parties_edit_not_signed_in)

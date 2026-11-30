@@ -199,7 +199,7 @@
     <string name="item_bulk_delete_message">Items are removed from active lists. Their stock and history are preserved, and they can be restored from Inactive items.</string>
     <string name="item_bulk_working">Updating selected items…</string>
     <string name="item_bulk_updated">Updated %1$d items.</string>
-    <string name="item_bulk_partial">Updated %1$d of %2$d items. Remaining items were not changed: %3$s</string>
+    <string name="item_bulk_partial">Updated %1$d of %2$d selected items. Some items were not updated: %3$s</string>
     <string name="split_payment_remaining">Remaining: ₹%1$s</string>
     <string name="split_payment_over">Over by: ₹%1$s</string>
     <string name="split_payment_exact">Payment total matches the sale.</string>

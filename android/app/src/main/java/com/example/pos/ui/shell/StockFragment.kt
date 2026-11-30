@@ -30,6 +30,9 @@ import com.google.android.material.snackbar.Snackbar
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -39,6 +42,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private var catalog: List<ProductEntity> = emptyList()
     private var isShowingInactive = false
     private var selectedItemIds: Set<String> = emptySet()
+    private var catalogRefreshGeneration = 0L
     private val adapter = CatalogAdapter(::showDetails, ::onSelectionChanged) {
         PosApi.signedIn && PosApi.canWriteInventory
     }
@@ -205,29 +209,37 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
         b.refreshCatalog.isEnabled = false
         b.catalogueStatus.setText(R.string.stock_refreshing)
+        val generation = ++catalogRefreshGeneration
+        val includeInactive = isShowingInactive
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts(includeInactive = isShowingInactive) }
-                if (!isShowingInactive) {
-                    withContext(Dispatchers.IO) {
-                        PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts(includeInactive = includeInactive) }
+                if (generation == catalogRefreshGeneration && includeInactive == isShowingInactive) {
+                    if (!includeInactive) {
+                        withContext(Dispatchers.IO) {
+                            PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                        }
                     }
-                }
-                catalog = fresh
-                loaded = true
-                render()
-                if (showSuccess) {
-                    Snackbar.make(b.root, R.string.stock_refresh_success, Snackbar.LENGTH_SHORT).show()
+                    if (generation == catalogRefreshGeneration) {
+                        catalog = fresh
+                        loaded = true
+                        render()
+                        if (showSuccess) {
+                            Snackbar.make(b.root, R.string.stock_refresh_success, Snackbar.LENGTH_SHORT).show()
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // Keep the last known cache visible. A failed refresh must not
                 // turn a usable offline catalogue into an empty screen.
-                render()
-                Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                if (generation == catalogRefreshGeneration) {
+                    render()
+                    Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                }
             }
-            b.refreshCatalog.isEnabled = true
+            if (generation == catalogRefreshGeneration) b.refreshCatalog.isEnabled = true
         }
     }
 
@@ -287,12 +299,15 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             return
         }
         b.viewInactiveItems.isEnabled = false
+        val generation = ++catalogRefreshGeneration
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching { PosApi.fetchProducts(includeInactive = true) }
             }
             if (!isAdded) return@launch
             b.viewInactiveItems.isEnabled = true
+            if (generation != catalogRefreshGeneration) return@launch
+            b.refreshCatalog.isEnabled = true
             val items = result.getOrNull()
             if (items == null) {
                 Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
@@ -327,6 +342,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun applySelectedAvailability(active: Boolean, delete: Boolean = false) {
         if (selectedItemIds.isEmpty()) return
         val ids = selectedItemIds.toList()
+        val changedIds = linkedSetOf<String>()
         val progress = MaterialAlertDialogBuilder(requireContext())
             .setMessage(R.string.item_bulk_working)
             .setCancelable(false)
@@ -336,14 +352,23 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             var succeeded = 0
             var failure: String? = null
             try {
-                for (id in ids) {
-                    when (val result = withContext(Dispatchers.IO) {
-                        if (delete) PosApi.deleteItem(id) else PosApi.setItemActive(id, active)
-                    }) {
-                        is PosApi.WriteResult.Ok -> succeeded++
-                        is PosApi.WriteResult.NotSignedIn -> { failure = getString(R.string.parties_not_signed_in); break }
-                        is PosApi.WriteResult.NetworkError -> { failure = getString(R.string.parties_network_error); break }
-                        is PosApi.WriteResult.Rejected -> { failure = result.message; break }
+                // Small batches keep many selected items from taking one full
+                // network round trip each, while avoiding an unbounded request burst.
+                val outcomes = ids.chunked(4).flatMap { batch ->
+                    coroutineScope {
+                        batch.map { id ->
+                            async(Dispatchers.IO) {
+                                id to (if (delete) PosApi.deleteItem(id) else PosApi.setItemActive(id, active))
+                            }
+                        }.awaitAll()
+                    }
+                }
+                outcomes.forEach { (id, result) ->
+                    when (result) {
+                        is PosApi.WriteResult.Ok -> { succeeded++; changedIds += id }
+                        is PosApi.WriteResult.NotSignedIn -> if (failure == null) failure = getString(R.string.parties_not_signed_in)
+                        is PosApi.WriteResult.NetworkError -> if (failure == null) failure = getString(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected -> if (failure == null) failure = result.message
                     }
                 }
             } finally {
@@ -351,7 +376,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             }
             selectedItemIds = emptySet()
             adapter.clearSelection()
-            if (succeeded > 0) refreshCatalog(showSuccess = false)
+            if (succeeded > 0) {
+                catalog = catalog.filterNot { it.id in changedIds }
+                render()
+                refreshCatalog(showSuccess = false)
+            }
             val message = if (failure == null) getString(R.string.item_bulk_updated, succeeded)
             else getString(R.string.item_bulk_partial, succeeded, ids.size, failure)
             Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
