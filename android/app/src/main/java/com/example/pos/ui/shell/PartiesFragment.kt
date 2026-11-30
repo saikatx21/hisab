@@ -655,13 +655,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.party_import_opening_direction_title)
             .setMessage(R.string.party_import_opening_direction_hint)
-            .setItems(arrayOf(
-                getString(R.string.party_import_opening_direction_debit),
-                getString(R.string.party_import_opening_direction_credit),
-            )) { _, directionIndex ->
-                importCsv(uri, "customer", if (directionIndex == 0) "dr" else "cr")
+            .setPositiveButton(R.string.party_import_opening_direction_debit) { _, _ ->
+                importCsv(uri, "customer", "dr")
             }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.party_import_opening_direction_credit) { _, _ ->
+                importCsv(uri, "customer", "cr")
+            }
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -689,8 +689,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     is PosApi.PartyImportResult.Ok -> showImportReport(getString(R.string.party_import_preview_failed))
                     PosApi.PartyImportResult.NotSignedIn ->
                         showImportReport(getString(R.string.parties_not_signed_in))
-                    PosApi.PartyImportResult.NetworkError ->
-                        showImportReport(getString(R.string.parties_network_error))
+                    is PosApi.PartyImportResult.NetworkError ->
+                        showImportReport(getString(R.string.party_import_network_error, result.message))
                     is PosApi.PartyImportResult.Rejected -> showImportReport(
                         getString(
                             R.string.party_import_failed,
@@ -778,8 +778,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     }
                     PosApi.PartyImportResult.NotSignedIn ->
                         showImportReport(getString(R.string.parties_not_signed_in))
-                    PosApi.PartyImportResult.NetworkError ->
-                        showImportReport(getString(R.string.parties_network_error))
+                    is PosApi.PartyImportResult.NetworkError ->
+                        showImportReport(getString(R.string.party_import_network_error, result.message))
                     is PosApi.PartyImportResult.Rejected ->
                         showImportReport(
                             getString(

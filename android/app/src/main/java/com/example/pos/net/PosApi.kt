@@ -551,6 +551,12 @@ object PosApi {
         return updateItem(itemId, JSONObject().put("is_active", active))
     }
 
+    /** Delete an item through the server's soft-delete guard; stock/history stay intact. */
+    fun deleteItem(itemId: String): WriteResult {
+        val encodedId = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
+        return sessionDelete("/items/$encodedId")
+    }
+
     /**
      * optString() returns "" for JSON null, which would turn an absent barcode
      * into an empty string that then matches an empty search term.
@@ -1057,6 +1063,26 @@ object PosApi {
         }.getOrDefault(WriteResult.NetworkError)
     }
 
+    private fun sessionDelete(path: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $t")
+            .delete()
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
     /**
      * Post a stock-in/out adjustment. The server posts the ledger entry and
      * updates FIFO lots; this client only builds a valid request. Requires a
@@ -1236,7 +1262,7 @@ object PosApi {
             val warnings: List<ImportRowIssue> = emptyList(),
         ) : PartyImportResult()
         object NotSignedIn : PartyImportResult()
-        object NetworkError : PartyImportResult()
+        data class NetworkError(val message: String) : PartyImportResult()
         data class Rejected(
             val code: Int,
             val message: String,
@@ -1266,7 +1292,15 @@ object PosApi {
             .post(bytes.toRequestBody(contentType.toMediaType()))
             .build()
         return runCatching {
-            http.newCall(req).execute().use { res ->
+            // Spreadsheet validation may perform many server-side row checks.
+            // Match the item-import budget so larger party files do not appear
+            // to stop after the opening-balance prompt.
+            http.newBuilder()
+                .callTimeout(2, TimeUnit.MINUTES)
+                .readTimeout(2, TimeUnit.MINUTES)
+                .writeTimeout(1, TimeUnit.MINUTES)
+                .build()
+                .newCall(req).execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 val body = runCatching { JSONObject(raw) }.getOrNull()
                 if (!res.isSuccessful) {
@@ -1306,7 +1340,9 @@ object PosApi {
                     warnings = importRowIssues(body, "warnings"),
                 )
             }
-        }.getOrDefault(PartyImportResult.NetworkError)
+        }.getOrElse { error ->
+            PartyImportResult.NetworkError(error.message ?: error::class.java.simpleName)
+        }
     }
 
     sealed class StockImportResult {

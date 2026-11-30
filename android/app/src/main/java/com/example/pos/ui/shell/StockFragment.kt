@@ -37,7 +37,11 @@ import kotlinx.coroutines.withContext
 class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding::inflate) {
 
     private var catalog: List<ProductEntity> = emptyList()
-    private val adapter = CatalogAdapter(::showDetails)
+    private var isShowingInactive = false
+    private var selectedItemIds: Set<String> = emptySet()
+    private val adapter = CatalogAdapter(::showDetails, ::onSelectionChanged) {
+        PosApi.signedIn && PosApi.canWriteInventory
+    }
     private var loaded = false
 
     private val importItemsLauncher = registerForActivityResult(
@@ -78,6 +82,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        isShowingInactive = false
+        selectedItemIds = emptySet()
+        adapter.clearSelection()
         loaded = false
         b.header.headerTitle.setText(R.string.stock_title)
         b.header.headerSubtitle.setText(R.string.stock_subtitle)
@@ -88,6 +95,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
         b.viewInactiveItems.setOnClickListener { showInactiveItems() }
+        b.viewInactiveItems.setText(R.string.item_view_inactive)
+        b.selectionActive.setOnClickListener { applySelectedAvailability(!isShowingInactive) }
+        b.selectionDelete.setOnClickListener { confirmSelectedDelete() }
+        b.selectionCancel.setOnClickListener { adapter.clearSelection() }
         b.importItems.setOnClickListener {
             if (!PosApi.signedIn || !PosApi.canWriteInventory) {
                 Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
@@ -155,17 +166,23 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 .any { it?.contains(term, ignoreCase = true) == true }
         }
         adapter.submitList(shown)
+        updateSelectionActions()
         b.catalogueStatus.text = getString(R.string.stock_results, shown.size, catalog.size)
         if (shown.isEmpty()) {
             empty(
-                getString(if (catalog.isEmpty()) R.string.stock_empty_title else R.string.stock_no_matches),
                 getString(
                     when {
-                        catalog.isNotEmpty() -> R.string.stock_adjust_search
-                        PosApi.signedIn && PosApi.isAdmin -> R.string.stock_empty_body_admin
-                        else -> R.string.stock_empty_body
+                        isShowingInactive -> R.string.item_view_inactive
+                        catalog.isEmpty() -> R.string.stock_empty_title
+                        else -> R.string.stock_no_matches
                     },
                 ),
+                getString(when {
+                    isShowingInactive -> R.string.item_inactive_empty
+                    catalog.isNotEmpty() -> R.string.stock_adjust_search
+                    PosApi.signedIn && PosApi.isAdmin -> R.string.stock_empty_body_admin
+                    else -> R.string.stock_empty_body
+                }),
             )
         } else {
             b.empty.root.isVisible = false
@@ -190,9 +207,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueStatus.setText(R.string.stock_refreshing)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
-                withContext(Dispatchers.IO) {
-                    PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts(includeInactive = isShowingInactive) }
+                if (!isShowingInactive) {
+                    withContext(Dispatchers.IO) {
+                        PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                    }
                 }
                 catalog = fresh
                 loaded = true
@@ -259,6 +278,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             Snackbar.make(b.root, R.string.item_create_requires_admin, Snackbar.LENGTH_LONG).show()
             return
         }
+        if (isShowingInactive) {
+            isShowingInactive = false
+            selectedItemIds = emptySet()
+            adapter.clearSelection()
+            b.viewInactiveItems.setText(R.string.item_view_inactive)
+            refreshCatalog(showSuccess = false)
+            return
+        }
         b.viewInactiveItems.isEnabled = false
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -271,26 +298,76 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
                 return@launch
             }
-            if (items.isEmpty()) {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.item_view_inactive)
-                    .setMessage(R.string.item_inactive_empty)
-                    .setPositiveButton(R.string.close, null)
-                    .show()
-                return@launch
-            }
-            val labels = items.map { item ->
-                val code = item.code?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
-                "${displayName(item.name)}$code"
-            }
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.item_view_inactive)
-                .setItems(labels.toTypedArray()) { _, index ->
-                    (activity as? ShellActivity)?.openItemDetails(items[index], isActive = false)
-                }
-                .setNegativeButton(R.string.close, null)
-                .show()
+            isShowingInactive = true
+            catalog = items
+            resetCatalogueFilters()
+            selectedItemIds = emptySet()
+            adapter.clearSelection()
+            b.viewInactiveItems.setText(R.string.item_view_active)
+            render()
         }
+    }
+
+    private fun onSelectionChanged(ids: Set<String>) {
+        selectedItemIds = ids
+        updateSelectionActions()
+    }
+
+    private fun updateSelectionActions() {
+        val visible = selectedItemIds.isNotEmpty()
+        b.itemSelectionActions.isVisible = visible
+        if (!visible) return
+        b.itemSelectionStatus.text = getString(R.string.item_bulk_selected_count, selectedItemIds.size)
+        b.selectionActive.setText(if (isShowingInactive) R.string.item_bulk_mark_active else R.string.item_bulk_mark_inactive)
+        // Deletion is available for active rows only; the server performs a
+        // guarded soft delete so stock and posted history remain attributable.
+        b.selectionDelete.isVisible = !isShowingInactive
+    }
+
+    private fun applySelectedAvailability(active: Boolean, delete: Boolean = false) {
+        if (selectedItemIds.isEmpty()) return
+        val ids = selectedItemIds.toList()
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setMessage(R.string.item_bulk_working)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            var succeeded = 0
+            var failure: String? = null
+            try {
+                for (id in ids) {
+                    when (val result = withContext(Dispatchers.IO) {
+                        if (delete) PosApi.deleteItem(id) else PosApi.setItemActive(id, active)
+                    }) {
+                        is PosApi.WriteResult.Ok -> succeeded++
+                        is PosApi.WriteResult.NotSignedIn -> { failure = getString(R.string.parties_not_signed_in); break }
+                        is PosApi.WriteResult.NetworkError -> { failure = getString(R.string.parties_network_error); break }
+                        is PosApi.WriteResult.Rejected -> { failure = result.message; break }
+                    }
+                }
+            } finally {
+                progress.dismiss()
+            }
+            selectedItemIds = emptySet()
+            adapter.clearSelection()
+            if (succeeded > 0) refreshCatalog(showSuccess = false)
+            val message = if (failure == null) getString(R.string.item_bulk_updated, succeeded)
+            else getString(R.string.item_bulk_partial, succeeded, ids.size, failure)
+            Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
+        }
+    }
+
+    private fun confirmSelectedDelete() {
+        if (selectedItemIds.isEmpty()) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.item_bulk_delete_title)
+            .setMessage(R.string.item_bulk_delete_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.item_bulk_delete) { _, _ ->
+                applySelectedAvailability(active = false, delete = true)
+            }
+            .show()
     }
 
     private fun showCreateItem() {

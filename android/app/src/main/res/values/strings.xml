@@ -190,6 +190,16 @@
     <string name="item_active_confirm_message">This makes the item available in active catalogues and sales again.</string>
     <string name="item_active_updated">Item availability updated.</string>
     <string name="item_active_failed">Could not change item availability: %1$s</string>
+    <string name="item_view_active">View active items</string>
+    <string name="item_bulk_selected_count">%1$d items selected</string>
+    <string name="item_bulk_mark_active">Mark active</string>
+    <string name="item_bulk_mark_inactive">Mark inactive</string>
+    <string name="item_bulk_delete">Delete</string>
+    <string name="item_bulk_delete_title">Delete selected items?</string>
+    <string name="item_bulk_delete_message">Items are removed from active lists. Their stock and history are preserved, and they can be restored from Inactive items.</string>
+    <string name="item_bulk_working">Updating selected items…</string>
+    <string name="item_bulk_updated">Updated %1$d items.</string>
+    <string name="item_bulk_partial">Updated %1$d of %2$d items. Remaining items were not changed: %3$s</string>
     <string name="split_payment_remaining">Remaining: ₹%1$s</string>
     <string name="split_payment_over">Over by: ₹%1$s</string>
     <string name="split_payment_exact">Payment total matches the sale.</string>

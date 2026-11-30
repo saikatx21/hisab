@@ -12,9 +12,16 @@ import com.example.pos.databinding.ItemListRowBinding
 import com.example.pos.ui.displayName
 import java.math.BigDecimal
 
-/** Read-only cached catalogue rows. Opening details never changes stock or prices. */
-class CatalogAdapter(private val onClick: (ProductEntity) -> Unit) :
+/** Read-only catalogue rows with opt-in multi-selection for availability actions. */
+class CatalogAdapter(
+    private val onClick: (ProductEntity) -> Unit,
+    private val onSelectionChanged: (Set<String>) -> Unit,
+    private val canSelect: () -> Boolean,
+) :
     ListAdapter<ProductEntity, CatalogAdapter.Holder>(DIFF) {
+
+    private val selectedIds = linkedSetOf<String>()
+    private var selectionEnabled = false
 
     class Holder(val binding: ItemListRowBinding) : RecyclerView.ViewHolder(binding.root)
 
@@ -43,7 +50,39 @@ class CatalogAdapter(private val onClick: (ProductEntity) -> Unit) :
             )
         }
         b.rowTrailing.text = ctx.getString(R.string.item_price, cachedPrice(item))
-        b.root.setOnClickListener { onClick(item) }
+        b.rowSelection.isVisible = selectionEnabled
+        b.rowSelection.isChecked = item.id in selectedIds
+        b.rowChevron.isVisible = !selectionEnabled
+        b.root.setOnClickListener {
+            if (selectionEnabled) toggleSelection(item.id) else onClick(item)
+        }
+        b.root.setOnLongClickListener {
+            if (!canSelect()) return@setOnLongClickListener false
+            if (!selectionEnabled) {
+                selectionEnabled = true
+                selectedIds.add(item.id)
+                notifySelectionChanged()
+            }
+            true
+        }
+    }
+
+    fun clearSelection() {
+        if (!selectionEnabled && selectedIds.isEmpty()) return
+        selectionEnabled = false
+        selectedIds.clear()
+        notifySelectionChanged()
+    }
+
+    private fun toggleSelection(id: String) {
+        if (!selectedIds.add(id)) selectedIds.remove(id)
+        if (selectedIds.isEmpty()) selectionEnabled = false
+        notifySelectionChanged()
+    }
+
+    private fun notifySelectionChanged() {
+        onSelectionChanged(selectedIds.toSet())
+        notifyDataSetChanged()
     }
 
     private companion object {
