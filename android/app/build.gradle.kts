@@ -30,8 +30,37 @@ fun buildIncrement(): Int =
         .firstOrNull()
         ?: 0
 
-val versionIncrement = buildIncrement()
-val appVersionCode = baseVersionCode + versionIncrement
+/**
+ * Use the release tag as the shared version source in Codemagic and GitHub
+ * Actions. Their independent run counters cannot safely identify one OTA
+ * release because both pipelines publish into the same R2 version namespace.
+ */
+fun taggedReleaseVersionCode(): Int? {
+    val isGitHubTag = System.getenv("GITHUB_REF_TYPE") == "tag"
+    val tag = System.getenv("CM_TAG")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getenv("GITHUB_REF_NAME")?.trim()?.takeIf { isGitHubTag && it.isNotEmpty() }
+        ?: return null
+    val match = Regex("^v(\\d+)\\.(\\d+)\\.(\\d+)$").matchEntire(tag)
+        ?: error("Release tag must use vMAJOR.MINOR.PATCH, got '$tag'")
+    val (major, minor, patch) = match.destructured
+    val tagVersionName = "$major.$minor.$patch"
+    require(tagVersionName == baseVersionName) {
+        "Release tag $tag does not match android/version.json versionName $baseVersionName"
+    }
+    val majorNumber = major.toLong()
+    val minorNumber = minor.toLong()
+    val patchNumber = patch.toLong()
+    require(majorNumber <= 2_100 && minorNumber <= 999 && patchNumber <= 999) {
+        "Release version $tag exceeds the supported Android versionCode mapping"
+    }
+    val code = majorNumber * 1_000_000L + minorNumber * 1_000L + patchNumber
+    require(code in 1..2_100_000_000L) { "Release version $tag has an invalid Android versionCode" }
+    return code.toInt()
+}
+
+val taggedVersionCode = taggedReleaseVersionCode()
+val versionIncrement = if (taggedVersionCode == null) buildIncrement() else 0
+val appVersionCode = taggedVersionCode ?: (baseVersionCode + versionIncrement)
 val appVersionName = baseVersionName
 
 android {

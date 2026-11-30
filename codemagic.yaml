@@ -16,12 +16,22 @@
 #      (github.com/settings/tokens -> fine-grained -> Contents: read+write
 #       on saikatx21/hisab)
 #      Tick "Secure" on all three so they're masked in build logs.
-#   6. Under Team settings > codemagic.yaml settings > Code signing identities
+#   6. Create Codemagic variable group `private-ota` with:
+#        CLOUDFLARE_API_TOKEN = R2 Object Read & Write, scoped to `pos-images`
+#        CLOUDFLARE_ACCOUNT_ID = account ID from Cloudflare dashboard (not secret)
+#      Store the token as Secure. In GitHub repository Settings > Secrets and
+#      variables > Actions, add the same token as secret `CLOUDFLARE_API_TOKEN`
+#      and the account ID as variable `CLOUDFLARE_ACCOUNT_ID`.
+#   7. Add GitHub Actions secrets `HISAB_KEYSTORE_B64`,
+#      `HISAB_KEYSTORE_PASSWORD`, `HISAB_KEY_ALIAS`, `HISAB_KEY_PASSWORD`,
+#      `API_BASE`, and `API_TOKEN`. The keystore must be the same permanent
+#      `hisab-upload-key` used by Codemagic (alias `hisab-upload`).
+#   8. Under Team settings > codemagic.yaml settings > Code signing identities
 #      > Android keystores, upload a new Hisab-only keystore with reference name
 #      `hisab-upload-key` and key alias `hisab-upload`. Keep a secure backup.
 #      Do not use the unrelated Sankar key.
-#   7. Start `android-fast-verify` only after the keystore has been uploaded.
-#   8. Upload a second Android keystore with reference name
+#   9. Start `android-fast-verify` only after the keystore has been uploaded.
+#  10. Upload a second Android keystore with reference name
 #      `hisab-debug-key`, using alias `hisab-debug` and its own passwords. This
 #      key is only for the `com.hisab.pos.debug` UI-test package, so it must
 #      never replace `hisab-upload-key`. Generate it privately with keytool and
@@ -29,11 +39,12 @@
 #
 # `android-fast-verify` builds the stable signed release for the active Phase 6
 # feature branch and for version tags. Branch builds retain the APK as a
-# Codemagic artifact; only tagged builds enter the GitHub Release publishing
-# step. It uses the permanent `hisab-upload-key` and free individual-plan
+# Codemagic artifact; tagged builds publish OTA updates to R2. It uses the
+# permanent `hisab-upload-key` and free individual-plan
 # `mac_mini_m2`.
 # Linux X2 is faster but requires a billing-enabled Codemagic plan.
-# Push a v* tag     -> the opt-in release workflow publishes to GitHub Releases.
+# Push a v* tag     -> GitHub Actions attaches the APK to GitHub Releases and
+# publishes the private OTA objects to the same `pos-images` R2 bucket.
 
 workflows:
   android-ui-verify:
@@ -102,6 +113,7 @@ workflows:
         - hisab-upload-key
       groups:
         - posapi      # API_BASE, API_TOKEN; mark both Secure
+        - private-ota # CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; mark Secure
 
     cache:
       cache_paths:
@@ -184,10 +196,12 @@ workflows:
       - name: Publish private in-app update to R2
         script: |
           set -eu
-          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
-            echo "R2 update publishing skipped: configure CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as secure Codemagic variables."
+          if [ -z "${CM_TAG:-}" ]; then
+            echo "Not a version-tag build; skipping R2 release publishing."
             exit 0
           fi
+          test -n "${CLOUDFLARE_API_TOKEN:-}" || { echo "CLOUDFLARE_API_TOKEN is missing from the private-ota group"; exit 1; }
+          test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "CLOUDFLARE_ACCOUNT_ID is missing from the private-ota group"; exit 1; }
           APK="android/app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
           BADGING="/tmp/hisab-release-badging.txt"
           VERSION_CODE="$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" "$BADGING")"

@@ -1,0 +1,156 @@
+name: Hisab signed Android release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hisab-android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, sign, release and publish OTA APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out release tag
+        uses: actions/checkout@v5
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.1"
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Configure Hisab release signing
+        env:
+          HISAB_KEYSTORE_B64: ${{ secrets.HISAB_KEYSTORE_B64 }}
+          HISAB_KEYSTORE_PASSWORD: ${{ secrets.HISAB_KEYSTORE_PASSWORD }}
+          HISAB_KEY_ALIAS: ${{ secrets.HISAB_KEY_ALIAS }}
+          HISAB_KEY_PASSWORD: ${{ secrets.HISAB_KEY_PASSWORD }}
+        run: |
+          set -eu
+          test -n "$HISAB_KEYSTORE_B64" || { echo "HISAB_KEYSTORE_B64 is missing"; exit 1; }
+          test -n "$HISAB_KEYSTORE_PASSWORD" || { echo "HISAB_KEYSTORE_PASSWORD is missing"; exit 1; }
+          test -n "$HISAB_KEY_ALIAS" || { echo "HISAB_KEY_ALIAS is missing"; exit 1; }
+          test -n "$HISAB_KEY_PASSWORD" || { echo "HISAB_KEY_PASSWORD is missing"; exit 1; }
+          printf '%s' "$HISAB_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/hisab-upload.keystore"
+          test -s "$RUNNER_TEMP/hisab-upload.keystore"
+          chmod 600 "$RUNNER_TEMP/hisab-upload.keystore"
+          {
+            echo "CM_KEYSTORE_PATH=$RUNNER_TEMP/hisab-upload.keystore"
+            echo "CM_KEYSTORE_PASSWORD=$HISAB_KEYSTORE_PASSWORD"
+            echo "CM_KEY_ALIAS=$HISAB_KEY_ALIAS"
+            echo "CM_KEY_PASSWORD=$HISAB_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Require API and R2 publishing credentials
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -eu
+          test -n "$API_BASE" || { echo "API_BASE is missing"; exit 1; }
+          test -n "$API_TOKEN" || { echo "API_TOKEN is missing"; exit 1; }
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_API_TOKEN is missing"; exit 1; }
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "CLOUDFLARE_ACCOUNT_ID is missing"; exit 1; }
+
+      - name: Run Android tests and assemble signed release APK
+        working-directory: android
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+        run: |
+          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace \
+            -PapiBase="$API_BASE" \
+            -PapiToken="$API_TOKEN"
+
+      - name: Validate APK and prepare OTA manifest
+        run: |
+          set -eu
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK" || { echo "Release APK missing"; exit 1; }
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          AAPT="$SDK_ROOT/build-tools/34.0.0/aapt"
+          APKSIGNER="$SDK_ROOT/build-tools/34.0.0/apksigner"
+          "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/hisab-badging.txt"
+          grep -F "package: name='com.hisab.pos'" "$RUNNER_TEMP/hisab-badging.txt"
+          ! grep -F "testOnly='true'" "$RUNNER_TEMP/hisab-badging.txt"
+          "$APKSIGNER" verify --verbose "$APK"
+          VERSION_CODE="$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" "$RUNNER_TEMP/hisab-badging.txt")"
+          VERSION_NAME="$(sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" "$RUNNER_TEMP/hisab-badging.txt")"
+          test -n "$VERSION_CODE" && test -n "$VERSION_NAME"
+          mkdir -p android/app/build/outputs/hisab
+          RELEASE_APK="android/app/build/outputs/hisab/hisab-${GITHUB_REF_NAME}-release.apk"
+          cp "$APK" "$RELEASE_APK"
+          SHA256="$(sha256sum "$RELEASE_APK" | awk '{print $1}')"
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$SHA256" <<'PY' > "$RUNNER_TEMP/hisab-update.json"
+          import json, sys
+          print(json.dumps({
+              "latest_version_code": int(sys.argv[1]),
+              "latest_version_name": sys.argv[2],
+              "minimum_version_code": 0,
+              "sha256": sys.argv[3],
+              "release_notes": "",
+          }, separators=(",", ":")))
+          PY
+          printf 'VERSION_CODE=%s\nVERSION_NAME=%s\nSHA256=%s\nRELEASE_APK=%s\n' \
+            "$VERSION_CODE" "$VERSION_NAME" "$SHA256" "$RELEASE_APK" >> "$GITHUB_ENV"
+
+      - name: Publish versioned APK and latest manifest to R2
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -eu
+          RELEASE_APK="$GITHUB_WORKSPACE/android/app/build/outputs/hisab/hisab-${GITHUB_REF_NAME}-release.apk"
+          UPDATE_MANIFEST="$RUNNER_TEMP/hisab-update.json"
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/wrangler r2 object put "pos-images/releases/${VERSION_CODE}.apk" \
+            --file "$RELEASE_APK" --content-type application/vnd.android.package-archive --remote \
+            --config wrangler.jsonc
+          ./node_modules/.bin/wrangler r2 object put pos-images/releases/latest.json \
+            --file "$UPDATE_MANIFEST" --content-type application/json --remote \
+            --config wrangler.jsonc
+
+      - name: Publish APK on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          RELEASE_APK="android/app/build/outputs/hisab/hisab-${GITHUB_REF_NAME}-release.apk"
+          gh release create "$GITHUB_REF_NAME" "$RELEASE_APK" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Hisab $GITHUB_REF_NAME" \
+            --generate-notes \
+            || gh release upload "$GITHUB_REF_NAME" "$RELEASE_APK" \
+                 --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Upload release APK and manifest as workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hisab-${{ github.ref_name }}-release
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/hisab/hisab-*-release.apk
+            ${{ runner.temp }}/hisab-update.json
