@@ -59,6 +59,7 @@ jobs:
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
       - name: Configure permanent Hisab release signer
+        # Branch pushes use the permanent release identity; only PRs build debug.
         if: github.event_name != 'pull_request'
         env:
           HISAB_KEYSTORE_B64: ${{ secrets.HISAB_KEYSTORE_B64 }}
