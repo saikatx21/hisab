@@ -65,14 +65,16 @@ the same Codemagic keystore. Setup:
    variable in the `posapi` group. Deploy the Worker after setting the secret.
    This token is only for CI APK publishing; do not use the Cloudflare account
    or R2 management token here.
-5. Pushes to `feat/p6-secure-onboarding` start Android verification in GitHub
-   Actions and a signed build in Codemagic. Pushing a `v*` tag starts a signed
-   release build on both platforms. Whichever reaches the Worker first creates
-   the versioned APK in R2; the other receives the winner result and cannot
-   replace that APK. The Worker advances `latest.json` without rolling back to
-   an older version. GitHub also attaches its signed APK to the GitHub Release.
-   Both release pipelines fail closed if API, signing or publishing credentials
-   are missing.
+5. Pushes to `feat/p6-secure-onboarding` start signed `com.hisab.pos` APK builds
+   in GitHub Actions and Codemagic. They are saved as build artifacts. Pushing
+   a matching `v*` version tag starts the shared OTA release path on both
+   platforms: whichever reaches the Worker first creates the versioned APK in
+   R2; the other cannot replace it. The Worker advances `latest.json` without
+   rolling back to an older version, and GitHub attaches its APK to the GitHub
+   Release. Branch builds do not publish OTA updates because their provider
+   build counters differ; release tags give both platforms the same version
+   code. Pipelines fail closed if API, signing or publishing credentials are
+   missing.
 
 Start a release build on both providers by tagging and pushing a version:
 

@@ -1,4 +1,4 @@
-name: Android verification
+name: Hisab signed Android branch build
 
 on:
   push:
@@ -58,40 +58,50 @@ jobs:
       - name: Install required Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
-      - name: Configure stable Hisab debug signer
+      - name: Configure permanent Hisab release signer
         if: github.event_name != 'pull_request'
         env:
-          HISAB_DEBUG_KEYSTORE_B64: ${{ secrets.HISAB_DEBUG_KEYSTORE_B64 }}
-          HISAB_DEBUG_KEYSTORE_PASSWORD: ${{ secrets.HISAB_DEBUG_KEYSTORE_PASSWORD }}
-          HISAB_DEBUG_KEY_ALIAS: ${{ secrets.HISAB_DEBUG_KEY_ALIAS }}
-          HISAB_DEBUG_KEY_PASSWORD: ${{ secrets.HISAB_DEBUG_KEY_PASSWORD }}
+          HISAB_KEYSTORE_B64: ${{ secrets.HISAB_KEYSTORE_B64 }}
+          HISAB_KEYSTORE_PASSWORD: ${{ secrets.HISAB_KEYSTORE_PASSWORD }}
+          HISAB_KEY_ALIAS: ${{ secrets.HISAB_KEY_ALIAS }}
+          HISAB_KEY_PASSWORD: ${{ secrets.HISAB_KEY_PASSWORD }}
         run: |
-          if [ -z "$HISAB_DEBUG_KEYSTORE_B64" ] && [ -z "$HISAB_DEBUG_KEYSTORE_PASSWORD" ] && [ -z "$HISAB_DEBUG_KEY_ALIAS" ] && [ -z "$HISAB_DEBUG_KEY_PASSWORD" ]; then
-            echo "Stable debug secrets are not configured; using the runner's temporary debug signer."
-            exit 0
-          fi
-          test -n "$HISAB_DEBUG_KEYSTORE_B64" || { echo "HISAB_DEBUG_KEYSTORE_B64 is missing"; exit 1; }
-          test -n "$HISAB_DEBUG_KEYSTORE_PASSWORD" || { echo "HISAB_DEBUG_KEYSTORE_PASSWORD is missing"; exit 1; }
-          test -n "$HISAB_DEBUG_KEY_ALIAS" || { echo "HISAB_DEBUG_KEY_ALIAS is missing"; exit 1; }
-          test -n "$HISAB_DEBUG_KEY_PASSWORD" || { echo "HISAB_DEBUG_KEY_PASSWORD is missing"; exit 1; }
-          printf '%s' "$HISAB_DEBUG_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/hisab-debug.keystore"
-          test -s "$RUNNER_TEMP/hisab-debug.keystore" || { echo "Decoded debug keystore is empty"; exit 1; }
-          chmod 600 "$RUNNER_TEMP/hisab-debug.keystore"
+          set -eu
+          test -n "$HISAB_KEYSTORE_B64" || { echo "HISAB_KEYSTORE_B64 is missing"; exit 1; }
+          test -n "$HISAB_KEYSTORE_PASSWORD" || { echo "HISAB_KEYSTORE_PASSWORD is missing"; exit 1; }
+          test -n "$HISAB_KEY_ALIAS" || { echo "HISAB_KEY_ALIAS is missing"; exit 1; }
+          test -n "$HISAB_KEY_PASSWORD" || { echo "HISAB_KEY_PASSWORD is missing"; exit 1; }
+          printf '%s' "$HISAB_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/hisab-upload.keystore"
+          test -s "$RUNNER_TEMP/hisab-upload.keystore" || { echo "Decoded Hisab keystore is empty"; exit 1; }
+          chmod 600 "$RUNNER_TEMP/hisab-upload.keystore"
           {
-            echo "CM_DEBUG_KEYSTORE_PATH=$RUNNER_TEMP/hisab-debug.keystore"
-            echo "CM_DEBUG_KEYSTORE_PASSWORD=$HISAB_DEBUG_KEYSTORE_PASSWORD"
-            echo "CM_DEBUG_KEY_ALIAS=$HISAB_DEBUG_KEY_ALIAS"
-            echo "CM_DEBUG_KEY_PASSWORD=$HISAB_DEBUG_KEY_PASSWORD"
+            echo "CM_KEYSTORE_PATH=$RUNNER_TEMP/hisab-upload.keystore"
+            echo "CM_KEYSTORE_PASSWORD=$HISAB_KEYSTORE_PASSWORD"
+            echo "CM_KEY_ALIAS=$HISAB_KEY_ALIAS"
+            echo "CM_KEY_PASSWORD=$HISAB_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Run Android tests, assemble debug APK and lint
+      - name: Run pull request tests, assemble debug APK and lint
+        if: github.event_name == 'pull_request'
         working-directory: android
         env:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
           gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug \
-            --build-cache --stacktrace \
+            --no-daemon --build-cache --stacktrace \
+            -PapiBase="${API_BASE:-}" \
+            -PapiToken="${API_TOKEN:-}"
+
+      - name: Run Android tests, assemble signed release APK and lint
+        if: github.event_name != 'pull_request'
+        working-directory: android
+        env:
+          API_BASE: ${{ secrets.API_BASE }}
+          API_TOKEN: ${{ secrets.API_TOKEN }}
+        run: |
+          gradle :app:testDebugUnitTest :app:assembleRelease :app:lintDebug \
+            --no-daemon --build-cache --stacktrace \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
 
@@ -115,11 +125,42 @@ jobs:
             echo "Unexpected status $code — check API_BASE and network."
           fi
 
-      - name: Upload manual-test APK and verification reports
-        if: always()
+      - name: Validate signed Hisab APK and write checksum report
+        if: github.event_name != 'pull_request'
+        run: |
+          set -eu
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK" || { echo "Signed release APK is missing"; exit 1; }
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          AAPT="$SDK_ROOT/build-tools/34.0.0/aapt"
+          APKSIGNER="$SDK_ROOT/build-tools/34.0.0/apksigner"
+          "$AAPT" dump badging "$APK" > "$RUNNER_TEMP/hisab-release-badging.txt"
+          grep -F "package: name='com.hisab.pos'" "$RUNNER_TEMP/hisab-release-badging.txt"
+          ! grep -F "testOnly='true'" "$RUNNER_TEMP/hisab-release-badging.txt"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/hisab-release-signing.txt"
+          grep -Eq 'Verified using v(2|3)(\.1)? scheme \(APK Signature Scheme v(2|3)(\.1)?\): true' "$RUNNER_TEMP/hisab-release-signing.txt"
+          mkdir -p android/app/build/outputs/hisab
+          cp "$APK" "android/app/build/outputs/hisab/hisab-${GITHUB_RUN_NUMBER}-release.apk"
+          sha256sum "android/app/build/outputs/hisab/hisab-${GITHUB_RUN_NUMBER}-release.apk" > "android/app/build/outputs/hisab/hisab-${GITHUB_RUN_NUMBER}-release.sha256"
+
+      - name: Upload signed Hisab APK and verification reports
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: hisab-ui-debug-${{ github.run_number }}
+          name: hisab-${{ github.run_number }}-signed-release
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/hisab/hisab-*-release.apk
+            android/app/build/outputs/hisab/hisab-*.sha256
+            android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/reports/lint-results-debug.html
+
+      - name: Upload pull request debug APK and verification reports
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hisab-pr-debug-${{ github.run_number }}
           retention-days: 3
           if-no-files-found: error
           path: |
