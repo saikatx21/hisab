@@ -100,7 +100,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.createItem.setOnClickListener { showCreateItem() }
         b.viewInactiveItems.setOnClickListener { showInactiveItems() }
         b.viewInactiveItems.setText(R.string.item_view_inactive)
-        b.selectionActive.setOnClickListener { applySelectedAvailability(!isShowingInactive) }
+        b.selectionActive.setOnClickListener { applySelectedAvailability(isShowingInactive) }
         b.selectionDelete.setOnClickListener { confirmSelectedDelete() }
         b.selectionCancel.setOnClickListener { adapter.clearSelection() }
         b.importItems.setOnClickListener {
