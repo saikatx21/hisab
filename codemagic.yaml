@@ -8,18 +8,18 @@
 #      APK automatically on pushes to feat/p2-client-foundation using the
 #      dedicated stable `hisab-debug-key`. Use `android-fast-verify` only when
 #      a signed release APK is required.
-#   4. Create group `posapi` with the deployed Worker URL and till token:
+#   4. Use the existing Codemagic group `posapi` for:
 #        API_BASE  = https://pos-api.your-subdomain.workers.dev
 #        API_TOKEN = the value you set with `wrangler secret put POS_TOKEN`
+#        CLOUDFLARE_API_TOKEN = R2 Object Read & Write, scoped to `pos-images`
+#        CLOUDFLARE_ACCOUNT_ID = account ID from Cloudflare dashboard
+#      Mark the tokens Secure; the account ID is not secret.
 #   5. Create group `github` with:
 #        GH_TOKEN  = a GitHub token with `repo` scope
 #      (github.com/settings/tokens -> fine-grained -> Contents: read+write
 #       on saikatx21/hisab)
 #      Tick "Secure" on all three so they're masked in build logs.
-#   6. Create Codemagic variable group `private-ota` with:
-#        CLOUDFLARE_API_TOKEN = R2 Object Read & Write, scoped to `pos-images`
-#        CLOUDFLARE_ACCOUNT_ID = account ID from Cloudflare dashboard (not secret)
-#      Store the token as Secure. In GitHub repository Settings > Secrets and
+#   6. In GitHub repository Settings > Secrets and
 #      variables > Actions, add the same token as secret `CLOUDFLARE_API_TOKEN`
 #      and the account ID as variable `CLOUDFLARE_ACCOUNT_ID`.
 #   7. Add GitHub Actions secrets `HISAB_KEYSTORE_B64`,
@@ -113,7 +113,6 @@ workflows:
         - hisab-upload-key
       groups:
         - posapi      # API_BASE, API_TOKEN; mark both Secure
-        - private-ota # CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID; mark Secure
 
     cache:
       cache_paths:
@@ -200,8 +199,8 @@ workflows:
             echo "Not a version-tag build; skipping R2 release publishing."
             exit 0
           fi
-          test -n "${CLOUDFLARE_API_TOKEN:-}" || { echo "CLOUDFLARE_API_TOKEN is missing from the private-ota group"; exit 1; }
-          test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "CLOUDFLARE_ACCOUNT_ID is missing from the private-ota group"; exit 1; }
+          test -n "${CLOUDFLARE_API_TOKEN:-}" || { echo "CLOUDFLARE_API_TOKEN is missing from the posapi group"; exit 1; }
+          test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "CLOUDFLARE_ACCOUNT_ID is missing from the posapi group"; exit 1; }
           APK="android/app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
           BADGING="/tmp/hisab-release-badging.txt"
           VERSION_CODE="$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" "$BADGING")"
