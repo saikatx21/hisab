@@ -59,21 +59,26 @@ the same Codemagic keystore. Setup:
    backup in a secure location separate from the repository.
 3. Ensure `posapi` contains the deployed Worker URL (`API_BASE`) and till token
    (`API_TOKEN`, same as Cloudflare `POS_TOKEN`), both secrets as appropriate.
-4. Manually start `android-fast-verify` after the keystore is uploaded. It runs
-   Android tests and assembles a signed Hisab release APK; it does not publish an
-   app-store release. The workflow fails closed if API or signing values are
-   missing.
-5. Download the only APK artifact named `hisab-v*-release.apk` from the tagged
-   `android-fast-verify` build (not a debug APK or the artifact ZIP), install
-   alongside the old POS app, and use the new Hisab keystore for every future
-   Hisab update. Tag builds now expose only this validated APK and a manifest
-   report; the workflow fails if the package, signature, alignment or archive is
-   invalid.
+4. Create one random, private `OTA_PUBLISH_TOKEN`. Set it as a Worker secret
+   with `wrangler secret put OTA_PUBLISH_TOKEN`, then add the same value as a
+   GitHub Actions secret named `OTA_PUBLISH_TOKEN` and as a Secure Codemagic
+   variable in the `posapi` group. Deploy the Worker after setting the secret.
+   This token is only for CI APK publishing; do not use the Cloudflare account
+   or R2 management token here.
+5. Pushes to `feat/p6-secure-onboarding` start Android verification in GitHub
+   Actions and a signed build in Codemagic. Pushing a `v*` tag starts a signed
+   release build on both platforms. Whichever reaches the Worker first creates
+   the versioned APK in R2; the other receives the winner result and cannot
+   replace that APK. The Worker advances `latest.json` without rolling back to
+   an older version. GitHub also attaches its signed APK to the GitHub Release.
+   Both release pipelines fail closed if API, signing or publishing credentials
+   are missing.
 
-The existing `android-debug` workflow is an opt-in release path for tagged builds:
+Start a release build on both providers by tagging and pushing a version:
 
 ```bash
-git tag v1.0 && git push origin v1.0
+# First update android/version.json to the new versionName, then use the same version here.
+git tag v1.1.12 && git push origin v1.1.12
 ```
 
 Open that release page on the phone and install the `.apk` directly.

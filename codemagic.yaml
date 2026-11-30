@@ -11,27 +11,19 @@
 #   4. Use the existing Codemagic group `posapi` for:
 #        API_BASE  = https://pos-api.your-subdomain.workers.dev
 #        API_TOKEN = the value you set with `wrangler secret put POS_TOKEN`
-#        CLOUDFLARE_API_TOKEN = R2 Object Read & Write, scoped to `pos-images`
-#        CLOUDFLARE_ACCOUNT_ID = account ID from Cloudflare dashboard
-#      Mark the tokens Secure; the account ID is not secret.
-#   5. Create group `github` with:
-#        GH_TOKEN  = a GitHub token with `repo` scope
-#      (github.com/settings/tokens -> fine-grained -> Contents: read+write
-#       on saikatx21/hisab)
-#      Tick "Secure" on all three so they're masked in build logs.
-#   6. In GitHub repository Settings > Secrets and
-#      variables > Actions, add the same token as secret `CLOUDFLARE_API_TOKEN`
-#      and the account ID as variable `CLOUDFLARE_ACCOUNT_ID`.
-#   7. Add GitHub Actions secrets `HISAB_KEYSTORE_B64`,
+#        OTA_PUBLISH_TOKEN = the private CI upload token configured on Worker
+#      Mark API_TOKEN and OTA_PUBLISH_TOKEN Secure.
+#   5. Add GitHub Actions secret `OTA_PUBLISH_TOKEN` with the same value.
+#   6. Add GitHub Actions secrets `HISAB_KEYSTORE_B64`,
 #      `HISAB_KEYSTORE_PASSWORD`, `HISAB_KEY_ALIAS`, `HISAB_KEY_PASSWORD`,
 #      `API_BASE`, and `API_TOKEN`. The keystore must be the same permanent
 #      `hisab-upload-key` used by Codemagic (alias `hisab-upload`).
-#   8. Under Team settings > codemagic.yaml settings > Code signing identities
+#   7. Under Team settings > codemagic.yaml settings > Code signing identities
 #      > Android keystores, upload a new Hisab-only keystore with reference name
 #      `hisab-upload-key` and key alias `hisab-upload`. Keep a secure backup.
 #      Do not use the unrelated Sankar key.
-#   9. Start `android-fast-verify` only after the keystore has been uploaded.
-#  10. Upload a second Android keystore with reference name
+#   8. Start `android-fast-verify` only after the keystore has been uploaded.
+#   9. Upload a second Android keystore with reference name
 #      `hisab-debug-key`, using alias `hisab-debug` and its own passwords. This
 #      key is only for the `com.hisab.pos.debug` UI-test package, so it must
 #      never replace `hisab-upload-key`. Generate it privately with keytool and
@@ -43,8 +35,8 @@
 # permanent `hisab-upload-key` and free individual-plan
 # `mac_mini_m2`.
 # Linux X2 is faster but requires a billing-enabled Codemagic plan.
-# Push a v* tag     -> GitHub Actions attaches the APK to GitHub Releases and
-# publishes the private OTA objects to the same `pos-images` R2 bucket.
+# Push a v* tag     -> both providers build; the first upload wins in private
+#                      `pos-images` R2. GitHub Actions also creates the release.
 
 workflows:
   android-ui-verify:
@@ -112,7 +104,7 @@ workflows:
         # Codemagic identity reference: hisab-upload-key; its key alias is hisab-upload.
         - hisab-upload-key
       groups:
-        - posapi      # API_BASE, API_TOKEN; mark both Secure
+        - posapi      # API_BASE, API_TOKEN and secure OTA_PUBLISH_TOKEN
 
     cache:
       cache_paths:
@@ -192,15 +184,14 @@ workflows:
             shasum -a 256 "$OUT"
           } > "app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release-manifest.txt"
 
-      - name: Publish private in-app update to R2
+      - name: Publish private in-app update through Worker
         script: |
           set -eu
           if [ -z "${CM_TAG:-}" ]; then
             echo "Not a version-tag build; skipping R2 release publishing."
             exit 0
           fi
-          test -n "${CLOUDFLARE_API_TOKEN:-}" || { echo "CLOUDFLARE_API_TOKEN is missing from the posapi group"; exit 1; }
-          test -n "${CLOUDFLARE_ACCOUNT_ID:-}" || { echo "CLOUDFLARE_ACCOUNT_ID is missing from the posapi group"; exit 1; }
+          test -n "${OTA_PUBLISH_TOKEN:-}" || { echo "OTA_PUBLISH_TOKEN is missing from the posapi group"; exit 1; }
           APK="android/app/build/outputs/hisab/hisab-${CM_TAG:-codemagic}-release.apk"
           BADGING="/tmp/hisab-release-badging.txt"
           VERSION_CODE="$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" "$BADGING")"
@@ -217,13 +208,15 @@ workflows:
               "release_notes": "",
           }, separators=(",", ":")))
           PY
-          npm ci --prefix worker --ignore-scripts --no-audit --no-fund
-          worker/node_modules/.bin/wrangler r2 object put "pos-images/releases/${VERSION_CODE}.apk" \
-            --file "$APK" --content-type application/vnd.android.package-archive --remote \
-            --config worker/wrangler.jsonc
-          worker/node_modules/.bin/wrangler r2 object put pos-images/releases/latest.json \
-            --file /tmp/hisab-update.json --content-type application/json --remote \
-            --config worker/wrangler.jsonc
+          curl --fail-with-body --silent --show-error --request PUT \
+            "${API_BASE%/}/client-update/publish" \
+            --header "Authorization: Bearer $OTA_PUBLISH_TOKEN" \
+            --header "Content-Type: application/vnd.android.package-archive" \
+            --header "X-Hisab-Version-Code: $VERSION_CODE" \
+            --header "X-Hisab-Version-Name: $VERSION_NAME" \
+            --header "X-Hisab-SHA256: $SHA256" \
+            --header "X-Hisab-Release-Source: codemagic" \
+            --data-binary "@$APK"
 
     artifacts:
       - android/app/build/outputs/hisab/hisab-*.apk

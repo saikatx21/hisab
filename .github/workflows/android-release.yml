@@ -60,18 +60,16 @@ jobs:
             echo "CM_KEY_PASSWORD=$HISAB_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Require API and R2 publishing credentials
+      - name: Require API and OTA publishing credentials
         env:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}
         run: |
           set -eu
           test -n "$API_BASE" || { echo "API_BASE is missing"; exit 1; }
           test -n "$API_TOKEN" || { echo "API_TOKEN is missing"; exit 1; }
-          test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_API_TOKEN is missing"; exit 1; }
-          test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "CLOUDFLARE_ACCOUNT_ID is missing"; exit 1; }
+          test -n "$OTA_PUBLISH_TOKEN" || { echo "OTA_PUBLISH_TOKEN is missing"; exit 1; }
 
       - name: Run Android tests and assemble signed release APK
         working-directory: android
@@ -115,22 +113,22 @@ jobs:
           printf 'VERSION_CODE=%s\nVERSION_NAME=%s\nSHA256=%s\nRELEASE_APK=%s\n' \
             "$VERSION_CODE" "$VERSION_NAME" "$SHA256" "$RELEASE_APK" >> "$GITHUB_ENV"
 
-      - name: Publish versioned APK and latest manifest to R2
-        working-directory: worker
+      - name: Publish APK to first-writer-wins OTA endpoint
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          API_BASE: ${{ secrets.API_BASE }}
+          OTA_PUBLISH_TOKEN: ${{ secrets.OTA_PUBLISH_TOKEN }}
         run: |
           set -eu
           RELEASE_APK="$GITHUB_WORKSPACE/android/app/build/outputs/hisab/hisab-${GITHUB_REF_NAME}-release.apk"
-          UPDATE_MANIFEST="$RUNNER_TEMP/hisab-update.json"
-          npm ci --ignore-scripts --no-audit --no-fund
-          ./node_modules/.bin/wrangler r2 object put "pos-images/releases/${VERSION_CODE}.apk" \
-            --file "$RELEASE_APK" --content-type application/vnd.android.package-archive --remote \
-            --config wrangler.jsonc
-          ./node_modules/.bin/wrangler r2 object put pos-images/releases/latest.json \
-            --file "$UPDATE_MANIFEST" --content-type application/json --remote \
-            --config wrangler.jsonc
+          curl --fail-with-body --silent --show-error --request PUT \
+            "${API_BASE%/}/client-update/publish" \
+            --header "Authorization: Bearer $OTA_PUBLISH_TOKEN" \
+            --header "Content-Type: application/vnd.android.package-archive" \
+            --header "X-Hisab-Version-Code: $VERSION_CODE" \
+            --header "X-Hisab-Version-Name: $VERSION_NAME" \
+            --header "X-Hisab-SHA256: $SHA256" \
+            --header "X-Hisab-Release-Source: github-actions" \
+            --data-binary "@$RELEASE_APK"
 
       - name: Publish APK on GitHub Releases
         env:

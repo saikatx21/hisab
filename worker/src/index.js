@@ -92,7 +92,7 @@ import {
   AuthError,
 } from './userauth.js';
 import { planReturn, RefundRejection } from './refunds.js';
-import { clientUpdateManifestFromBucket, clientUpdateApk } from './client-update.js';
+import { clientUpdateManifestFromBucket, clientUpdateApk, publishClientUpdate } from './client-update.js';
 import { buildCompanyExport, encodeCompanyExportXls } from './company-export.js';
 import { encryptField, decryptField, isEncryptedField, FieldCryptoError } from './crypto.js';
 import { sendEmail, otpEmailBody, EmailError } from './email.js';
@@ -121,6 +121,14 @@ export default {
     const method = request.method;
 
     if (method === 'OPTIONS') return new Response(null, { headers: cors() });
+    if (pathname === '/client-update/publish' && method === 'PUT') {
+      try {
+        return await publishClientUpdate(request, env);
+      } catch (error) {
+        console.error('client update publish failed:', error?.message ?? error);
+        return json({ error: 'release upload failed' }, 500);
+      }
+    }
 
     try {
       // Only the established till/admin credentials are active. The draft
