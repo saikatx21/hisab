@@ -1163,7 +1163,15 @@ object PosApi {
             .post(bytes.toRequestBody(contentType.toMediaType()))
             .build()
         return runCatching {
-            http.newCall(req).execute().use { res ->
+            // Workbook validation may involve many sequential D1 reads. Give
+            // item imports a longer budget without slowing ordinary POS calls.
+            http.newBuilder()
+                .callTimeout(2, TimeUnit.MINUTES)
+                .readTimeout(2, TimeUnit.MINUTES)
+                .writeTimeout(1, TimeUnit.MINUTES)
+                .build()
+                .newCall(req)
+                .execute().use { res ->
                 val raw = res.body?.string().orEmpty()
                 val body = runCatching { JSONObject(raw) }.getOrNull()
                 if (!res.isSuccessful) {
