@@ -1142,7 +1142,7 @@ object PosApi {
             val warnings: List<ImportRowIssue> = emptyList(),
         ) : ItemImportResult()
         object NotSignedIn : ItemImportResult()
-        object NetworkError : ItemImportResult()
+        data class NetworkError(val message: String) : ItemImportResult()
         data class Rejected(
             val code: Int,
             val message: String,
@@ -1206,7 +1206,9 @@ object PosApi {
                     warnings = importRowIssues(body, "warnings") + importRowIssues(body, "value_mismatches"),
                 )
             }
-        }.getOrDefault(ItemImportResult.NetworkError)
+        }.getOrElse { error ->
+            ItemImportResult.NetworkError(error.message ?: error::class.java.simpleName)
+        }
     }
 
     sealed class PartyImportResult {

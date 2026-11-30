@@ -433,8 +433,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     is PosApi.ItemImportResult.Ok -> showImportReport(getString(R.string.item_import_preview_failed))
                     PosApi.ItemImportResult.NotSignedIn ->
                         showImportReport(getString(R.string.item_import_requires_admin))
-                    PosApi.ItemImportResult.NetworkError ->
-                        showImportReport(getString(R.string.stock_refresh_failed))
+                    is PosApi.ItemImportResult.NetworkError ->
+                        showImportReport(getString(R.string.item_import_failed, result.message))
                     is PosApi.ItemImportResult.Rejected -> showImportReport(
                         getString(R.string.item_import_failed, ImportReportPolicy.failureText(result.message, result.issues)),
                     )
@@ -520,8 +520,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     }
                     PosApi.ItemImportResult.NotSignedIn ->
                         showImportReport(getString(R.string.item_import_requires_admin))
-                    PosApi.ItemImportResult.NetworkError ->
-                        showImportReport(getString(R.string.stock_refresh_failed))
+                    is PosApi.ItemImportResult.NetworkError ->
+                        showImportReport(getString(R.string.item_import_failed, result.message))
                     is PosApi.ItemImportResult.Rejected ->
                         showImportReport(
                             getString(
