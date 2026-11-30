@@ -5,6 +5,10 @@ import android.net.Uri
 import android.view.View
 import android.view.WindowManager
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
@@ -389,17 +393,31 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     private fun showUnifiedItemImport() {
-        val reconciliation = booleanArrayOf(false)
+        val context = requireContext()
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val reconcileStock = CheckBox(context).apply {
+            text = getString(R.string.item_import_reconcile_option)
+            isChecked = false
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val instructions = TextView(context).apply {
+            text = getString(R.string.item_import_format)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+            addView(reconcileStock)
+            addView(instructions)
+        }
+        val scroll = ScrollView(context).apply { addView(content) }
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.item_import)
-            .setMessage(R.string.item_import_format)
-            .setMultiChoiceItems(
-                arrayOf(getString(R.string.item_import_reconcile_option)),
-                reconciliation,
-            ) { _, which, checked -> reconciliation[which] = checked }
+            .setView(scroll)
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.choose_file) { _, _ ->
-                pendingReconcileExistingStock = reconciliation[0]
+                pendingReconcileExistingStock = reconcileStock.isChecked
                 launchDocumentPicker {
                     importItemsLauncher.launch(arrayOf(
                         "text/csv", "application/csv", "application/vnd.ms-excel",
