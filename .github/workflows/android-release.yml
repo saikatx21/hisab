@@ -77,7 +77,7 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace \
+          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --build-cache --stacktrace \
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
 

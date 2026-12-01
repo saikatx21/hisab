@@ -140,7 +140,7 @@ workflows:
       - name: Android tests and signed Hisab APK
         working_directory: android
         script: |
-          gradle test assembleRelease --no-daemon \
+          gradle test assembleRelease --no-daemon --build-cache \
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
 
