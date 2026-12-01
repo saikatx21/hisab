@@ -816,7 +816,14 @@ object PosApi {
         return runCatching {
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
-                val arr = JSONArray(res.body?.string().orEmpty())
+                val payload = res.body?.string().orEmpty()
+                // The Worker returns {"companies": [...]}. Accept the old bare
+                // array shape too so older deployments remain compatible.
+                val arr = if (payload.trimStart().startsWith("[")) {
+                    JSONArray(payload)
+                } else {
+                    JSONObject(payload).optJSONArray("companies") ?: return@use null
+                }
                 List(arr.length()) { i ->
                     val o = arr.getJSONObject(i)
                     LinkedCompany(
