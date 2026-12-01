@@ -173,12 +173,16 @@ ksp {
     arg(RoomSchemaArgProvider(File(projectDir, "schemas")))
 }
 
-// Room exports schemas beside its checked-in inputs, and this CI run restored
-// Gradle cache entries before KSP encountered an empty schema. Avoid replaying
-// KSP task outputs while that failure is investigated; keep dependency caching.
+// Room exports schemas beside its checked-in inputs. The current version's
+// snapshot is generated when KSP first runs, so don't let variants race to
+// create/read that shared file. In verification builds, debug KSP is already a
+// dependency of unit tests and lint; run it before release KSP.
 tasks.configureEach {
     if (name.startsWith("ksp") && name.endsWith("Kotlin")) {
         outputs.cacheIf("Room schema exports must not be replayed from build cache") { false }
+    }
+    if (name == "kspReleaseKotlin") {
+        mustRunAfter("kspDebugKotlin")
     }
 }
 

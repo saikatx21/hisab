@@ -11,11 +11,14 @@
   and Material 3 components are reused. Sale, payment, ledger, sync, and API
   behavior remain on the existing paths. CI for `ad40eea` failed in
   `kspReleaseKotlin` with Room's `Empty schema file` while deserializing the
-  exported Room schema. The job restored Gradle cache entries from the preceding
-  release. KSP task output caching is now disabled while dependency caching stays
-  enabled; a fresh CI run must verify whether this prevents the empty-schema
-  replay. The precise origin of the empty file is not proven. This checkout has
-  no Android Gradle wrapper or local Java/Gradle executable for a local build.
+  exported Room schema. The follow-up run on `16a6666` failed the same way
+  despite disabling KSP task output caching. The Room database is version 6 but
+  the checked-in schema history has no version-6 snapshot; debug and release KSP
+  share the schema output directory. KSP cache remains disabled and
+  `kspReleaseKotlin` is now ordered after `kspDebugKotlin`, which is already
+  required by the verification job's debug tests and lint. A fresh CI run must
+  verify the ordering resolves the empty-file race. This checkout has no Android
+  Gradle wrapper or local Java/Gradle executable for a local build.
 
 - OTA release: prepared version `1.1.14` and pushed tag `v1.1.14` at commit `aabf491b7e640c57625543e2d51aefaea62ada7d`. GitHub signed release workflow #46721082550 completed successfully; it uploaded the release APK and passed its R2 OTA publish step. Release APK SHA-256: `efdf30116cb345633955ef6f708b14f47ab8c0101ae1a0f843dfddaefb04d9c6`. See https://github.com/saikatx21/hisab/releases/tag/v1.1.14. The Codemagic workflow is configured for `v*` tags, but its run status is not exposed in this session.
 
