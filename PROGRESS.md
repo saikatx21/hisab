@@ -1,8 +1,10 @@
 # POS Hybrid — Development Progress Tracker
 
-## Current resume card — Item and stock parity / Android catalogue — 2026-12-01
+## Current resume card — Item and stock parity / Android catalogue — 2026-12-02
 
 **Phase:** 6. **Branch:** `feat/p6-secure-onboarding`.
+
+- OTA diagnosis: GitHub Actions run #83 was a successful feature-branch verification build; it did not publish to R2. The latest production release is `v1.1.13`. Prepared `1.1.14` as the next version; only a matching `v1.1.14` tag triggers the signed production release and OTA publishers.
 
 - Added Android Books entries for stock summary, stock by category, low stock,
   stock detail, item sales/purchases with returns and recorded FIFO gross profit,
