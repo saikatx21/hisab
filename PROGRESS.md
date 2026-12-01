@@ -4,7 +4,7 @@
 
 **Phase:** 6. **Branch:** `feat/p6-secure-onboarding`.
 
-- OTA diagnosis: GitHub Actions run #83 was a successful feature-branch verification build; it did not publish to R2. The latest production release is `v1.1.13`. Prepared `1.1.14` as the next version; only a matching `v1.1.14` tag triggers the signed production release and OTA publishers.
+- OTA release: prepared version `1.1.14` and pushed tag `v1.1.14` at commit `aabf491b7e640c57625543e2d51aefaea62ada7d`. GitHub signed release workflow #46721082550 completed successfully; it uploaded the release APK and passed its R2 OTA publish step. Release APK SHA-256: `efdf30116cb345633955ef6f708b14f47ab8c0101ae1a0f843dfddaefb04d9c6`. See https://github.com/saikatx21/hisab/releases/tag/v1.1.14. The Codemagic workflow is configured for `v*` tags, but its run status is not exposed in this session.
 
 - Added Android Books entries for stock summary, stock by category, low stock,
   stock detail, item sales/purchases with returns and recorded FIFO gross profit,
