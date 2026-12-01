@@ -173,6 +173,15 @@ ksp {
     arg(RoomSchemaArgProvider(File(projectDir, "schemas")))
 }
 
+// Room exports schemas beside its checked-in inputs, and this CI run restored
+// Gradle cache entries before KSP encountered an empty schema. Avoid replaying
+// KSP task outputs while that failure is investigated; keep dependency caching.
+tasks.configureEach {
+    if (name.startsWith("ksp") && name.endsWith("Kotlin")) {
+        outputs.cacheIf("Room schema exports must not be replayed from build cache") { false }
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
