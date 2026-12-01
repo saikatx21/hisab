@@ -86,7 +86,11 @@ class BookReportPresentationTest {
         assertTrue(summary.metadata.any { it == ReportValue.Status(R.string.report_low_stock, com.example.pos.ui.shell.StatusTone.WARNING) })
         val lowStock = build(BookReportKind.LOW_STOCK, payload).sections.single().rows.single()
         assertTrue(lowStock.fields.any { it.label == R.string.report_minimum_stock_qty && it.value == ReportValue.Text("3") })
-        val detail = build(BookReportKind.STOCK_DETAIL, payload).sections.single().rows.single()
+        val detailReport = build(BookReportKind.STOCK_DETAIL, payload)
+        assertTrue(detailReport.metrics.any {
+            it.label == R.string.report_closing_quantity && it.value == ReportValue.Text("7")
+        })
+        val detail = detailReport.sections.single().rows.single()
         assertTrue(detail.fields.any { it.label == R.string.report_stock_in && it.value == ReportValue.Text("4.25") })
         assertTrue(detail.fields.any { it.label == R.string.report_stock_out && it.value == ReportValue.Text("3.875") })
         assertEquals(ReportValue.Text("Return to stock"), detail.details.single().title)

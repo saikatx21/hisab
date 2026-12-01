@@ -35,12 +35,14 @@
   failure means that an empty version-6 schema file is present in the CI input
   folder at processing time. Its source (checkout, cache, or processor output)
   remains undetermined; don't fabricate a snapshot or delete it without locating
-  that source. The app has no `@AutoMigration` declarations. The KSP schema option
-  is now provided through Gradle's `CommandLineArgumentProvider`
-  with the schema directory declared as a relative-path-sensitive input, matching
-  Android's documented setup for correct incremental and cached builds. This
-  specifically invalidates stale KSP cache entries when the Room schema changes;
-  the Android build still needs CI verification.
+  that source. The app has no `@AutoMigration` declarations. After the KSP schema
+  option was changed to Gradle's `CommandLineArgumentProvider` with the schema
+  directory declared as an input, run #82 completed both `kspDebugKotlin` and
+  `kspReleaseKotlin`; the build proceeded to Kotlin compilation. It then found a
+  `ReportValue.Text` passed to a helper requiring `ReportValue.Rupees` at
+  `BookReportPresentation.kt:1018`. The closing-quantity metric now constructs a
+  `ReportField` directly, and `BookReportPresentationTest` checks that its value
+  stays text. A new CI run is needed to verify compilation and the regression test.
   REA was rerun against the supplied Vyapar APK (SHA-256
   `0689182b2d5a0e5a5db8bb67a4c103da69037fefe96020c5b5cdf5630b4b9de7`); its report
   inventory confirms stock summary/detail/transfer, item detail, item P&L and

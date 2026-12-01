@@ -1015,7 +1015,7 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
         metrics = listOfNotNull(
             totals?.paise("value_paise")?.let { metric(R.string.report_stock_value, ReportValue.ofPaise(it)) },
             if (kind == BookReportKind.STOCK_DETAIL) (totals?.quantity("qty") ?: totals?.quantity("closing_qty"))?.let {
-                metric(R.string.report_closing_quantity, ReportValue.Text(it))
+                ReportField(R.string.report_closing_quantity, ReportValue.Text(it))
             } else null,
         ),
         sections = listOf(ReportSection(R.string.report_stock_items, rows)),
