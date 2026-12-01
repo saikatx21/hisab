@@ -1,3 +1,9 @@
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.process.CommandLineArgumentProvider
+import java.io.File
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -62,6 +68,16 @@ val taggedVersionCode = taggedReleaseVersionCode()
 val versionIncrement = if (taggedVersionCode == null) buildIncrement() else 0
 val appVersionCode = taggedVersionCode ?: (baseVersionCode + versionIncrement)
 val appVersionName = baseVersionName
+
+/** Declares Room's schema directory as a Gradle input for correct cached KSP builds. */
+class RoomSchemaArgProvider(
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    val schemaDir: File,
+) : CommandLineArgumentProvider {
+    override fun asArguments(): Iterable<String> =
+        listOf("room.schemaLocation=${schemaDir.path}")
+}
 
 android {
     namespace = "com.example.pos"
@@ -154,7 +170,7 @@ android {
  * Also silences the "Schema export directory was not provided" build warning.
  */
 ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
+    arg(RoomSchemaArgProvider(File(projectDir, "schemas")))
 }
 
 dependencies {

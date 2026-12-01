@@ -25,9 +25,27 @@
   selected Hisab item and report dates, and leaves stock valuation/posting logic
   untouched. Regression tests cover item filtering and totals; Android compilation
   is not verified locally because this Windows checkout has no Java or Gradle
-  wrapper. GitHub run #80 for commit `920181e` failed in the Gradle step; its public
-  annotations show only a secondary missing-artifact upload error, so the original
-  Gradle diagnostic is still needed from the repository owner's run log.
+  wrapper. GitHub Actions runs #80 and #81 failed in Gradle. The authenticated
+  run #81 job log shows `e: [ksp] java.lang.IllegalStateException: Empty schema
+  file` from `SchemaBundle.deserialize(SchemaBundle.kt:69)`, called by
+  `Database.exportSchema(Database.kt:110)`. Room 2.6.1 reads the current database
+  version's JSON from its configured schema input folder before deciding whether
+  to write the output. `PosDb` is version 6, while the failed commit contains only
+  schema snapshots 2, 3, and 5; the expected `6.json` is absent from Git, so the
+  failure means that an empty version-6 schema file is present in the CI input
+  folder at processing time. Its source (checkout, cache, or processor output)
+  remains undetermined; don't fabricate a snapshot or delete it without locating
+  that source. The app has no `@AutoMigration` declarations. The KSP schema option
+  is now provided through Gradle's `CommandLineArgumentProvider`
+  with the schema directory declared as a relative-path-sensitive input, matching
+  Android's documented setup for correct incremental and cached builds. This
+  specifically invalidates stale KSP cache entries when the Room schema changes;
+  the Android build still needs CI verification.
+  REA was rerun against the supplied Vyapar APK (SHA-256
+  `0689182b2d5a0e5a5db8bb67a4c103da69037fefe96020c5b5cdf5630b4b9de7`); its report
+  inventory confirms stock summary/detail/transfer, item detail, item P&L and
+  item-wise discount classes. This analysis is static; runtime behavior is not
+  established.
 - Fixed the Android catalogue quantity truncation: API stock parses exactly into
   integer milli-units, Room 5→6 converts cached whole quantities, display retains
   up to three decimals, and whole-unit offline sales decrement 1,000 milli-units.
