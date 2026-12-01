@@ -34,18 +34,28 @@
   Worker/D1 fixed-point schema and ledger paths.
 - REA inventoried `apk/Vyapar v31.0.1 (Premium).apk` (9,847 ZIP entries;
   SHA-256 `0689182b2d5a0e5a5db8bb67a4c103da69037fefe96020c5b5cdf5630b4b9de7`).
-  Static resources confirm item summary, stock detail, category stock, transfer,
-  low-stock, item import/export and unit-conversion screens. REA JADX is now set up
-  with a verified JAR and full JDK; class inventory confirms the item-by-party,
-  item stock tracking and item profit/loss report activities. Several method bodies
-  remain unavailable from JADX, and runtime behavior still needs device confirmation.
+  JADX confirms dedicated item detail, item-by-party, item/category sales and stock,
+  stock tracking/detail/transfer, low-stock, item profit/loss and item-wise discount
+  reports. Hisab now covers the first eight through saved-data report surfaces and
+  quick actions. The reference also contains unit-conversion screens, but that
+  changes inventory quantities/valuation and is not specified in the current
+  functional spec, so it is not being inferred into this ledger model. Some APK
+  method bodies are unavailable from JADX; analysis is static and runtime behavior
+  still needs device confirmation.
 - Added migration `0052_item_party_attribution.sql` and `GET /reports/item-party-activity`.
   New sales retain an optional same-company customer link and purchases a validated
   supplier link; historical credit sale links backfill from `party_invoices`. Historical
   purchases without stable party IDs are displayed as unattributed, never matched by name.
 - Item details can open the item-filtered party activity report; Books lists the full
   report. It reads saved transaction values and does not change posting, tax, FIFO
-  valuation or balances. The migration is additive and has not been applied remotely.
+  valuation or balances. Migration `0052_item_party_attribution.sql` was applied to
+  the remote D1 database and Worker version `7f352197-e3a6-4dd8-8d7a-e60b596c07bf`
+  was deployed. Wrangler subsequently reported no pending remote migrations.
+- **Open item-report gap:** the reference APK includes an item-wise discount report,
+  but `sale_lines` stores no applied discount amount and sales posting does not
+  currently apply the item-master discount fields. Do not fabricate report values.
+  Adding this report requires an approved discount calculation and tax-base treatment
+  before any sale-posting or schema change; awaiting CA-confirmed owner direction.
 - Worker item/category/import/API tests passed 105/105:
   `node --test test/items.test.js test/bulkimport.test.js test/bulk-import-http.test.js test/api-recovery.test.js`.
   Worker stock/report suites passed 67/67 for quantity, FIFO, stock reports,
