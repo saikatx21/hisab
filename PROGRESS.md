@@ -24,7 +24,10 @@
   This reads the existing company-scoped adjustment endpoint, filters by the
   selected Hisab item and report dates, and leaves stock valuation/posting logic
   untouched. Regression tests cover item filtering and totals; Android compilation
-  is still pending in cloud CI because this Windows checkout has no Java or Gradle wrapper.
+  is not verified locally because this Windows checkout has no Java or Gradle
+  wrapper. GitHub run #80 for commit `920181e` failed in the Gradle step; its public
+  annotations show only a secondary missing-artifact upload error, so the original
+  Gradle diagnostic is still needed from the repository owner's run log.
 - Fixed the Android catalogue quantity truncation: API stock parses exactly into
   integer milli-units, Room 5→6 converts cached whole quantities, display retains
   up to three decimals, and whole-unit offline sales decrement 1,000 milli-units.

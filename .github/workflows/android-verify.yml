@@ -150,7 +150,7 @@ jobs:
         with:
           name: hisab-${{ github.run_number }}-signed-release
           retention-days: 14
-          if-no-files-found: error
+          if-no-files-found: warn
           path: |
             android/app/build/outputs/hisab/hisab-*-release.apk
             android/app/build/outputs/hisab/hisab-*.sha256
@@ -163,7 +163,7 @@ jobs:
         with:
           name: hisab-pr-debug-${{ github.run_number }}
           retention-days: 3
-          if-no-files-found: error
+          if-no-files-found: warn
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/reports/tests/testDebugUnitTest/
