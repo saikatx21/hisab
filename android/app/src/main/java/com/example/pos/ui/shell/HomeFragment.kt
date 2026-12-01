@@ -32,8 +32,12 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
         )
 
         b.homeSearchEntry.root.setOnClickListener { shell.openSearch() }
+        b.homeSellAction.root.contentDescription = getString(R.string.home_sell_title)
+        b.homeSellAction.root.setOnClickListener {
+            shell.navigateTo(ShellDestination.SELL)
+        }
+        b.homeSyncStatus.setOnClickListener { shell.openSalesQueue() }
 
-        quickAction(b.qaSell, R.drawable.ic_nav_sell, R.string.qa_sell, R.string.qa_sell_hint, ShellDestination.SELL)
         quickAction(b.qaStock, R.drawable.ic_nav_stock, R.string.qa_stock, R.string.qa_stock_hint, ShellDestination.STOCK)
         quickAction(b.qaBooks, R.drawable.ic_nav_books, R.string.qa_books, R.string.qa_books_hint, ShellDestination.BOOKS)
         quickAction(b.qaMore, R.drawable.ic_palette, R.string.qa_settings, R.string.qa_settings_hint, ShellDestination.MORE)
@@ -41,10 +45,10 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
             shell.navigateTo(ShellDestination.STOCK)
         }
         b.dashboardSnapshot.snapshotPendingMetric.setOnClickListener {
-            shell.navigateTo(ShellDestination.SELL)
+            shell.openSalesQueue()
         }
         b.dashboardSnapshot.snapshotRejectedMetric.setOnClickListener {
-            shell.navigateTo(ShellDestination.SELL)
+            shell.openSalesQueue()
         }
     }
 
@@ -81,6 +85,7 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
     }
 
     private fun renderSnapshotLoading() {
+        b.homeSyncStatusText.setText(R.string.home_sync_checking)
         with(b.dashboardSnapshot) {
             snapshotProgress.isVisible = true
             snapshotLoading.isVisible = true
@@ -90,6 +95,11 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
     }
 
     private fun renderSnapshot(cachedItems: Int, pendingSales: Int, rejectedSales: Int) {
+        b.homeSyncStatusText.text = when {
+            rejectedSales > 0 -> getString(R.string.home_sync_rejected, rejectedSales)
+            pendingSales > 0 -> getString(R.string.home_sync_pending, pendingSales)
+            else -> getString(R.string.home_sync_clear)
+        }
         with(b.dashboardSnapshot) {
             snapshotProgress.isVisible = false
             snapshotLoading.isVisible = false
@@ -114,6 +124,7 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
     }
 
     private fun renderSnapshotError() {
+        b.homeSyncStatusText.setText(R.string.home_sync_error)
         with(b.dashboardSnapshot) {
             snapshotProgress.isVisible = false
             snapshotLoading.isVisible = false

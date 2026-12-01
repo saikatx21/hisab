@@ -4,6 +4,15 @@
 
 **Phase:** 6. **Branch:** `feat/p6-secure-onboarding`.
 
+- Approved Phase 6 native Home/POS redesign is being implemented from
+  `designs/final/index.html`: Home prioritizes a one-tap sale and visible local
+  queue state; POS puts the current sale and charge controls before the catalogue,
+  with category chips and persistent checkout feedback. Existing Navi font assets
+  and Material 3 components are reused. Sale, payment, ledger, sync, and API
+  behavior remain on the existing paths. This implementation has not been built
+  or tested yet; the Android Gradle wrapper is absent from this checkout and the
+  local Java/Gradle toolchain was not available to verify it.
+
 - OTA release: prepared version `1.1.14` and pushed tag `v1.1.14` at commit `aabf491b7e640c57625543e2d51aefaea62ada7d`. GitHub signed release workflow #46721082550 completed successfully; it uploaded the release APK and passed its R2 OTA publish step. Release APK SHA-256: `efdf30116cb345633955ef6f708b14f47ab8c0101ae1a0f843dfddaefb04d9c6`. See https://github.com/saikatx21/hisab/releases/tag/v1.1.14. The Codemagic workflow is configured for `v*` tags, but its run status is not exposed in this session.
 
 - Added Android Books entries for stock summary, stock by category, low stock,

@@ -1,0 +1,14 @@
+/* Hisab Roadside Bold / Counter Rhythm. Reference tokens for native Android design implementation. */
+@font-face{font-family:NaviHeadline;src:url('android/app/src/main/res/font/navi_headline_regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:NaviBody;src:url('android/app/src/main/res/font/navi_body_regular.ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:NaviBody;src:url('android/app/src/main/res/font/navi_body_demibold.ttf') format('truetype');font-weight:600 900;font-display:swap}
+:root{
+  --hisab-ink:#101B19;--hisab-paper:#FFFDF5;--hisab-surface:#FFFFFF;--hisab-line:#DEDCCF;
+  --hisab-yellow:#FFD84D;--hisab-terracotta:#B74320;--hisab-muted:#59645E;
+  --hisab-success:#145A3D;--hisab-success-surface:#E4F3E8;
+  --hisab-pending:#6A4C00;--hisab-pending-surface:#FFF1BE;
+  --hisab-rejected:#922B1D;--hisab-rejected-surface:#FFEBE7;
+  --hisab-space-1:4px;--hisab-space-2:8px;--hisab-space-3:12px;--hisab-space-4:16px;--hisab-space-5:24px;--hisab-space-6:32px;
+  --hisab-radius-compact:8px;--hisab-radius-control:10px;--hisab-radius-card:14px;
+  --hisab-target-min:48px;
+}

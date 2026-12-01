@@ -1,24 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Light palette tokens. Semantic colour names are selectors in res/color/. -->
-    <color name="palette_hisab_surface_base">#F6F8FB</color>
+    <color name="palette_hisab_surface_base">#FFFDF5</color>
     <color name="palette_hisab_surface_container">#FFFFFF</color>
-    <color name="palette_hisab_surface_elevated">#FFFFFF</color>
-    <color name="palette_hisab_brand_navy">#102A43</color>
-    <color name="palette_hisab_brand_navy_deep">#081B2F</color>
-    <color name="palette_hisab_brand_teal">#0A7D7D</color>
-    <color name="palette_hisab_brand_teal_dark">#086D70</color>
-    <color name="palette_hisab_on_brand_teal">#FFFFFF</color>
-    <color name="palette_hisab_brand_mint">#E3F5F1</color>
-    <color name="palette_hisab_text_primary">#132238</color>
-    <color name="palette_hisab_text_secondary">#637286</color>
+    <color name="palette_hisab_surface_elevated">#F7F5EA</color>
+    <color name="palette_hisab_brand_navy">#101B19</color>
+    <color name="palette_hisab_brand_navy_deep">#0B1412</color>
+    <color name="palette_hisab_brand_teal">#FFD84D</color>
+    <color name="palette_hisab_brand_teal_dark">#B74320</color>
+    <color name="palette_hisab_on_brand_teal">#101B19</color>
+    <color name="palette_hisab_brand_mint">#FFF0AD</color>
+    <color name="palette_hisab_text_primary">#101B19</color>
+    <color name="palette_hisab_text_secondary">#59645E</color>
     <color name="palette_hisab_text_on_brand">#FFFFFF</color>
-    <color name="palette_hisab_border">#DCE4ED</color>
-    <color name="palette_hisab_success">#16805C</color>
-    <color name="palette_hisab_danger">#BA3B42</color>
-    <color name="palette_hisab_product_placeholder">#E7EEF4</color>
-    <color name="palette_hisab_product_initial">#24445F</color>
-    <color name="palette_hisab_cart_selected">#E8F5F3</color>
+    <color name="palette_hisab_border">#DEDCCF</color>
+    <color name="palette_hisab_success">#145A3D</color>
+    <color name="palette_hisab_danger">#922B1D</color>
+    <color name="palette_hisab_product_placeholder">#F1EDDF</color>
+    <color name="palette_hisab_product_initial">#173B37</color>
+    <color name="palette_hisab_cart_selected">#FFF4C7</color>
     <color name="palette_hisab_scrim">#66000000</color>
 
     <color name="palette_ocean_surface_base">#F4F8FC</color>

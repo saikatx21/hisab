@@ -227,6 +227,24 @@
     <string name="home_rejected_sales">Sales needing attention</string>
     <string name="home_rejected_hint">Rejected by the server; retained on this device</string>
     <string name="home_device_scope">Device-local information only. Company sales, collections and cash balances require ledger reports.</string>
+    <string name="home_sync_checking">Checking local sales queue…</string>
+    <string name="home_sync_clear">Sales queue · all recorded or empty</string>
+    <string name="home_sync_pending">%1$d sale(s) saved · waiting to sync</string>
+    <string name="home_sync_rejected">%1$d rejected sale(s) · not recorded</string>
+    <string name="home_sync_error">Could not read local sales status · open queue</string>
+    <string name="home_sell_title">Start a sale</string>
+    <string name="home_sell_hint">Find items and charge a customer</string>
+    <string name="home_daily_tools">Other daily tools</string>
+    <string name="pos_no_item_found">No matching item for “%1$s”. Check the name/code or scan the label.</string>
+    <string name="pos_stock_limit">Only %1$s %2$s available. Quantity is limited to current stock.</string>
+    <string name="pos_connect_before_charge">Connect to the server before charging.</string>
+    <string name="pos_sale_posting">Posting sale…</string>
+    <string name="pos_sale_posted">Sale posted · ₹%1$s recorded on the server.</string>
+    <string name="pos_credit_sale_posted">Credit sale posted · ₹%1$s.</string>
+    <string name="pos_sale_pending">Sale saved on this device · ₹%1$s waiting to sync.</string>
+    <string name="pos_sale_rejected">Sale rejected · not recorded on the server. Review the sales queue.</string>
+    <string name="pos_charge_sale">Charge sale</string>
+    <string name="pos_category_all">All</string>
 
     <string name="books_title">Books &amp; reports</string>
     <string name="books_subtitle">Clear records. Confident decisions.</string>

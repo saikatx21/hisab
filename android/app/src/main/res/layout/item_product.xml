@@ -12,7 +12,7 @@
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="60dp">
+        android:layout_height="64dp">
 
         <ImageView
             android:id="@+id/image"
@@ -42,7 +42,7 @@
         android:maxLines="2"
         android:minLines="2"
         android:textColor="@color/color_text_primary"
-        android:textSize="12sp" />
+        android:textSize="13sp" />
 
     <TextView
         android:id="@+id/price"
@@ -51,7 +51,7 @@
         android:layout_marginTop="3dp"
         android:fontFamily="@font/navi_body_demibold"
         android:textColor="@color/color_brand_teal_dark"
-        android:textSize="14sp" />
+        android:textSize="15sp" />
 
     <TextView
         android:id="@+id/code"
@@ -61,7 +61,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/color_text_secondary"
-        android:textSize="10sp" />
+        android:textSize="12sp" />
 
     <TextView
         android:id="@+id/stock"
@@ -70,5 +70,5 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/color_text_secondary"
-        android:textSize="10sp" />
+        android:textSize="12sp" />
 </LinearLayout>

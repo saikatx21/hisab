@@ -71,6 +71,53 @@
             android:paddingEnd="14dp">
 
             <include
+                android:id="@+id/dashboard_snapshot"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                layout="@layout/view_dashboard_snapshot" />
+
+            <com.google.android.material.card.MaterialCardView
+                android:id="@+id/home_sync_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:minHeight="52dp"
+                android:foreground="?attr/selectableItemBackground"
+                app:cardBackgroundColor="@color/color_brand_mint"
+                app:cardCornerRadius="12dp"
+                app:cardElevation="0dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:minHeight="52dp"
+                    android:orientation="horizontal"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp">
+
+                    <TextView
+                        android:id="@+id/home_sync_status_text"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:fontFamily="@font/navi_body_demibold"
+                        android:text="@string/home_sync_checking"
+                        android:textColor="@color/color_text_primary"
+                        android:textSize="14sp" />
+
+                    <ImageView
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:contentDescription="@null"
+                        android:src="@drawable/ic_chevron_right"
+                        app:tint="@color/color_text_primary" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+
+            <include
                 android:id="@+id/home_search_entry"
                 layout="@layout/view_home_search_entry" />
 
@@ -78,9 +125,22 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="14dp"
                 android:layout_marginBottom="4dp"
-                android:text="@string/home_quick_actions"
+                android:text="@string/home_sell_title"
+                android:textAppearance="@style/TextAppearance.Hisab.Overline" />
+
+            <include
+                android:id="@+id/home_sell_action"
+                layout="@layout/view_home_sell_action" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:layout_marginTop="15dp"
+                android:layout_marginBottom="4dp"
+                android:text="@string/home_daily_tools"
                 android:textAppearance="@style/TextAppearance.Hisab.Overline" />
 
             <LinearLayout
@@ -90,19 +150,8 @@
                 android:orientation="horizontal">
 
                 <include
-                    android:id="@+id/qa_sell"
-                    layout="@layout/view_quick_action" />
-
-                <include
                     android:id="@+id/qa_stock"
                     layout="@layout/view_quick_action" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:baselineAligned="false"
-                android:orientation="horizontal">
 
                 <include
                     android:id="@+id/qa_books"
@@ -112,13 +161,6 @@
                     android:id="@+id/qa_more"
                     layout="@layout/view_quick_action" />
             </LinearLayout>
-
-            <include
-                android:id="@+id/dashboard_snapshot"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                layout="@layout/view_dashboard_snapshot" />
         </LinearLayout>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

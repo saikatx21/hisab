@@ -45,6 +45,7 @@ import com.example.pos.sync.QueueRecoveryAction
 import com.example.pos.sync.failedSalesAction
 import com.example.pos.stock.StockQuantityPolicy
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.chip.Chip
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
@@ -99,6 +100,7 @@ class MainActivity : AppCompatActivity() {
         scan?.contents?.let { b.entry.setText(it); submitEntry() }
     }
     private val dao by lazy { PosDb.get(this).dao() }
+    private var selectedCategory = ALL_CATEGORIES
 
     /** Cart state, keyed by product id, in insertion order. */
     private val cart = linkedMapOf<String, CartLine>()
@@ -139,6 +141,8 @@ class MainActivity : AppCompatActivity() {
     private var customerLookupLoading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val openSalesQueueOnLaunch = intent.getBooleanExtra(EXTRA_OPEN_SALES_QUEUE, false)
+        intent.removeExtra(EXTRA_OPEN_SALES_QUEUE)
         themeManager = ThemeManager(this)
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
@@ -157,6 +161,7 @@ class MainActivity : AppCompatActivity() {
         inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
         inactivityLock.install()
         val restoredPaymentMode = restoreState(savedInstanceState)
+        selectedCategory = savedInstanceState?.getString(KEY_CATEGORY) ?: ALL_CATEGORIES
 
         b.products.layoutManager = GridLayoutManager(this, 3)
         b.products.adapter = products
@@ -196,6 +201,7 @@ class MainActivity : AppCompatActivity() {
         renderCart()
         loadCatalog()
         SyncWorker.enqueue(this)   // drain anything left from last session
+        if (openSalesQueueOnLaunch) b.root.post { showSyncQueue() }
     }
 
     private fun spinner(values: List<String>) = ArrayAdapter(
@@ -221,7 +227,11 @@ class MainActivity : AppCompatActivity() {
         // Filter the tiles as the counter types, so a partial name narrows the
         // grid instead of requiring an exact match.
         b.entry.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(s: android.text.Editable?) = showFiltered()
+            override fun afterTextChanged(s: android.text.Editable?) {
+                b.entryLayout.error = null
+                clearSaleFeedback()
+                showFiltered()
+            }
             override fun beforeTextChanged(s: CharSequence?, a: Int, c: Int, d: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
         })
@@ -235,7 +245,9 @@ class MainActivity : AppCompatActivity() {
 
         val item = findItem(catalog, term)
         if (item == null) {
-            toast("No item matching \"$term\"")
+            val message = getString(R.string.pos_no_item_found, term)
+            b.entryLayout.error = message
+            showSaleFeedback(message, isError = true)
             return
         }
 
@@ -251,8 +263,13 @@ class MainActivity : AppCompatActivity() {
     /** Tiles matching what has been typed; everything when the field is empty. */
     private fun showFiltered() {
         val (_, term) = parseEntry(b.entry.text?.toString() ?: "")
+        val categoryItems = if (selectedCategory == ALL_CATEGORIES) {
+            catalog
+        } else {
+            catalog.filter { it.category.equals(selectedCategory, ignoreCase = true) }
+        }
         if (term.isBlank()) {
-            products.submit(catalog)
+            products.submit(categoryItems)
             return
         }
         // An exact code or barcode means that one item; showing name matches
@@ -260,12 +277,40 @@ class MainActivity : AppCompatActivity() {
         val exact = catalog.filter { it.code == term || it.barcode == term }
         products.submit(
             exact.ifEmpty {
-                catalog.filter {
+                categoryItems.filter {
                     it.name.contains(term, ignoreCase = true) ||
                         (it.code?.startsWith(term) == true)
                 }
             }
         )
+    }
+
+    private fun renderCategoryFilters() {
+        val categories = catalog.asSequence()
+            .map { it.category.trim() }
+            .filter { it.isNotBlank() && !it.equals("general", ignoreCase = true) }
+            .distinctBy { it.lowercase() }
+            .sortedBy { it.lowercase() }
+            .toList()
+        val available = listOf(ALL_CATEGORIES) + categories
+        if (selectedCategory !in available) selectedCategory = ALL_CATEGORIES
+
+        b.categoryFilters.removeAllViews()
+        available.forEach { category ->
+            val chip = Chip(this).apply {
+                text = if (category == ALL_CATEGORIES) getString(R.string.pos_category_all)
+                else category.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                isCheckable = true
+                isChecked = category.equals(selectedCategory, ignoreCase = true)
+                minHeight = (48 * resources.displayMetrics.density).toInt()
+                textSize = 13f
+                setOnClickListener {
+                    selectedCategory = category
+                    showFiltered()
+                }
+            }
+            b.categoryFilters.addView(chip)
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -280,6 +325,7 @@ class MainActivity : AppCompatActivity() {
         // A recreated Activity can restore a sale before Room has returned the
         // cache. Keep those snapshot products available for the cart and tiles.
         catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }
+        renderCategoryFilters()
         showFiltered()
 
         if (!PosApi.configured) {
@@ -314,6 +360,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            renderCategoryFilters()
             showFiltered()
             renderCart()   // totals may change if the pricing mode just did
             status(
@@ -338,6 +385,28 @@ class MainActivity : AppCompatActivity() {
     private fun status(text: String) {
         b.status.text = text
         b.status.setTextColor(ContextCompat.getColor(this, R.color.color_text_secondary))
+    }
+
+    private fun showSaleFeedback(message: String, isError: Boolean = false, isPending: Boolean = false) {
+        b.saleFeedback.text = message
+        b.saleFeedback.contentDescription = message
+        b.saleFeedback.setTextColor(
+            ContextCompat.getColor(
+                this,
+                when {
+                    isError -> R.color.color_danger
+                    isPending -> R.color.color_brand_teal_dark
+                    else -> R.color.color_success
+                },
+            ),
+        )
+        b.saleFeedback.isVisible = message.isNotBlank()
+    }
+
+    private fun clearSaleFeedback() {
+        b.saleFeedback.text = ""
+        b.saleFeedback.contentDescription = null
+        b.saleFeedback.isVisible = false
     }
 
     private fun showSyncQueue() {
@@ -413,9 +482,13 @@ class MainActivity : AppCompatActivity() {
         // Refuse here rather than letting the server 409 at checkout: the counter
         // finds out now, with the customer in front of them.
         if (want > limit) {
-            toast("Only $limit ${displayName(p.name)} in stock")
+            showSaleFeedback(
+                getString(R.string.pos_stock_limit, limit.toString(), displayName(p.name)),
+                isError = true,
+            )
             if (line.qty == 0) cart.remove(p.id) else line.qty = limit
         } else {
+            clearSaleFeedback()
             line.qty = want
         }
 
@@ -430,10 +503,20 @@ class MainActivity : AppCompatActivity() {
                 if (cartView.lastId == line.product.id) cartView.lastId = null
             }
             qty > availableOf(line.product) -> {
-                toast("Only ${availableOf(line.product)} in stock")
+                showSaleFeedback(
+                    getString(
+                        R.string.pos_stock_limit,
+                        availableOf(line.product).toString(),
+                        displayName(line.product.name),
+                    ),
+                    isError = true,
+                )
                 return
             }
-            else -> line.qty = qty
+            else -> {
+                clearSaleFeedback()
+                line.qty = qty
+            }
         }
         renderCart()
     }
@@ -475,6 +558,7 @@ class MainActivity : AppCompatActivity() {
         }
         b.total.text = "Total  ₹${formatMoney(total)}"
         b.charge.isEnabled = lines.isNotEmpty()
+        b.charge.setText(R.string.pos_charge_sale)
         updatePaymentControls()
     }
 
@@ -485,7 +569,7 @@ class MainActivity : AppCompatActivity() {
     private fun charge() {
         if (cart.isEmpty()) return
         if (!PosApi.configured || !serverCatalogLoaded) {
-            toast("Connect to the server before charging")
+            showSaleFeedback(getString(R.string.pos_connect_before_charge), isError = true)
             return
         }
         discardStaleCreditCustomer()
@@ -494,13 +578,13 @@ class MainActivity : AppCompatActivity() {
         val total = totalPaise(lines, priceMode, roundOff, registration)
         val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
         CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId)?.let {
-            toast(it)
+            showSaleFeedback(it, isError = true)
             updatePaymentControls()
             return
         }
         val paymentsJson = if (selectedMode == "split") {
             if (!validSplitPayments(splitPayments, total)) {
-                toast("Set split payments equal to ₹${formatMoney(total)}")
+                showSaleFeedback("Set split payments equal to ₹${formatMoney(total)}", isError = true)
                 return
             }
             JSONArray().apply {
@@ -542,6 +626,8 @@ class MainActivity : AppCompatActivity() {
         )
 
         b.charge.isEnabled = false
+        b.charge.setText(R.string.pos_sale_posting)
+        showSaleFeedback(getString(R.string.pos_sale_posting))
         lastSaleRejection = null
         lifecycleScope.launch {
             // Persist the intent before the network call so an app/process crash
@@ -566,8 +652,10 @@ class MainActivity : AppCompatActivity() {
 
             if (submission == SaleSubmission.REJECTED) {
                 b.charge.isEnabled = true
+                b.charge.setText(R.string.pos_charge_sale)
                 refreshSyncStatus()
-                toast("Sale rejected: ${lastSaleRejection ?: "check the pending sales queue"}")
+                val reason = lastSaleRejection?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
+                showSaleFeedback(getString(R.string.pos_sale_rejected) + reason, isError = true)
                 return@launch
             }
 
@@ -578,6 +666,7 @@ class MainActivity : AppCompatActivity() {
             clearCreditCustomer()
             cartView.lastId = null
             catalog = dao.products()
+            renderCategoryFilters()
             showFiltered()
             renderCart()
 
@@ -588,12 +677,13 @@ class MainActivity : AppCompatActivity() {
 
             if (submission == SaleSubmission.PENDING) SyncWorker.enqueue(this@MainActivity)
             refreshSyncStatus()
+            val amount = formatMoney(total)
             val message = when {
-                submission == SaleSubmission.PENDING -> "Sale saved; waiting for server · ₹${formatMoney(total)}"
-                selectedMode == "credit" -> "Credit sale posted · ₹${formatMoney(total)}"
-                else -> "Sale posted · ₹${formatMoney(total)}"
+                submission == SaleSubmission.PENDING -> getString(R.string.pos_sale_pending, amount)
+                selectedMode == "credit" -> getString(R.string.pos_credit_sale_posted, amount)
+                else -> getString(R.string.pos_sale_posted, amount)
             }
-            toast(message)
+            showSaleFeedback(message, isPending = submission == SaleSubmission.PENDING)
             b.entry.requestFocus()
         }
     }
@@ -975,6 +1065,7 @@ class MainActivity : AppCompatActivity() {
      * from a potentially refreshed server catalog.
      */
     override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(KEY_CATEGORY, selectedCategory)
         val paymentDraft = paymentDraftSnapshot(
             payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash",
             splitPayments,
@@ -1080,6 +1171,9 @@ class MainActivity : AppCompatActivity() {
         if (isNull(key)) null else optString(key).ifBlank { null }
 
     companion object {
+        const val EXTRA_OPEN_SALES_QUEUE = "com.hisab.pos.extra.OPEN_SALES_QUEUE"
+        private const val ALL_CATEGORIES = "__all_categories__"
+        private const val KEY_CATEGORY = "selected_category"
         private const val KEY_PAYMENT_MODE = "payment_mode"
         private const val KEY_PAYMENT_MODES = "payment_modes"
         private const val KEY_PAYMENT_AMOUNTS = "payment_amounts_paise"

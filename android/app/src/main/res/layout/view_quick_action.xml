@@ -12,19 +12,19 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="96dp"
+            android:minHeight="88dp"
         android:orientation="vertical"
-        android:padding="16dp">
+            android:padding="10dp">
 
         <FrameLayout
-            android:layout_width="40dp"
-            android:layout_height="40dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
             android:background="@drawable/icon_bubble">
 
             <ImageView
                 android:id="@+id/qa_icon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 app:tint="@color/color_brand_teal_dark" />
@@ -34,7 +34,7 @@
             android:id="@+id/qa_label"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:textAppearance="@style/TextAppearance.Hisab.Title" />
 
         <TextView

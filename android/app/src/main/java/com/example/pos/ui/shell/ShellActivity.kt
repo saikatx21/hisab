@@ -237,6 +237,15 @@ class ShellActivity : AppCompatActivity() {
         startActivity(Intent(this, MainActivity::class.java))
     }
 
+    /** Open the existing local recovery view directly from Home's sync status. */
+    fun openSalesQueue() {
+        openingTill = true
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_SALES_QUEUE, true),
+        )
+    }
+
     private fun isStockShortcut(action: String): Boolean = action in setOf(
         AppShortcutAction.CREATE_ITEM,
         AppShortcutAction.STOCK_ACTIONS,
