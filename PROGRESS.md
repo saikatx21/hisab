@@ -1,12 +1,112 @@
 # POS Hybrid — Development Progress Tracker
 
+## Current resume card — Item and stock parity / Android catalogue — 2026-12-01
+
+**Phase:** 6. **Branch:** `feat/p6-secure-onboarding`.
+
+- Added Android Books entries for stock summary, stock by category, low stock,
+  stock detail, item sales/purchases with returns and recorded FIFO gross profit,
+  category sales/purchases, item-by-party activity, and dated stock transfers with locations, quantity
+  and carried FIFO value. Item details now opens an item-filtered sales/purchase
+  history report and a stock movement history with CSV/PDF sharing, both using
+  only the selected item's rows and totals.
+  The reports read saved server records and do not change posting/valuation.
+- Added one Stock quick-action menu for create, adjust, item import, reconciliation,
+  bulk add, barcode scan, stock reports and CSV item export. The seven export
+  columns match the import sheet and use Hisab IDs, saved prices, three-decimal
+  stock quantity, FIFO stock value and category. The search camera icon opens scanning.
+- Added Android launcher long-press shortcuts for create item, the complete Stock
+  actions menu, stock reports, item catalogue, and bulk stock addition. Actions
+  reuse the existing shell and permission-gated Stock controls rather than adding
+  another item or ledger write path.
+- Corrected current item stock-detail presentation to use the API's live closing
+  quantity and added saved stock-out adjustments to the item movement timeline.
+  This reads the existing company-scoped adjustment endpoint, filters by the
+  selected Hisab item and report dates, and leaves stock valuation/posting logic
+  untouched. Regression tests cover item filtering and totals; Android compilation
+  is still pending in cloud CI because this Windows checkout has no Java or Gradle wrapper.
+- Fixed the Android catalogue quantity truncation: API stock parses exactly into
+  integer milli-units, Room 5→6 converts cached whole quantities, display retains
+  up to three decimals, and whole-unit offline sales decrement 1,000 milli-units.
+  The same local cache migration adds item category with the existing `general`
+  default. Category now flows through server reads, create/edit, details, catalogue
+  search and restored cart state. Stock quantity persistence still uses the existing
+  Worker/D1 fixed-point schema and ledger paths.
+- REA inventoried `apk/Vyapar v31.0.1 (Premium).apk` (9,847 ZIP entries;
+  SHA-256 `0689182b2d5a0e5a5db8bb67a4c103da69037fefe96020c5b5cdf5630b4b9de7`).
+  Static resources confirm item summary, stock detail, category stock, transfer,
+  low-stock, item import/export and unit-conversion screens. REA JADX is now set up
+  with a verified JAR and full JDK; class inventory confirms the item-by-party,
+  item stock tracking and item profit/loss report activities. Several method bodies
+  remain unavailable from JADX, and runtime behavior still needs device confirmation.
+- Added migration `0052_item_party_attribution.sql` and `GET /reports/item-party-activity`.
+  New sales retain an optional same-company customer link and purchases a validated
+  supplier link; historical credit sale links backfill from `party_invoices`. Historical
+  purchases without stable party IDs are displayed as unattributed, never matched by name.
+- Item details can open the item-filtered party activity report; Books lists the full
+  report. It reads saved transaction values and does not change posting, tax, FIFO
+  valuation or balances. The migration is additive and has not been applied remotely.
+- Worker item/category/import/API tests passed 105/105:
+  `node --test test/items.test.js test/bulkimport.test.js test/bulk-import-http.test.js test/api-recovery.test.js`.
+  Worker stock/report suites passed 67/67 for quantity, FIFO, stock reports,
+  transfers and API scope. A Node in-memory SQLite simulation confirmed Room 5→6
+  converts 12 to 12000, preserves NULL, and assigns the category default.
+- Android policy tests were added but Android compilation/unit tests are not run:
+  this checkout has no Java, Gradle, or Gradle wrapper. This includes
+  `StockItemExportPolicyTest` checks the seven-column CSV, paise values,
+  three-decimal quantity and CSV quoting; item report policy tests check
+  item-only filtering and totals. `node --test test/reports.test.js`
+  passed 15/15 after adding export. Full Worker suite previously had
+  one unrelated existing failure at `field-encryption.test.js:411` (also present in
+  the recorded baseline). Party attribution, credit-note, API recovery, and debit-note
+  targeted suites pass after their fixtures load the required migration chain.
+  Launcher shortcut changes are not Android-build-verified because this checkout
+  has no Java/Gradle toolchain. REA APK resource decoding also remains unavailable:
+  `decode_android_resources` reports no `apktool` launcher on PATH, and
+  `inspect_jeb_client` reports there is no JEB MCP endpoint running at
+  `http://127.0.0.1:8425/mcp`.
+
+- Continued item master editing: the company-scoped `GET /items` projection now includes saved purchase price, minimum quantity, discount metadata, item location, and price mode. The item detail editor fetches current server values and exposes those existing fields for edits. Location edits map to the existing company location and `default_location_id`; opening quantity remains out of this editor so quantity changes continue through ledger-backed stock flows. Validation/build not run in this continuation.
+
+**Last Updated:** 2026-12-01
+
+## Approved change — company backup export and signed APK updates — 2026-11-25
+
+- Implementing an owner/admin-only JSON, XLS and PDF export of company-scoped
+  business tables; XLS/PDF are the latest format additions.
+  authentication, OTP, session, API-key and legacy-global audit tables are excluded.
+- Implementing private APK delivery through the existing Worker `IMAGES` R2
+  binding. Codemagic publishes versioned APK objects only after package/signature
+  validation; the app checks SHA-256 and hands the signed APK to Android's own
+  user-confirmed installer. No live deployment or R2 secret was configured.
+- Targeted Worker tests after immutable-version object-path hardening:
+  **18/18 passed** for backup/API update behavior; the XLS-specific suite is
+  **7/7 passed**. The backup reads all datasets through one D1 batch so they
+  share a transaction snapshot. Full `npm run test:unit`: **651/652 passed**; the only
+  failure is in the pre-existing modified `field-encryption.test.js`, which
+  expects `bankBody.account_number` on a response that omits it.
+- Android compilation is pending because this checkout has no Gradle or Java
+  executable and no `android/gradlew`; a signed Codemagic build still needs to
+  run after these changes are pushed. Configure Codemagic secure variables
+  `CLOUDFLARE_API_TOKEN` (R2 object read/write scope) and `CLOUDFLARE_ACCOUNT_ID`
+  to enable automatic private R2 publishing. Without them signed APK artifacts
+  continue to build, but in-app updates will not be published.
+
 **Last Updated:** 2026-11-21
 
 ## Latest continuation — Signup OTP screen crash — 2026-11-21
 
-The app crash after a successful signup OTP was caused by the identity form adding each TextInputEditText internal parent instead of adding its owning TextInputLayout. Material wraps edit fields in an internal child container; reparenting that child into the form can throw a parent-ownership exception. The form helper now returns both the layout and edit field, and the screen adds the owning layouts directly. No Worker API, schema, or ledger behavior changed.
+The app crash after a successful signup OTP was caused by the identity form
+adding each TextInputEditText internal parent instead of adding its owning
+TextInputLayout. Material wraps edit fields in an internal child container;
+reparenting that child into the form can throw a parent-ownership exception.
+The form helper now returns both the layout and edit field, and the screen adds
+the owning layouts directly. No Worker API, schema, or ledger behavior changed.
 
-**Verification:** Worker signup OTP HTTP tests passed 11/11. Android compilation and UI tests could not run in this checkout because it has neither Gradle nor android/gradlew. A fresh Android cloud build is still needed to verify the UI transition and produce an installable signed APK.
+**Verification:** Worker signup OTP HTTP tests passed 11/11. Android compilation
+and UI tests could not run in this checkout because it has neither Gradle nor
+android/gradlew. A fresh Android cloud build is still needed to verify the UI
+transition and produce an installable signed APK.
 
 ## Current continuation — Android authenticator and bulk import usability — 2026-11-21
 
@@ -21,7 +121,73 @@ The app crash after a successful signup OTP was caused by the identity form addi
 
 **Follow-up:** if authenticator setup still fails, capture the exact error text shown by the app. Do not share the password or recovery codes.
 
-## Latest continuation — email OTP and authenticator UX — 2026-11-20
+## Latest continuation — Field Encryption Graceful Fallback & Professional Reports UI — 2026-11-21
+
+Implemented graceful dev/test fallback for `FIELD_ENCRYPTION_KEY` in `worker/src/crypto.js`
+and comprehensive Professional Reports UI in `web/reports.html` and `web/reports.js`.
+
+1. **Field Encryption Dev/Test Fallback (`worker/src/crypto.js`)**:
+   - When `FIELD_ENCRYPTION_KEY` is missing, empty, or whitespace in non-production
+     (`env?.ENVIRONMENT !== 'production'`), falls back deterministically to
+     `btoa('pos-hybrid-dev-field-encryption-key!')` (sliced to 32 bytes for Web Crypto
+     AES-256-GCM compatibility).
+   - When in production (`env?.ENVIRONMENT === 'production'`), fails closed by throwing
+     `FieldCryptoError` if `FIELD_ENCRYPTION_KEY` is unconfigured.
+   - Operations like `POST /parties` (with `gstin`), `POST /bank-accounts` (with `account_number`),
+     `PUT /settings` (with `merchant_upi_vpa` or `gstin`), and `POST /auth/signup/complete`
+     now succeed smoothly in development and testing environments without throwing 500 errors.
+   - Preserves envelope versioning (`v2:<keyIdHex>:<ivB64>:<cipherB64>`), contextual AAD
+     (`companyId`, `table`, `field`, `recordId`), and key rotation support.
+
+2. **Field Encryption Unit Tests (`worker/test/field-encryption.test.js`)**:
+   - Added `graceful dev/test fallback when FIELD_ENCRYPTION_KEY is missing or empty` verifying
+     undefined, empty object, explicit development, explicit test environments, and cross-decryption
+     against the explicit fallback key.
+   - Added `fails closed when FIELD_ENCRYPTION_KEY is missing in production` verifying encryption
+     and decryption attempts throw `FieldCryptoError` in production.
+   - Added `POST /parties, POST /bank-accounts, and PUT /settings succeed without FIELD_ENCRYPTION_KEY`
+     in test fixtures, proving sensitive fields are encrypted at rest in SQLite and decrypted
+     transparently over the HTTP API.
+
+3. **Professional Reports UI (`web/reports.html`, `web/reports.js`)**:
+   - Tab buttons and structured containers added for **Trial Balance**, **GSTR-1**, and **GSTR-3B**
+     alongside Profit & Loss, Balance Sheet, Registers, Cash Book, and Stock.
+   - Implemented `loadTrialBalance()` fetching `/reports/trial-balance`, rendering Code, Name,
+     Type, Debit, Credit, Net Balance (`Dr`/`Cr`), totals, and dynamic Balanced/Unbalanced status badge.
+   - Replaced placeholder raw text in `showGSTR1()` and `showGSTR3B()` with structured tables:
+     - GSTR-1: Section 1 B2B invoices (Table 4), Section 2 B2CS supplies (Table 7), Section 3 HSN/SAC summary (Table 12),
+       Section 4 CDNR credit/debit notes (Table 9B), and Section 5 Document Issue ranges (Table 13),
+       with preflight validation alerts and JSON export.
+     - GSTR-3B: Table 3.1 Outward supplies breakdown and Table 4 Eligible ITC breakdown with net tax payable
+       and preflight validation alerts.
+     - Fixed GSTR filing period query format from `YYYY-MM` to statutory `MMYYYY` (`getGstrPeriod()`).
+   - Enhanced P&L and Balance Sheet:
+     - Indian currency formatting (`₹ X,XX,XXX.XX`) via `formatRupees(paise)` and `formatRupeesNumber(rupees)`.
+     - Structured Schedule III style groupings for P&L: Revenue from Operations (Goods 4000, Services 4100, Other),
+       Cost of Goods Sold (5000), Gross Profit with margin %, Operating Expenses breakdown, Net Profit / Loss,
+       and zero-cost opening stock caveat notice.
+     - Structured Schedule III style groupings for Balance Sheet: Current Assets (Cash 1000, Bank 1010,
+       Debtors 1100, Stock 1200, GST ITC 1300–1320), Total Assets; Current Liabilities (Creditors 2000,
+       GST Liability 2100–2120), Total Liabilities, Equity & Reserves (Capital 3000, Opening Stock Adjustment 3100,
+       Retained Earnings), Total Equity, Total Liabilities & Equity, and balance verification badge.
+   - Strict double-entry invariant and integer paise maintained throughout.
+
+**Verification for this continuation:**
+- `worker/src/crypto.js` syntax check passed.
+- `worker/test/field-encryption.test.js` expanded with fallback, production fail-closed, and HTTP route assertions.
+- `web/reports.html` and `web/reports.js` syntax and layout verified.
+- Target branch: `feat/p6-secure-onboarding`.
+
+## Current resume card — Field Encryption Graceful Fallback & Professional Reports UI — 2026-11-21
+
+**Branch:** `feat/p6-secure-onboarding`.
+
+**Completed in this continuation:**
+- Implemented deterministic dev/test fallback key `btoa('pos-hybrid-dev-field-encryption-key!')` in `worker/src/crypto.js` for missing `FIELD_ENCRYPTION_KEY`, and production fail-closed behavior with `FieldCryptoError`.
+- Added unit tests for fallback, production fail-closed, and end-to-end HTTP creation of parties, bank accounts, and settings without encryption key in `worker/test/field-encryption.test.js`.
+- Implemented professional reports UI in `web/reports.html` and `web/reports.js` for Trial Balance, GSTR-1, GSTR-3B, P&L, and Balance Sheet with Indian currency formatting and Schedule III groupings.
+
+## Previous continuation — email OTP and authenticator UX — 2026-11-20
 
 User reported the app described email OTP verification as an authenticator code,
 and authenticator setup rejected the entered password. Root cause found for

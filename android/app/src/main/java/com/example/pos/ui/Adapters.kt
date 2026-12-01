@@ -7,6 +7,7 @@ import androidx.recyclerview.widget.RecyclerView
 import coil.load
 import com.example.pos.R
 import com.example.pos.data.ProductEntity
+import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.databinding.ItemCartBinding
 import com.example.pos.databinding.ItemProductBinding
 import com.example.pos.net.PosApi
@@ -51,7 +52,7 @@ class ProductAdapter(
         // wrong and alarming. Show what it is instead.
         b.stock.text = when {
             p.kind == "service" -> "service"
-            else -> "${p.stock ?: 0} ${p.unit}"
+            else -> "${StockQuantityPolicy.decimalText(p.stockMilli ?: 0)} ${p.unit}"
         }
         b.code.text = p.code?.let { "[$it]" } ?: ""
 

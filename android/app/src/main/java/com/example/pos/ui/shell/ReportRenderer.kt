@@ -255,6 +255,12 @@ object ReportRenderer {
         share(context, file, "text/csv", context.getString(R.string.report_share_csv))
     }
 
+    fun shareStockItemsCsv(context: Context, csv: String) {
+        val file = File(exportDir(context), "hisab-stock-items-${System.currentTimeMillis()}.csv")
+        file.writeText(csv)
+        share(context, file, "text/csv", context.getString(R.string.item_export_stock))
+    }
+
     fun sharePdf(context: Context, report: BookReportPresentation) {
         val file = File(exportDir(context), "report-${report.kind.name.lowercase()}-${System.currentTimeMillis()}.pdf")
         val document = PdfDocument()

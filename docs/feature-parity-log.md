@@ -71,10 +71,10 @@ Unless noted, status is **catalogued; exact behavior and Hisab parity unaudited*
 | F05 | Party master/edit/grouping | `ui.party.party.ui.party.PartyActivity`, `AddPartiesToGroupsActivity`, `PartyGroupDetailActivity` | Audit existing master/group APIs |
 | F06 | Party details, ledger, statements and outstanding | `newDesign.partyDetails.PartyDetailsActivity`, `reports.partyStatement.presentation.PartyStatementReportActivity`, `ReceivablePayableDashboardActivity` | **Party profile/statement slice implemented; build-verified; date-range and device acceptance remain** |
 | F07 | Reminders, message templates and WhatsApp sharing | `PaymentReminderActivity`, `activities.MultiplePartyReminderActivity`, `MessageToSendToParty` | Separate user-initiated sharing from scheduled delivery |
-| F08 | Items, pricing, stock detail and adjustments | `item.activities.TrendingItemDetailActivity`, `item.activities.TrendingItemAdjustmentActivity` | **Read-only item detail slice implemented; build verification pending; adjustment parity remains** |
-| F09 | Categories, units/conversions and custom fields | `item.activities.TrendingItemUnitConversion`, `item.activities.TrendingItemCategoryDetail`, `itemCustomFields.ItemCustomFieldSettingsActivity` | Map supported data before schema changes |
+| F08 | Items, pricing, stock detail and adjustments | `item.activities.TrendingItemDetailActivity`, `item.activities.TrendingItemAdjustmentActivity`, `activity_item_category_stock_summary_report.xml`, `activity_item_stock_tracking_report.xml` | **Item/stock summary, low-stock, dated stock detail, category stock and transfer reports, in-app touch actions, Android launcher shortcuts for item creation/catalogue/actions/reports/stock addition, category create/edit/cache, and three-decimal Android catalogue stock cache implemented; Android build/device verification pending; broader adjustment parity remains unaudited** |
+| F09 | Categories, units/conversions and custom fields | `item.activities.TrendingItemUnitConversion`, `item.activities.TrendingItemCategoryDetail`, `itemCustomFields.ItemCustomFieldSettingsActivity` | Item categories now flow through existing API and Room cache; unit conversion and custom fields remain unaudited and need verified data/ledger rules before schema work |
 | F10 | Barcode lookup and continuous/device scanning | `barcode.SingleBarcodeScanningActivity`, `barcode.ContinuousBarcodeScanningActivity`, `barcode.ContinuousScanningWithDeviceActivity` | Camera/device behavior and item lookup |
-| F11 | Item/party Excel and CSV import/export, item library | `importItems.ImportItemsActivity`, `ItemImportConfirmationActivity`, `importparty.ImportPartyActivity`, `ExportItemsActivity` | Confirm preview, validation, duplicate and partial-error semantics |
+| F11 | Item/party Excel and CSV import/export, item library | `importItems.ImportItemsActivity`, `ItemImportConfirmationActivity`, `importparty.ImportPartyActivity`, `ExportItemsActivity` | Hisab item CSV export now uses the seven-column import layout and the authoritative stock report; exact Vyapar export preview/partial-error semantics still need runtime confirmation |
 | F12 | Sale/purchase transaction entry, lines and payments | `NewTransactionActivity`, `lineItem.activity.LineItemActivity`, `res/layout/new_transaction_amount_layout.xml` | Separate sales and purchase acceptance; posting review |
 | F13 | Estimates, quotations, orders and conversions | `EstimateDetailsActivity`, `orderdetail.OrderDetailActivity`, `catalogue.orderList.OrderListActivity` | Confirm document types and transitions |
 | F14 | Delivery challans, delivery and conversion | `DeliveryChallan.DeliveryChallanActivity`, `DeliveryChallan.DeliveryChallanConversionActivity`, `DeliveryDetailsActivity` | Confirm stock movement timing and invoicing linkage |
@@ -91,7 +91,7 @@ Unless noted, status is **catalogued; exact behavior and Hisab parity unaudited*
 | F25 | E-invoice and e-way bill | `einvoice.EInvoiceActivity`, `ewaybill.EWayBillActivity` | Authorized provider/sandbox, thresholds and cancellation flow |
 | F26 | TDS/TCS settings and reporting | `tds.ManageTdsActivity`, `tcs.ManageTcsActivity`, `reports.tds.ui.TdsReportActivity` | Reviewed effective-date/accounting behavior |
 | F27 | Financial, cash-flow and aging reports | `reports.profitAndLoss.presentation.ProfitAndLossReportActivity`, `reports.balanceSheet.presentation.BalanceSheetActivity`, `reports.cashflow.ui.CashFlowReportActivity` | Dedicated pages over supported server reports |
-| F28 | Sales/purchase, party/item profit and stock reports | `reports.salePurchaseByParty.presentation.PartyWiseSalePurchaseReportActivity`, `reports.stockDetails.presentation.StockDetailReportActivity`, `reports.billWiseProfitAndLoss.presentation.BillWiseProfitLossReportActivity` | Exact filters, totals and export reconciliation |
+| F28 | Sales/purchase, party/item profit and stock reports | `reports.salePurchaseByParty.presentation.PartyWiseSalePurchaseReportActivity`, `reports.stockDetails.presentation.StockDetailReportActivity`, `reports.billWiseProfitAndLoss.presentation.BillWiseProfitLossReportActivity`, `activity_item_category_sale_purchase_report.xml` | **Item, current-category, and item-by-party sales/purchases and returns are available from frozen source-document values. A new nullable company-scoped party link on sales/purchases powers `/reports/item-party-activity`; historical credit invoices backfill from `party_invoices`, while unlinked historical purchases remain “Unattributed.” Android Books and item details expose this report. Salesperson-wise and remaining filters are unaudited.** |
 | F29 | GSTR, HSN/tax and jurisdiction-specific returns | `reports.gstr.presentation.GSTR1ReportActivity`, `reports.gstr.presentation.GSTR3BReportActivity`, `reports.vat.presentation.Vat201ReturnActivity` | Jurisdiction/applicability decision; no assumed GST/VAT equivalence |
 | F30 | Custom reports, scheduling, graphs and exports | `CustomizedReport`, `reports.scheduleReports.ReportScheduleActivity`, `GraphActivity` | Confirm report fields, scheduling ownership and delivery |
 | F31 | Invoice PDF, themes, headers and print layout | `activities.TxnPdfActivity`, `themechooseractivity.TransactionThemeChooserActivity`, `CustomHeaderSettingActivity` | Preview/export correctness and stable document numbers |
@@ -294,3 +294,121 @@ Focused REA evidence:
 |---|---:|---|
 | `in.android.vyapar.item.activities.TrendingItemDetailActivity` | 18 | `ev_b4687a30ec8bffad89a4700b188314524a278333586bccb71f2ed99929c30e2b` |
 | `in.android.vyapar.item.activities.TrendingItemAdjustmentActivity` | 19 | `ev_dfa5c92ef1c098a2d751d1a33e5239d793765cff1edc2de0f188d6032fe96073` |
+
+## F08 / F28 implementation slice — Stock reports and direct stock actions — 2026-12-01
+
+The supplied reference is `apk/Vyapar v31.0.1 (Premium).apk`, SHA-256
+`0689182b2d5a0e5a5db8bb67a4c103da69037fefe96020c5b5cdf5630b4b9de7`. REA
+completed a full APK ZIP inventory (9,847 entry occurrences; evidence
+`ev_5434b4ffd83e6c247d90c81490a0638fd64dac1e6047b4cddbc6effea9b8870b`). The
+resource inventory includes item summary, category stock summary, item stock
+tracking, stock detail, low-stock dialog, item category sale/purchase report,
+and stock transfer report layouts. This is static resource evidence only; it
+does not establish navigation, field rules, calculations, or runtime behavior.
+
+This bounded Hisab slice adds item code/category/sale and purchase prices,
+active/minimum-stock state and FIFO movements to the existing stock report. It
+adds active-item low-stock filtering and a server-grouped stock-by-category
+summary, plus Android stock summary, category, low-stock and stock-detail views.
+Stock detail expands the existing dated movement stream. One touch menu now
+exposes create, adjust, import, reconcile, bulk-add, scan and report navigation;
+the search camera icon now launches barcode scanning.
+
+No schema, posting or tax logic changed. Worker stock report tests passed
+15/15, API recovery tests 16/16, and report recovery tests 17/17. The full
+Worker unit suite passed 676/677; the only failure remains the pre-existing
+`field-encryption.test.js` assertion at line 411. Android build and unit tests
+were not run because this checkout has no Java, Gradle, or Gradle wrapper. REA
+class/resource decoding is also unavailable in the current host (`REA_JADX_MCP_JAR`
+unset, no `apktool` launcher, and no connected ADB device). Therefore this is
+**implemented / Worker-unit-verified**, not build-verified or device-accepted.
+
+Next F08/F28 work needs decoded flows or a reference-device walkthrough before
+copying item editing/adjustment/report filters and category sale/purchase
+semantics. Do not infer these from resource names alone.
+
+## F11 continuation — Seven-column item export shortcut — 2026-12-01
+
+REA re-inventoried the supplied APK with the same digest; its full 9,847-entry
+ZIP inventory confirms the export activity/layout resources exist, but static
+inventory does not reveal the screen's exact columns or actions. Hisab now adds
+“Export stock items (CSV)” to the Stock touch quick-action menu. The export
+reads the existing permission-protected `/reports/stock` response and writes
+the approved seven columns: Hisab ID, item name, sale price, purchase price,
+closing quantity, FIFO closing value and category. It includes goods regardless
+of active state, matching the stock report's valuation scope. Money stays in
+integer paise until decimal CSV formatting; quantity retains up to three places.
+
+`StockItemExportPolicyTest` covers column order, paise-to-rupee values, quantity
+precision, absent purchase price and quoted punctuation. Worker stock report
+tests passed 15/15. Android tests/build are still pending because Java and
+Gradle are not installed in this checkout; do not treat this as device-accepted.
+
+## F28 continuation — Category sales and purchases report — 2026-12-01
+
+Added a Category sales & purchases report to the Books stock section. It reuses
+the existing read-only item activity response and groups its saved item totals
+for sales, returns, net sales, FIFO COGS/gross profit, purchases and purchase
+returns by category. This is a presentation-only rollup; the endpoint and
+ledger calculations do not change. The product table does not preserve category
+history on each sale line, so the report groups historical transactions by the
+item's **current** category and displays that limitation in the report.
+
+`BookReportPresentationTest` now covers mixed item aggregation, uncategorized
+items, fractional quantities, paise totals, case-distinct categories and the category-history notice. The
+test is added but cannot be executed on this host because Java/Gradle are absent.
+
+## F28 continuation — Item sales and purchases report — 2026-12-01
+
+Added `GET /reports/item-activity` and a native Books report over frozen sale,
+credit-note, purchase and debit-note line values. It reports sale/purchase
+quantities and taxable values before and after returns, FIFO COGS and COGS
+reversals, and gross profit. It does not recompute current prices or GST. The
+report is protected by `reports.view`, uses the server-selected company and the
+same India-business-date half-open interval as the other registers. Android
+exposes date presets/custom range and CSV/PDF sharing through the shared report
+renderer.
+
+Regression coverage confirms item returns net against their source document
+values, purchase returns reduce the net purchase total, saved COGS reversals
+affect gross profit, and another company's activity remains invisible. No
+schema, posting or tax logic changed. `node --test test/report-recovery.test.js`
+passed 18/18 and `node --test test/api-recovery.test.js` passed 16/16. Full
+`npm run test:unit` produced 677 pass, 1 fail; the existing unrelated failure is
+`field-encryption.test.js:411` (bank-account number omitted from response).
+Android build and JVM tests remain unverified because this checkout has no Java
+runtime or `android/gradlew`.
+
+The item details page now has direct “Sales and purchase history” and “Stock
+movement history” shortcuts. They reuse `GET /reports/item-activity` and
+`GET /reports/stock`, filter by immutable Hisab product ID, replace global
+report totals with the selected item's totals, and share the item-only report
+as CSV or PDF. `ItemActivityReportPolicyTest` and `ItemStockReportPolicyTest`
+cover selected ID, isolated totals and unknown items; Android test execution
+remains unavailable here.
+
+## F08 continuation — Android launcher touch shortcuts — 2026-12-01
+
+Added five launcher long-press shortcuts: create item, stock actions, stock
+reports, item catalogue, and bulk stock addition. They are registered at runtime
+using the installed application ID, so release and `.debug` package variants
+route to the same shell correctly. Write shortcuts invoke the existing Stock
+screen controls and their permission checks. The full Stock action menu still
+contains adjustment, item import, reconciliation, scan, reports and export.
+
+The current Windows host has no Java/Gradle toolchain, so these Android changes
+have not been compiled or device-verified. REA's full archive inventory is
+complete, but resource decoding failed because no `apktool` launcher is on the
+REA host PATH; exact Vyapar screen behavior remains unaudited.
+
+## F08 continuation — Stock adjustment history in item detail — 2026-12-01
+
+The stock register response carries a live `qty`/`value_paise` snapshot for the
+current date alongside reconstructed `closing_qty` movements. The item-detail
+report now uses that current snapshot for the closing quantity, and reads the
+existing tenant-scoped `GET /stock-adjustments?product_id=...` records to add
+dated stock-out adjustments and their recorded FIFO cost to that item's movement
+timeline. The selected-item ID and report date range are checked before display.
+No ledger, valuation, schema, or Worker behavior changed. Android build and
+device verification remain pending because Java/Gradle are unavailable here;
+this continuation has no dedicated regression test yet.

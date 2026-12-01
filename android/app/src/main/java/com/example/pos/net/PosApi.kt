@@ -8,6 +8,7 @@ import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.auth.SessionCredentialStore
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.update.ClientUpdate
+import com.example.pos.stock.StockQuantityPolicy
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -524,7 +525,8 @@ object PosApi {
                     name = o.getString("name"),
                     pricePaise = o.getInt("price_paise"),
                     // null, not 0: a service has no stock rather than none left.
-                    stock = if (o.isNull("stock")) null else o.getInt("stock"),
+                    stockMilli = if (o.isNull("stock")) null else
+                        StockQuantityPolicy.parseMilli(o.get("stock").toString()),
                     kind = o.optString("kind", "good"),
                     taxCode = o.optString("tax_code", ""),
                     gstRateBps = o.optInt("gst_rate_bps", 0),
@@ -532,11 +534,24 @@ object PosApi {
                     priceMode = o.optStringOrNull("price_mode"),
                     code = o.optStringOrNull("code"),
                     barcode = o.optStringOrNull("barcode"),
+                    category = com.example.pos.item.ItemCategoryPolicy.normalize(o.optString("category", "general")),
                     imageKey = o.optStringOrNull("image_key"),
                 )
             }
             return rows.filter { (active, _) -> active != includeInactive }.map { it.second }
         }
+    }
+
+    /** Fetch the saved master fields used by the full item editor. */
+    fun fetchProductForEdit(itemId: String): JSONObject? {
+        val encodedId = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
+        val req = Request.Builder().url("$BASE/items/$encodedId").auth().build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                JSONObject(res.body?.string().orEmpty())
+            }
+        }.getOrNull()
     }
 
     /** Patch item master fields; no stock quantity or ledger balance is changed. */
@@ -1129,6 +1144,7 @@ object PosApi {
         discountType: String = "",
         saleDiscount: String = "",
         priceMode: String = "",
+        category: String = "general",
     ): WriteResult {
         if (sessionToken == null) return WriteResult.NotSignedIn
         val body = JSONObject()
@@ -1139,6 +1155,7 @@ object PosApi {
             .put("gst_rate_bps", gstRateBps)
             .put("unit", unit)
             .put("tax_code", taxCode.trim())
+            .put("category", com.example.pos.item.ItemCategoryPolicy.normalize(category))
             .apply {
                 if (code.trim().isNotEmpty()) put("code", code.trim())
                 if (barcode.trim().isNotEmpty()) put("barcode", barcode.trim())

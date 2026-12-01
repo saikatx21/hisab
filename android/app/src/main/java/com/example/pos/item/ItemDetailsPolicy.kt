@@ -1,15 +1,16 @@
 package com.example.pos.item
 
+import com.example.pos.stock.StockQuantityPolicy
 import java.math.BigDecimal
 
 /** Presentation-only formatting for the cached item detail screen. */
 object ItemDetailsPolicy {
     fun kindLabel(kind: String): String = if (kind == "service") "Service" else "Goods"
 
-    fun stockSummary(kind: String, stock: Int?, unit: String): String = when {
+    fun stockSummary(kind: String, stockMilli: Long?, unit: String): String = when {
         kind == "service" -> "Non-stock item"
-        stock == null -> "Quantity unknown"
-        else -> "$stock $unit cached"
+        stockMilli == null -> "Quantity unknown"
+        else -> "${StockQuantityPolicy.decimalText(stockMilli)} $unit cached"
     }
 
     fun gstRateLabel(rateBps: Int): String =

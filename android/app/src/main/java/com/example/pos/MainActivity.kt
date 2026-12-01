@@ -43,6 +43,7 @@ import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
 import com.example.pos.sync.QueueRecoveryAction
 import com.example.pos.sync.failedSalesAction
+import com.example.pos.stock.StockQuantityPolicy
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
@@ -570,7 +571,7 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
 
-            sold.forEach { (id, qty) -> dao.decrementStock(id, qty) }
+            sold.forEach { (id, qty) -> dao.decrementStock(id, qty.toLong() * StockQuantityPolicy.SCALE) }
 
             cart.clear()
             splitPayments = emptyList()
@@ -1029,7 +1030,7 @@ class MainActivity : AppCompatActivity() {
                     .put("name", product.name)
                     .put("price_paise", product.pricePaise)
                     .put("qty", line.qty)
-                    .put("stock", product.stock ?: JSONObject.NULL)
+                    .put("stock", product.stockMilli?.let { StockQuantityPolicy.decimalText(it) } ?: JSONObject.NULL)
                     .put("kind", product.kind)
                     .put("tax_code", product.taxCode)
                     .put("gst_rate_bps", product.gstRateBps)
@@ -1037,6 +1038,7 @@ class MainActivity : AppCompatActivity() {
                     .put("price_mode", product.priceMode ?: JSONObject.NULL)
                     .put("code", product.code ?: JSONObject.NULL)
                     .put("barcode", product.barcode ?: JSONObject.NULL)
+                    .put("category", product.category)
                     .put("image_key", product.imageKey ?: JSONObject.NULL)
             )
         }
@@ -1054,7 +1056,8 @@ class MainActivity : AppCompatActivity() {
                     id = item.getString("id"),
                     name = item.getString("name"),
                     pricePaise = item.getInt("price_paise"),
-                    stock = if (item.isNull("stock")) null else item.getInt("stock"),
+                    stockMilli = if (item.isNull("stock")) null else
+                        StockQuantityPolicy.parseMilli(item.get("stock").toString()),
                     kind = item.optString("kind", "good"),
                     taxCode = item.optString("tax_code", ""),
                     gstRateBps = item.optInt("gst_rate_bps", 0),
@@ -1062,6 +1065,7 @@ class MainActivity : AppCompatActivity() {
                     priceMode = item.optNullableString("price_mode"),
                     code = item.optNullableString("code"),
                     barcode = item.optNullableString("barcode"),
+                    category = item.optString("category", "general"),
                     imageKey = item.optNullableString("image_key"),
                 )
                 cart[product.id] = CartLine(product, qty)

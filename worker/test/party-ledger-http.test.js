@@ -42,7 +42,8 @@ const migrations = [
   '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql', '0049_import_template_fields.sql',
-  '0050_quantity_milliunits.sql',
+  '0050_quantity_milliunits.sql', '0051_stock_adjustment_quantity_milli.sql',
+  '0052_item_party_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -301,6 +302,7 @@ test('a cash sale with a party is NOT attributed as an invoice (no receivable)',
   });
   assert.equal(sale.status, 201, await sale.text());
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_invoices').get().n, 0, 'a paid sale creates no receivable');
+  assert.equal(f.sqlite.prepare('SELECT party_id FROM sales WHERE client_ref = ?').get('SALE-CASH0001').party_id, id, 'cash sale keeps its customer attribution for item reports');
   const led = await (await f.call(`/parties/${id}/ledger`)).json();
   assert.equal(led.entries.filter(e => e.type === 'invoice').length, 0);
 });
@@ -347,3 +349,39 @@ test('an unpaid old invoice ages into 90_plus', async t => {
   assert.equal(led.aging['0_30'], 0);
 });
 
+
+
+test('purchase stores a validated supplier party link', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const id = partyId(f, 'SUP');
+  const res = await f.call('/purchases', {
+    method: 'POST',
+    body: { party_id: id, supplier_name: 'Supplier', supplier_inv_no: 'SUP-ITEM-1', business_date: '2026-04-12', lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 100 }] },
+  });
+  assert.equal(res.status, 201, await res.text());
+  assert.equal(f.sqlite.prepare('SELECT party_id FROM purchases WHERE supplier_inv_no = ?').get('SUP-ITEM-1').party_id, id);
+});
+
+test('item-by-party report shows saved sales and purchase links for the selected period', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'CUST', name: 'Customer', party_type: 'customer' });
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const customerId = partyId(f, 'CUST');
+  const supplierId = partyId(f, 'SUP');
+  const sale = await f.call('/sales', { method: 'POST', body: { client_ref: 'SALE-ITEMPTY001', party_id: customerId, payment_mode: 'cash', business_date: '2026-04-10', total: 1, items: [{ id: 'espresso', qty: 1 }] } });
+  assert.equal(sale.status, 201, await sale.text());
+  const purchase = await f.call('/purchases', { method: 'POST', body: { party_id: supplierId, supplier_name: 'Supplier', supplier_inv_no: 'BUY-ITEMPTY001', business_date: '2026-04-11', lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 100 }] } });
+  assert.equal(purchase.status, 201, await purchase.text());
+  const response = await f.call('/reports/item-party-activity?from=2020-01-01&to=2035-01-01');
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.ok(report.items.some(row => row.product_id === 'espresso' && row.party_id === customerId && row.sale_qty === 1), JSON.stringify(report.items));
+  assert.ok(report.items.some(row => row.product_id === 'espresso' && row.party_id === supplierId && row.purchase_qty === 1), JSON.stringify(report.items));
+  const itemResponse = await f.call('/reports/item-party-activity?product_id=espresso&from=2020-01-01&to=2035-01-01');
+  assert.equal(itemResponse.status, 200);
+  assert.ok((await itemResponse.json()).items.every(row => row.product_id === 'espresso'));
+  f.env.COMPANY_ID = 'another-company';
+  const isolated = await (await f.call('/reports/item-party-activity?from=2020-01-01&to=2035-01-01')).json();
+  assert.deepEqual(isolated.items, [], 'party item report must not leak another company’s documents');
+});

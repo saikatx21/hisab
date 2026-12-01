@@ -400,6 +400,213 @@ export async function reportPurchaseRegister(db, options = {}) {
   };
 }
 
+/**
+ * Item-wise sales, purchases and returns from the frozen document lines.
+ * Amounts are the recorded taxable values; no current item price or tax rule
+ * is reapplied. Gross profit uses posted FIFO COGS and recorded credit-note
+ * COGS reversals, and is therefore a read-only projection of existing entries.
+ */
+export async function reportItemActivity(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const scoped = options.companyId == null;
+  const { results: products } = await db.prepare(
+    `SELECT id, name, category, kind FROM products${scoped ? '' : ' WHERE company_id = ?'} ORDER BY name, id`
+  ).bind(...(scoped ? [] : [options.companyId])).all();
+
+  async function rows(sql, dateBinds) {
+    const { results } = await db.prepare(sql).bind(...dateBinds, ...(scoped ? [] : [options.companyId])).all();
+    return results;
+  }
+  const sales = await rows(
+    `SELECT sl.product_id, sl.qty, sl.taxable_paise,
+            COALESCE(SUM(ca.cost_paise), 0) AS cogs_paise
+       FROM sale_lines sl JOIN sales s ON s.client_ref = sl.sale_ref
+       LEFT JOIN cogs_allocations ca ON ca.sale_line_id = sl.id
+      WHERE s.sold_at >= ? AND s.sold_at < ?${scoped ? '' : ' AND s.company_id = ?'}
+      GROUP BY sl.id`, [period.from_utc, period.to_exclusive_utc]);
+  const salesReturns = await rows(
+    `SELECT cnl.product_id, cnl.qty, cnl.taxable_paise, cnl.cogs_reversed_paise AS cogs_paise
+       FROM credit_note_lines cnl JOIN credit_notes cn ON cn.client_ref = cnl.note_ref
+      WHERE cn.note_date >= ? AND cn.note_date < ?${scoped ? '' : ' AND cn.company_id = ?'}`,
+    [period.from_utc, period.to_exclusive_utc]);
+  const purchases = await rows(
+    `SELECT pl.product_id, pl.qty, pl.taxable_paise
+       FROM purchase_lines pl JOIN purchases p ON p.id = pl.purchase_id
+      WHERE p.invoice_date >= ? AND p.invoice_date < ?${scoped ? '' : ' AND p.company_id = ?'}`,
+    [period.from_utc, period.to_exclusive_utc]);
+  const purchaseReturns = await rows(
+    `SELECT dnl.product_id, dnl.qty, dnl.taxable_paise
+       FROM purchase_debit_note_lines dnl JOIN purchase_debit_notes dn ON dn.client_ref = dnl.note_ref
+      WHERE dn.note_date >= ? AND dn.note_date < ?${scoped ? '' : ' AND dn.company_id = ?'}`,
+    [period.from_utc, period.to_exclusive_utc]);
+
+  const byId = new Map(products.map(product => [product.id, {
+    product_id: product.id, name: product.name, category: product.category,
+    kind: product.kind, sale_qty: 0, sales_return_qty: 0,
+    sales_gross_paise: 0, sales_returns_paise: 0,
+    cogs_paise: 0, cogs_reversed_paise: 0,
+    purchase_qty: 0, purchase_return_qty: 0,
+    purchases_gross_paise: 0, purchase_returns_paise: 0,
+  }]));
+  for (const row of sales) {
+    const item = byId.get(row.product_id);
+    if (!item) continue;
+    item.sale_qty += money(row.qty);
+    item.sales_gross_paise += money(row.taxable_paise);
+    item.cogs_paise += money(row.cogs_paise);
+  }
+  for (const row of salesReturns) {
+    const item = byId.get(row.product_id);
+    if (!item) continue;
+    item.sales_return_qty += money(row.qty);
+    item.sales_returns_paise += money(row.taxable_paise);
+    item.cogs_reversed_paise += money(row.cogs_paise);
+  }
+  for (const row of purchases) {
+    const item = byId.get(row.product_id);
+    if (!item) continue;
+    item.purchase_qty += money(row.qty);
+    item.purchases_gross_paise += money(row.taxable_paise);
+  }
+  for (const row of purchaseReturns) {
+    const item = byId.get(row.product_id);
+    if (!item) continue;
+    item.purchase_return_qty += money(row.qty);
+    item.purchase_returns_paise += money(row.taxable_paise);
+  }
+
+  const items = [...byId.values()]
+    .filter(item => item.sale_qty || item.sales_return_qty || item.purchase_qty || item.purchase_return_qty ||
+      item.sales_gross_paise || item.sales_returns_paise || item.purchases_gross_paise || item.purchase_returns_paise)
+    .map(item => ({
+      ...item,
+      net_sales_qty: item.sale_qty - item.sales_return_qty,
+      net_sales_paise: item.sales_gross_paise - item.sales_returns_paise,
+      net_cogs_paise: item.cogs_paise - item.cogs_reversed_paise,
+      gross_profit_paise: item.sales_gross_paise - item.sales_returns_paise - item.cogs_paise + item.cogs_reversed_paise,
+      net_purchase_qty: item.purchase_qty - item.purchase_return_qty,
+      net_purchase_paise: item.purchases_gross_paise - item.purchase_returns_paise,
+    }));
+  const fields = [
+    'sale_qty', 'sales_return_qty', 'net_sales_qty', 'sales_gross_paise', 'sales_returns_paise',
+    'net_sales_paise', 'cogs_paise', 'cogs_reversed_paise', 'net_cogs_paise', 'gross_profit_paise',
+    'purchase_qty', 'purchase_return_qty', 'net_purchase_qty', 'purchases_gross_paise',
+    'purchase_returns_paise', 'net_purchase_paise',
+  ];
+  return {
+    ...reportMeta(period), items, count: items.length,
+    totals: Object.fromEntries(fields.map(field => [field, sum(items, field)])),
+  };
+}
+
+/** Item activity grouped by the stable party links saved on source documents. */
+export async function reportItemPartyActivity(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const companyFilter = alias => options.companyId == null ? '' : ` AND ${alias}.company_id = ?`;
+  const bindPeriod = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId];
+  const productFilter = alias => options.productId ? ` AND ${alias}.product_id = ?` : '';
+  const bindProduct = options.productId ? [options.productId] : [];
+  const records = [];
+  const queries = [
+    [`SELECT sl.product_id, sl.name AS item_name, s.party_id,
+             COALESCE(pt.name, 'Unattributed') AS party_name, 'sale' AS event,
+             sl.qty, sl.taxable_paise AS amount_paise
+        FROM sale_lines sl JOIN sales s ON s.client_ref = sl.sale_ref AND s.company_id = sl.company_id
+        LEFT JOIN parties pt ON pt.id = s.party_id AND pt.company_id = s.company_id
+       WHERE s.sold_at >= ? AND s.sold_at < ?${companyFilter('s')}${productFilter('sl')}`,
+      options.companyId == null ? [...bindPeriod, ...bindProduct] : [...bindPeriod, ...bindProduct]],
+    [`SELECT sl.product_id, sl.name AS item_name, s.party_id,
+             COALESCE(pt.name, 'Unattributed') AS party_name, 'sale_return' AS event,
+             cnl.qty, cnl.taxable_paise AS amount_paise
+        FROM credit_note_lines cnl JOIN credit_notes cn ON cn.client_ref = cnl.note_ref
+        JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id
+        JOIN sale_lines sl ON sl.id = cnl.sale_line_id AND sl.company_id = cn.company_id
+        LEFT JOIN parties pt ON pt.id = s.party_id AND pt.company_id = s.company_id
+       WHERE cn.note_date >= ? AND cn.note_date < ?${companyFilter('cn')}${productFilter('sl')}`,
+      [...bindPeriod, ...bindProduct]],
+    [`SELECT pl.product_id, prod.name AS item_name, p.party_id,
+             COALESCE(pt.name, 'Unattributed') AS party_name,
+             'purchase' AS event, pl.qty, pl.taxable_paise AS amount_paise
+        FROM purchase_lines pl JOIN purchases p ON p.id = pl.purchase_id
+        JOIN products prod ON prod.id = pl.product_id AND prod.company_id = p.company_id
+        LEFT JOIN parties pt ON pt.id = p.party_id AND pt.company_id = p.company_id
+       WHERE p.invoice_date >= ? AND p.invoice_date < ?${companyFilter('p')}${productFilter('pl')}`,
+      [...bindPeriod, ...bindProduct]],
+    [`SELECT dnl.product_id, dnl.name AS item_name, p.party_id,
+             COALESCE(pt.name, 'Unattributed') AS party_name,
+             'purchase_return' AS event, dnl.qty, dnl.taxable_paise AS amount_paise
+        FROM purchase_debit_note_lines dnl JOIN purchase_debit_notes dn ON dn.client_ref = dnl.note_ref
+        JOIN purchase_lines pl ON pl.id = dnl.purchase_line_id
+        JOIN purchases p ON p.id = pl.purchase_id AND p.company_id = dn.company_id
+        LEFT JOIN parties pt ON pt.id = p.party_id AND pt.company_id = p.company_id
+       WHERE dn.note_date >= ? AND dn.note_date < ?${companyFilter('dn')}${productFilter('pl')}`,
+      [...bindPeriod, ...bindProduct]],
+  ];
+  for (const [sql, binds] of queries) {
+    const { results } = await db.prepare(sql).bind(...binds).all();
+    records.push(...results);
+  }
+  const groups = new Map();
+  for (const row of records) {
+    const key = `${row.product_id}\u0000${row.party_id ?? ''}`;
+    const item = groups.get(key) ?? {
+      product_id: row.product_id, item_name: row.item_name, party_id: row.party_id,
+      party_name: row.party_name, sale_qty: 0, sales_return_qty: 0,
+      sales_paise: 0, sales_returns_paise: 0, purchase_qty: 0,
+      purchase_return_qty: 0, purchases_paise: 0, purchase_returns_paise: 0,
+    };
+    const sale = row.event === 'sale';
+    const saleReturn = row.event === 'sale_return';
+    const purchase = row.event === 'purchase';
+    if (sale) { item.sale_qty += money(row.qty); item.sales_paise += money(row.amount_paise); }
+    else if (saleReturn) { item.sales_return_qty += money(row.qty); item.sales_returns_paise += money(row.amount_paise); }
+    else if (purchase) { item.purchase_qty += money(row.qty); item.purchases_paise += money(row.amount_paise); }
+    else { item.purchase_return_qty += money(row.qty); item.purchase_returns_paise += money(row.amount_paise); }
+    groups.set(key, item);
+  }
+  const items = [...groups.values()].map(row => ({
+    ...row,
+    net_sales_qty: row.sale_qty - row.sales_return_qty,
+    net_sales_paise: row.sales_paise - row.sales_returns_paise,
+    net_purchase_qty: row.purchase_qty - row.purchase_return_qty,
+    net_purchase_paise: row.purchases_paise - row.purchase_returns_paise,
+  }));
+  return { ...reportMeta(period), items, count: items.length };
+}
+
+/** Read-only record of stock moved between a company's locations. */
+export async function reportStockTransfers(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const company = options.companyId == null ? '' : ' AND st.company_id = ?';
+  const binds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId];
+  const { results } = await db.prepare(
+    `SELECT st.id, st.product_id, p.name AS product_name,
+            st.from_location_id, src.name AS from_location,
+            st.to_location_id, dst.name AS to_location,
+            st.qty, st.cost_paise, st.txn_date, st.narration, st.client_ref
+       FROM stock_transfers st
+       LEFT JOIN products p ON p.id = st.product_id AND p.company_id = st.company_id
+       LEFT JOIN locations src ON src.id = st.from_location_id AND src.company_id = st.company_id
+       LEFT JOIN locations dst ON dst.id = st.to_location_id AND dst.company_id = st.company_id
+      WHERE st.txn_date >= ? AND st.txn_date < ?${company}
+      ORDER BY st.txn_date, st.id`
+  ).bind(...binds).all();
+  const transfers = results.map(row => ({
+    ...row, qty: money(row.qty), cost_paise: money(row.cost_paise),
+  }));
+  return {
+    ...reportMeta(period), transfers, count: transfers.length,
+    totals: {
+      qty: transfers.reduce((total, row) => total + row.qty, 0),
+      cost_paise: sum(transfers, 'cost_paise'),
+    },
+  };
+}
+
 // Reconstruct immutable stock movements, not today's remaining balances.
 // Return lots may carry copied receipt dates: count them only at the note date.
 async function stockEvents(db, endUtc, companyId = null) {
@@ -448,7 +655,8 @@ export async function reportStockRegister(db, options = {}) {
   const events = await stockEvents(db, bounds.to_exclusive_utc, options.companyId);
   const productCompanyWhere = options.companyId == null ? '' : ' AND company_id = ?';
   const { results: products } = await db.prepare(
-     `SELECT id, name, unit, tax_code FROM products
+     `SELECT id, name, code, unit, tax_code, category, price, purchase_price_paise,
+             minimum_stock_qty, is_active FROM products
        WHERE kind = 'good'${productCompanyWhere} ORDER BY name`
    ).bind(...(options.companyId == null ? [] : [options.companyId])).all();
   const byProduct = new Map(products.map(product => [product.id, {
@@ -488,6 +696,10 @@ export async function reportStockRegister(db, options = {}) {
     item.movements.push({ ...event, qty_delta: qty, value_delta_paise: value });
   }
   const items = [...byProduct.values()];
+  for (const item of items) {
+    item.low_stock = item.is_active === 1 && item.minimum_stock_qty != null &&
+      item.closing_qty <= item.minimum_stock_qty;
+  }
   // A current snapshot also gets the direct lot rows as drill-down proof of the
   // closing total — alongside, never silently replacing it. If the two ever
   // disagree, that is exactly what reportStockIntegrity below exists to catch;

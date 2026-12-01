@@ -24,6 +24,9 @@ import com.example.pos.databinding.DialogStockAdjustBinding
 import com.example.pos.databinding.FragmentStockBinding
 import com.example.pos.net.PosApi
 import com.example.pos.stock.StockAdjustPolicy
+import com.example.pos.stock.StockQuantityPolicy
+import com.example.pos.stock.StockItemExportPolicy
+import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -95,9 +98,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueList.layoutManager = LinearLayoutManager(requireContext())
         b.catalogueList.adapter = adapter
         b.catalogueSearch.doAfterTextChanged { render() }
+        b.catalogueSearchLayout.setStartIconOnClickListener { launchStockBarcodeScan() }
         b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
+        b.stockQuickActions.setOnClickListener { showStockQuickActions() }
         b.viewInactiveItems.setOnClickListener { showInactiveItems() }
         b.viewInactiveItems.setText(R.string.item_view_inactive)
         b.selectionActive.setOnClickListener { applySelectedAvailability(isShowingInactive) }
@@ -111,6 +116,30 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             }
         }
         b.adjustStock.setOnClickListener { showAdjustPicker() }
+        b.importStock.setOnClickListener {
+            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
+                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+            } else {
+                launchDocumentPicker {
+                    importStockLauncher.launch(arrayOf(
+                        "text/csv", "application/csv", "application/vnd.ms-excel",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                    ))
+                }
+            }
+        }
+        b.bulkAddStock.setOnClickListener {
+            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
+                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
+            } else {
+                launchDocumentPicker {
+                    bulkAddStockLauncher.launch(arrayOf(
+                        "text/csv", "application/csv", "application/vnd.ms-excel",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                    ))
+                }
+            }
+        }
         b.empty.emptyIcon.setImageResource(R.drawable.ic_nav_stock)
     }
 
@@ -163,10 +192,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             val matchesKind = when (b.filters.checkedChipId) {
                 R.id.filter_goods -> item.kind == "good"
                 R.id.filter_services -> item.kind == "service"
-                R.id.filter_unavailable -> item.kind == "good" && item.stock != null && item.stock <= 0
+                R.id.filter_unavailable -> item.kind == "good" && item.stockMilli != null && item.stockMilli <= 0
                 else -> true
             }
-            matchesKind && listOf(item.name, item.code, item.barcode, item.taxCode, item.id)
+            matchesKind && listOf(item.name, item.category, item.code, item.barcode, item.taxCode, item.id)
                 .any { it?.contains(term, ignoreCase = true) == true }
         }
         adapter.submitList(shown)
@@ -198,6 +227,75 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun resetCatalogueFilters() {
         if (b.filters.checkedChipId != R.id.filter_all) b.filters.check(R.id.filter_all)
         if (!b.catalogueSearch.text.isNullOrEmpty()) b.catalogueSearch.setText("")
+    }
+
+    private fun showStockQuickActions() {
+        val actions = StockQuickAction.entries
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.stock_quick_actions)
+            .setItems(actions.map { getString(it.label) }.toTypedArray()) { _, index ->
+                when (actions[index]) {
+                    StockQuickAction.CREATE_ITEM -> b.createItem.performClick()
+                    StockQuickAction.ADJUST_STOCK -> b.adjustStock.performClick()
+                    StockQuickAction.IMPORT_ITEMS -> b.importItems.performClick()
+                    StockQuickAction.RECONCILE_STOCK -> b.importStock.performClick()
+                    StockQuickAction.ADD_STOCK -> b.bulkAddStock.performClick()
+                    StockQuickAction.SCAN_ITEM -> launchStockBarcodeScan()
+                    StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
+                    StockQuickAction.EXPORT_ITEMS -> exportStockItems()
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    /** Executes only after the Stock destination is attached by a launcher shortcut. */
+    fun handleLauncherShortcut(action: String) {
+        when (action) {
+            AppShortcutAction.CREATE_ITEM -> b.createItem.performClick()
+            AppShortcutAction.STOCK_ACTIONS -> showStockQuickActions()
+            AppShortcutAction.ITEM_CATALOGUE -> b.catalogueSearch.requestFocus()
+            AppShortcutAction.ADD_STOCK -> b.bulkAddStock.performClick()
+        }
+    }
+
+    private fun exportStockItems() {
+        if (!PosApi.signedIn || !PosApi.canWriteInventory) {
+            Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        b.stockQuickActions.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            val csv = withContext(Dispatchers.IO) {
+                PosApi.fetchReport("/reports/stock")?.let { raw ->
+                    val items = org.json.JSONObject(raw).optJSONArray("items") ?: return@withContext null
+                    val rows = (0 until items.length()).mapNotNull { index ->
+                        val row = items.optJSONObject(index) ?: return@mapNotNull null
+                        StockItemExportPolicy.Item(
+                            id = row.optString("id"),
+                            name = row.optString("name"),
+                            salePricePaise = row.optLong("price"),
+                            purchasePricePaise = if (row.isNull("purchase_price_paise")) null
+                                else row.optLong("purchase_price_paise"),
+                            stockQuantity = row.optString("closing_qty", "0"),
+                            stockValuePaise = row.optLong("closing_value_paise"),
+                            category = row.optString("category", "general"),
+                        )
+                    }
+                    StockItemExportPolicy.csv(rows)
+                }
+            }
+            b.stockQuickActions.isEnabled = true
+            if (csv == null) {
+                Snackbar.make(b.root, R.string.item_export_failed, Snackbar.LENGTH_LONG).show()
+            } else {
+                ReportRenderer.shareStockItemsCsv(requireContext(), csv)
+            }
+        }
+    }
+
+    private fun launchStockBarcodeScan() {
+        scanLauncher.launch(IntentIntegrator(requireActivity()).createScanIntent())
     }
 
     /** Refreshes the device cache without making the Stock screen a valuation report. */
@@ -253,8 +351,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun showDetails(item: ProductEntity) {
         val quantity = when {
             item.kind == "service" -> getString(R.string.item_non_stock)
-            item.stock == null -> getString(R.string.item_stock_unknown)
-            else -> getString(R.string.item_cached_quantity, item.stock, item.unit)
+            item.stockMilli == null -> getString(R.string.item_stock_unknown)
+            else -> getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), item.unit)
         }
         val details = buildString {
             append(getString(R.string.item_detail_id, item.id)).append("\n\n")
@@ -429,6 +527,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val id = content.itemId.text?.toString().orEmpty().trim()
                 val name = content.itemName.text?.toString().orEmpty().trim()
+                val category = content.itemCategory.text?.toString().orEmpty()
                 val pricePaise = rupeesToPaise(content.itemPrice.text?.toString())
                 val kind = content.itemKind.text?.toString().orEmpty()
                 val gstIndex = gstLabels.indexOf(content.itemGstRate.text?.toString().orEmpty())
@@ -439,6 +538,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 val openingQty = content.itemOpeningStockQty.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
                 val minimumQtyText = content.itemMinimumStockQty.text?.toString()?.trim().orEmpty()
                 val minimumQty = if (minimumQtyText.isBlank()) null else minimumQtyText.toIntOrNull()
+                if (!ItemCategoryPolicy.isValid(category)) {
+                    content.itemStatus.visibility = View.VISIBLE
+                    content.itemStatus.setText(R.string.item_category_invalid)
+                    return@setOnClickListener
+                }
                 if (!Regex("^[a-z0-9][a-z0-9_-]{0,62}$").matches(id) || name.isBlank() ||
                     pricePaise == null || pricePaise < 0 || kind !in kinds ||
                     gstRateBps == null || unit !in units || openingQty < 0 ||
@@ -458,6 +562,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         PosApi.createItem(
                             id = id,
                             name = name,
+                            category = ItemCategoryPolicy.normalize(category),
                             kind = kind,
                             pricePaise = pricePaise,
                             gstRateBps = gstRateBps,

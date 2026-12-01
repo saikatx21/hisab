@@ -38,13 +38,13 @@ class TotalsTest {
         barcode: String? = null,
         mode: String? = null,
     ) = ProductEntity(
-        id = id, name = name, pricePaise = paise, stock = stock, kind = "good",
+        id = id, name = name, pricePaise = paise, stockMilli = stock?.toLong()?.times(1000), kind = "good",
         gstRateBps = rate, code = code, barcode = barcode, priceMode = mode,
     )
 
     private fun service(id: String = "s", name: String = "Delivery", paise: Int = 4000) =
         ProductEntity(
-            id = id, name = name, pricePaise = paise, stock = null, kind = "service",
+            id = id, name = name, pricePaise = paise, stockMilli = null, kind = "service",
             gstRateBps = 1800, unit = "NA",
         )
 

@@ -55,6 +55,7 @@ class ShellActivity : AppCompatActivity() {
         themeManager = ThemeManager(this)
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
+        LauncherShortcutRegistry.publish(this)
         PosApi.restoreSession(this)
         // After a restart, the device catalogue may still be scoped to a
         // previous session. Sync it to the restored company so a freshly
@@ -92,11 +93,25 @@ class ShellActivity : AppCompatActivity() {
         }
         nav.setOnItemReselectedListener { /* already showing */ }
 
-        val start = ShellDestination.parse(savedInstanceState?.getString(KEY_DEST))
+        val shortcutAction = intent?.action?.takeIf(::isStockShortcut)
+        val start = shortcutDestination(shortcutAction)
+            ?: ShellDestination.parse(savedInstanceState?.getString(KEY_DEST))
         // This saved destination is the single source of navigation state, even
         // when rotation changes the bottom bar into a tablet rail.
         nav.selectedItemId = menuIdFor(start)
         show(start)
+        if (savedInstanceState == null && shortcutAction != null) {
+            window.decorView.post {
+                if (isFinishing || isDestroyed) return@post
+                when (shortcutAction) {
+                    AppShortcutAction.STOCK_REPORTS -> Unit // The Books tab is already open.
+                    AppShortcutAction.CREATE_ITEM, AppShortcutAction.STOCK_ACTIONS,
+                    AppShortcutAction.ITEM_CATALOGUE, AppShortcutAction.ADD_STOCK ->
+                        (supportFragmentManager.findFragmentById(R.id.shell_content) as? StockFragment)
+                        ?.handleLauncherShortcut(shortcutAction)
+                }
+            }
+        }
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -220,6 +235,21 @@ class ShellActivity : AppCompatActivity() {
     private fun openTill() {
         openingTill = true
         startActivity(Intent(this, MainActivity::class.java))
+    }
+
+    private fun isStockShortcut(action: String): Boolean = action in setOf(
+        AppShortcutAction.CREATE_ITEM,
+        AppShortcutAction.STOCK_ACTIONS,
+        AppShortcutAction.STOCK_REPORTS,
+        AppShortcutAction.ITEM_CATALOGUE,
+        AppShortcutAction.ADD_STOCK,
+    )
+
+    private fun shortcutDestination(action: String?): ShellDestination? = when (action) {
+        AppShortcutAction.STOCK_REPORTS -> ShellDestination.BOOKS
+        AppShortcutAction.CREATE_ITEM, AppShortcutAction.STOCK_ACTIONS,
+        AppShortcutAction.ITEM_CATALOGUE, AppShortcutAction.ADD_STOCK -> ShellDestination.STOCK
+        else -> null
     }
 
     private fun current(): ShellDestination =

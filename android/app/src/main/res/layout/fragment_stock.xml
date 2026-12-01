@@ -59,6 +59,18 @@
             android:textAllCaps="false" />
     </LinearLayout>
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/stock_quick_actions"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="4dp"
+        android:text="@string/stock_quick_actions"
+        android:textAllCaps="false"
+        app:icon="@drawable/ic_nav_stock"
+        app:iconGravity="textStart" />
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

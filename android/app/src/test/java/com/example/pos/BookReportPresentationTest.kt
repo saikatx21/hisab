@@ -26,6 +26,32 @@ class BookReportPresentationTest {
         assertEquals("/reports/balance-sheet?as_of=2026-04-30", BookReportKind.BALANCE_SHEET.path(ReportPeriod.AsOf("2026-04-30")))
         assertEquals("/reports/gstr1?period=042026&preflight=1", BookReportKind.GSTR1.path(ReportPeriod.FilingMonth(2026, 4), preflight = true))
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
+        assertEquals("/reports/stock?filter=low_stock", BookReportKind.LOW_STOCK.path(null))
+        assertEquals("/reports/stock?view=categories", BookReportKind.STOCK_CATEGORY_SUMMARY.path(null))
+        assertEquals("/reports/item-activity?from=2026-04-01&to=2026-04-30", BookReportKind.ITEM_ACTIVITY.path(range))
+        assertEquals("/reports/item-party-activity?from=2026-04-01&to=2026-04-30", BookReportKind.ITEM_PARTY_ACTIVITY.path(range))
+        assertEquals("/reports/item-activity?from=2026-04-01&to=2026-04-30", BookReportKind.ITEM_CATEGORY_ACTIVITY.path(range))
+        assertEquals("/reports/stock-transfers?from=2026-04-01&to=2026-04-30", BookReportKind.STOCK_TRANSFERS.path(range))
+        assertEquals("/reports/stock?as_of=2026-04-30&filter=low_stock", BookReportKind.LOW_STOCK.path(ReportPeriod.AsOf("2026-04-30")))
+        assertEquals("/reports/stock?from=2026-04-01&to=2026-04-30", BookReportKind.STOCK_DETAIL.path(range))
+    }
+
+    @Test
+    fun itemPartyReportShowsPartyAndNetMovement() {
+        val report = build(BookReportKind.ITEM_PARTY_ACTIVITY, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "items" to listOf(mapOf(
+                "product_id" to "item-1", "item_name" to "Tea", "party_id" to 3,
+                "party_name" to "Corner Shop", "sale_qty" to 2, "sales_return_qty" to 1,
+                "net_sales_qty" to 1, "sales_paise" to 5000, "sales_returns_paise" to 1000,
+                "net_sales_paise" to 4000, "purchase_qty" to 0, "purchase_return_qty" to 0,
+                "net_purchase_qty" to 0, "purchases_paise" to 0, "purchase_returns_paise" to 0,
+                "net_purchase_paise" to 0,
+            )),
+        ))
+        assertEquals(ReportValue.Text("Tea"), report.sections.single().rows.single().title)
+        assertEquals(ReportValue.Text("Corner Shop"), report.sections.single().rows.single().metadata.single())
+        assertFalse(report.isEmpty)
     }
 
     @Test
@@ -34,6 +60,151 @@ class BookReportPresentationTest {
         assertFalse(ReportPeriod.Range("2026-05-01", "2026-04-30").isValid())
         assertTrue(ReportPeriod.Range("2028-02-29", "2028-02-29").isValid())
         assertFalse(ReportPeriod.FilingMonth(2026, 13).isValid())
+    }
+
+    @Test
+    fun stockReportsExposeLowStockPricesAndPeriodMovements() {
+        val payload = mapOf(
+            "period" to period,
+            "totals" to mapOf("qty" to 7, "value_paise" to 1275, "closing_qty" to 7),
+            "items" to listOf(mapOf(
+                "name" to "Tea", "code" to "H-1", "category" to "Beverages",
+                "qty" to 2.375, "value_paise" to 400, "low_stock" to true,
+                "minimum_stock_qty" to 3, "price" to 800, "purchase_price_paise" to 200,
+                "opening_qty" to 5.125, "received_qty" to 4.25, "sold_qty" to 3.875,
+                "returned_qty" to 2, "written_off_qty" to 0, "closing_qty" to 7.5,
+                "movements" to listOf(mapOf(
+                    "event_type" to "return_to_stock", "occurred_at" to "2026-04-16 10:30:00",
+                    "qty_delta" to 1.125, "value_delta_paise" to 200,
+                )),
+            )),
+        )
+        val summary = build(BookReportKind.STOCK_SUMMARY, payload).sections.single().rows.single()
+        assertTrue(summary.fields.any { it.label == R.string.report_quantity && it.value == ReportValue.Text("2.375") })
+        assertTrue(summary.fields.any { it.label == R.string.report_sale_price && it.value == rupees("8.00") })
+        assertTrue(summary.fields.any { it.label == R.string.report_purchase_price && it.value == rupees("2.00") })
+        assertTrue(summary.metadata.any { it == ReportValue.Status(R.string.report_low_stock, com.example.pos.ui.shell.StatusTone.WARNING) })
+        val lowStock = build(BookReportKind.LOW_STOCK, payload).sections.single().rows.single()
+        assertTrue(lowStock.fields.any { it.label == R.string.report_minimum_stock_qty && it.value == ReportValue.Text("3") })
+        val detail = build(BookReportKind.STOCK_DETAIL, payload).sections.single().rows.single()
+        assertTrue(detail.fields.any { it.label == R.string.report_stock_in && it.value == ReportValue.Text("4.25") })
+        assertTrue(detail.fields.any { it.label == R.string.report_stock_out && it.value == ReportValue.Text("3.875") })
+        assertEquals(ReportValue.Text("Return to stock"), detail.details.single().title)
+        assertEquals(ReportValue.Text("1.125"), detail.details.single().fields.first().value)
+        assertEquals(rupees("2.00"), detail.details.single().fields.last().value)
+    }
+
+    @Test
+    fun categoryStockSummaryUsesServerTotals() {
+        val report = build(BookReportKind.STOCK_CATEGORY_SUMMARY, mapOf(
+            "period" to period,
+            "categories" to listOf(mapOf(
+                "category" to "Beverages", "item_count" to 2, "qty" to "3.25", "value_paise" to 12345,
+            )),
+            "totals" to mapOf("qty" to "3.25", "value_paise" to 12345),
+        ))
+        assertEquals(ReportValue.Text("Beverages"), report.sections.single().rows.single().title)
+        assertEquals(ReportValue.Text("3.25"), report.sections.single().rows.single().fields[0].value)
+        assertEquals(ReportValue.ofPaise(12345), report.sections.single().rows.single().fields[2].value)
+    }
+
+    @Test
+    fun stockTransferReportShowsLocationsQuantityAndCarriedValue() {
+        val report = build(BookReportKind.STOCK_TRANSFERS, mapOf(
+            "period" to period,
+            "totals" to mapOf("qty" to "2", "cost_paise" to 667),
+            "transfers" to listOf(mapOf(
+                "product_name" to "Tea", "txn_date" to "2026-04-18", "qty" to "2",
+                "cost_paise" to 667, "from_location" to "North shop", "to_location" to "South shop",
+                "narration" to "Restock",
+            )),
+        ))
+        val row = report.sections.single().rows.single()
+        assertEquals(ReportValue.Text("Tea"), row.title)
+        assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_from && it.value == ReportValue.Text("North shop") })
+        assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_to && it.value == ReportValue.Text("South shop") })
+        assertTrue(row.fields.any { it.label == R.string.report_quantity && it.value == ReportValue.Text("2") })
+        assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_value && it.value == rupees("6.67") })
+    }
+
+    @Test
+    fun itemActivityShowsReturnsAndServerRecordedGrossProfit() {
+        val values = mapOf(
+            "sale_qty" to 4, "sales_return_qty" to 1, "net_sales_qty" to 3,
+            "sales_gross_paise" to 10000, "sales_returns_paise" to 2500, "net_sales_paise" to 7500,
+            "cogs_paise" to 4000, "cogs_reversed_paise" to 1000, "net_cogs_paise" to 3000,
+            "gross_profit_paise" to 4500, "purchase_qty" to 8, "purchase_return_qty" to 2,
+            "net_purchase_qty" to 6, "purchases_gross_paise" to 6000,
+            "purchase_returns_paise" to 1500, "net_purchase_paise" to 4500,
+        )
+        val report = build(BookReportKind.ITEM_ACTIVITY, mapOf(
+            "period" to period, "totals" to values,
+            "items" to listOf(values + mapOf("product_id" to "item-1", "name" to "Tea", "category" to "Beverages")),
+        ))
+        val row = report.sections.single().rows.single()
+        assertEquals(ReportValue.Text("Tea"), row.title)
+        assertEquals(ReportValue.Text("Beverages"), row.metadata.single())
+        assertTrue(row.fields.any { it.label == R.string.report_item_sales_return_qty && it.value == ReportValue.Text("1") })
+        assertTrue(row.fields.any { it.label == R.string.report_item_gross_profit && it.value == rupees("45.00") })
+    }
+
+    @Test
+    fun itemCategoryActivityAddsItemRowsByCategoryWithoutLosingFractionalQuantities() {
+        val report = build(BookReportKind.ITEM_CATEGORY_ACTIVITY, mapOf(
+            "period" to period,
+            "totals" to mapOf("net_sales_paise" to 9000, "gross_profit_paise" to 4500, "net_purchase_paise" to 5000),
+            "items" to listOf(
+                mapOf(
+                    "name" to "Tea", "category" to "Beverages", "sale_qty" to 2.125,
+                    "sales_return_qty" to 0.125, "net_sales_qty" to 2,
+                    "sales_gross_paise" to 6000, "sales_returns_paise" to 500,
+                    "net_sales_paise" to 5500, "cogs_paise" to 3000,
+                    "cogs_reversed_paise" to 250, "net_cogs_paise" to 2750,
+                    "gross_profit_paise" to 2750, "purchase_qty" to 4.5,
+                    "purchase_return_qty" to 0.5, "net_purchase_qty" to 4,
+                    "purchases_gross_paise" to 3500, "purchase_returns_paise" to 500,
+                    "net_purchase_paise" to 3000,
+                ),
+                mapOf(
+                    "name" to "Coffee", "category" to "Beverages", "sale_qty" to 1.375,
+                    "sales_return_qty" to 0.125, "net_sales_qty" to 1.25,
+                    "sales_gross_paise" to 4000, "sales_returns_paise" to 500,
+                    "net_sales_paise" to 3500, "cogs_paise" to 2000,
+                    "cogs_reversed_paise" to 250, "net_cogs_paise" to 1750,
+                    "gross_profit_paise" to 1750, "purchase_qty" to 2.5,
+                    "purchase_return_qty" to 0.5, "net_purchase_qty" to 2,
+                    "purchases_gross_paise" to 2500, "purchase_returns_paise" to 500,
+                    "net_purchase_paise" to 2000,
+                ),
+                mapOf("name" to "Gift wrap", "sale_qty" to 1, "sales_return_qty" to 0,
+                    "net_sales_qty" to 1, "sales_gross_paise" to 100, "sales_returns_paise" to 0,
+                    "net_sales_paise" to 100, "cogs_paise" to 0, "cogs_reversed_paise" to 0,
+                    "net_cogs_paise" to 0, "gross_profit_paise" to 100, "purchase_qty" to 0,
+                    "purchase_return_qty" to 0, "net_purchase_qty" to 0, "purchases_gross_paise" to 0,
+                    "purchase_returns_paise" to 0, "net_purchase_paise" to 0),
+            ),
+        ))
+        val rows = report.sections.single().rows
+        assertEquals(R.string.report_item_category_activity_notice, report.notice)
+        assertEquals(listOf("Beverages", "general"), rows.map { (it.title as ReportValue.Text).value })
+        assertTrue(rows[0].fields.any { it.label == R.string.report_item_sale_qty && it.value == ReportValue.Text("3.5") })
+        assertTrue(rows[0].fields.any { it.label == R.string.report_item_net_sales && it.value == rupees("90.00") })
+        assertTrue(rows[0].fields.any { it.label == R.string.report_item_gross_profit && it.value == rupees("45.00") })
+    }
+
+    @Test
+    fun itemCategoryActivityKeepsCategoriesDistinctWhenOnlyCaseDiffers() {
+        val report = build(BookReportKind.ITEM_CATEGORY_ACTIVITY, mapOf(
+            "items" to listOf(
+                mapOf("name" to "A", "category" to "Food", "sale_qty" to 1),
+                mapOf("name" to "B", "category" to "food", "sale_qty" to 2),
+            ),
+        ))
+        assertEquals(2, report.sections.single().rows.size)
+        assertEquals(
+            listOf("Food", "food"),
+            report.sections.single().rows.map { (it.title as ReportValue.Text).value },
+        )
     }
 
     @Test

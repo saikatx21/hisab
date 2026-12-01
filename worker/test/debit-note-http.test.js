@@ -17,9 +17,14 @@ const migrations = [
   '0007_sale_payments.sql',
   '0008_supplier_returns.sql',
   '0009_service_rate_cards.sql',
+  '0019_parties.sql', '0020_party_transactions.sql', '0021_party_invoices.sql',
+  '0022_stock_adjustments.sql',
+  '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql',
   '0050_quantity_milliunits.sql',
+  '0051_stock_adjustment_quantity_milli.sql',
+  '0052_item_party_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'shop-a') {

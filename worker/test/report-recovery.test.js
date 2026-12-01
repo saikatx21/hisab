@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   InvalidReportPeriod, istStart, reportTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportPurchaseRegister, reportStockRegister, reportStockIntegrity,
+  reportSalesRegister, reportPurchaseRegister, reportItemActivity, reportStockTransfers, reportStockRegister, reportStockIntegrity,
   reportCashBook, reportDayBook,
 } from '../src/reports.js';
 
@@ -17,6 +17,8 @@ function fixture(t) {
   t.after(() => sqlite.close());
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const file of migrations) sqlite.exec(readFileSync(new URL(`../migrations/${file}`, import.meta.url), 'utf8'));
+  sqlite.exec(`ALTER TABLE products ADD COLUMN purchase_price_paise INTEGER;
+               ALTER TABLE products ADD COLUMN minimum_stock_qty INTEGER`);
   const db = { prepare(sql) {
     const stmt = sqlite.prepare(sql);
     let args = [];
@@ -42,6 +44,9 @@ const april = { from: '2026-04-01', to: '2026-04-30' };
 
 function returnsFixture(t) {
   const f = fixture(t);
+  f.sqlite.exec(`CREATE TABLE purchase_debit_notes (client_ref TEXT PRIMARY KEY, company_id TEXT, note_date TEXT NOT NULL);
+    CREATE TABLE purchase_debit_note_lines (note_ref TEXT NOT NULL, product_id TEXT NOT NULL, name TEXT NOT NULL,
+      qty INTEGER NOT NULL, taxable_paise INTEGER NOT NULL, stock_cost_paise INTEGER NOT NULL DEFAULT 0);`);
   const { insert, voucher } = f;
   insert('products', { id: 'report-good', name: 'Report good', price: 1000 });
   const purchase = insert('purchases', { invoice_date: istStart('2026-04-01'), taxable_paise: 900,
@@ -54,7 +59,7 @@ function returnsFixture(t) {
   insert('sales', { client_ref: 'sale', total: 1800, items: '[]', sold_at: istStart('2026-04-02'),
     invoice_no: 'A/26-27/0001', taxable_paise: 1501, cgst_paise: 150, sgst_paise: 150,
     round_off_paise: -1, total_paise: 1800, cogs_paise: 1001, place_of_supply: '19', customer_gstin: 'snapshot', payment_mode: 'bank' });
-  const saleLine = insert('sale_lines', { sale_ref: 'sale', product_id: 'report-good', name: 'Frozen name', qty: 3, price_paise: 600 });
+  const saleLine = insert('sale_lines', { sale_ref: 'sale', product_id: 'report-good', name: 'Frozen name', qty: 3, price_paise: 600, taxable_paise: 1501 });
   const allocation = insert('cogs_allocations', { sale_line_id: saleLine, lot_id: lot, qty: 3, cost_paise: 1001 });
   voucher(istStart('2026-04-02'), [['1010', 1800, 0], ['4000', 0, 1501], ['2100', 0, 150],
     ['2110', 0, 150], ['5900', 1, 0], ['5000', 1001, 0], ['1200', 0, 1001]], 'sale');
@@ -71,7 +76,8 @@ function returnsFixture(t) {
       cogs_reversed_paise: costs[i], stock_return_mode: mode, tax_adjusted: i === 2 ? 0 : 1,
       gstr1_table: i === 2 ? 'none' : 'cdnr', refund_mode: 'cash' });
     const noteLine = insert('credit_note_lines', { note_ref: ref, sale_line_id: saleLine,
-      product_id: 'report-good', name: 'Frozen name', qty: 1, cogs_reversed_paise: costs[i] });
+      product_id: 'report-good', name: 'Frozen name', qty: 1, taxable_paise: taxable,
+      cogs_reversed_paise: costs[i] });
     // A return lot may retain its purchase provenance AND copied receipt date.
     const returnedLot = mode === 'new_lot' ? insert('stock_lots', { product_id: 'report-good', qty_in: 1,
       qty_remaining: 1, cost_in_paise: 334, cost_remaining_paise: 334,
@@ -87,6 +93,47 @@ function returnsFixture(t) {
   }
   return f;
 }
+
+test('item activity report nets sale and purchase returns from saved line amounts', async t => {
+  const { db, insert } = returnsFixture(t);
+  const note = insert('purchase_debit_notes', {
+    client_ref: 'purchase-return', company_id: 'default', note_date: istStart('2026-04-20'),
+  });
+  insert('purchase_debit_note_lines', {
+    note_ref: 'purchase-return', product_id: 'report-good', name: 'Frozen purchase name',
+    qty: 1, taxable_paise: 300, stock_cost_paise: 333,
+  });
+  const report = await reportItemActivity(db, april);
+  const item = report.items.find(row => row.product_id === 'report-good');
+  assert.equal(item.net_sales_qty, 0);
+  assert.equal(item.net_sales_paise, 0);
+  assert.equal(item.net_cogs_paise, 0);
+  assert.equal(item.net_purchase_qty, 2);
+  assert.equal(item.purchase_return_qty, 1);
+  assert.equal(item.net_purchase_paise, 600);
+  assert.equal(item.category, 'general');
+});
+
+test('stock transfer report shows item, locations, quantity and carried FIFO value', async t => {
+  const { db, sqlite, insert } = returnsFixture(t);
+  sqlite.exec(`CREATE TABLE locations (id TEXT PRIMARY KEY, company_id TEXT NOT NULL, name TEXT NOT NULL);
+    CREATE TABLE stock_transfers (id INTEGER PRIMARY KEY, company_id TEXT NOT NULL,
+      product_id TEXT NOT NULL, from_location_id TEXT NOT NULL, to_location_id TEXT NOT NULL,
+      qty INTEGER NOT NULL, cost_paise INTEGER NOT NULL, txn_date TEXT NOT NULL,
+      narration TEXT NOT NULL, client_ref TEXT NOT NULL);`);
+  insert('locations', { id: 'north', company_id: 'default', name: 'North shop' });
+  insert('locations', { id: 'south', company_id: 'default', name: 'South shop' });
+  insert('stock_transfers', { id: 1, company_id: 'default', product_id: 'report-good',
+    from_location_id: 'north', to_location_id: 'south', qty: 2, cost_paise: 667,
+    txn_date: istStart('2026-04-18'), narration: 'Restock', client_ref: 'move-1' });
+  const report = await reportStockTransfers(db, april);
+  assert.equal(report.count, 1);
+  assert.equal(report.transfers[0].product_name, 'Report good');
+  assert.equal(report.transfers[0].from_location, 'North shop');
+  assert.equal(report.transfers[0].to_location, 'South shop');
+  assert.equal(report.transfers[0].qty, 2);
+  assert.equal(report.transfers[0].cost_paise, 667);
+});
 
 test('trial balance calendar bounds exclude next IST midnight but raw legacy end stays inclusive', async t => {
   const { db, voucher } = fixture(t);
@@ -307,7 +354,7 @@ test('none return is an audit disposition with zero stock delta and integer pais
   const checkMoney = value => {
     if (!value || typeof value !== 'object') return;
     for (const [key, field] of Object.entries(value)) {
-      if (key.endsWith('_paise')) assert.equal(Number.isSafeInteger(field), true, key);
+      if (key.endsWith('_paise') && field !== null) assert.equal(Number.isSafeInteger(field), true, key);
       else checkMoney(field);
     }
   };

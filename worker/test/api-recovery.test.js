@@ -16,16 +16,26 @@ const migrations = [
   '0007_sale_payments.sql',
   '0008_supplier_returns.sql',
   '0009_service_rate_cards.sql',
+  '0019_parties.sql', '0020_party_transactions.sql', '0021_party_invoices.sql',
+  '0022_stock_adjustments.sql',
+  '0023_party_groups.sql',
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql',
+  '0049_import_template_fields.sql',
   '0050_quantity_milliunits.sql',
+  '0051_stock_adjustment_quantity_milli.sql',
+  '0052_item_party_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec(`CREATE TABLE stock_transfers (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id TEXT NOT NULL,
+    product_id TEXT NOT NULL, from_location_id TEXT NOT NULL, to_location_id TEXT NOT NULL,
+    qty INTEGER NOT NULL, cost_paise INTEGER NOT NULL, txn_date TEXT NOT NULL,
+    narration TEXT NOT NULL DEFAULT '', client_ref TEXT NOT NULL);`);
   t.after(() => sqlite.close());
   const queries = [];
   function statement(sql, params = []) {
@@ -187,6 +197,19 @@ test('catalog remains available without optional image storage and image routes 
   assert.equal(denied.status, 401, 'missing image storage must not bypass auth');
 });
 
+test('item edit detail loads saved master fields without expanding the catalog response', async t => {
+  const f = fixture(t);
+  const catalog = await (await f.call('/items')).json();
+  assert.equal(catalog.some(item => Object.hasOwn(item, 'discount_type')), false);
+  const response = await f.call('/items/espresso', { token: ADMIN });
+  assert.equal(response.status, 200);
+  const item = await response.json();
+  assert.equal(item.id, 'espresso');
+  assert.ok(Object.hasOwn(item, 'purchase_price_paise'));
+  assert.ok(Object.hasOwn(item, 'discount_type'));
+  assert.equal((await f.call('/items/not-an-item', { token: ADMIN })).status, 404);
+});
+
 test('path matching precedes authorization and decoding follows authorization', async t => {
   const f = fixture(t);
   assert.equal((await f.call('/sales/missing-reference')).status, 404);
@@ -237,7 +260,7 @@ test('legacy settings update succeeds without activating the draft audit schema'
 
 const reports = [
   'stock', 'trial-balance', 'profit-loss', 'balance-sheet', 'sales-register',
-  'purchase-register', 'cash-book', 'day-book', 'integrity/stock',
+  'purchase-register', 'item-activity', 'stock-transfers', 'cash-book', 'day-book', 'integrity/stock',
 ];
 
 test('all report HTTP adapters return JSON Responses with omitted date defaults', async t => {
@@ -272,6 +295,18 @@ test('stock HTTP response retains the existing qty/value and totalValuePaise con
   assert.equal(body.items.find(item => item.id === 'espresso').qty, 100);
   assert.ok(body.items.every(item => Number.isInteger(item.qty) && Number.isInteger(item.value_paise)));
   assert.equal(body.totalValuePaise, body.items.reduce((sum, item) => sum + item.value_paise, 0));
+  assert.deepEqual(body.categories, [
+    { category: 'bakery', item_count: 2, qty: 75, value_paise: 0 },
+    { category: 'drinks', item_count: 4, qty: 480, value_paise: 0 },
+    { category: 'food', item_count: 2, qty: 45, value_paise: 0 },
+  ]);
+  f.sqlite.prepare("UPDATE products SET minimum_stock_qty = 101 WHERE id = 'espresso'").run();
+  const lowStockResponse = await f.call('/reports/stock?filter=low_stock', { token: ADMIN });
+  assert.equal(lowStockResponse.status, 200);
+  const lowStock = await lowStockResponse.json();
+  assert.deepEqual(lowStock.items.map(item => item.id), ['espresso']);
+  assert.equal(lowStock.items[0].low_stock, true);
+  assert.equal(lowStock.totals.qty, lowStock.items[0].qty);
   assert.equal(body.reconciliation.reconciled, true);
 });
 
@@ -298,6 +333,7 @@ test('report queries remain bound to the supplied per-shop database', async t =>
     ['profit-loss', body => body.revenue.total_paise],
     ['balance-sheet', body => body.totals.assets_paise],
     ['purchase-register', body => body.count],
+    ['item-activity', body => body.totals.net_sales_paise],
     ['cash-book', body => body.entries.length],
     ['day-book', body => body.count],
     ['integrity/stock', body => body.fifo_stock_paise],

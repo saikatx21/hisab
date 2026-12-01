@@ -1,6 +1,7 @@
 package com.example.pos.ui
 
 import com.example.pos.data.ProductEntity
+import com.example.pos.stock.StockQuantityPolicy
 import java.math.BigDecimal
 
 /**
@@ -114,7 +115,7 @@ fun formatMoney(paise: Long): String =
  * unsellable.
  */
 fun availableOf(p: ProductEntity): Int =
-    if (p.kind == "service") Int.MAX_VALUE else (p.stock ?: 0)
+    if (p.kind == "service") Int.MAX_VALUE else StockQuantityPolicy.wholeUnits(p.stockMilli ?: 0)
 
 fun inStock(p: ProductEntity): Boolean = availableOf(p) > 0
 

@@ -31,9 +31,9 @@ data class ProductEntity(
     /** Money in integer paise, matching the API. Doubles lose fractions once
      *  you sum them, and a POS sums every line of every sale. */
     val pricePaise: Int,
-    /** Null for a service: it has no stock to run out of, which is different
-     *  from having none left. A zero here would make it unsellable. */
-    val stock: Int?,
+    /** Integer milli-units from the server. Null for a service: no stock is
+     *  different from none left. A zero here means no whole or partial stock. */
+    @ColumnInfo(name = "stock") val stockMilli: Long?,
     /** "good" or "service". Drives whether stock is checked at all. */
     val kind: String = "good",
     /** HSN for a good, SAC for a service. Copied onto the bill. */
@@ -49,6 +49,7 @@ data class ProductEntity(
     val code: String? = null,
     /** What a scanner emits. */
     val barcode: String? = null,
+    @ColumnInfo(defaultValue = "'general'") val category: String = "general",
     /** R2 object key for the tile image; null renders a coloured initial. */
     val imageKey: String? = null,
 )
@@ -163,8 +164,8 @@ interface PosDao {
      * and MAX(0, NULL - n) would write a 0, which every stock check reads as
      * "out of stock" — a service would become unsellable after being sold once.
      */
-    @Query("UPDATE products SET stock = MAX(0, stock - :qty) WHERE id = :id AND stock IS NOT NULL")
-    suspend fun decrementStock(id: String, qty: Int)
+    @Query("UPDATE products SET stock = MAX(0, stock - :qtyMilli) WHERE id = :id AND stock IS NOT NULL")
+    suspend fun decrementStock(id: String, qtyMilli: Long)
 
     // No per-term lookup queries here on purpose. A catalog is hundreds of rows,
     // the till already holds all of them in memory to draw the tiles, and
@@ -314,7 +315,17 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, SaleEntity::class], version = 5)
+/** Schema version 6 stores the server's three-decimal stock quantity in milli-units. */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // Products are a replaceable cache. Convert whole quantities to milli-units;
+        // NULL remains NULL for non-stock services and unknown quantities.
+        db.execSQL("UPDATE products SET stock = stock * 1000 WHERE stock IS NOT NULL")
+        db.execSQL("ALTER TABLE products ADD COLUMN category TEXT NOT NULL DEFAULT 'general'")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, SaleEntity::class], version = 6)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -328,7 +339,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build().also { instance = it }
         }
 

@@ -1,0 +1,16 @@
+package com.example.pos.ui.shell
+
+import androidx.annotation.StringRes
+import com.example.pos.R
+
+/** One-touch entry points for the item and stock workflows already supported by Hisab. */
+enum class StockQuickAction(@StringRes val label: Int) {
+    CREATE_ITEM(R.string.item_create),
+    ADJUST_STOCK(R.string.stock_adjust_action),
+    IMPORT_ITEMS(R.string.item_import),
+    RECONCILE_STOCK(R.string.stock_import),
+    ADD_STOCK(R.string.stock_bulk_add),
+    SCAN_ITEM(R.string.scan_barcode_action),
+    STOCK_REPORTS(R.string.report_stock_summary),
+    EXPORT_ITEMS(R.string.item_export_stock),
+}

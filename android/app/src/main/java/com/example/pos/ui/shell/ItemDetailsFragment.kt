@@ -2,6 +2,10 @@ package com.example.pos.ui.shell
 
 import android.os.Bundle
 import android.view.View
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.ArrayAdapter
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
@@ -10,6 +14,10 @@ import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.net.PosApi
 import com.example.pos.item.ItemDetailsPolicy
+import com.example.pos.item.ItemCategoryPolicy
+import com.example.pos.item.ItemActivityReportPolicy
+import com.example.pos.item.ItemPartyReportPolicy
+import com.example.pos.stock.ItemStockReportPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.math.BigDecimal
@@ -17,6 +25,9 @@ import java.math.RoundingMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.example.pos.ui.shell.BookReportKind
+import com.example.pos.ui.shell.BookReportPresentation
+import com.example.pos.ui.shell.ReportRenderer
 import org.json.JSONObject
 
 /** Item detail and master-data controls backed by the tenant-scoped catalogue. */
@@ -25,9 +36,10 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         super.onViewCreated(view, savedInstanceState)
         val args = requireArguments()
         val name = args.getString(ARG_NAME).orEmpty()
+        val category = ItemCategoryPolicy.normalize(args.getString(ARG_CATEGORY))
         val kind = args.getString(ARG_KIND).orEmpty()
         val unit = args.getString(ARG_UNIT).orEmpty()
-        val stock = if (args.containsKey(ARG_STOCK)) args.getInt(ARG_STOCK) else null
+        val stockMilli = (args.get(ARG_STOCK) as? Number)?.toLong()
         val isActive = args.getBoolean(ARG_IS_ACTIVE, true)
 
         b.header.headerTitle.setText(R.string.item_details_title)
@@ -50,7 +62,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             inventory,
             R.drawable.ic_nav_stock,
             getString(R.string.item_details_stock_label),
-            ItemDetailsPolicy.stockSummary(kind, stock, unit),
+                ItemDetailsPolicy.stockSummary(kind, stockMilli, unit),
         )
         Sections.row(
             inventory,
@@ -58,6 +70,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             getString(R.string.item_details_price_basis),
             priceBasis(args.getString(ARG_PRICE_MODE)),
         )
+        Sections.row(inventory, null, getString(R.string.item_category), category)
         Sections.row(
             inventory,
             R.drawable.ic_nav_books,
@@ -83,6 +96,41 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             getString(R.string.stock_cache_scope),
         )
 
+        if (PosApi.signedIn && PosApi.isAdmin) {
+            val reports = Sections.section(b.pageBody, getString(R.string.item_details_reports))
+            Sections.row(
+                reports,
+                R.drawable.ic_nav_books,
+                getString(R.string.item_details_activity_report),
+                getString(R.string.item_details_activity_report_hint),
+            ) {
+                showItemActivityReport(args.getString(ARG_ID).orEmpty())
+            }
+            Sections.row(
+                reports,
+                R.drawable.ic_nav_books,
+                getString(R.string.report_item_party_activity),
+                getString(R.string.report_item_party_activity_hint),
+            ) {
+                val id = java.net.URLEncoder.encode(args.getString(ARG_ID).orEmpty(), "UTF-8").replace("+", "%20")
+                showFilteredItemReport(
+                    args.getString(ARG_ID).orEmpty(),
+                    R.string.report_item_party_activity,
+                    BookReportKind.ITEM_PARTY_ACTIVITY,
+                    "/reports/item-party-activity?product_id=$id",
+                    ItemPartyReportPolicy::forItem,
+                )
+            }
+            Sections.row(
+                reports,
+                R.drawable.ic_nav_stock,
+                getString(R.string.item_details_stock_report),
+                getString(R.string.item_details_stock_report_hint),
+            ) {
+                showItemStockReport(args.getString(ARG_ID).orEmpty())
+            }
+        }
+
         if (PosApi.configured && PosApi.signedIn && PosApi.canWriteInventory) {
             val manage = Sections.section(b.pageBody, getString(R.string.item_manage_section))
             Sections.row(manage, R.drawable.ic_nav_stock, getString(R.string.item_edit_action), displayName(name)) {
@@ -96,7 +144,119 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         }
     }
 
+    private fun showItemActivityReport(itemId: String) {
+        showFilteredItemReport(
+            itemId,
+            R.string.item_details_activity_report,
+            BookReportKind.ITEM_ACTIVITY,
+            "/reports/item-activity",
+            ItemActivityReportPolicy::forItem,
+        )
+    }
+
+    private fun showItemStockReport(itemId: String) {
+        showFilteredItemReport(
+            itemId,
+            R.string.item_details_stock_report,
+            BookReportKind.STOCK_DETAIL,
+            "/reports/stock",
+            ItemStockReportPolicy::forItem,
+        )
+    }
+
+    private fun showFilteredItemReport(
+        itemId: String,
+        title: Int,
+        kind: BookReportKind,
+        path: String,
+        selectItem: (Map<String, Any?>, String) -> Map<String, Any?>?,
+    ) {
+        if (itemId.isBlank()) return
+        reportForDialog = null
+        val body = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            addView(TextView(context).apply {
+                text = getString(R.string.loading_title)
+                setPadding(32, 40, 32, 40)
+            })
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(title)
+            .setView(ScrollView(requireContext()).apply { addView(body) })
+            .setPositiveButton(R.string.report_share_csv, null)
+            .setNeutralButton(R.string.report_share_pdf, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.show()
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            reportForDialog?.let { ReportRenderer.shareCsv(requireContext(), it) }
+        }
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            reportForDialog?.let { ReportRenderer.sharePdf(requireContext(), it) }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                runCatching {
+                    val raw = PosApi.fetchReport(path) ?: return@runCatching null
+                    val source = parseReportJson(JSONObject(raw)) as? Map<String, Any?>
+                        ?: return@runCatching null
+                    var selected = selectItem(source, itemId) ?: return@runCatching null
+                    if (kind == BookReportKind.STOCK_DETAIL) {
+                        val encodedId = java.net.URLEncoder.encode(itemId, Charsets.UTF_8.name())
+                        val rawAdjustments = PosApi.fetchReport("/stock-adjustments?product_id=$encodedId")
+                            ?: return@runCatching null
+                        val adjustments = parseReportJson(org.json.JSONArray(rawAdjustments)) as? List<*>
+                            ?: return@runCatching null
+                        selected = ItemStockReportPolicy.withStockOutAdjustments(selected, itemId, adjustments)
+                            ?: return@runCatching null
+                    }
+                    BookReportPresentation.fromResponse(kind, selected)
+                }.getOrNull()
+            }
+            if (!isAdded || !dialog.isShowing) return@launch
+            reportForDialog = report
+            body.removeAllViews()
+            if (report == null) {
+                body.addView(TextView(requireContext()).apply {
+                    text = getString(R.string.report_load_failed)
+                    setPadding(32, 40, 32, 40)
+                })
+            } else if (report.isEmpty) {
+                body.addView(TextView(requireContext()).apply {
+                    text = getString(R.string.report_empty)
+                    setPadding(32, 40, 32, 40)
+                })
+            } else {
+                body.gravity = Gravity.NO_GRAVITY
+                body.addView(ReportRenderer.buildView(requireContext(), report))
+            }
+        }
+    }
+
+    private var reportForDialog: BookReportPresentation? = null
+
+    private fun parseReportJson(value: Any?): Any? = when (value) {
+        is JSONObject -> value.keys().asSequence().associateWith { key -> parseReportJson(value.opt(key)) }
+        is org.json.JSONArray -> (0 until value.length()).map { index -> parseReportJson(value.opt(index)) }
+        JSONObject.NULL -> null
+        else -> value
+    }
+
     private fun showEdit(args: Bundle) {
+        val id = args.getString(ARG_ID).orEmpty()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { PosApi.fetchProductForEdit(id) }
+            if (!isAdded) return@launch
+            if (saved == null) {
+                android.widget.Toast.makeText(requireContext(), R.string.parties_network_error, android.widget.Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            renderEdit(args, saved)
+        }
+    }
+
+    private fun renderEdit(args: Bundle, saved: JSONObject) {
         val content = DialogItemCreateBinding.inflate(layoutInflater)
         val id = args.getString(ARG_ID).orEmpty()
         val kind = args.getString(ARG_KIND).orEmpty()
@@ -105,10 +265,19 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         content.itemKind.setText(kind, false)
         content.itemKind.isEnabled = false
         content.itemName.setText(args.getString(ARG_NAME).orEmpty())
+        content.itemCategory.setText(ItemCategoryPolicy.normalize(args.getString(ARG_CATEGORY)))
         content.itemPrice.setText(BigDecimal.valueOf(args.getInt(ARG_PRICE).toLong(), 2).toPlainString())
         content.itemTaxCode.setText(args.getString(ARG_TAX_CODE).orEmpty())
         content.itemCode.setText(args.getString(ARG_CODE).orEmpty())
-        content.itemBarcode.setText(args.getString(ARG_BARCODE).orEmpty())
+        content.itemBarcode.setText(saved.optString("barcode", args.getString(ARG_BARCODE).orEmpty()).takeUnless { saved.isNull("barcode") }.orEmpty())
+        content.itemPurchasePrice.setText(saved.optInt("purchase_price_paise", 0).takeIf { !saved.isNull("purchase_price_paise") }?.let { BigDecimal.valueOf(it.toLong(), 2).toPlainString() }.orEmpty())
+        content.itemMinimumStockQty.setText(saved.optLong("minimum_stock_qty").takeIf { !saved.isNull("minimum_stock_qty") }?.toString().orEmpty())
+        content.itemLocation.setText(saved.optString("item_location").takeUnless { saved.isNull("item_location") }.orEmpty())
+        content.itemDiscountType.setText(saved.optString("discount_type").takeUnless { saved.isNull("discount_type") }.orEmpty())
+        content.itemSaleDiscount.setText(saved.optString("sale_discount").takeUnless { saved.isNull("sale_discount") }.orEmpty())
+        val taxInclusiveOptions = listOf("", "No", "Yes")
+        content.itemTaxInclusive.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, taxInclusiveOptions))
+        content.itemTaxInclusive.setText(when (saved.optString("price_mode", "")) { "inclusive" -> "Yes"; "exclusive" -> "No"; else -> "" }, false)
 
         val rates = listOf(0 to "0%", 25 to "0.25%", 300 to "3%", 500 to "5%", 1200 to "12%", 1800 to "18%", 2800 to "28%")
         content.itemGstRate.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, rates.map { it.second }))
@@ -117,11 +286,8 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         content.itemUnit.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, units))
         content.itemUnit.setText(args.getString(ARG_UNIT).orEmpty(), false)
 
-        // These fields affect opening stock or metadata not present in this
-        // detail projection; they belong in dedicated stock/import flows.
-        listOf(content.itemPurchasePrice, content.itemOpeningStockQty, content.itemMinimumStockQty,
-            content.itemLocation, content.itemDiscountType, content.itemSaleDiscount, content.itemTaxInclusive)
-            .forEach(::hideField)
+        // Stock quantities remain in the ledger-backed stock adjustment/import flows.
+        listOf(content.itemOpeningStockQty).forEach(::hideField)
         content.itemStatus.visibility = View.GONE
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -133,10 +299,22 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = content.itemName.text?.toString().orEmpty().trim()
+                val category = content.itemCategory.text?.toString().orEmpty()
                 val pricePaise = parsePricePaise(content.itemPrice.text?.toString())
                 val rate = rates.firstOrNull { it.second == content.itemGstRate.text?.toString() }?.first
                 val selectedUnit = content.itemUnit.text?.toString().orEmpty()
-                if (name.isBlank() || pricePaise == null || rate == null || selectedUnit !in units) {
+                val purchaseText = content.itemPurchasePrice.text?.toString()?.trim().orEmpty()
+                val purchasePricePaise = purchaseText.takeIf { it.isNotEmpty() }?.let(::parsePricePaise)
+                val minimumQtyText = content.itemMinimumStockQty.text?.toString()?.trim().orEmpty()
+                val minimumQty = minimumQtyText.takeIf { it.isNotEmpty() }?.toLongOrNull()
+                if (!ItemCategoryPolicy.isValid(category)) {
+                    content.itemStatus.visibility = View.VISIBLE
+                    content.itemStatus.setText(R.string.item_category_invalid)
+                    return@setOnClickListener
+                }
+                if (name.isBlank() || pricePaise == null || rate == null || selectedUnit !in units ||
+                    (purchaseText.isNotEmpty() && purchasePricePaise == null) ||
+                    (minimumQtyText.isNotEmpty() && (minimumQty == null || minimumQty !in 0L..2_000_000_000L))) {
                     content.itemStatus.visibility = View.VISIBLE
                     content.itemStatus.setText(R.string.item_edit_invalid)
                     return@setOnClickListener
@@ -146,6 +324,16 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     .put("price", pricePaise)
                     .put("gst_rate_bps", rate)
                     .put("unit", selectedUnit)
+                    .put("category", ItemCategoryPolicy.normalize(category))
+                purchasePricePaise?.let { fields.put("purchase_price_paise", it) }
+                minimumQty?.let { fields.put("minimum_stock_qty", it) }
+                fields.put("item_location", content.itemLocation.text?.toString().orEmpty().trim())
+                fields.put("discount_type", content.itemDiscountType.text?.toString().orEmpty().trim())
+                fields.put("sale_discount", content.itemSaleDiscount.text?.toString().orEmpty().trim())
+                when (content.itemTaxInclusive.text?.toString().orEmpty()) {
+                    "Yes" -> fields.put("price_mode", "inclusive")
+                    "No" -> fields.put("price_mode", "exclusive")
+                }
                 val taxCode = content.itemTaxCode.text?.toString().orEmpty().trim()
                 if (taxCode.isNotBlank()) fields.put("tax_code", taxCode)
                 val code = content.itemCode.text?.toString().orEmpty().trim()
@@ -218,6 +406,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
     companion object {
         private const val ARG_ID = "item_id"
         private const val ARG_NAME = "item_name"
+        private const val ARG_CATEGORY = "item_category"
         private const val ARG_KIND = "item_kind"
         private const val ARG_PRICE = "item_price"
         private const val ARG_STOCK = "item_stock"
@@ -233,9 +422,10 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             arguments = Bundle().apply {
                 putString(ARG_ID, item.id)
                 putString(ARG_NAME, item.name)
+                putString(ARG_CATEGORY, item.category)
                 putString(ARG_KIND, item.kind)
                 putInt(ARG_PRICE, item.pricePaise)
-                item.stock?.let { putInt(ARG_STOCK, it) }
+                item.stockMilli?.let { putLong(ARG_STOCK, it) }
                 putString(ARG_UNIT, item.unit)
                 putInt(ARG_GST_BPS, item.gstRateBps)
                 putString(ARG_PRICE_MODE, item.priceMode)

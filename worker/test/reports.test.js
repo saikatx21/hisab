@@ -103,10 +103,15 @@ db.exec(`
   CREATE TABLE products (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
+    code TEXT,
+    category TEXT NOT NULL DEFAULT 'general',
+    price INTEGER NOT NULL DEFAULT 0,
     kind TEXT NOT NULL DEFAULT 'good',
     unit TEXT NOT NULL DEFAULT 'PCS',
     tax_code TEXT NOT NULL DEFAULT '',
-    is_active INTEGER NOT NULL DEFAULT 1
+    is_active INTEGER NOT NULL DEFAULT 1,
+    purchase_price_paise INTEGER,
+    minimum_stock_qty INTEGER
   );
 `);
 // Add the three empty refund tables using their actual reviewed definitions.
@@ -282,9 +287,20 @@ test('purchase register returns seeded purchases', async () => {
 test('stock register and Stock in Hand reconcile exactly', async () => {
   // Two receipts and one sale were inserted above.
   db.prepare("UPDATE products SET is_active = 0 WHERE id = 'espresso'").run();
+  db.prepare("UPDATE products SET code = 'E-1', category = 'coffee', minimum_stock_qty = 40, purchase_price_paise = 250 WHERE id = 'espresso'").run();
   const sr = await reportStockRegister(dbBind, { as_of: '2026-04-30' });
   const item = sr.items.find(r => r.id === 'espresso');
   assert.ok(item, 'stocked inactive good should remain in the stock valuation report');
+  assert.equal(item.category, 'coffee');
+  assert.equal(item.code, 'E-1');
+  assert.equal(item.minimum_stock_qty, 40);
+  assert.equal(item.purchase_price_paise, 250);
+  assert.equal(item.is_active, 0);
+  assert.equal(item.low_stock, false, 'inactive stock remains valued but is omitted from reorder alerts');
+  db.prepare("INSERT INTO products (id, name, category, price, minimum_stock_qty) VALUES ('low-item', 'Low item', 'general', 1250, 2)").run();
+  const lowItem = (await reportStockRegister(dbBind, { as_of: '2026-04-30' })).items.find(r => r.id === 'low-item');
+  assert.equal(lowItem.low_stock, true);
+  assert.equal(lowItem.price, 1250);
   assert.equal(item.opening_qty, 0);
   assert.equal(item.received_qty, 40);
   assert.equal(item.sold_qty, 5);

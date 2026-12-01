@@ -79,7 +79,7 @@ import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
 import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportPurchaseRegister, reportStockRegister,
+  reportSalesRegister, reportPurchaseRegister, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportFixedAssetRegister,
 } from './reports.js';
@@ -207,6 +207,7 @@ export default {
         route('/items', 'GET', 'inventory.read', () => listItems(env, {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
+        routeId('/items/:id', 'GET', 'inventory.read', p => getItemDetail(p.id, env)) ??
         route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
         route('/upi/payment-uri', 'GET', 'sales.create', () => upiPaymentUri(url, env)) ??
@@ -218,6 +219,10 @@ export default {
         route('/reports/balance-sheet', 'GET', 'reports.view', () => reportResponse(url, env, reportBalanceSheet)) ??
         route('/reports/sales-register', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesRegister)) ??
         route('/reports/purchase-register', 'GET', 'reports.view', () => reportResponse(url, env, reportPurchaseRegister)) ??
+        route('/reports/item-activity', 'GET', 'reports.view', () => reportResponse(url, env, reportItemActivity)) ??
+        route('/reports/item-party-activity', 'GET', 'reports.view', () => reportResponse(url, env,
+          (db, options) => reportItemPartyActivity(db, { ...options, productId: url.searchParams.get('product_id') }))) ??
+        route('/reports/stock-transfers', 'GET', 'reports.view', () => reportResponse(url, env, reportStockTransfers)) ??
         route('/reports/cash-book', 'GET', 'reports.view', () => reportResponse(url, env, reportCashBook)) ??
         route('/reports/day-book', 'GET', 'reports.view', () => reportResponse(url, env, reportDayBook)) ??
         route('/reports/bank-register', 'GET', 'reports.view', () => reportResponse(url, env, reportBankRegister)) ??
@@ -1628,6 +1633,28 @@ async function listItems(env, { includeInactive = false } = {}) {
   })));
 }
 
+async function getItemDetail(id, env) {
+  const row = await env.DB.prepare(
+    `SELECT p.id, p.name, p.price AS price_paise, p.kind, p.tax_code,
+            p.gst_rate_bps, p.unit, p.price_mode, p.barcode, p.code,
+            p.billing_basis, p.image_key, p.category, p.is_active,
+            p.purchase_price_paise, p.discount_type, p.sale_discount,
+            p.minimum_stock_qty, loc.name AS item_location,
+            COALESCE(SUM(l.qty_remaining), 0) AS stock,
+            COALESCE(SUM(l.cost_remaining_paise), 0) AS stock_value_paise
+       FROM products p
+       LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
+       LEFT JOIN locations loc ON loc.id = p.default_location_id AND loc.company_id = p.company_id
+      WHERE p.company_id = ? AND p.id = ?
+      GROUP BY p.id`
+  ).bind(companyIdFor(env), id).first();
+  if (!row) return json({ error: 'item not found' }, 404);
+  return json({ ...row,
+    stock: row.kind === 'service' ? null : row.stock,
+    stock_value_paise: row.kind === 'service' ? null : row.stock_value_paise,
+  });
+}
+
 // ===========================================================================
 // Item management (admin)
 // ===========================================================================
@@ -1998,6 +2025,15 @@ async function updateItem(id, request, env) {
     return json({ error: 'kind cannot be changed after creation' }, 400);
   }
   delete patch.kind;
+
+  if (Object.prototype.hasOwnProperty.call(patch, 'item_location')) {
+    const locationId = patch.item_location
+      ? await getOrCreateLocation(env.DB, companyId, patch.item_location)
+      : await getOrCreateMainLocation(env.DB, companyId);
+    delete patch.item_location;
+    patch.default_location_id = locationId;
+  }
+
 
   // Phase 3: billing_basis is patchable, but only on a service. Setting it on a
   // good is meaningless; the existing row's kind is authoritative.
@@ -7007,8 +7043,8 @@ async function recordSale(request, env) {
          (client_ref, company_id, source, total, items, invoice_no, taxable_paise,
           cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise,
           cogs_paise, total_mismatch, place_of_supply, customer_gstin, payment_mode,
-          actor_id, business_date)
-       VALUES (?, ?, ?, ?, ?, ${invoiceNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          actor_id, business_date, party_id)
+       VALUES (?, ?, ?, ?, ?, ${invoiceNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
        client_ref, companyId, src, total, JSON.stringify(items),
        series, fy, companyId, series, fy,
@@ -7016,7 +7052,7 @@ async function recordSale(request, env) {
       totals.total, cogsTotal,
       total === totals.total ? 0 : 1,
       ctx.buyerState, body.customer_gstin ?? null, paymentMode,
-      body.actor_id ?? null, body.business_date ?? null,
+      body.actor_id ?? null, body.business_date ?? null, partyId,
     ),
 
     ...(attributeInvoice ? [env.DB.prepare(
@@ -7154,8 +7190,20 @@ async function recordPurchase(request, env) {
     return json({ error: 'malformed json' }, 400);
   }
 
-  const { supplier_name, supplier_gstin, supplier_inv_no, lines, payment_mode, actor_id, business_date } = body ?? {};
+  const { supplier_name, supplier_gstin, supplier_inv_no, lines, payment_mode, actor_id, business_date, party_id } = body ?? {};
   const companyId = companyIdFor(env);
+
+  let partyId = null;
+  if (party_id !== undefined && party_id !== null) {
+    partyId = Number(party_id);
+    if (!Number.isInteger(partyId) || partyId <= 0) return json({ error: 'party_id must be a positive integer' }, 400);
+    const party = await env.DB.prepare(
+      'SELECT id, party_type, is_active FROM parties WHERE id = ? AND company_id = ?'
+    ).bind(partyId, companyId).first();
+    if (!party) return json({ error: 'unknown party' }, 404);
+    if (party.is_active !== 1) return json({ error: 'party is inactive' }, 409);
+    if (party.party_type !== 'supplier') return json({ error: 'a purchase can only be attributed to a supplier party' }, 409);
+  }
 
   if (!Array.isArray(lines) || lines.length === 0 || lines.length > 200) {
     return json({ error: 'lines must be a non-empty array (max 200)' }, 400);
@@ -7290,13 +7338,13 @@ async function recordPurchase(request, env) {
          (company_id, supplier_name, supplier_gstin, supplier_inv_no, supplier_state,
           registration_snapshot, input_tax_creditable, taxable_paise,
            cgst_paise, sgst_paise, igst_paise, total_paise, payment_mode,
-           actor_id, business_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          actor_id, business_date, party_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       companyId, supplier_name ?? '', supplier_gstin ?? null, supplier_inv_no ?? null,
       supplierState, settings.gst_registration ?? 'regular', claimsCredit ? 1 : 0,
       taxable, cgst, sgst, igst, total, payment_mode ?? 'cash',
-      actor_id ?? null, business_date ?? null,
+      actor_id ?? null, business_date ?? null, partyId,
     ),
     ...lots.flatMap(l => [
       // taxable_paise here is the supplier's taxable value, matching the
@@ -8414,14 +8462,66 @@ async function reportStock(url, env) {
     ...reportOptions(url), companyId: companyIdFor(env),
   });
   const live = new Map((report.current_lots ?? []).map(row => [row.id, row]));
-  const items = report.items.map(row => ({
+  const currentItems = report.items.map(row => ({
     ...row,
     // Existing clients read live physical carrying values. Historical queries
     // use reconstructed closing figures; keep reconciliation visible in both.
     qty: live.get(row.id)?.qty ?? row.closing_qty,
     value_paise: live.get(row.id)?.value_paise ?? row.closing_value_paise,
+    low_stock: row.is_active === 1 && Number.isSafeInteger(row.minimum_stock_qty) &&
+      parseQuantityMilli(live.get(row.id)?.qty ?? row.closing_qty, { maxMilli: 100_000_000_000 }) <=
+        row.minimum_stock_qty * 1000,
   }));
-  return json({ ...report, items, totalValuePaise: items.reduce((sum, row) => sum + row.value_paise, 0) });
+  const categoryGroups = new Map();
+  for (const row of currentItems) {
+    const category = row.category?.trim() || 'Uncategorized';
+    const group = categoryGroups.get(category) ?? { category, item_count: 0, quantities: [], values_paise: [] };
+    group.item_count += 1;
+    group.quantities.push(row.qty);
+    group.values_paise.push(row.value_paise);
+    categoryGroups.set(category, group);
+  }
+  const categories = [...categoryGroups.values()]
+    .sort((left, right) => left.category.localeCompare(right.category))
+    .map(({ category, item_count, quantities, values_paise }) => ({
+      category, item_count, qty: quantityTotal(quantities), value_paise: paiseTotal(values_paise),
+    }));
+  const lowStockOnly = url.searchParams.get('filter') === 'low_stock';
+  const items = lowStockOnly ? currentItems.filter(row => row.low_stock) : currentItems;
+  const totals = {
+    ...report.totals,
+    qty: quantityTotal(items.map(row => row.qty)),
+    value_paise: items.reduce((sum, row) => sum + row.value_paise, 0),
+  };
+  return json({ ...report, items, categories, totals, totalValuePaise: totals.value_paise });
+}
+
+/** Sum report quantities in milli-units, converting to a JSON number only once. */
+function quantityTotal(values) {
+  let milliTotal = 0n;
+  for (const value of values) {
+    const match = String(value).match(/^(-?)(0|[1-9]\d*)(?:\.(\d{1,3}))?$/);
+    if (!match) throw new Error('stock report contains an invalid quantity');
+    const scaled = BigInt(match[2]) * 1000n + BigInt((match[3] ?? '').padEnd(3, '0') || '0');
+    milliTotal += match[1] === '-' ? -scaled : scaled;
+  }
+  if (milliTotal > BigInt(Number.MAX_SAFE_INTEGER) || milliTotal < BigInt(Number.MIN_SAFE_INTEGER)) {
+    throw new Error('stock report quantity total exceeds the safe range');
+  }
+  return Number(milliTotal) / 1000;
+}
+
+/** Sum integer paise without allowing an imprecise JavaScript Number total. */
+function paiseTotal(values) {
+  let total = 0n;
+  for (const value of values) {
+    if (!Number.isSafeInteger(value)) throw new Error('stock report contains an invalid paise value');
+    total += BigInt(value);
+  }
+  if (total > BigInt(Number.MAX_SAFE_INTEGER) || total < BigInt(Number.MIN_SAFE_INTEGER)) {
+    throw new Error('stock report paise total exceeds the safe range');
+  }
+  return Number(total);
 }
 
 /**
