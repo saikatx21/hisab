@@ -13,6 +13,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import com.google.zxing.integration.android.IntentIntegrator
@@ -101,6 +102,8 @@ class MainActivity : AppCompatActivity() {
     }
     private val dao by lazy { PosDb.get(this).dao() }
     private var selectedCategory = ALL_CATEGORIES
+    private var nextAddQuantity = 1
+    private var isReviewingSale = false
 
     /** Cart state, keyed by product id, in insertion order. */
     private val cart = linkedMapOf<String, CartLine>()
@@ -108,7 +111,11 @@ class MainActivity : AppCompatActivity() {
     private var catalog: List<ProductEntity> = emptyList()
     /** True only after this session has fetched the catalogue from the server. */
     private var serverCatalogLoaded = false
-    private val products = ProductAdapter(::addToCart)
+    private val products = ProductAdapter { product ->
+        addToCart(product, nextAddQuantity)
+        nextAddQuantity = 1
+        renderQuantityShortcut()
+    }
     private val cartView = CartAdapter(::changeQty)
 
     /**
@@ -155,8 +162,17 @@ class MainActivity : AppCompatActivity() {
         )
         b = ActivityMainBinding.inflate(layoutInflater)
         setContentView(b.root)
+        b.previewBack.contentDescription = getString(R.string.pos_back_to_item_selection)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (isReviewingSale) showItemSelection() else finish()
+            }
+        })
         b.syncStatus.setOnClickListener { showSyncQueue() }
         b.clearSale.setOnClickListener { confirmClearSale() }
+        b.previewBack.setOnClickListener { showItemSelection() }
+        b.reviewSale.setOnClickListener { if (cart.isNotEmpty()) showSalePreview() }
+        b.quantityShortcut.setOnClickListener { chooseAddQuantity() }
         inactivityLock = InactivityLockController(this)
         inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
         inactivityLock.install()
@@ -198,7 +214,14 @@ class MainActivity : AppCompatActivity() {
         b.theme.contentDescription = getString(R.string.theme_button_content_description)
 
         wireEntry()
+        nextAddQuantity = savedInstanceState?.getInt(KEY_ADD_QUANTITY, 1)?.coerceAtLeast(1) ?: 1
+        renderQuantityShortcut()
         renderCart()
+        if (savedInstanceState?.getBoolean(KEY_REVIEWING_SALE) == true && cart.isNotEmpty()) {
+            showSalePreview()
+        } else {
+            showItemSelection()
+        }
         loadCatalog()
         SyncWorker.enqueue(this)   // drain anything left from last session
         if (openSalesQueueOnLaunch) b.root.post { showSyncQueue() }
@@ -258,6 +281,82 @@ class MainActivity : AppCompatActivity() {
     private fun launchScan() {
         val intent = IntentIntegrator(this).createScanIntent()
         scanLauncher.launch(intent)
+    }
+
+    private fun chooseAddQuantity() {
+        val quantities = intArrayOf(1, 2, 3, 5, 10)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.pos_quantity_for_next_item)
+            .setItems((quantities.map { "$it×" } + "Custom…").toTypedArray()) { _, index ->
+                if (index < quantities.size) {
+                    nextAddQuantity = quantities[index]
+                    renderQuantityShortcut()
+                } else {
+                    val input = EditText(this).apply {
+                        hint = "Whole units"
+                        inputType = InputType.TYPE_CLASS_NUMBER
+                        setSingleLine(true)
+                    }
+                    val dialog = MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.pos_quantity_for_next_item)
+                        .setView(input)
+                        .setNegativeButton(R.string.close, null)
+                        .setPositiveButton("Apply", null)
+                        .create()
+                    dialog.setOnShowListener {
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            val quantity = input.text?.toString()?.toIntOrNull()
+                            if (quantity == null || quantity < 1) {
+                                input.error = "Enter a whole quantity above zero"
+                            } else {
+                                nextAddQuantity = quantity
+                                renderQuantityShortcut()
+                                dialog.dismiss()
+                            }
+                        }
+                    }
+                    dialog.show()
+                    input.requestFocus()
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun renderQuantityShortcut() {
+        b.quantityShortcut.setText(getString(R.string.pos_quantity_shortcut, nextAddQuantity))
+        b.quantityShortcut.contentDescription = getString(R.string.pos_quantity_shortcut, nextAddQuantity)
+    }
+
+    private fun showItemSelection() {
+        isReviewingSale = false
+        b.previewBack.isVisible = false
+        b.posTitle.setText(R.string.app_name)
+        b.entryCard.isVisible = true
+        b.quantityShortcut.isVisible = true
+        b.saleHeading.isVisible = false
+        b.cartCard.isVisible = false
+        b.addItemHeading.isVisible = true
+        b.categoryScroll.isVisible = true
+        b.productsCard.isVisible = true
+        b.reviewSale.isVisible = true
+        b.paymentCard.isVisible = false
+        b.entry.requestFocus()
+    }
+
+    private fun showSalePreview() {
+        isReviewingSale = true
+        b.previewBack.isVisible = true
+        b.posTitle.setText(R.string.pos_review_sale_title)
+        b.entryCard.isVisible = false
+        b.quantityShortcut.isVisible = false
+        b.saleHeading.isVisible = true
+        b.cartCard.isVisible = true
+        b.addItemHeading.isVisible = false
+        b.categoryScroll.isVisible = false
+        b.productsCard.isVisible = false
+        b.reviewSale.isVisible = false
+        b.paymentCard.isVisible = true
     }
 
     /** Tiles matching what has been typed; everything when the field is empty. */
@@ -533,7 +632,7 @@ class MainActivity : AppCompatActivity() {
                 clearCreditCustomer()
                 cartView.lastId = null
                 renderCart()
-                b.entry.requestFocus()
+                showItemSelection()
             }
             .show()
     }
@@ -557,6 +656,8 @@ class MainActivity : AppCompatActivity() {
                 "$count item(s)   taxable ${formatMoney(subtotalPaise(lines) - tax)}   GST ${formatMoney(tax)}"
         }
         b.total.text = "Total  ₹${formatMoney(total)}"
+        b.reviewSale.text = getString(R.string.pos_review_sale_action, count, formatMoney(total))
+        b.reviewSale.isEnabled = lines.isNotEmpty()
         b.charge.isEnabled = lines.isNotEmpty()
         b.charge.setText(R.string.pos_charge_sale)
         updatePaymentControls()
@@ -669,6 +770,7 @@ class MainActivity : AppCompatActivity() {
             renderCategoryFilters()
             showFiltered()
             renderCart()
+            showItemSelection()
 
             lastRef = ref
             lastInvoiceNo = null
@@ -1077,6 +1179,8 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_CUSTOMER_NAME, selectedCustomerName)
         outState.putString(KEY_CUSTOMER_SESSION, selectedCustomerSessionId)
         outState.putString(KEY_CART, cartSnapshot())
+        outState.putInt(KEY_ADD_QUANTITY, nextAddQuantity)
+        outState.putBoolean(KEY_REVIEWING_SALE, isReviewingSale)
         outState.putString(KEY_PRICE_MODE, priceMode)
         outState.putBoolean(KEY_ROUND_OFF, roundOff)
         outState.putString(KEY_REGISTRATION, registration)
@@ -1181,6 +1285,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_CUSTOMER_NAME = "credit_customer_name"
         private const val KEY_CUSTOMER_SESSION = "credit_customer_login_scope"
         private const val KEY_CART = "cart_snapshot"
+        private const val KEY_ADD_QUANTITY = "next_add_quantity"
+        private const val KEY_REVIEWING_SALE = "reviewing_sale"
         private const val KEY_PRICE_MODE = "cart_price_mode"
         private const val KEY_ROUND_OFF = "cart_round_off"
         private const val KEY_REGISTRATION = "cart_registration"

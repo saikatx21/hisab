@@ -245,6 +245,11 @@
     <string name="pos_sale_pending">Sale saved on this device · ₹%1$s waiting to sync.</string>
     <string name="pos_sale_rejected">Sale rejected · not recorded on the server. Review the sales queue.</string>
     <string name="pos_charge_sale">Charge sale</string>
+    <string name="pos_review_sale_title">Review sale</string>
+    <string name="pos_review_sale_action">Review sale · %1$d items · ₹%2$s</string>
+    <string name="pos_quantity_shortcut">Qty %1$d×</string>
+    <string name="pos_quantity_for_next_item">Quantity for next item</string>
+    <string name="pos_back_to_item_selection">Back to item selection</string>
     <string name="pos_category_all">All</string>
 
     <string name="books_title">Books &amp; reports</string>
