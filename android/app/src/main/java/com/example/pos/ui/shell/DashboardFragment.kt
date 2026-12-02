@@ -218,7 +218,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         MaterialCardView(requireContext()).apply {
             radius = dp(12).toFloat()
             strokeWidth = dp(1)
-            strokeColor = ContextCompat.getColorStateList(context, R.color.color_border)
+            strokeColor = ContextCompat.getColor(context, R.color.color_border)
             setCardBackgroundColor(color(R.color.color_surface_container))
             val column = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
