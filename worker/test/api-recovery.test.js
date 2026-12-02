@@ -116,6 +116,7 @@ test('till credentials cannot reach books, settings, purchases, refunds or inven
     ['GET', '/sales'], ['GET', '/settings'], ['PUT', '/settings'],
     ['GET', '/reports/stock'], ['GET', '/reports/trial-balance'],
     ['GET', '/reports/profit-loss'], ['GET', '/reports/sales-register'],
+    ['GET', '/reports/sales-trend'],
     ['GET', '/reports/gstr1'], ['POST', '/purchases'], ['POST', '/credit-notes'],
     ['POST', '/debit-notes'],
     ['POST', '/items'], ['PATCH', '/items/espresso'], ['DELETE', '/items/espresso'],
@@ -399,6 +400,23 @@ test('sales, vouchers and invoice numbering stay inside the server company scope
       items: [{ id: 'shop-b-service', qty: 1 }],
     },
   })).status, 201);
+
+  const soldAt = f.sqlite.prepare('SELECT sold_at FROM sales WHERE client_ref = ?')
+    .get('company-sale-a-1').sold_at;
+  const day = new Date(`${soldAt.replace(' ', 'T')}Z`);
+  day.setUTCMinutes(day.getUTCMinutes() + 330);
+  const businessDate = day.toISOString().slice(0, 10);
+  f.env.COMPANY_ID = 'shop-a';
+  const shopATrend = await (await f.call(
+    `/reports/sales-trend?from=${businessDate}&to=${businessDate}`, { token: ADMIN },
+  )).json();
+  f.env.COMPANY_ID = 'shop-b';
+  const shopBTrend = await (await f.call(
+    `/reports/sales-trend?from=${businessDate}&to=${businessDate}`, { token: ADMIN },
+  )).json();
+  assert.equal(shopATrend.document_count, 1);
+  assert.equal(shopBTrend.document_count, 1);
+  assert.equal(shopATrend.total_paise, shopBTrend.total_paise);
 
   const a = await (await f.call('/sales', { token: ADMIN })).json();
   assert.deepEqual(a.sales.map(row => row.client_ref), ['company-sale-b-1']);

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   InvalidReportPeriod, istStart, reportTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportPurchaseRegister, reportItemActivity, reportStockTransfers, reportStockRegister, reportStockIntegrity,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportItemActivity, reportStockTransfers, reportStockRegister, reportStockIntegrity,
   reportCashBook, reportDayBook,
 } from '../src/reports.js';
 
@@ -375,4 +375,32 @@ test('historical and current stock integrity surface a one-paisa drift without h
     assert.equal(report.difference_paise, -1);
     assert.equal(report.reconciled, false);
   }
+});
+
+test('sales trend filters both sales and credit notes to the requested company', async t => {
+  const { db, insert } = fixture(t);
+  insert('sales', {
+    client_ref: 'trend-a', company_id: 'company-a', sold_at: istStart('2026-04-15'),
+    items: '[]', total_paise: 1000, total: 10, payment_mode: 'cash',
+  });
+  insert('sales', {
+    client_ref: 'trend-b', company_id: 'company-b', sold_at: istStart('2026-04-15'),
+    items: '[]', total_paise: 9000, total: 90, payment_mode: 'cash',
+  });
+  insert('credit_notes', {
+    client_ref: 'trend-a-credit', company_id: 'company-a', note_date: '2026-04-15',
+    sale_ref: 'trend-a', original_invoice_date: '2026-04-15', registration: 'regular',
+    stock_return_mode: 'original_lot', total_paise: 250,
+  });
+  insert('credit_notes', {
+    client_ref: 'trend-b-credit', company_id: 'company-b', note_date: '2026-04-15',
+    sale_ref: 'trend-b', original_invoice_date: '2026-04-15', registration: 'regular',
+    stock_return_mode: 'original_lot', total_paise: 2000,
+  });
+
+  const trend = await reportSalesTrend(db, {
+    from: '2026-04-15', to: '2026-04-15', companyId: 'company-a',
+  });
+  assert.deepEqual(trend.days, [{ date: '2026-04-15', total_paise: 750, document_count: 2 }]);
+  assert.equal(trend.total_paise, 750);
 });

@@ -270,6 +270,7 @@ class ShellActivity : AppCompatActivity() {
         val fragment = when (dest) {
             ShellDestination.HOME -> HomeFragment()
             ShellDestination.STOCK -> StockFragment()
+            ShellDestination.DASHBOARD -> DashboardFragment()
             ShellDestination.BOOKS -> BooksFragment()
             ShellDestination.MORE -> MoreFragment()
             ShellDestination.SELL -> return
@@ -411,8 +412,8 @@ class ShellActivity : AppCompatActivity() {
 
     private fun destinationFor(menuId: Int): ShellDestination? = when (menuId) {
         R.id.nav_home -> ShellDestination.HOME
-        R.id.nav_sell -> ShellDestination.SELL
         R.id.nav_stock -> ShellDestination.STOCK
+        R.id.nav_dashboard -> ShellDestination.DASHBOARD
         R.id.nav_books -> ShellDestination.BOOKS
         R.id.nav_more -> ShellDestination.MORE
         else -> null
@@ -420,8 +421,9 @@ class ShellActivity : AppCompatActivity() {
 
     private fun menuIdFor(dest: ShellDestination): Int = when (dest) {
         ShellDestination.HOME -> R.id.nav_home
-        ShellDestination.SELL -> R.id.nav_sell
+        ShellDestination.SELL -> R.id.nav_home
         ShellDestination.STOCK -> R.id.nav_stock
+        ShellDestination.DASHBOARD -> R.id.nav_dashboard
         ShellDestination.BOOKS -> R.id.nav_books
         ShellDestination.MORE -> R.id.nav_more
     }

@@ -1,26 +1,15 @@
 # POS Hybrid — Development Progress Tracker
 
-## Current resume card — Item and stock parity / Android catalogue — 2026-12-02
+## Current resume card — Full Android + Web UI/UX redesign — 2026-12-02
 
-**Phase:** 6. **Branch:** `feat/p6-secure-onboarding`.
+**Project phase:** 6. **Branch:** feat/p6-secure-onboarding.
 
-- Approved Phase 6 native Home/POS redesign is being implemented from
-  `designs/final/index.html`: Home prioritizes a one-tap sale and visible local
-  queue state; POS puts the current sale and charge controls before the catalogue,
-  with category chips and persistent checkout feedback. Existing Navi font assets
-  and Material 3 components are reused. Sale, payment, ledger, sync, and API
-  behavior remain on the existing paths. CI for `ad40eea` failed in
-  `kspReleaseKotlin` with Room's `Empty schema file` while deserializing the
-  exported Room schema. The follow-up run on `16a6666` failed the same way
-  despite disabling KSP task output caching. The Room database is version 6 but
-  the checked-in schema history has no version-6 snapshot; debug and release KSP
-  share the schema output directory. KSP cache remains disabled and
-  `kspReleaseKotlin` is now ordered after `kspDebugKotlin`, which is already
-  required by the verification job's debug tests and lint. A fresh CI run must
-  verify the ordering resolves the empty-file race. This checkout has no Android
-  Gradle wrapper or local Java/Gradle executable for a local build.
-
-- Production promotion: GitHub signed branch verification for redesign/KSP fix commit `490e5f0` succeeded (run `46738840658`). Preparing version `1.1.15`; pushing tag `v1.1.15` will trigger signed GitHub and Codemagic release builds. The release workflow uploads the first accepted signed APK to the Worker OTA endpoint and attaches the APK to GitHub Releases. Confirm both publisher results before calling the release live.
+- Phase 1 requirements for a full app redesign were approved. Scope covers all current Android screens and browser POS/Admin/Reports. The user added that POS, Reports, Stock/Items, and Parties layouts do not feel clear or fast; requirements.md now reflects scanability and task speed alongside the light-theme inconsistency. The mobile hawker remains the primary user; current roles, features, language support, theme modes and palette choices remain. User clarified that all user-facing presentation and navigation may change except core application logic. Preserve auth/security, permissions, financial posting, tax, stock valuation, payment, API, data, offline sync and update behavior. Preserve the bundled Navi fonts; add no dependency or framework conversion.
+- Existing Android palette resources retain six palettes and light/dark/system modes. Navi remains the font. The full-app design system is now locked from the selected Compact Ledger POS hero (Round 1 C, Round 2 C); the two-screen Sale flow, lighter lookup outline, quantity shortcut, corrected back icon, and “Sale” spelling are approved.
+- Phase 3 Round 5 is active. User selected Home B and Dashboard B, then approved implementation of the Dashboard B additions. Android tabs are Home · Stock · Dashboard · Books · More; Sale stays on Home. The Android shell now replaces the Sell tab with Stock and the old Stock slot with Dashboard. Dashboard reads company-scoped sales trend, Balance Sheet, P&L, stock and low-stock reports, all guarded by existing `reports.view`, and uses local queue counts for sync state. The Worker adds `GET /reports/sales-trend`, grouping saved sales and credit notes by India business day in integer paise. No posting logic or schema changes.
+- Dashboard verification: Worker syntax checks passed; targeted `reports.test.js`, `report-recovery.test.js`, and `api-recovery.test.js` passed **53/53**, including company isolation and till denial. The full `npm run test:unit` run passed 682/683; its sole failure is the existing `field-encryption.test.js:411` expectation also recorded before this task. The standalone live `api-report-http.test.js` run could not pass in the local Wrangler database because that existing local D1 has not applied company-scope migrations (`no such column: company_id`); the endpoint passed through the fully migrated in-memory Worker harness. Android compilation cannot run here because Java, Gradle, and `android/gradlew` are absent. No production Worker deploy has been made; the signed GitHub branch-build artifact is the release verification path for this change.
+- User also requested professional report PDFs. Existing Android `PdfDocument` output was upgraded in `ReportRenderer.sharePdf` with Navi-styled branding, company name, report period, metric cards, rows/sections, pagination, and page numbers; source values remain server-provided. Android build verification is pending because this checkout has no Gradle wrapper or installed Gradle; see `ui-progress.md`.
+- Production release v1.1.15 completed successfully in GitHub Actions run 46740659749; APK is attached at https://github.com/saikatx21/hisab/releases/tag/v1.1.15. Codemagic status remains unverified in this session.
 
 - Added Android Books entries for stock summary, stock by category, low stock,
   stock detail, item sales/purchases with returns and recorded FIFO gross profit,

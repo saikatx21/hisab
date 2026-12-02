@@ -5,13 +5,13 @@
         android:icon="@drawable/ic_nav_home"
         android:title="@string/nav_home" />
     <item
-        android:id="@+id/nav_sell"
-        android:icon="@drawable/ic_nav_sell"
-        android:title="@string/nav_sell" />
-    <item
         android:id="@+id/nav_stock"
         android:icon="@drawable/ic_nav_stock"
         android:title="@string/nav_stock" />
+    <item
+        android:id="@+id/nav_dashboard"
+        android:icon="@drawable/ic_nav_dashboard"
+        android:title="@string/nav_dashboard" />
     <item
         android:id="@+id/nav_books"
         android:icon="@drawable/ic_nav_books"

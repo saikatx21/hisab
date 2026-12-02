@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   periodBounds, istStart, reportTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportPurchaseRegister, reportStockRegister, reportStockIntegrity,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportStockRegister, reportStockIntegrity,
   reportCashBook, reportDayBook, InvalidReportPeriod,
 } from '../src/reports.js';
 
@@ -252,6 +252,27 @@ test('sales register returns seeded sales when vouchers exist', async () => {
   assert.equal(reg.totals.taxable_paise, 4762);
   assert.equal(reg.totals.total_paise, 5000);
   assert.equal(reg.totals.cogs_paise, 1000);
+});
+
+test('sales trend groups by India business day, nets credit notes, and includes empty days', async () => {
+  db.prepare(`
+    INSERT INTO sales (client_ref, sold_at, invoice_no, total_paise, payment_mode)
+    VALUES (?, ?, ?, ?, ?)`)
+    .run('trend-sale', '2026-04-14 19:00:00', 'TREND/1', 10000, 'cash');
+  db.prepare(`
+    INSERT INTO credit_notes (client_ref, note_date, sale_ref, original_invoice_date,
+                              registration, stock_return_mode, total_paise)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run('trend-credit', '2026-04-15', 'trend-sale', '2026-04-15', 'regular', 'original_lot', 2000);
+
+  const trend = await reportSalesTrend(dbBind, { from: '2026-04-14', to: '2026-04-16' });
+  assert.deepEqual(trend.days, [
+    { date: '2026-04-14', total_paise: 0, document_count: 0 },
+    { date: '2026-04-15', total_paise: 13000, document_count: 3 },
+    { date: '2026-04-16', total_paise: 0, document_count: 0 },
+  ]);
+  assert.equal(trend.total_paise, 13000);
+  assert.equal(trend.document_count, 3);
 });
 
 test('purchase register returns seeded purchases', async () => {

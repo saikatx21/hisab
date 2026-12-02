@@ -79,7 +79,7 @@ import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
 import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportPurchaseRegister, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportFixedAssetRegister,
 } from './reports.js';
@@ -218,6 +218,7 @@ export default {
         route('/reports/profit-loss', 'GET', 'reports.view', () => reportResponse(url, env, reportProfitLoss)) ??
         route('/reports/balance-sheet', 'GET', 'reports.view', () => reportResponse(url, env, reportBalanceSheet)) ??
         route('/reports/sales-register', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesRegister)) ??
+        route('/reports/sales-trend', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesTrend)) ??
         route('/reports/purchase-register', 'GET', 'reports.view', () => reportResponse(url, env, reportPurchaseRegister)) ??
         route('/reports/item-activity', 'GET', 'reports.view', () => reportResponse(url, env, reportItemActivity)) ??
         route('/reports/item-party-activity', 'GET', 'reports.view', () => reportResponse(url, env,

@@ -15,6 +15,7 @@ const routes = [
   ['profit-loss', 'revenue', 'from'],
   ['balance-sheet', 'assets', 'as_of'],
   ['sales-register', 'documents', 'from'],
+  ['sales-trend', 'days', 'from'],
   ['purchase-register', 'purchases', 'from'],
   ['cash-book', 'entries', 'from'],
   ['day-book', 'vouchers', 'from'],

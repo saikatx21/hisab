@@ -359,6 +359,64 @@ export async function reportSalesRegister(db, options = {}) {
   };
 }
 
+/** Company-scoped, server-aggregated net sales by India business day.
+ * Credit notes reduce the day they were issued. Amounts remain integer paise
+ * and clients only format/render the returned series. */
+export async function reportSalesTrend(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const spanDays = (Date.parse(`${period.to}T00:00:00Z`) - Date.parse(`${period.from}T00:00:00Z`)) / 86_400_000 + 1;
+  if (!Number.isInteger(spanDays) || spanDays > 366) {
+    throw new InvalidReportPeriod('sales trend range cannot exceed 366 days');
+  }
+  const saleCompany = options.companyId == null ? '' : ' AND company_id = ?';
+  const noteCompany = options.companyId == null ? '' : ' AND company_id = ?';
+  const binds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc, period.from, period.to_exclusive]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId,
+       period.from, period.to_exclusive, options.companyId];
+  const { results } = await db.prepare(
+    `WITH documents AS (
+       SELECT date(sold_at, '+330 minutes') AS business_date, total_paise AS amount_paise FROM sales
+        WHERE sold_at >= ? AND sold_at < ?${saleCompany}
+       UNION ALL
+       SELECT substr(note_date, 1, 10) AS business_date, -total_paise AS amount_paise FROM credit_notes
+        WHERE note_date >= ? AND note_date < ?${noteCompany}
+     )
+     SELECT business_date, COALESCE(SUM(amount_paise), 0) AS total_paise,
+            COUNT(*) AS document_count
+       FROM documents
+      GROUP BY business_date
+      ORDER BY business_date`
+  ).bind(...binds).all();
+
+  const byDate = new Map(results.map(row => [row.business_date, {
+    date: row.business_date,
+    total_paise: Number(row.total_paise),
+    document_count: row.document_count,
+  }]));
+  if ([...byDate.values()].some(day => !Number.isSafeInteger(day.total_paise))) {
+    throw new Error('sales trend total exceeds the safe paise range');
+  }
+  const days = [];
+  const cursor = new Date(`${period.from}T00:00:00Z`);
+  const end = new Date(`${period.to}T00:00:00Z`);
+  while (cursor <= end) {
+    const date = dateOnly(cursor);
+    days.push(byDate.get(date) ?? { date, total_paise: 0, document_count: 0 });
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+  const totalPaise = days.reduce((total, day) => total + BigInt(day.total_paise), 0n);
+  if (totalPaise > BigInt(Number.MAX_SAFE_INTEGER) || totalPaise < BigInt(Number.MIN_SAFE_INTEGER)) {
+    throw new Error('sales trend period total exceeds the safe paise range');
+  }
+  return {
+    ...reportMeta(period),
+    days,
+    total_paise: Number(totalPaise),
+    document_count: days.reduce((total, day) => total + day.document_count, 0),
+  };
+}
+
 export async function reportPurchaseRegister(db, options = {}) {
   const period = await reportPeriod(db, options);
   const companyWhere = options.companyId == null ? '' : ' AND p.company_id = ?';

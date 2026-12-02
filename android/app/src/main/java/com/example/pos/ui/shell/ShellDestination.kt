@@ -11,6 +11,7 @@ enum class ShellDestination(val opensTill: Boolean = false) {
     HOME,
     SELL(opensTill = true),
     STOCK,
+    DASHBOARD,
     BOOKS,
     MORE;
 

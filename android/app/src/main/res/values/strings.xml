@@ -26,6 +26,7 @@
     <string name="nav_home">Home</string>
     <string name="nav_sell">Sell</string>
     <string name="nav_stock">Stock</string>
+    <string name="nav_dashboard">Dashboard</string>
     <string name="nav_books">Books</string>
     <string name="nav_more">More</string>
 
