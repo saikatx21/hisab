@@ -39,6 +39,8 @@ class InactivityLockController(
     private var locked = false
     private var awaitingCredential = false
 
+    val isLocked: Boolean get() = locked
+
     private val lockRunnable = Runnable { lockIfNeeded() }
 
     fun install() {

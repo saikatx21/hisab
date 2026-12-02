@@ -48,7 +48,10 @@ class ShellActivity : AppCompatActivity() {
     private val unlockLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (::inactivityLock.isInitialized) inactivityLock.onUnlockResult(result.resultCode)
+        if (::inactivityLock.isInitialized) {
+            inactivityLock.onUnlockResult(result.resultCode)
+            if (result.resultCode == RESULT_OK) checkForUpdate()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -138,7 +141,7 @@ class ShellActivity : AppCompatActivity() {
         openingTill = false
         inactivityLock.onResume()
         cleanupInstalledUpdateApk()
-        checkForUpdate()
+        if (!inactivityLock.isLocked) checkForUpdate()
     }
 
     private fun cleanupInstalledUpdateApk() {
