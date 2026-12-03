@@ -1,5 +1,6 @@
 package com.example.pos
 
+import android.annotation.SuppressLint
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -885,6 +886,7 @@ class MainActivity : AppCompatActivity() {
     private var lastSaleRejection: String? = null
 
     /** A UPI QR is only a payment request. Posting still follows the cashier's confirmation. */
+    @SuppressLint("RestrictedApi") // Zero dialog insets keep the payment poster aligned to its square border.
     private fun showUpiPaymentQr(amountPaise: Int, selectedMode: String) {
         val fingerprint = buildString {
             append(selectedMode).append('|').append(amountPaise).append('|')
