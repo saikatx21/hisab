@@ -1,60 +1,70 @@
-# Hisab · Roadside Bold / Counter Rhythm Design System
+# Hisab · Full-App Design System
 
-**Status:** Phase 4 locked from the user-selected POS direction after approved Round 3 fixes. Applies to the POS/Home redesign prototypes.
-**Font source:** Existing Android `res/font` assets; no new font dependency.
+**Status:** Phase 3 Round 4 · locked from the user-approved Compact Ledger POS screens. Applies to Android and browser POS, Admin, and Reports as screens are approved in Round 5.
+**Reference screens:** `designs/round-1/full-app-variants/c-craft-compact-ledger.html` and `c-craft-order-preview.html`.
+**Font:** bundled Navi family. No font dependency or framework change.
 
 ## Foundations
 
 ### Color roles
 
-- **Ink (`#101B19`)** — primary text, shell/header, and checkout dock.
-- **Paper (`#FFFDF5`)** — warm page background.
-- **Surface (`#FFFFFF`)** — item rows and controls.
-- **Signal yellow (`#FFD84D`)** — primary action and selected emphasis; always use dark ink text on it.
-- **Terracotta (`#B74320`)** — secondary add/action accent.
-- **Muted ink (`#59645E`)** — supporting text.
-- **Line (`#DEDCCF`)** — quiet separators.
-- **Success (`#145A3D` on `#E4F3E8`)**, **pending (`#6A4C00` on `#FFF1BE`)**, and **rejected (`#922B1D` on `#FFEBE7`)** — explicit outcome states.
+Use semantic roles, not hard-coded colors in new UI. The selected POS screen establishes a warm paper background, white surfaces, dark ink, muted supporting text, and a golden action accent. Reuse these roles across layouts while keeping each existing theme mode and palette selectable.
+
+| Role | Light reference | Use |
+|---|---|---|
+| Canvas | `#F5F3E9` | Main page background |
+| Surface | `#FFFFFF` | Fields, rows, cards, navigation |
+| Surface raised | `#F7F5EA` | Quiet selected/secondary controls |
+| Text primary | `#101B19` | Main text and high-priority actions |
+| Text secondary | `#59645E` | Hints, metadata, supporting labels |
+| Border | `#DEDCCF` | Fine separators and control outlines |
+| Action | `#FFD84D` | Primary action and selected add affordance, with dark text |
+| Action secondary | `#B74320` | Emphasis, focus indicator, secondary links |
+| Success | `#145A3D` on `#E4F3E8` | Confirmed/saved state |
+| Pending | `#6A4C00` on `#FFF1BE` | Queued or waiting state; never implies posted |
+| Error | `#922B1D` on `#FFEBE7` | Rejected, invalid, or failed state |
+
+The table defines the Hisab light reference. Existing dark mode and all six palettes remain supported; map their existing theme values to the same semantic roles rather than forcing the light values into them. Check contrast in each retained combination during implementation.
 
 ### Typography
 
-Use the existing font files:
-
-- `@font/navi_headline_regular` for screen/page titles.
-- `@font/navi_body_regular` for body text and supporting labels.
-- `@font/navi_body_demibold` for actions, totals, selected values, and emphasis.
-
-Keep information legible at larger Android font settings. Supporting text should not fall below 12sp in app implementation. Use sentence case except for short navigation labels and compact section labels.
+- Screen titles: Navi Headline Regular.
+- Body and controls: Navi Body Regular.
+- Actions, totals, and selected values: Navi Body DemiBold.
+- Use sentence case. Keep helper text readable at the platform's supported text scaling; avoid shrinking labels to fit.
+- Use tabular numerals for money, quantities, balances, and counts.
 
 ### Spacing, shape, and elevation
 
-- Spacing scale: 4, 8, 12, 16, 24, 32dp.
-- Card radius: 14dp. Input/action radius: 10dp. Compact status radius: 8dp.
-- Use a thin warm-neutral border for grouping. Reserve elevation for the persistent checkout surface and modal layers; avoid stacking cards.
-- Minimum interactive target: 48 × 48dp for quantity, item-add, scan, and primary actions.
+- Base spacing: 4px; scale: 4, 8, 12, 16, 24, 32.
+- Control radius: 8–11px; card radius: 12–16px; pill shape only for status and category chips.
+- Prefer thin borders and spacing to nested cards. Use elevation only for floating/docked actions and modal layers.
+- Touch targets: at least 48dp Android and 44px web for dense controls; prefer 48dp for primary actions and item selection.
 
 ### Iconography
 
-Use a consistent 24dp outline icon set with a 2dp stroke and rounded joins. Prefer the existing Android vector resources where they match. Avoid text glyphs as functional icons. Every icon-only control needs a meaningful accessibility description.
+Use the existing native vector icons where suitable. Icons use a consistent outlined 2px visual weight with rounded joins. Do not use text glyphs as functional icons. Icon-only controls need an accessible name and visible focus/pressed state.
 
 ## Core components
 
-- **Search field:** 52dp minimum height, dark outline, Navi Body text; search icon at start and a labeled scan action at end.
-- **Category chip:** 36dp minimum height; ink fill and white text when selected, paper surface and ink outline otherwise.
-- **Basket row:** 58dp minimum height; item name, 48dp quantity controls, and right-aligned amount.
-- **Primary charge button:** 58dp minimum height, signal-yellow fill, dark text, Navi DemiBold; disabled state uses muted neutral fill and remains clearly disabled.
-- **Checkout dock:** fixed to the screen bottom while the catalogue/basket body scrolls independently; amount and payment mode above Charge; queue/print/share actions remain secondary.
-- **Outcome notice:** persistent inline notice with icon and text; success, pending, and rejected use the semantic color pairs above. Pending must explicitly say it is not yet recorded on the server.
+- **Primary action:** dark ink or palette action fill with readable contrast; one dominant action per screen. Keep the label explicit and include amount where relevant.
+- **Secondary action:** surface or transparent background with a fine border; do not compete with the primary action.
+- **Search/input:** white or theme surface, fine border, visible focus ring, persistent label or accessible name. Scan is secondary to text search in the hawker flow.
+- **Item row:** name and unit first, price aligned consistently, one clear add target, selected quantity visible where relevant.
+- **Selected-item preview:** distinct review step before charging, with item name, quantity controls, line amount, total, and a clear return to item selection.
+- **Navigation:** retain existing Android navigation behavior and web security gates. Use a clear selected state and keep labels short; POS destination is “Sale.”
+- **Status notice:** semantic icon/color plus plain text. Distinguish loading, empty, no-match, saved, queued/pending, rejected, and stale states. Color alone never conveys the result.
+- **Dialog/bottom sheet:** use for a consequential decision or compact task only. Prefer an inline recovery path when it preserves context.
 
 ## Interaction and responsive rules
 
-- Keep item search, basket, and running total in one continuous sale screen.
-- Keep Charge reachable while allowing item content to scroll on short screens and at larger text sizes.
-- Keep current sale contents visible after item lookup failures and permanent server rejection.
-- Explain stock limits at the affected basket item.
-- Show distinct empty, no-match, stock-limit, loading, charging, posted, pending, and rejected states. Never label a queued sale as posted.
-- Keep text search and scan equally understandable; category and favorite shortcuts support item discovery.
+- POS Screen 1 focuses on item discovery; Screen 2 reviews the selected draft; the existing payment/charge flow follows. Web POS retains its approved one-page cart flow.
+- The `Qty N×` shortcut applies to the next item through existing behavior and returns to `1×` afterward; treat this reset as the approved prototype assumption, not new posting logic.
+- Keep draft sale and queued-sale recovery truthful. A pending sale is never shown as posted.
+- Preserve current features, data, roles, permissions, auth, APIs, accounting/tax/stock/payment outcomes, and offline behavior.
+- Android adapts for narrow/wide devices, larger text, one-handed reach, and outdoor contrast. Web POS stays touch/keyboard friendly; Admin and Reports may use denser layouts on wide screens and reflow on narrow screens.
+- Respect keyboard focus, screen-reader names, reduced motion, and system text scaling. Recheck contrast for all retained themes and palettes as screens are implemented.
 
 ## Usage
 
-These tokens describe approved design direction only. Android implementation must use the existing native Material 3 components, the bundled Navi font resources, and current app behavior. Do not add dependencies or change posting, tax, payment, API, or sync logic as part of the UI redesign.
+`design-tokens.css` is the web prototype/reference token sheet for the selected light direction. Android implementation uses native Material 3 and existing bundled resources. This system sets presentation roles only; it does not change domain behavior. Round 5 screen designs must follow this system and the approved UX handoff.

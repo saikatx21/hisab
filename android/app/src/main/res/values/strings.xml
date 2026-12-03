@@ -444,6 +444,15 @@
     <string name="report_period">Period</string>
     <string name="report_share_csv">Share CSV</string>
     <string name="report_share_pdf">Share PDF</string>
+    <string name="report_pdf_ready">PDF ready</string>
+    <string name="report_view_pdf">View PDF</string>
+    <string name="report_pdf_preview_title">PDF preview</string>
+    <string name="report_pdf_page_preview">Report PDF page preview</string>
+    <string name="report_pdf_page_of">Page %1$d of %2$d</string>
+    <string name="report_pdf_previous_page">Previous</string>
+    <string name="report_pdf_next_page">Next</string>
+    <string name="report_pdf_loading">Loading page…</string>
+    <string name="report_pdf_preview_failed">Could not open this report PDF. Try sharing it to another PDF viewer.</string>
     <string name="report_filter_today">Today</string>
     <string name="report_filter_week">This week</string>
     <string name="report_filter_month">This month</string>

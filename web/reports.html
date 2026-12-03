@@ -9,7 +9,7 @@
 <style>
   :root {
     --ink: #111827; --muted: #6b7280; --line: #e5e7eb; --bg: #f3f4f6;
-    --ok: #047857; --bad: #b91c1c; --accent: #1d4ed8;
+    --ok: #047857; --bad: #b91c1c; --warn: #b45309; --accent: #1d4ed8;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -18,8 +18,10 @@
   header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;
            margin-bottom: 12px; }
   h1 { font-size: 19px; margin: 0; }
-  h2 { font-size: 15px; margin: 0 0 10px; }
-  a { color: var(--accent); font-size: 13px; }
+  h2 { font-size: 16px; margin: 0; }
+  h3 { font-size: 14px; margin: 0; }
+  a { color: var(--accent); font-size: 13px; text-decoration: none; }
+  a:hover { text-decoration: underline; }
   .card { background: #fff; border-radius: 10px; padding: 14px; margin-bottom: 14px;
           box-shadow: 0 1px 2px rgb(0 0 0 / .06); }
 
@@ -28,36 +30,56 @@
                   border-radius: 7px; background: #fff; }
   input:focus, select:focus { outline: none; border-color: var(--accent); }
 
-  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
-  .kpi { background: var(--bg); padding: 16px; border-radius: 10px; text-align: center; }
-  .kpi .val { font-size: 24px; font-weight: 600; color: var(--ink); }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 14px; }
+  .kpi { background: var(--bg); padding: 14px; border-radius: 8px; text-align: center; }
+  .kpi .val { font-size: 20px; font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
   .kpi .label { font-size: 12px; color: var(--muted); margin-top: 4px; }
 
-  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
-  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
-  th { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .table-container { overflow-x: auto; margin-top: 8px; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); }
+  th { font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.4px; background: #fafafa; }
   td.r, th.r { text-align: right; font-variant-numeric: tabular-nums; }
-  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  code { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; background: #f3f4f6; padding: 2px 4px; border-radius: 4px; }
 
-  button { font: inherit; padding: 9px 14px; border-radius: 7px; cursor: pointer;
+  .actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  button { font: inherit; padding: 8px 14px; border-radius: 7px; cursor: pointer;
            border: 1px solid var(--line); background: #fff; }
   button.primary { background: var(--ink); color: #fff; border-color: var(--ink);
                    font-weight: 600; }
+  button:hover:not(:disabled) { background: #f9fafb; }
+  button.primary:hover:not(:disabled) { background: #1f2937; }
   button:disabled { opacity: .5; cursor: not-allowed; }
+
   .msg { font-size: 13px; min-height: 20px; margin: 10px 0 0; }
   .msg.ok { color: var(--ok); }
   .msg.bad { color: var(--bad); font-weight: 600; }
   .gate { max-width: 420px; margin: 12vh auto; }
 
-  .tabs { display: flex; gap: 4px; margin-bottom: 16px; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 16px; overflow-x: auto; padding-bottom: 4px; }
   .tab { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line);
-         background: #fff; cursor: pointer; font-size: 13px; }
-  .tab.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+         background: #fff; cursor: pointer; font-size: 13px; white-space: nowrap; }
+  .tab.active { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 600; }
   .section { display: none; }
   .section.active { display: block; }
 
   .note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 9999px; font-size: 11px; font-weight: 600; }
+  .badge-ok { background: #d1fae5; color: #065f46; }
+  .badge-bad { background: #fee2e2; color: #991b1b; }
+  .badge-warn { background: #fef3c7; color: #92400e; }
+  .badge-neutral { background: #e5e7eb; color: #374151; }
+
+  .section-subtitle { font-size: 13px; font-weight: 700; color: var(--ink); margin: 18px 0 6px; text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 2px solid var(--line); padding-bottom: 4px; }
+  .subtotal { font-weight: 600; background: #fafafa; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .total { font-weight: 700; background: #f3f4f6; font-size: 13px; border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink); }
+  .alert-banner { padding: 10px 14px; border-radius: 7px; margin-bottom: 14px; font-size: 13px; line-height: 1.4; }
+  .alert-warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+  .alert-ok { background: #ecfdf5; color: #065f46; border: 1px solid #a7f3d0; }
+  .alert-bad { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+  .header-actions { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 </style>
+<link rel="stylesheet" href="reports-print.css">
 </head>
 
 <body>
@@ -79,8 +101,11 @@
   </header>
 
   <div class="tabs" id="tabs">
-    <button class="tab active" data-tab="pnl">Profit &amp; Loss</button>
+    <button class="tab active" data-tab="trial">Trial Balance</button>
+    <button class="tab" data-tab="pnl">Profit &amp; Loss</button>
     <button class="tab" data-tab="balance">Balance Sheet</button>
+    <button class="tab" data-tab="gstr1">GSTR-1</button>
+    <button class="tab" data-tab="gstr3b">GSTR-3B</button>
     <button class="tab" data-tab="sales">Sales Register</button>
     <button class="tab" data-tab="purchase">Purchase Register</button>
     <button class="tab" data-tab="cash">Cash Book</button>
@@ -88,63 +113,255 @@
   </div>
 
   <div class="card">
-    <div id="period-controls">
-      <label for="from">From</label><input id="from" type="date">
-      <label for="to">To</label><input id="to" type="date">
+    <div id="period-controls" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <label for="from" style="margin:0;">From</label><input id="from" type="date">
+      <label for="to" style="margin:0;">To</label><input id="to" type="date">
       <button class="primary" id="refresh">Refresh</button>
       <button id="download">Download JSON</button>
+      <button class="primary" id="print-pdf">Print / Save PDF</button>
     </div>
-    <p class="note">Default period is the current financial year.</p>
+    <p class="note">Default period is the current financial year. GSTR returns use the month of the From date.</p>
+    <p class="print-meta" id="print-meta" aria-hidden="true"></p>
   </div>
 
+  <!-- Trial Balance -->
+  <section class="card section active" id="section-trial">
+    <div class="header-actions">
+      <h2>Trial Balance</h2>
+      <span id="tb-status-badge" class="badge badge-neutral">Checking…</span>
+    </div>
+    <div class="grid">
+      <div class="kpi"><div class="val" id="tb-total-debit">₹0.00</div><div class="label">Total Debit</div></div>
+      <div class="kpi"><div class="val" id="tb-total-credit">₹0.00</div><div class="label">Total Credit</div></div>
+      <div class="kpi"><div class="val" id="tb-net-diff">₹0.00</div><div class="label">Net Discrepancy</div></div>
+    </div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Code</th>
+            <th>Account Name</th>
+            <th>Type</th>
+            <th class="r">Debit (₹)</th>
+            <th class="r">Credit (₹)</th>
+            <th class="r">Net Balance (₹)</th>
+          </tr>
+        </thead>
+        <tbody id="trial-rows"></tbody>
+        <tfoot id="trial-foot"></tfoot>
+      </table>
+    </div>
+  </section>
+
   <!-- Profit & Loss -->
-  <section class="card section active" id="section-pnl">
-    <h2>Profit &amp; Loss Statement</h2>
+  <section class="card section" id="section-pnl">
+    <div class="header-actions">
+      <h2>Profit &amp; Loss Statement</h2>
+      <span id="pnl-status-badge" class="badge badge-neutral">Financial Year</span>
+    </div>
+    <div id="pnl-alert"></div>
     <div class="grid">
       <div class="kpi"><div class="val" id="pl-total-revenue">₹0.00</div><div class="label">Total Revenue</div></div>
       <div class="kpi"><div class="val" id="pl-cogs">₹0.00</div><div class="label">COGS</div></div>
       <div class="kpi"><div class="val" id="pl-gross-profit">₹0.00</div><div class="label">Gross Profit</div></div>
-      <div class="kpi"><div class="val" id="pl-net-profit">₹0.00</div><div class="label">Net Profit</div></div>
+      <div class="kpi"><div class="val" id="pl-net-profit">₹0.00</div><div class="label">Net Profit / Loss</div></div>
     </div>
-    <table id="pl-items"></table>
+    <div class="table-container">
+      <table id="pl-items"></table>
+    </div>
   </section>
 
   <!-- Balance Sheet -->
   <section class="card section" id="section-balance">
-    <h2>Balance Sheet</h2>
+    <div class="header-actions">
+      <h2>Balance Sheet</h2>
+      <span id="bs-status-badge" class="badge badge-neutral">Checking…</span>
+    </div>
     <div class="grid">
       <div class="kpi"><div class="val" id="bs-assets">₹0.00</div><div class="label">Total Assets</div></div>
-      <div class="kpi"><div class="val" id="bs-liabilities">₹0.00</div><div class="label">Liabilities</div></div>
-      <div class="kpi"><div class="val" id="bs-equity">₹0.00</div><div class="label">Equity</div></div>
+      <div class="kpi"><div class="val" id="bs-liabilities">₹0.00</div><div class="label">Total Liabilities</div></div>
+      <div class="kpi"><div class="val" id="bs-equity">₹0.00</div><div class="label">Total Equity</div></div>
+      <div class="kpi"><div class="val" id="bs-total-liab-equity">₹0.00</div><div class="label">Liabilities + Equity</div></div>
     </div>
-    <table id="bs-assets-table"></table>
-    <table id="bs-liabilities-table"></table>
+    <div class="section-subtitle">Assets (Application of Funds)</div>
+    <div class="table-container">
+      <table id="bs-assets-table"></table>
+    </div>
+    <div class="section-subtitle">Liabilities &amp; Equity (Sources of Funds)</div>
+    <div class="table-container">
+      <table id="bs-liabilities-table"></table>
+    </div>
+  </section>
+
+  <!-- GSTR-1 -->
+  <section class="card section" id="section-gstr1">
+    <div class="header-actions">
+      <div>
+        <h2>GSTR-1 — Statement of Outward Supplies</h2>
+        <div class="note" id="gstr1-meta">Period: — | GSTIN: —</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span id="gstr1-status-badge" class="badge badge-neutral">—</span>
+        <button id="gstr1-download-btn" style="padding:6px 10px; font-size:12px;">Export JSON</button>
+      </div>
+    </div>
+    <div id="gstr1-alert"></div>
+    <div class="grid">
+      <div class="kpi"><div class="val" id="gstr1-kpi-taxable">₹0.00</div><div class="label">Total Taxable Value</div></div>
+      <div class="kpi"><div class="val" id="gstr1-kpi-igst">₹0.00</div><div class="label">Integrated Tax (IGST)</div></div>
+      <div class="kpi"><div class="val" id="gstr1-kpi-cgst">₹0.00</div><div class="label">Central Tax (CGST)</div></div>
+      <div class="kpi"><div class="val" id="gstr1-kpi-sgst">₹0.00</div><div class="label">State/UT Tax (SGST)</div></div>
+    </div>
+
+    <div class="section-subtitle">1. B2B Invoices (Registered Buyers — 4A, 4B, 4C, 6B, 6C)</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Buyer GSTIN</th><th>Invoice No</th><th>Date</th><th class="r">Value (₹)</th>
+            <th>POS</th><th class="r">Rate (%)</th><th class="r">Taxable (₹)</th><th class="r">IGST (₹)</th><th class="r">CGST (₹)</th><th class="r">SGST (₹)</th>
+          </tr>
+        </thead>
+        <tbody id="gstr1-b2b-rows"></tbody>
+      </table>
+    </div>
+
+    <div class="section-subtitle">2. B2CS (B2C Small Supplies — Table 7)</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Type</th><th>Place of Supply (POS)</th><th class="r">Rate (%)</th>
+            <th class="r">Taxable Value (₹)</th><th class="r">IGST (₹)</th><th class="r">CGST (₹)</th><th class="r">SGST (₹)</th><th class="r">Cess (₹)</th>
+          </tr>
+        </thead>
+        <tbody id="gstr1-b2cs-rows"></tbody>
+      </table>
+    </div>
+
+    <div class="section-subtitle">3. HSN/SAC Summary of Outward Supplies (Table 12)</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>#</th><th>HSN/SAC</th><th>Description</th><th>UQC</th><th class="r">Qty</th><th class="r">Rate (%)</th>
+            <th class="r">Taxable Value (₹)</th><th class="r">IGST (₹)</th><th class="r">CGST (₹)</th><th class="r">SGST (₹)</th>
+          </tr>
+        </thead>
+        <tbody id="gstr1-hsn-rows"></tbody>
+      </table>
+    </div>
+
+    <div class="section-subtitle">4. CDNR (Credit / Debit Notes — Registered — Table 9B)</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Buyer GSTIN</th><th>Note No</th><th>Date</th><th>Type</th><th>Original Inv</th>
+            <th class="r">Note Value (₹)</th><th class="r">Rate (%)</th><th class="r">Taxable (₹)</th><th class="r">IGST (₹)</th><th class="r">CGST (₹)</th><th class="r">SGST (₹)</th>
+          </tr>
+        </thead>
+        <tbody id="gstr1-cdnr-rows"></tbody>
+      </table>
+    </div>
+
+    <div class="section-subtitle">5. Documents Issued (Table 13)</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Nature of Document</th><th>From Serial</th><th>To Serial</th><th class="r">Total Count</th><th class="r">Cancelled</th><th class="r">Net Issued</th>
+          </tr>
+        </thead>
+        <tbody id="gstr1-doc-rows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- GSTR-3B -->
+  <section class="card section" id="section-gstr3b">
+    <div class="header-actions">
+      <div>
+        <h2>GSTR-3B — Monthly Summary Return</h2>
+        <div class="note" id="gstr3b-meta">Period: — | GSTIN: —</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span id="gstr3b-status-badge" class="badge badge-neutral">—</span>
+        <button id="gstr3b-download-btn" style="padding:6px 10px; font-size:12px;">Export JSON</button>
+      </div>
+    </div>
+    <div id="gstr3b-alert"></div>
+    <div class="grid">
+      <div class="kpi"><div class="val" id="gstr3b-kpi-taxable">₹0.00</div><div class="label">Outward Taxable Turnover</div></div>
+      <div class="kpi"><div class="val" id="gstr3b-kpi-outward-tax">₹0.00</div><div class="label">Total Outward Tax (Liability)</div></div>
+      <div class="kpi"><div class="val" id="gstr3b-kpi-itc">₹0.00</div><div class="label">Net Eligible ITC</div></div>
+      <div class="kpi"><div class="val" id="gstr3b-kpi-net-payable">₹0.00</div><div class="label">Net Cash Payable</div></div>
+    </div>
+
+    <div class="section-subtitle">Table 3.1: Outward Supplies &amp; Inward Supplies Liable to Reverse Charge</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Nature of Supplies</th>
+            <th class="r">Total Taxable Value (₹)</th>
+            <th class="r">Integrated Tax (IGST)</th>
+            <th class="r">Central Tax (CGST)</th>
+            <th class="r">State/UT Tax (SGST)</th>
+            <th class="r">Cess (₹)</th>
+          </tr>
+        </thead>
+        <tbody id="gstr3b-outward-rows"></tbody>
+      </table>
+    </div>
+
+    <div class="section-subtitle">Table 4: Eligible Input Tax Credit (ITC Breakdown)</div>
+    <div class="table-container">
+      <table>
+        <thead>
+          <tr>
+            <th>Details</th>
+            <th class="r">Integrated Tax (IGST)</th>
+            <th class="r">Central Tax (CGST)</th>
+            <th class="r">State/UT Tax (SGST)</th>
+            <th class="r">Cess (₹)</th>
+          </tr>
+        </thead>
+        <tbody id="gstr3b-itc-rows"></tbody>
+      </table>
+    </div>
   </section>
 
   <!-- Sales Register -->
   <section class="card section" id="section-sales">
     <h2>Sales Register</h2>
-    <table><thead><tr>
-      <th>Date</th><th>Invoice</th><th>Ref</th><th class="r">Taxable</th>
-      <th class="r">CGST</th><th class="r">SGST</th><th class="r">Total</th>
-    </tr></thead><tbody id="sales-rows"></tbody></table>
+    <div class="table-container">
+      <table><thead><tr>
+        <th>Date</th><th>Invoice</th><th>Ref</th><th class="r">Taxable (₹)</th>
+        <th class="r">CGST (₹)</th><th class="r">SGST (₹)</th><th class="r">Total (₹)</th>
+      </tr></thead><tbody id="sales-rows"></tbody></table>
+    </div>
   </section>
 
   <!-- Purchase Register -->
   <section class="card section" id="section-purchase">
     <h2>Purchase Register</h2>
-    <table><thead><tr>
-      <th>Date</th><th>Supplier</th><th>Inv No</th><th class="r">Taxable</th>
-      <th class="r">CGST</th><th class="r">SGST</th><th class="r">Total</th>
-    </tr></thead><tbody id="purchase-rows"></tbody></table>
+    <div class="table-container">
+      <table><thead><tr>
+        <th>Date</th><th>Supplier</th><th>Inv No</th><th class="r">Taxable (₹)</th>
+        <th class="r">CGST (₹)</th><th class="r">SGST (₹)</th><th class="r">Total (₹)</th>
+      </tr></thead><tbody id="purchase-rows"></tbody></table>
+    </div>
   </section>
 
   <!-- Cash Book -->
   <section class="card section" id="section-cash">
     <h2>Cash Book</h2>
-    <table><thead><tr>
-      <th>Date</th><th>Type</th><th>Voucher</th><th class="r">Receipt</th><th class="r">Payment</th><th class="r">Balance</th>
-    </tr></thead><tbody id="cash-rows"></tbody></table>
+    <div class="table-container">
+      <table><thead><tr>
+        <th>Date</th><th>Type</th><th>Voucher</th><th class="r">Receipt (₹)</th><th class="r">Payment (₹)</th><th class="r">Balance (₹)</th>
+      </tr></thead><tbody id="cash-rows"></tbody></table>
+    </div>
     <div class="grid">
       <div class="kpi"><div class="val" id="cb-opening">₹0.00</div><div class="label">Opening Balance</div></div>
       <div class="kpi"><div class="val" id="cb-receipts">₹0.00</div><div class="label">Receipts</div></div>
@@ -156,9 +373,11 @@
   <!-- Stock Report -->
   <section class="card section" id="section-stock">
     <h2>Stock Report</h2>
-    <table><thead><tr>
-      <th>Item</th><th class="r">Qty</th><th class="r">Value</th>
-    </tr></thead><tbody id="stock-rows"></tbody></table>
+    <div class="table-container">
+      <table><thead><tr>
+        <th>Item</th><th class="r">Qty</th><th class="r">Value (₹)</th>
+      </tr></thead><tbody id="stock-rows"></tbody></table>
+    </div>
     <div class="kpi"><div class="val" id="stock-total">₹0.00</div><div class="label">Total Stock Value</div></div>
   </section>
 

@@ -7,16 +7,18 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.FileProvider
+import androidx.core.content.res.ResourcesCompat
 import com.example.pos.R
+import com.example.pos.ui.displayName
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.math.BigDecimal
 import java.text.SimpleDateFormat
@@ -261,70 +263,366 @@ object ReportRenderer {
         share(context, file, "text/csv", context.getString(R.string.item_export_stock))
     }
 
-    fun sharePdf(context: Context, report: BookReportPresentation) {
+    fun sharePdf(context: Context, report: BookReportPresentation, companyName: String? = null) {
         val file = File(exportDir(context), "report-${report.kind.name.lowercase()}-${System.currentTimeMillis()}.pdf")
         val document = PdfDocument()
-        val paint = Paint().apply { textSize = 10f; color = Color.BLACK }
-        val bold = Paint().apply { textSize = 14f; color = Color.BLACK; typeface = Typeface.DEFAULT_BOLD }
-        val lines = plainLines(context, report)
-        val pageWidth = 595
-        val pageHeight = 842
-        val margin = 36f
-        var pageNumber = 1
-        var page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
-        var canvas = page.canvas
-        var y = margin
-        lines.forEach { line ->
-            val wrapped = wrap(line, bold, pageWidth - margin * 2)
-            wrapped.forEach { text ->
-                if (y > pageHeight - margin) {
-                    document.finishPage(page)
-                    pageNumber += 1
-                    page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
-                    canvas = page.canvas
-                    y = margin
-                }
-                canvas.drawText(text, margin, y, if (text.startsWith("#")) bold else paint)
-                y += if (text.startsWith("#")) 18f else 14f
+        val pageWidth = ReportPdfLayoutPolicy.PAGE_WIDTH
+        val pageHeight = ReportPdfLayoutPolicy.PAGE_HEIGHT
+        val margin = ReportPdfLayoutPolicy.MARGIN
+        val contentWidth = pageWidth - margin * 2
+        val ink = Color.rgb(24, 43, 56)
+        val muted = Color.rgb(76, 96, 108)
+        val teal = Color.rgb(14, 112, 122)
+        val line = Color.rgb(214, 225, 230)
+        val surface = Color.rgb(247, 250, 251)
+        val tealSurface = Color.rgb(236, 246, 247)
+        val warningSurface = Color.rgb(255, 248, 231)
+        val warningInk = Color.rgb(112, 76, 12)
+        val errorSurface = Color.rgb(255, 241, 240)
+        val errorInk = Color.rgb(150, 42, 42)
+        val regularTypeface = ResourcesCompat.getFont(context, R.font.navi_body_regular) ?: Typeface.DEFAULT
+        val mediumTypeface = ResourcesCompat.getFont(context, R.font.navi_body_demibold)
+            ?: Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        val headlineTypeface = ResourcesCompat.getFont(context, R.font.navi_headline_regular) ?: regularTypeface
+        val body = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = ink
+            textSize = 9.5f
+            typeface = regularTypeface
+        }
+        val small = Paint(body).apply { color = muted; textSize = 8.5f }
+        val value = Paint(body).apply {
+            textSize = 10.5f
+            typeface = mediumTypeface
+        }
+        val heading = Paint(body).apply {
+            textSize = 20f
+            typeface = headlineTypeface
+        }
+        val bold = Paint(body).apply {
+            textSize = 10.5f
+            typeface = mediumTypeface
+        }
+        val brand = Paint(bold).apply { color = teal; textSize = 10f }
+        val reportKicker = Paint(small).apply { textSize = 8f }
+        val companyPaint = Paint(value).apply { textSize = 10f }
+        val titlePaint = Paint(heading).apply { color = ink }
+        val periodPaint = Paint(small).apply { textSize = 8.5f }
+        val footerPaint = Paint(small).apply { textSize = 8f }
+        val surfacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surface }
+        val tealSurfacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tealSurface }
+        val warningSurfacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = warningSurface }
+        val errorSurfacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = errorSurface }
+        val tealPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = teal }
+        val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = line
+            style = Paint.Style.STROKE
+            strokeWidth = 0.75f
+        }
+        val divider = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = line; strokeWidth = 0.6f }
+
+        val company = companyName?.trim().takeUnless { it.isNullOrEmpty() }
+            ?.let(::displayName) ?: "Hisab"
+        val reportTitle = context.getString(report.kind.titleRes)
+        val reportPeriod = periodLabel(report.period)
+        val generatedOn = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+        val companyLines = wrapped(company, companyPaint, contentWidth)
+        val titleLines = wrapped(reportTitle, titlePaint, contentWidth)
+        val periodWidth = contentWidth - 150f
+        val periodLines = reportPeriod.takeIf(String::isNotEmpty)
+            ?.let { wrapped("Period: $it", periodPaint, periodWidth) }.orEmpty()
+        val companyTop = 43f
+        val companyLineHeight = 13f
+        val titleTop = companyTop + companyLines.size * companyLineHeight + 5f
+        val titleLineHeight = 22f
+        val periodTop = titleTop + titleLines.size * titleLineHeight + 5f
+        val headerLineHeight = 12f
+        val bodyTop = periodTop + maxOf(periodLines.size, 1) * headerLineHeight + 17f
+        val bodyBottom = ReportPdfLayoutPolicy.BODY_BOTTOM
+        var pageNumber = 0
+        var page: PdfDocument.Page? = null
+        var y = 0f
+
+        fun startPage() {
+            pageNumber += 1
+            page = document.startPage(
+                PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create(),
+            )
+            val canvas = page!!.canvas
+            canvas.drawColor(Color.WHITE)
+            canvas.drawRect(0f, 0f, pageWidth.toFloat(), 4f, tealPaint)
+            canvas.drawText("HISAB", margin, 25f, brand)
+            val kicker = "BUSINESS REPORT"
+            canvas.drawText(kicker, pageWidth - margin - reportKicker.measureText(kicker), 25f, reportKicker)
+            companyLines.forEachIndexed { index, text ->
+                canvas.drawText(text, margin, companyTop + (index + 1) * companyLineHeight, companyPaint)
+            }
+            titleLines.forEachIndexed { index, text ->
+                canvas.drawText(text, margin, titleTop + (index + 1) * titleLineHeight, titlePaint)
+            }
+            periodLines.forEachIndexed { index, text ->
+                canvas.drawText(text, margin, periodTop + (index + 1) * headerLineHeight, periodPaint)
+            }
+            val generatedText = "Generated: $generatedOn"
+            val generatedX = pageWidth - margin - periodPaint.measureText(generatedText)
+            canvas.drawText(generatedText, generatedX, periodTop + headerLineHeight, periodPaint)
+            canvas.drawLine(margin, bodyTop - 8f, pageWidth - margin, bodyTop - 8f, divider)
+            canvas.drawLine(margin, ReportPdfLayoutPolicy.FOOTER_RULE_Y, pageWidth - margin,
+                ReportPdfLayoutPolicy.FOOTER_RULE_Y, divider)
+            val footer = "Generated by Hisab"
+            canvas.drawText(footer, margin, ReportPdfLayoutPolicy.FOOTER_BASELINE, footerPaint)
+            val pageLabel = "Page $pageNumber"
+            canvas.drawText(
+                pageLabel,
+                pageWidth - margin - footerPaint.measureText(pageLabel),
+                ReportPdfLayoutPolicy.FOOTER_BASELINE,
+                footerPaint,
+            )
+            y = bodyTop
+        }
+
+        fun finishPage() {
+            page?.let(document::finishPage)
+            page = null
+        }
+
+        fun ensureSpace(height: Float): Boolean {
+            var pageChanged = false
+            if (page == null) {
+                startPage()
+                pageChanged = true
+            }
+            if (y + height > bodyBottom && y > bodyTop) {
+                finishPage()
+                startPage()
+                pageChanged = true
+            }
+            return pageChanged
+        }
+
+        fun paragraph(text: String, paint: Paint, x: Float, width: Float, lineHeight: Float) {
+            wrapped(text, paint, width).forEach { row ->
+                ensureSpace(lineHeight)
+                page!!.canvas.drawText(row, x, y + lineHeight, paint)
+                y += lineHeight
             }
         }
-        document.finishPage(page)
-        file.outputStream().use { document.writeTo(it) }
-        document.close()
-        share(context, file, "application/pdf", context.getString(R.string.report_share_pdf))
-    }
 
-    private fun plainLines(context: Context, report: BookReportPresentation): List<String> {
-        val lines = mutableListOf<String>()
-        lines += "# " + context.getString(report.kind.titleRes)
-        report.period?.let { lines += "Period: $it" }
-        lines += ""
-        report.metrics.forEach { lines += context.getString(it.label) + ": " + display(context, it.value) }
-        report.sections.forEach { section ->
-            lines += ""
-            lines += "# " + context.getString(section.title)
-            section.rows.forEach { row ->
-                lines += display(context, row.title) + "  " + row.metadata.joinToString("  ") { display(context, it) }
-                row.fields.forEach { lines += "  " + context.getString(it.label) + ": " + display(context, it.value) }
-                row.details.forEach { detail ->
-                    lines += "    " + display(context, detail.title)
-                    detail.fields.forEach { lines += "      " + context.getString(it.label) + ": " + display(context, it.value) }
+        fun sectionTitle(title: String) {
+            val lines = wrapped(title, bold, contentWidth - 22f)
+            val height = 10f + maxOf(lines.size, 1) * 13f
+            ensureSpace(height + 4f)
+            val top = y
+            page!!.canvas.drawRoundRect(margin, top, pageWidth - margin, top + height, 4f, 4f, tealSurfacePaint)
+            page!!.canvas.drawRoundRect(margin, top, pageWidth - margin, top + height, 4f, 4f, border)
+            page!!.canvas.drawRoundRect(margin, top, margin + 3f, top + height, 1.5f, 1.5f, tealPaint)
+            lines.forEachIndexed { index, text ->
+                page!!.canvas.drawText(text, margin + 11f, top + 14f + index * 13f, bold)
+            }
+            y += height + 6f
+        }
+
+        fun drawCallout(text: String, fillPaint: Paint, textColor: Int) {
+            val calloutPaint = Paint(body).apply { color = textColor }
+            val lines = wrapped(text, calloutPaint, contentWidth - 28f)
+            lines.chunked(5).forEach { chunk ->
+                val height = 12f + chunk.size * 12f
+                ensureSpace(height + 6f)
+                val top = y
+                page!!.canvas.drawRoundRect(margin, top, pageWidth - margin, top + height, 5f, 5f, fillPaint)
+                page!!.canvas.drawRoundRect(margin, top, pageWidth - margin, top + height, 5f, 5f, border)
+                page!!.canvas.drawRoundRect(margin, top, margin + 3f, top + height, 1.5f, 1.5f, tealPaint)
+                chunk.forEachIndexed { index, line ->
+                    page!!.canvas.drawText(line, margin + 12f, top + 18f + index * 12f, calloutPaint)
                 }
+                y += height + 6f
             }
         }
-        return lines
+
+        fun metricRow(metrics: List<ReportField>) {
+            val gap = 8f
+            val columnWidth = ReportPdfLayoutPolicy.metricColumnWidth(contentWidth, gap)
+            metrics.chunked(2).forEach { pair ->
+                val cards = pair.map { metric ->
+                    val labelLines = wrapped(context.getString(metric.label), small, columnWidth - 22f)
+                    val valueLines = wrapped(display(context, metric.value), value, columnWidth - 22f)
+                    Triple(metric, labelLines, valueLines)
+                }
+                val rowHeight = cards.maxOf { (_, labels, values) ->
+                    ReportPdfLayoutPolicy.metricCardHeight(labels.size, values.size)
+                }
+                ensureSpace(rowHeight + 8f)
+                cards.forEachIndexed { index, (metric, labelLines, valueLines) ->
+                    val left = margin + index * (columnWidth + gap)
+                    val top = y
+                    val canvas = page!!.canvas
+                    canvas.drawRoundRect(left, top, left + columnWidth, top + rowHeight, 5f, 5f, surfacePaint)
+                    canvas.drawRoundRect(left, top, left + columnWidth, top + rowHeight, 5f, 5f, border)
+                    canvas.drawRoundRect(left, top, left + 3f, top + rowHeight, 1.5f, 1.5f, tealPaint)
+                    labelLines.forEachIndexed { lineIndex, text ->
+                        canvas.drawText(text, left + 10f,
+                            top + 17f + lineIndex * ReportPdfLayoutPolicy.METRIC_LABEL_LINE_HEIGHT, small)
+                    }
+                    val valueTop = top + 17f + labelLines.size * ReportPdfLayoutPolicy.METRIC_LABEL_LINE_HEIGHT + 3f
+                    valueLines.forEachIndexed { lineIndex, text ->
+                        canvas.drawText(text, left + 10f,
+                            valueTop + lineIndex * ReportPdfLayoutPolicy.METRIC_VALUE_LINE_HEIGHT, value)
+                    }
+                }
+                y += rowHeight + 8f
+            }
+        }
+
+        fun rowTitleHeight(titleLines: List<String>, metadataLines: List<String>): Float =
+            8f + maxOf(titleLines.size, 1) * 13f + metadataLines.size * 11f + 5f
+
+        fun drawRowTitle(
+            titleLines: List<String>,
+            metadataLines: List<String>,
+            depth: Int,
+            reserveAfter: Float = 0f,
+        ) {
+            val height = rowTitleHeight(titleLines, metadataLines)
+            ensureSpace(height + reserveAfter)
+            val left = margin + depth * 12f
+            val right = pageWidth - margin
+            val top = y
+            val canvas = page!!.canvas
+            canvas.drawRoundRect(left, top, right, top + height, 4f, 4f, surfacePaint)
+            canvas.drawRoundRect(left, top, left + 2.5f, top + height, 1.25f, 1.25f, tealPaint)
+            titleLines.forEachIndexed { index, text ->
+                canvas.drawText(text, left + 9f, top + 15f + index * 13f, bold)
+            }
+            metadataLines.forEachIndexed { index, text ->
+                canvas.drawText(text, left + 9f,
+                    top + 15f + titleLines.size * 13f + index * 11f, small)
+            }
+            y += height
+        }
+
+        fun reportRow(row: ReportRow, depth: Int = 0) {
+            val indent = depth * 12f
+            val left = margin + indent + 9f
+            val right = pageWidth - margin
+            val width = right - left
+            val titleLines = wrapped(display(context, row.title), bold, width)
+            val metadataText = row.metadata.map { display(context, it) }
+                .filter(String::isNotBlank).joinToString("  |  ")
+            val metadataLines = metadataText.takeIf(String::isNotBlank)
+                ?.let { wrapped(it, small, width) }.orEmpty()
+            val labelWidth = width * 0.54f
+            val valueWidth = width - labelWidth - 16f
+            val firstFieldHeight = row.fields.firstOrNull()?.let { field ->
+                val labels = wrapped(context.getString(field.label), small, labelWidth - 10f)
+                val values = wrapped(display(context, field.value), value, valueWidth - 10f)
+                ReportPdfLayoutPolicy.fieldRowHeight(labels.size, values.size)
+            } ?: 0f
+            drawRowTitle(titleLines, metadataLines, depth, firstFieldHeight)
+
+            row.fields.forEach { field ->
+                val labelLines = wrapped(context.getString(field.label), small, labelWidth - 10f)
+                val valueLines = wrapped(display(context, field.value), value, valueWidth - 10f)
+                val rowHeight = ReportPdfLayoutPolicy.fieldRowHeight(labelLines.size, valueLines.size)
+                if (ensureSpace(rowHeight)) {
+                    drawRowTitle(titleLines, metadataLines, depth, rowHeight)
+                }
+                val top = y
+                val canvas = page!!.canvas
+                canvas.drawRect(left - 9f, top, right, top + rowHeight, surfacePaint)
+                labelLines.forEachIndexed { index, text ->
+                    canvas.drawText(text, left, top + 12f + index * ReportPdfLayoutPolicy.FIELD_LINE_HEIGHT, small)
+                }
+                valueLines.forEachIndexed { index, text ->
+                    val x = right - 5f - value.measureText(text)
+                    canvas.drawText(text, x, top + 12f + index * ReportPdfLayoutPolicy.FIELD_LINE_HEIGHT, value)
+                }
+                canvas.drawLine(left - 9f, top + rowHeight, right, top + rowHeight, divider)
+                y += rowHeight
+            }
+            row.details.forEach { reportRow(it, depth + 1) }
+            ensureSpace(7f)
+            page!!.canvas.drawLine(left - 2f, y + 2f, right, y + 2f, divider)
+            y += 7f
+        }
+
+        try {
+            if (report.notice != null) {
+                // Start lazily so a notice-only report still receives a header.
+                startPage()
+                drawCallout(context.getString(report.notice), warningSurfacePaint, warningInk)
+            }
+            if (report.metrics.isNotEmpty()) {
+                if (page == null) startPage()
+                metricRow(report.metrics)
+            }
+            if (report.isEmpty) {
+                if (page == null) startPage()
+                drawCallout(context.getString(R.string.report_empty), tealSurfacePaint, ink)
+            }
+            report.sections.forEach { section ->
+                if (section.rows.isEmpty()) return@forEach
+                if (page == null) startPage()
+                sectionTitle(context.getString(section.title))
+                section.rows.forEach { reportRow(it) }
+            }
+            if (report.validationIssues.isNotEmpty()) {
+                if (page == null) startPage()
+                sectionTitle(context.getString(R.string.report_gstr_validation_failed))
+                report.validationIssues.forEach { issue ->
+                    val details = if (issue.references.isEmpty()) issue.message
+                    else issue.message + "  (" + issue.references.joinToString(", ") + ")"
+                    drawCallout(details, errorSurfacePaint, errorInk)
+                }
+            }
+            if (page == null) startPage()
+            finishPage()
+            file.outputStream().use(document::writeTo)
+        } finally {
+            page?.let(document::finishPage)
+            document.close()
+        }
+        val shareTitle = context.getString(R.string.report_share_pdf)
+        MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.report_pdf_ready)
+            .setMessage(context.getString(report.kind.titleRes))
+            .setPositiveButton(R.string.report_view_pdf) { _, _ ->
+                ReportPdfPreviewDialog.show(context, file) {
+                    share(context, file, "application/pdf", shareTitle)
+                }
+            }
+            .setNeutralButton(R.string.report_share_pdf) { _, _ ->
+                share(context, file, "application/pdf", shareTitle)
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
     }
 
-    private fun wrap(text: String, paint: Paint, maxWidth: Float): List<String> {
-        if (text.length <= 2) return listOf(text)
-        val words = text.split(' ')
+    private fun periodLabel(period: ReportPeriod?): String = when (period) {
+        null -> ""
+        is ReportPeriod.Range -> "${formatDate(period.from)} - ${formatDate(period.to)}"
+        is ReportPeriod.AsOf -> "As of ${formatDate(period.date)}"
+        is ReportPeriod.FilingMonth -> "${period.month.toString().padStart(2, '0')}/${period.year}"
+    }
+
+    private fun wrapped(text: String, paint: Paint, maxWidth: Float): List<String> {
+        if (text.isEmpty()) return listOf("")
+        val width = maxWidth.coerceAtLeast(1f)
+        val words = text.split(Regex("\\s+"))
         val out = mutableListOf<String>()
         var current = StringBuilder()
         words.forEach { word ->
             val candidate = if (current.isEmpty()) word else "$current $word"
-            if (paint.measureText(candidate) > maxWidth && current.isNotEmpty()) {
-                out += current.toString()
-                current = StringBuilder(word)
+            if (paint.measureText(candidate) > width) {
+                if (current.isNotEmpty()) {
+                    out += current.toString()
+                    current = StringBuilder()
+                }
+                var remaining = word
+                while (remaining.isNotEmpty() && paint.measureText(remaining) > width) {
+                    val count = paint.breakText(remaining, true, width, null).coerceAtLeast(1)
+                    out += remaining.substring(0, count)
+                    remaining = remaining.substring(count)
+                }
+                current.append(remaining)
             } else {
                 current = StringBuilder(candidate)
             }

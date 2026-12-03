@@ -7,6 +7,7 @@ import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.net.PosApi
+import com.example.pos.ui.displayName
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.datepicker.MaterialDatePicker
@@ -49,7 +50,8 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             Sections.row(
                 access,
                 R.drawable.ic_cloud,
-                companyProfile?.legalName?.takeIf { it.isNotBlank() } ?: getString(R.string.company_title),
+                companyProfile?.legalName?.takeIf { it.isNotBlank() }?.let(::displayName)
+                    ?: getString(R.string.company_title),
                 companyProfile?.let {
                     it.companyCode?.let { code -> "Company code · $code" }
                         ?: getString(R.string.company_loading)
@@ -225,7 +227,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 latest?.let { ReportRenderer.shareCsv(context, it) }
             }
             .setNeutralButton(R.string.report_share_pdf) { _, _ ->
-                latest?.let { ReportRenderer.sharePdf(context, it) }
+                latest?.let { ReportRenderer.sharePdf(context, it, companyProfile?.legalName) }
             }
             .setNegativeButton(R.string.close, null)
             .create()

@@ -1,14 +1,18 @@
-/* Hisab Roadside Bold / Counter Rhythm. Reference tokens for native Android design implementation. */
-@font-face{font-family:NaviHeadline;src:url('android/app/src/main/res/font/navi_headline_regular.ttf') format('truetype');font-weight:400;font-display:swap}
-@font-face{font-family:NaviBody;src:url('android/app/src/main/res/font/navi_body_regular.ttf') format('truetype');font-weight:400;font-display:swap}
-@font-face{font-family:NaviBody;src:url('android/app/src/main/res/font/navi_body_demibold.ttf') format('truetype');font-weight:600 900;font-display:swap}
+/* Hisab Full-App UI reference tokens. See design-system.md. */
+@font-face{font-family:NaviHeadline;src:url('web/assets/fonts/Navi_Headline_Regular%20(1).ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:NaviBody;src:url('web/assets/fonts/Navi_Body_Regular%20(1).ttf') format('truetype');font-weight:400;font-display:swap}
+@font-face{font-family:NaviBody;src:url('web/assets/fonts/Navi_Body_DemiBold.ttf') format('truetype');font-weight:600 800;font-display:swap}
 :root{
-  --hisab-ink:#101B19;--hisab-paper:#FFFDF5;--hisab-surface:#FFFFFF;--hisab-line:#DEDCCF;
-  --hisab-yellow:#FFD84D;--hisab-terracotta:#B74320;--hisab-muted:#59645E;
+  --hisab-canvas:#F5F3E9;--hisab-surface:#FFFFFF;--hisab-surface-raised:#F7F5EA;
+  --hisab-text:#101B19;--hisab-text-muted:#59645E;--hisab-border:#DEDCCF;
+  --hisab-action:#FFD84D;--hisab-action-text:#101B19;--hisab-action-secondary:#B74320;
   --hisab-success:#145A3D;--hisab-success-surface:#E4F3E8;
   --hisab-pending:#6A4C00;--hisab-pending-surface:#FFF1BE;
-  --hisab-rejected:#922B1D;--hisab-rejected-surface:#FFEBE7;
-  --hisab-space-1:4px;--hisab-space-2:8px;--hisab-space-3:12px;--hisab-space-4:16px;--hisab-space-5:24px;--hisab-space-6:32px;
-  --hisab-radius-compact:8px;--hisab-radius-control:10px;--hisab-radius-card:14px;
-  --hisab-target-min:48px;
+  --hisab-error:#922B1D;--hisab-error-surface:#FFEBE7;
+  --hisab-space-1:4px;--hisab-space-2:8px;--hisab-space-3:12px;
+  --hisab-space-4:16px;--hisab-space-5:24px;--hisab-space-6:32px;
+  --hisab-radius-control:10px;--hisab-radius-card:14px;--hisab-radius-pill:999px;
+  --hisab-target-min:44px;
+  font-family:NaviBody,'Segoe UI',sans-serif;color:var(--hisab-text);background:var(--hisab-canvas)
 }
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
