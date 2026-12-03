@@ -34,7 +34,7 @@ class UpiPaymentPosterView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val density = resources.displayMetrics.density
-        val desiredWidth = (440 * density).toInt()
+        val desiredWidth = (500 * density).toInt()
         val widthLimit = when (MeasureSpec.getMode(widthMeasureSpec)) {
             MeasureSpec.UNSPECIFIED -> desiredWidth
             else -> minOf(desiredWidth, MeasureSpec.getSize(widthMeasureSpec))

@@ -1393,7 +1393,11 @@ async function deleteCompany(request, env, auth) {
       .map(id => `items/${id}`);
     await purgeCompanyData(env.DB, companyId);
   } catch (error) {
-    console.error('company purge failed:', error?.message ?? error);
+    console.error('company purge failed:', {
+      name: error?.name ?? 'Error',
+      message: error?.message ?? String(error),
+      stack: error?.stack,
+    });
     return json({ error: 'company data could not be fully deleted; no completion was reported' }, 500);
   }
 

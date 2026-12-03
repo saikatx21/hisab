@@ -7,6 +7,7 @@ import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import com.example.pos.R
 import com.example.pos.data.ProductEntity
@@ -115,6 +116,9 @@ class ProductAdapter(
      * position-independent recognition is the whole point of an image tile.
      */
     private fun bindImage(b: ItemProductBinding, p: ProductEntity) {
+        // A recycled holder may still have an image request from its previous
+        // item. Cancel it before binding either a photo or the initials tile.
+        b.image.dispose()
         val key = p.imageKey
         if (key != null && PosApi.configured) {
             b.initial.text = ""

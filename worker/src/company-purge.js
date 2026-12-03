@@ -107,7 +107,9 @@ export async function purgeCompanyData(db, companyId) {
   const visited = new Set();
   const visit = name => {
     if (visited.has(name)) return;
-    if (visiting.has(name)) throw new Error('company data schema contains a foreign-key cycle');
+    // The batch below defers FK checks until its transaction commits, so a
+    // cycle between tenant tables is safe to delete as one atomic operation.
+    if (visiting.has(name)) return;
     visiting.add(name);
     for (const child of children.get(name) ?? []) visit(child);
     visiting.delete(name);
@@ -116,12 +118,12 @@ export async function purgeCompanyData(db, companyId) {
   };
   for (const name of targeted) visit(name);
 
-  const statements = orderedTables.map(name => {
+  const statements = [db.prepare('PRAGMA defer_foreign_keys = ON'), ...orderedTables.map(name => {
     const alternatives = predicates.get(name);
     const where = alternatives.map(item => `(${item.sql})`).join(' OR ');
     const params = alternatives.flatMap(item => item.params);
     return db.prepare(`DELETE FROM ${quote(name)} WHERE ${where}`).bind(...params);
-  });
+  })];
   if (!statements.length) throw new Error('company data schema is empty');
   await db.batch(statements);
 }

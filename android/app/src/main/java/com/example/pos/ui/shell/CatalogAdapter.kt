@@ -6,6 +6,7 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import coil.dispose
 import coil.load
 import com.example.pos.R
 import com.example.pos.data.ProductEntity
@@ -90,6 +91,8 @@ class CatalogAdapter(
     }
 
     private fun bindImage(b: ItemListRowBinding, item: ProductEntity) {
+        // Prevent an in-flight photo request from painting into a reused row.
+        b.rowIcon.dispose()
         val key = item.imageKey
         if (!key.isNullOrBlank() && PosApi.configured) {
             b.rowIcon.layoutParams = android.widget.FrameLayout.LayoutParams(

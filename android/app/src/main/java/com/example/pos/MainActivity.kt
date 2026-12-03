@@ -936,8 +936,8 @@ class MainActivity : AppCompatActivity() {
             }
             val density = resources.displayMetrics.density
             val dialogWidth = minOf(
-                (440 * density).toInt(),
-                resources.displayMetrics.widthPixels - (16 * density).toInt(),
+                (500 * density).toInt(),
+                resources.displayMetrics.widthPixels - (8 * density).toInt(),
             )
             dialog.window?.setLayout(dialogWidth, WindowManager.LayoutParams.WRAP_CONTENT)
         }
