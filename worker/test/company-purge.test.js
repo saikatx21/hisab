@@ -45,6 +45,20 @@ function fixture() {
       company_id TEXT NOT NULL REFERENCES companies(id),
       cycle_a_id TEXT NOT NULL REFERENCES cycle_a(id)
     );
+    CREATE TABLE composite_parent (
+      company_id TEXT NOT NULL,
+      parent_key TEXT NOT NULL,
+      -- Parent keys can span columns, and commas/parentheses inside comments are not SQL syntax.
+      PRIMARY KEY (company_id, parent_key)
+    );
+    CREATE TABLE composite_child (
+      id TEXT PRIMARY KEY,
+      tenant_ref TEXT NOT NULL,
+      parent_ref TEXT NOT NULL,
+      note TEXT DEFAULT 'keep, comma and )',
+      FOREIGN KEY (tenant_ref, parent_ref)
+        REFERENCES composite_parent(company_id, parent_key)
+    );
     INSERT INTO companies VALUES ('company-a'), ('company-b');
     INSERT INTO accounts VALUES
       ('root', 'Root', 'asset', NULL), ('cash', 'Cash', 'asset', 'root');
@@ -59,6 +73,9 @@ function fixture() {
     INSERT INTO cycle_b VALUES ('b-cycle', 'company-a', 'a-cycle');
     INSERT INTO cycle_a VALUES ('b-cycle-a', 'company-b', 'b-cycle-b');
     INSERT INTO cycle_b VALUES ('b-cycle-b', 'company-b', 'b-cycle-a');
+    INSERT INTO composite_parent VALUES ('company-a', 'parent-a'), ('company-b', 'parent-b');
+    INSERT INTO composite_child (id, tenant_ref, parent_ref) VALUES
+      ('child-a', 'company-a', 'parent-a'), ('child-b', 'company-b', 'parent-b');
     COMMIT;
   `);
 
@@ -69,7 +86,7 @@ function fixture() {
       async all() { requestCount += 1; return { results: sqlite.prepare(sql).all(...params) }; },
       async run() {
         if (/^PRAGMA (table_info|foreign_key_list)/i.test(sql.trim())) {
-          return { results: sqlite.prepare(sql).all(...params) };
+          throw new Error('D1_ERROR: not authorized: SQLITE_AUTH');
         }
         return sqlite.prepare(sql).run(...params);
       },
@@ -113,7 +130,9 @@ test('purges one company and dependent rows while preserving other tenants and s
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM cycle_a WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM cycle_b WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM product_images WHERE product_id = ?').get('item-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM composite_child WHERE id = ?').get('child-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM composite_child WHERE id = ?').get('child-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM people WHERE id = ?').get('person-a').n, 1);
-  assert.equal(db.requestCount, 3, 'purge should use one catalog query, one schema batch, and one atomic delete batch');
+  assert.equal(db.requestCount, 2, 'purge should use one catalog query and one atomic delete batch');
 });

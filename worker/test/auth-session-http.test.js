@@ -53,7 +53,7 @@ function fixture(t, { companyId = 'default' } = {}) {
       async first() { return sqlite.prepare(sql).get(...params) ?? null; },
       async run() {
         if (/^PRAGMA (table_info|foreign_key_list)/i.test(sql.trim())) {
-          return { results: sqlite.prepare(sql).all(...params) };
+          throw new Error('D1_ERROR: not authorized: SQLITE_AUTH');
         }
         return sqlite.prepare(sql).run(...params);
       },

@@ -4,41 +4,201 @@ function rows(result) {
   return result?.results ?? [];
 }
 
+function stripSqlComments(sql) {
+  let output = '';
+  let quote = '';
+  for (let i = 0; i < sql.length; i += 1) {
+    const char = sql[i];
+    const next = sql[i + 1];
+    if (quote) {
+      output += char;
+      if (char === quote) {
+        if (next === quote && quote !== ']') output += sql[++i];
+        else quote = '';
+      } else if (quote === ']' && char === ']') {
+        quote = '';
+      }
+      continue;
+    }
+    if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+      output += char;
+    } else if (char === '[') {
+      quote = ']';
+      output += char;
+    } else if (char === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      output += ' ';
+    } else if (char === '/' && next === '*') {
+      i += 2;
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i += 1;
+      i += 1;
+      output += ' ';
+    } else {
+      output += char;
+    }
+  }
+  return output;
+}
+
+function splitSqlList(sql) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = '';
+  for (let i = 0; i < sql.length; i += 1) {
+    const char = sql[i];
+    const next = sql[i + 1];
+    if (quote) {
+      if (char === quote) {
+        if (next === quote && quote !== ']') i += 1;
+        else quote = '';
+      } else if (quote === ']' && char === ']') {
+        quote = '';
+      }
+    } else if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+    } else if (char === '[') {
+      quote = ']';
+    } else if (char === '(') {
+      depth += 1;
+    } else if (char === ')') {
+      depth -= 1;
+    } else if (char === ',' && depth === 0) {
+      parts.push(sql.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  parts.push(sql.slice(start).trim());
+  return parts.filter(Boolean);
+}
+
+function readIdentifier(value) {
+  const text = value.trimStart();
+  const opener = text[0];
+  const closer = opener === '[' ? ']' : opener;
+  if (opener === '"' || opener === '`' || opener === '[') {
+    let result = '';
+    for (let i = 1; i < text.length; i += 1) {
+      if (text[i] === closer) {
+        if (text[i + 1] === closer && closer !== ']') {
+          result += closer;
+          i += 1;
+        } else {
+          return result;
+        }
+      } else {
+        result += text[i];
+      }
+    }
+    return '';
+  }
+  return /^[A-Za-z_][A-Za-z0-9_$]*/.exec(text)?.[0] ?? '';
+}
+
+function parseIdentifierList(value) {
+  return splitSqlList(value).map(readIdentifier).filter(Boolean);
+}
+
+function tableBody(sql) {
+  const cleaned = stripSqlComments(sql);
+  const open = cleaned.indexOf('(');
+  if (open < 0) return null;
+  let depth = 0;
+  let quote = '';
+  for (let i = open; i < cleaned.length; i += 1) {
+    const char = cleaned[i];
+    const next = cleaned[i + 1];
+    if (quote) {
+      if (char === quote) {
+        if (next === quote && quote !== ']') i += 1;
+        else quote = '';
+      } else if (quote === ']' && char === ']') {
+        quote = '';
+      }
+    } else if (char === "'" || char === '"' || char === '`') {
+      quote = char;
+    } else if (char === '[') {
+      quote = ']';
+    } else if (char === '(') {
+      depth += 1;
+    } else if (char === ')' && --depth === 0) {
+      return cleaned.slice(open + 1, i);
+    }
+  }
+  return null;
+}
+
+function referencedTableAndColumns(definition) {
+  const match = /\bREFERENCES\s+("(?:""|[^"])+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_$]*)(?:\s*\(([^)]*)\))?/i.exec(definition);
+  if (!match) return null;
+  return { table: readIdentifier(match[1]), columns: match[2] ? parseIdentifierList(match[2]) : [] };
+}
+
+/** Parse only structural facts from SQLite's stored CREATE TABLE statement. */
+function parseTableSchema(name, sql) {
+  const body = typeof sql === 'string' ? tableBody(sql) : null;
+  if (body == null) throw new Error(`could not read schema for table ${name}`);
+  const columns = new Set();
+  const primaryColumns = [];
+  const foreignKeys = [];
+  let foreignKeyId = 0;
+
+  for (const rawDefinition of splitSqlList(body)) {
+    let definition = rawDefinition.trim();
+    definition = definition.replace(/^CONSTRAINT\s+(?:"(?:""|[^"])+"|`[^`]+`|\[[^\]]+\]|[A-Za-z_][A-Za-z0-9_$]+)\s+/i, '');
+    if (/^PRIMARY\s+KEY\b/i.test(definition)) {
+      const key = /\(([^)]*)\)/.exec(definition);
+      if (key) parseIdentifierList(key[1]).forEach((column, index) => primaryColumns.push({ column, index: index + 1 }));
+      continue;
+    }
+    if (/^FOREIGN\s+KEY\b/i.test(definition)) {
+      const key = /FOREIGN\s+KEY\s*\(([^)]*)\)/i.exec(definition);
+      const target = referencedTableAndColumns(definition);
+      if (!key || !target?.table) continue;
+      const from = parseIdentifierList(key[1]);
+      const id = foreignKeyId++;
+      from.forEach((column, index) => foreignKeys.push({
+        id,
+        seq: index,
+        table: target.table,
+        from: column,
+        to: target.columns[index] ?? null,
+      }));
+      continue;
+    }
+
+    const column = readIdentifier(definition);
+    if (!column) continue;
+    columns.add(column);
+    if (/\bPRIMARY\s+KEY\b/i.test(definition)) primaryColumns.push({ column, index: 1 });
+    const target = referencedTableAndColumns(definition);
+    if (target?.table) foreignKeys.push({
+      id: foreignKeyId++,
+      seq: 0,
+      table: target.table,
+      from: column,
+      to: target.columns[0] ?? null,
+    });
+  }
+
+  return {
+    columns,
+    primaryKey: primaryColumns.sort((a, b) => a.index - b.index).map(item => item.column),
+    foreignKeys,
+  };
+}
+
 /** Delete one non-default tenant and all rows that exist only beneath it. */
 export async function purgeCompanyData(db, companyId) {
   const tableRows = rows(await db.prepare(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+    "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
   ).all());
-  const schemaRequests = [];
-  for (const { name } of tableRows) {
-    if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
-    const table = quote(name);
-    schemaRequests.push(
-      { name, kind: 'columns', sql: 'PRAGMA table_info(' + table + ')' },
-      { name, kind: 'foreignKeys', sql: 'PRAGMA foreign_key_list(' + table + ')' },
-    );
-  }
-
-  // One D1 batch keeps schema discovery below the per-invocation query budget
-  // even as the product gains tenant-scoped tables. Results stay paired by index.
-  const schemaResults = await db.batch(schemaRequests.map(request => db.prepare(request.sql)));
   const schemas = new Map();
-  schemaRequests.forEach((request, index) => {
-    const metadata = rows(schemaResults[index]);
-    const schema = schemas.get(request.name) ?? {
-      columns: new Set(),
-      primaryKey: [],
-      foreignKeys: [],
-    };
-    if (request.kind === 'columns') {
-      schema.columns = new Set(metadata.map(column => column.name));
-      schema.primaryKey = metadata.filter(column => Number(column.pk) > 0)
-        .sort((a, b) => Number(a.pk) - Number(b.pk)).map(column => column.name);
-    } else {
-      schema.foreignKeys = metadata;
-    }
-    schemas.set(request.name, schema);
-  });
+  for (const { name, sql } of tableRows) {
+    if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+    schemas.set(name, parseTableSchema(name, sql));
+  }
 
   if (!schemas.has('companies') || !schemas.has('auth_users')) {
     throw new Error('company registry is unavailable');
@@ -86,7 +246,7 @@ export async function purgeCompanyData(db, companyId) {
           const childColumns = ordered.map(key => quote(key.from));
           const parentColumns = rawParentColumns.map(quote);
           const tuple = childColumns.length === 1 ? childColumns[0] : `(${childColumns.join(', ')})`;
-          const selected = parentColumns.length === 1 ? parentColumns[0] : `(${parentColumns.join(', ')})`;
+          const selected = parentColumns.join(', ');
           const sql = `${tuple} IN (SELECT ${selected} FROM ${quote(parentName)} WHERE ${parentPredicate.sql})`;
           if (childPredicates.some(item => item.sql === sql)) continue;
           childPredicates.push({
