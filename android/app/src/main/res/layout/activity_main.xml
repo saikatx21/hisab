@@ -21,16 +21,16 @@
         android:paddingStart="16dp"
         android:paddingEnd="6dp">
 
-        <com.google.android.material.button.MaterialButton
+        <androidx.appcompat.widget.AppCompatImageButton
             android:id="@+id/preview_back"
-            style="?attr/materialButtonOutlinedStyle"
             android:layout_width="48dp"
             android:layout_height="48dp"
             android:contentDescription="Back to item selection"
-            android:minWidth="48dp"
-            android:text="‹"
-            android:textSize="28sp"
-            android:visibility="gone" />
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:padding="12dp"
+            android:src="@drawable/ic_arrow_back"
+            android:visibility="gone"
+            app:tint="@color/color_text_on_brand" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -56,17 +56,6 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/theme"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:contentDescription="@string/theme_button_content_description"
-            android:minWidth="48dp"
-            android:text="Aa"
-            android:textAllCaps="false"
-            android:textColor="@color/color_text_on_brand"
-            app:strokeColor="@color/color_text_on_brand" />
     </LinearLayout>
 
     <LinearLayout
@@ -122,7 +111,7 @@
         app:cardCornerRadius="12dp"
         app:cardElevation="0dp"
         app:strokeColor="@color/color_border"
-        app:strokeWidth="1dp">
+        app:strokeWidth="0.5dp">
 
         <com.google.android.material.textfield.TextInputLayout
             android:id="@+id/entry_layout"
@@ -216,7 +205,7 @@
         app:cardCornerRadius="14dp"
         app:cardElevation="0dp"
         app:strokeColor="@color/color_border"
-        app:strokeWidth="1dp">
+        app:strokeWidth="0.5dp">
 
         <FrameLayout
             android:layout_width="match_parent"
@@ -296,7 +285,7 @@
         app:cardCornerRadius="14dp"
         app:cardElevation="0dp"
         app:strokeColor="@color/color_border"
-        app:strokeWidth="1dp">
+        app:strokeWidth="0.5dp">
 
         <androidx.recyclerview.widget.RecyclerView
             android:id="@+id/products"

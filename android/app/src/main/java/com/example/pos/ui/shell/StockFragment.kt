@@ -230,23 +230,58 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     private fun showStockQuickActions() {
-        val actions = StockQuickAction.entries
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.stock_quick_actions)
-            .setItems(actions.map { getString(it.label) }.toTypedArray()) { _, index ->
-                when (actions[index]) {
-                    StockQuickAction.CREATE_ITEM -> b.createItem.performClick()
-                    StockQuickAction.ADJUST_STOCK -> b.adjustStock.performClick()
-                    StockQuickAction.IMPORT_ITEMS -> b.importItems.performClick()
-                    StockQuickAction.RECONCILE_STOCK -> b.importStock.performClick()
-                    StockQuickAction.ADD_STOCK -> b.bulkAddStock.performClick()
-                    StockQuickAction.SCAN_ITEM -> launchStockBarcodeScan()
-                    StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
-                    StockQuickAction.EXPORT_ITEMS -> exportStockItems()
-                }
+        val context = requireContext()
+        val groups = listOf(
+            R.string.stock_tools_inventory to listOf(
+                StockQuickAction.ADJUST_STOCK,
+                StockQuickAction.ADD_STOCK,
+                StockQuickAction.RECONCILE_STOCK,
+            ),
+            R.string.stock_tools_catalogue to listOf(
+                StockQuickAction.IMPORT_ITEMS,
+                StockQuickAction.SCAN_ITEM,
+                StockQuickAction.EXPORT_ITEMS,
+            ),
+            R.string.stock_tools_insights to listOf(StockQuickAction.STOCK_REPORTS),
+        )
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 4, 16, 0)
+        }
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        groups.forEach { (heading, actions) ->
+            content.addView(TextView(context).apply {
+                text = getString(heading)
+                setPadding(4, 14, 4, 4)
+                setTextAppearance(R.style.TextAppearance_Hisab_Section)
+            })
+            actions.forEach { action ->
+                content.addView(com.google.android.material.button.MaterialButton(context).apply {
+                    text = getString(action.label)
+                    isAllCaps = false
+                    minHeight = (48 * resources.displayMetrics.density).toInt()
+                    setOnClickListener {
+                        dialog.dismiss()
+                        when (action) {
+                            StockQuickAction.CREATE_ITEM -> b.createItem.performClick()
+                            StockQuickAction.ADJUST_STOCK -> b.adjustStock.performClick()
+                            StockQuickAction.IMPORT_ITEMS -> b.importItems.performClick()
+                            StockQuickAction.RECONCILE_STOCK -> b.importStock.performClick()
+                            StockQuickAction.ADD_STOCK -> b.bulkAddStock.performClick()
+                            StockQuickAction.SCAN_ITEM -> launchStockBarcodeScan()
+                            StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
+                            StockQuickAction.EXPORT_ITEMS -> exportStockItems()
+                        }
+                    }
+                })
             }
+        }
+        dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.stock_quick_actions)
+            .setView(ScrollView(context).apply { addView(content) })
             .setNegativeButton(R.string.close, null)
-            .show()
+            .create()
+        dialog.show()
     }
 
     /** Executes only after the Stock destination is attached by a launcher shortcut. */

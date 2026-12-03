@@ -6,10 +6,12 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
+import coil.load
 import com.example.pos.R
 import com.example.pos.data.ProductEntity
 import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.databinding.ItemListRowBinding
+import com.example.pos.net.PosApi
 import com.example.pos.ui.displayName
 import java.math.BigDecimal
 
@@ -36,7 +38,7 @@ class CatalogAdapter(
         val ctx = b.root.context
         b.rowTitle.text = displayName(item.name)
         b.rowTitle.maxLines = 2
-        b.rowIcon.setImageResource(if (item.kind == "service") R.drawable.ic_nav_sell else R.drawable.ic_nav_stock)
+        bindImage(b, item)
         b.rowInitials.isVisible = false
         b.rowSubtitle.text = buildString {
             append(ctx.getString(if (item.kind == "service") R.string.item_service else R.string.item_goods))
@@ -85,6 +87,21 @@ class CatalogAdapter(
     private fun notifySelectionChanged() {
         onSelectionChanged(selectedIds.toSet())
         notifyDataSetChanged()
+    }
+
+    private fun bindImage(b: ItemListRowBinding, item: ProductEntity) {
+        val key = item.imageKey
+        if (!key.isNullOrBlank() && PosApi.configured) {
+            b.rowIcon.imageTintList = null
+            b.rowIcon.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            b.rowIcon.load(PosApi.imageUrl(key)) { crossfade(true) }
+        } else {
+            b.rowIcon.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            b.rowIcon.imageTintList = android.content.res.ColorStateList.valueOf(
+                androidx.core.content.ContextCompat.getColor(b.root.context, R.color.color_brand_teal_dark),
+            )
+            b.rowIcon.setImageResource(if (item.kind == "service") R.drawable.ic_nav_sell else R.drawable.ic_nav_stock)
+        }
     }
 
     private companion object {

@@ -51,7 +51,7 @@ import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
 import com.example.pos.ui.ProductAdapter
-import com.example.pos.ui.ThemeDialog
+import com.example.pos.ui.UpiPaymentPosterView
 import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.availableOf
 import com.example.pos.ui.findItem
@@ -111,11 +111,16 @@ class MainActivity : AppCompatActivity() {
     private var catalog: List<ProductEntity> = emptyList()
     /** True only after this session has fetched the catalogue from the server. */
     private var serverCatalogLoaded = false
-    private val products = ProductAdapter { product ->
-        addToCart(product, nextAddQuantity)
-        nextAddQuantity = 1
-        renderQuantityShortcut()
-    }
+    private var pendingUpiClientRef: String? = null
+    private var pendingUpiFingerprint: String? = null
+    private val products = ProductAdapter(
+        onTap = { product ->
+            addToCart(product, nextAddQuantity)
+            nextAddQuantity = 1
+            renderQuantityShortcut()
+        },
+        onSwipeRight = ::chooseProductQuantity,
+    )
     private val cartView = CartAdapter(::changeQty)
 
     /**
@@ -179,7 +184,11 @@ class MainActivity : AppCompatActivity() {
         val restoredPaymentMode = restoreState(savedInstanceState)
         selectedCategory = savedInstanceState?.getString(KEY_CATEGORY) ?: ALL_CATEGORIES
 
-        b.products.layoutManager = GridLayoutManager(this, 3)
+        // Give catalog tiles enough width for a quick glance and a large tap
+        // target on phones. Tablets can use a denser grid without changing the
+        // phone-first selling flow.
+        val productColumns = if (resources.configuration.screenWidthDp >= 600) 4 else 2
+        b.products.layoutManager = GridLayoutManager(this, productColumns)
         b.products.adapter = products
         b.cart.layoutManager = LinearLayoutManager(this)
         b.cart.adapter = cartView
@@ -193,6 +202,10 @@ class MainActivity : AppCompatActivity() {
         b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
                 val mode = payModes.getOrNull(position) ?: "cash"
+                if (mode != "upi" && mode != "split") {
+                    pendingUpiClientRef = null
+                    pendingUpiFingerprint = null
+                }
                 if (mode != "split") splitPayments = emptyList()
                 if (!CreditSalePolicy.requiresCustomer(mode)) {
                     clearCreditCustomer()
@@ -210,9 +223,6 @@ class MainActivity : AppCompatActivity() {
         b.share.setOnClickListener { bill(share = true) }
         b.print.isEnabled = lastRef != null
         b.share.isEnabled = lastRef != null
-        b.theme.setOnClickListener { ThemeDialog(this, themeManager).show() }
-        b.theme.contentDescription = getString(R.string.theme_button_content_description)
-
         wireEntry()
         nextAddQuantity = savedInstanceState?.getInt(KEY_ADD_QUANTITY, 1)?.coerceAtLeast(1) ?: 1
         renderQuantityShortcut()
@@ -321,6 +331,64 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.close, null)
             .show()
+    }
+
+    /** Swipe right on a searched item to enter a one-off quantity; a normal tap stays 1×. */
+    private fun chooseProductQuantity(product: ProductEntity) {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            hint = getString(R.string.pos_quantity_hint)
+            setText("1")
+            selectAll()
+        }
+        val swipeBackHint = TextView(this).apply {
+            text = getString(R.string.pos_quantity_swipe_hint)
+            setTextColor(getColor(R.color.color_text_secondary))
+            textSize = 14f
+            isFocusable = true
+            contentDescription = getString(R.string.pos_quantity_swipe_hint)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 0)
+            addView(swipeBackHint)
+            addView(input)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(displayName(product.name))
+            .setView(content)
+            .setPositiveButton(R.string.pos_add_quantity, null)
+            .setNegativeButton(R.string.pos_back_to_items, null)
+            .create()
+        var startX = 0f
+        @Suppress("ClickableViewAccessibility")
+        swipeBackHint.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { startX = event.x; true }
+                android.view.MotionEvent.ACTION_UP -> {
+                    if (startX - event.x > android.view.ViewConfiguration.get(this).scaledTouchSlop * 2) {
+                        dialog.dismiss()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val qty = input.text?.toString()?.toIntOrNull()
+                if (qty == null || qty <= 0 || qty > 1_000_000) {
+                    input.error = getString(R.string.pos_quantity_invalid)
+                    return@setOnClickListener
+                }
+                addToCart(product, qty)
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+        input.requestFocus()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
     }
 
     private fun renderQuantityShortcut() {
@@ -629,6 +697,8 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Clear") { _, _ ->
                 cart.clear()
                 splitPayments = emptyList()
+                pendingUpiClientRef = null
+                pendingUpiFingerprint = null
                 clearCreditCustomer()
                 cartView.lastId = null
                 renderCart()
@@ -667,7 +737,7 @@ class MainActivity : AppCompatActivity() {
     // Checkout
     // -----------------------------------------------------------------------
 
-    private fun charge() {
+    private fun charge(upiPaymentConfirmed: Boolean = false) {
         if (cart.isEmpty()) return
         if (!PosApi.configured || !serverCatalogLoaded) {
             showSaleFeedback(getString(R.string.pos_connect_before_charge), isError = true)
@@ -681,6 +751,23 @@ class MainActivity : AppCompatActivity() {
         CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId)?.let {
             showSaleFeedback(it, isError = true)
             updatePaymentControls()
+            return
+        }
+        if (selectedMode == "split" && !validSplitPayments(splitPayments, total)) {
+            showSaleFeedback("Set split payments equal to ₹${formatMoney(total)}", isError = true)
+            return
+        }
+        val upiAmountPaise = when (selectedMode) {
+            "upi" -> total
+            "split" -> splitPayments.filter { it.paymentMode == "upi" }.sumOf { it.amountPaise }
+            else -> 0
+        }
+        if (upiAmountPaise <= 0) {
+            pendingUpiClientRef = null
+            pendingUpiFingerprint = null
+        }
+        if (upiAmountPaise > 0 && !upiPaymentConfirmed) {
+            showUpiPaymentQr(upiAmountPaise, selectedMode)
             return
         }
         val paymentsJson = if (selectedMode == "split") {
@@ -714,7 +801,11 @@ class MainActivity : AppCompatActivity() {
         }.toString()
 
         val sold = lines.map { it.product.id to it.qty }
-        val ref = UUID.randomUUID().toString()
+        val ref = if (upiPaymentConfirmed && upiAmountPaise > 0) {
+            pendingUpiClientRef ?: UUID.randomUUID().toString()
+        } else UUID.randomUUID().toString()
+        pendingUpiClientRef = null
+        pendingUpiFingerprint = null
         val customerId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId)
         val sale = SaleEntity(
             clientRef = ref,
@@ -792,6 +883,58 @@ class MainActivity : AppCompatActivity() {
 
     private enum class SaleSubmission { POSTED, PENDING, REJECTED }
     private var lastSaleRejection: String? = null
+
+    /** A UPI QR is only a payment request. Posting still follows the cashier's confirmation. */
+    private fun showUpiPaymentQr(amountPaise: Int, selectedMode: String) {
+        val fingerprint = buildString {
+            append(selectedMode).append('|').append(amountPaise).append('|')
+            append(cartSnapshot()).append('|')
+            append(splitPayments.joinToString(",") { "${it.paymentMode}:${it.amountPaise}" })
+        }
+        if (pendingUpiFingerprint != fingerprint || pendingUpiClientRef == null) {
+            pendingUpiFingerprint = fingerprint
+            pendingUpiClientRef = UUID.randomUUID().toString()
+        }
+        val clientRef = pendingUpiClientRef ?: return
+        b.charge.isEnabled = false
+        showSaleFeedback(getString(R.string.pos_upi_preparing))
+        lifecycleScope.launch {
+            val payment = withContext(Dispatchers.IO) {
+                PosApi.fetchUpiPaymentUri(
+                    amountPaise = amountPaise,
+                    note = "Hisab sale ${clientRef.take(12)}",
+                    ref = clientRef,
+                )
+            }
+            if (isFinishing || isDestroyed) return@launch
+            updatePaymentControls()
+            if (payment == null) {
+                showSaleFeedback(getString(R.string.pos_upi_qr_failed), isError = true)
+                return@launch
+            }
+            val poster = UpiPaymentPosterView(this@MainActivity, payment.uri, payment.vpa).apply {
+                contentDescription = getString(R.string.pos_upi_qr_accessibility, payment.payeeName, payment.vpa)
+            }
+            val dialog = MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle(getString(R.string.pos_upi_title, formatMoney(amountPaise)))
+                .setMessage(R.string.pos_upi_instructions)
+                .setView(poster)
+                .setPositiveButton(R.string.pos_upi_confirm, null)
+                .setNegativeButton(R.string.close, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    dialog.dismiss()
+                    charge(upiPaymentConfirmed = true)
+                }
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                    dialog.dismiss()
+                    clearSaleFeedback()
+                }
+            }
+            dialog.show()
+        }
+    }
 
     private fun updatePaymentControls() {
         discardStaleCreditCustomer()
@@ -1181,6 +1324,8 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_CART, cartSnapshot())
         outState.putInt(KEY_ADD_QUANTITY, nextAddQuantity)
         outState.putBoolean(KEY_REVIEWING_SALE, isReviewingSale)
+        outState.putString(KEY_PENDING_UPI_CLIENT_REF, pendingUpiClientRef)
+        outState.putString(KEY_PENDING_UPI_FINGERPRINT, pendingUpiFingerprint)
         outState.putString(KEY_PRICE_MODE, priceMode)
         outState.putBoolean(KEY_ROUND_OFF, roundOff)
         outState.putString(KEY_REGISTRATION, registration)
@@ -1197,6 +1342,8 @@ class MainActivity : AppCompatActivity() {
         lastRef = state.getString(KEY_LAST_REF)
         lastInvoiceNo = state.getString(KEY_LAST_INVOICE)
         state.getString(KEY_CART)?.let(::restoreCart)
+        pendingUpiClientRef = state.getString(KEY_PENDING_UPI_CLIENT_REF)
+        pendingUpiFingerprint = state.getString(KEY_PENDING_UPI_FINGERPRINT)
         val paymentDraft = restorePaymentDraft(
             selectedMode = state.getString(KEY_PAYMENT_MODE),
             paymentModes = state.getStringArrayList(KEY_PAYMENT_MODES),
@@ -1287,6 +1434,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_CART = "cart_snapshot"
         private const val KEY_ADD_QUANTITY = "next_add_quantity"
         private const val KEY_REVIEWING_SALE = "reviewing_sale"
+        private const val KEY_PENDING_UPI_CLIENT_REF = "pending_upi_client_ref"
+        private const val KEY_PENDING_UPI_FINGERPRINT = "pending_upi_fingerprint"
         private const val KEY_PRICE_MODE = "cart_price_mode"
         private const val KEY_ROUND_OFF = "cart_round_off"
         private const val KEY_REGISTRATION = "cart_registration"

@@ -1,6 +1,9 @@
 package com.example.pos.ui
 
 import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.RecyclerView
@@ -24,6 +27,7 @@ data class CartLine(val product: ProductEntity, var qty: Int)
  */
 class ProductAdapter(
     private val onTap: (ProductEntity) -> Unit,
+    private val onSwipeRight: (ProductEntity) -> Unit,
 ) : RecyclerView.Adapter<ProductAdapter.VH>() {
 
     private var items: List<ProductEntity> = emptyList()
@@ -64,6 +68,42 @@ class ProductAdapter(
         b.root.contentDescription =
             "$name, ₹${formatMoney(p.pricePaise)}, ${if (sellable) "add to cart" else "out of stock"}"
         b.root.setOnClickListener { if (sellable) onTap(p) }
+        var startX = 0f
+        var startY = 0f
+        var horizontalSwipe = false
+        val slop = ViewConfiguration.get(b.root.context).scaledTouchSlop * 2
+        @Suppress("ClickableViewAccessibility")
+        b.root.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.x
+                    startY = event.y
+                    horizontalSwipe = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - startX
+                    val dy = event.y - startY
+                    if (dx > slop && dx > abs(dy) * 1.4f) {
+                        horizontalSwipe = true
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                        true
+                    } else horizontalSwipe
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (horizontalSwipe) {
+                        view.parent?.requestDisallowInterceptTouchEvent(false)
+                        if (sellable && event.x - startX > slop) onSwipeRight(p)
+                        true
+                    } else false
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    horizontalSwipe
+                }
+                else -> horizontalSwipe
+            }
+        }
     }
 
     /**

@@ -2,17 +2,18 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="3dp"
+    android:layout_margin="4dp"
     android:background="@drawable/product_tile_background"
     android:clickable="true"
     android:focusable="true"
     android:foreground="?android:attr/selectableItemBackground"
     android:orientation="vertical"
-    android:padding="8dp">
+    android:minHeight="164dp"
+    android:padding="10dp">
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="64dp">
+        android:layout_height="76dp">
 
         <ImageView
             android:id="@+id/image"
@@ -36,13 +37,13 @@
         android:id="@+id/name"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="7dp"
+        android:layout_marginTop="8dp"
         android:ellipsize="end"
         android:fontFamily="@font/navi_body_demibold"
         android:maxLines="2"
         android:minLines="2"
         android:textColor="@color/color_text_primary"
-        android:textSize="13sp" />
+        android:textSize="14sp" />
 
     <TextView
         android:id="@+id/price"
@@ -51,7 +52,7 @@
         android:layout_marginTop="3dp"
         android:fontFamily="@font/navi_body_demibold"
         android:textColor="@color/color_brand_teal_dark"
-        android:textSize="15sp" />
+        android:textSize="16sp" />
 
     <TextView
         android:id="@+id/code"

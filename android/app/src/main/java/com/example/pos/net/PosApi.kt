@@ -32,6 +32,7 @@ data class ImportRowIssue(val line: Int?, val message: String)
  * setting a new Worker secret and rebuilding.
  */
 object PosApi {
+    @Volatile private var itemImageUrlRevision = System.currentTimeMillis()
 
     private val BASE = BuildConfig.API_BASE.trimEnd('/')
     private val TOKEN = BuildConfig.API_TOKEN
@@ -587,7 +588,36 @@ object PosApi {
      * extractable from the APK, which is why it only opens catalog-read and
      * sale-insert.
      */
-    fun imageUrl(imageKey: String): String = "$BASE/images/$imageKey?t=$TOKEN"
+    fun imageUrl(imageKey: String): String = "$BASE/images/$imageKey?t=$TOKEN&v=$itemImageUrlRevision"
+
+    /** Upload a downscaled JPEG to the existing company-scoped item-image route. */
+    fun uploadItemImage(itemId: String, bytes: ByteArray): WriteResult {
+        val token = sessionToken ?: return WriteResult.NotSignedIn
+        if (bytes.isEmpty() || bytes.size > 1_900_000) {
+            return WriteResult.Rejected(413, "Image must be smaller than 2 MB")
+        }
+        val encodedId = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
+        val request = Request.Builder()
+            .url("$BASE/items/$encodedId/image")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "image/jpeg")
+            .post(bytes.toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    itemImageUrlRevision = maxOf(System.currentTimeMillis(), itemImageUrlRevision + 1)
+                    WriteResult.Ok
+                }
+                else {
+                    val message = runCatching {
+                        JSONObject(response.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(response.code, message.ifBlank { "server error ${response.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
 
     /**
      * Shop-wide display settings: pricing mode and whether to round.
