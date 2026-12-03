@@ -136,7 +136,7 @@ interface PosDao {
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertProducts(products: List<ProductEntity>)
 
-    @Query("UPDATE products SET image_key = :imageKey WHERE id = :id")
+    @Query("UPDATE products SET imageKey = :imageKey WHERE id = :id")
     suspend fun setProductImageKey(id: String, imageKey: String)
 
     @Query("DELETE FROM products")
