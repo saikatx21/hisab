@@ -256,13 +256,15 @@
     <string name="pos_upi_qr_failed">Could not prepare the UPI QR. Check the connection and merchant UPI settings.</string>
     <string name="pos_upi_title">Collect ₹%1$s via UPI</string>
     <string name="pos_upi_instructions">Scan with a UPI app. The sale is posted only after you confirm that payment was received.</string>
-    <string name="pos_upi_confirm">Payment received · complete sale</string>
+    <string name="pos_upi_confirm">Received</string>
     <string name="pos_upi_qr_accessibility">UPI QR for %1$s, address %2$s</string>
     <string name="stock_tools_inventory">Stock movements</string>
     <string name="stock_tools_catalogue">Item catalogue</string>
     <string name="stock_tools_insights">Stock reports</string>
     <string name="item_image_upload">Upload or change item photo</string>
     <string name="item_image_upload_hint">Add a clear photo for the product tile</string>
+    <string name="item_image_optional">Optional · add a product photo now or later</string>
+    <string name="item_image_selected">Photo selected · it will upload when the item is saved</string>
     <string name="item_image_uploading">Preparing and uploading item photo…</string>
     <string name="item_image_uploaded">Item photo uploaded</string>
     <string name="item_image_upload_failed">Could not upload item photo. Check permissions and connection.</string>

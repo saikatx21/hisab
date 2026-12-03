@@ -88,6 +88,7 @@ object PosApi {
     private val customerCache = mutableMapOf<String, List<Customer>>()
 
     val signedIn: Boolean get() = sessionToken != null
+    val currentDisplayName: String? get() = session?.displayName?.takeIf(String::isNotBlank)
 
     /** True when the signed-in user carries admin privileges (owner/admin). */
     val isAdmin: Boolean

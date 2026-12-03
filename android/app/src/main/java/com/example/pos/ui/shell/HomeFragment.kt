@@ -12,6 +12,7 @@ import com.example.pos.data.PosDb
 import com.example.pos.databinding.FragmentHomeBinding
 import com.example.pos.databinding.ViewQuickActionBinding
 import com.example.pos.net.PosApi
+import com.example.pos.ui.displayName
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -61,7 +62,7 @@ class HomeFragment : BindingFragment<FragmentHomeBinding>(FragmentHomeBinding::i
             b.companyIdentity.text = profile?.let {
                 getString(
                     R.string.home_company_identity,
-                    it.legalName.ifBlank { getString(R.string.company_title) },
+                    displayName(it.legalName.ifBlank { getString(R.string.company_title) }),
                     it.companyCode ?: getString(R.string.company_loading),
                 )
             } ?: getString(

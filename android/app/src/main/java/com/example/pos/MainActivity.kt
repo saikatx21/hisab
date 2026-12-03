@@ -918,7 +918,7 @@ class MainActivity : AppCompatActivity() {
             val dialog = MaterialAlertDialogBuilder(this@MainActivity)
                 .setTitle(getString(R.string.pos_upi_title, formatMoney(amountPaise)))
                 .setMessage(R.string.pos_upi_instructions)
-                .setView(poster)
+                .setView(poster, 0, 0, 0, 0)
                 .setPositiveButton(R.string.pos_upi_confirm, null)
                 .setNegativeButton(R.string.close, null)
                 .create()
@@ -1114,7 +1114,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val party = customers[which]
                 selectedCustomerId = party.id
-                selectedCustomerName = party.name
+                selectedCustomerName = displayName(party.name)
                 selectedCustomerSessionId = loaded.sessionId
                 updatePaymentControls()
             }

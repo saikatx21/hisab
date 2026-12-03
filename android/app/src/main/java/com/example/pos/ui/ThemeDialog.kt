@@ -3,6 +3,7 @@ package com.example.pos.ui
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -84,7 +85,7 @@ class ThemeDialog(
                     // The Activity applies the saved palette before its next view
                     // inflation. This also preserves the existing cart/shell state
                     // restoration paths during recreation.
-                    (context as? Activity)?.recreate() ?: themeManager.apply()
+                    hostActivity(context)?.recreate() ?: themeManager.apply()
                 }
                 dialog.dismiss()
             }
@@ -118,4 +119,15 @@ class ThemeDialog(
 
     private fun dp(value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
+
+    private fun hostActivity(context: Context): Activity? {
+        var current = context
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            val next = current.baseContext
+            if (next === current) break
+            current = next
+        }
+        return current as? Activity
+    }
 }

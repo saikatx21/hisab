@@ -23,8 +23,9 @@
 
         <ImageView
             android:id="@+id/row_icon"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
+            android:layout_gravity="center"
             android:contentDescription="@null"
             app:tint="@color/color_brand_teal_dark" />
 
@@ -83,8 +84,8 @@
 
     <ImageView
         android:id="@+id/row_chevron"
-        android:layout_width="20dp"
-        android:layout_height="20dp"
+        android:layout_width="18dp"
+        android:layout_height="18dp"
         android:layout_marginStart="4dp"
         android:contentDescription="@null"
         android:src="@drawable/ic_chevron_right"

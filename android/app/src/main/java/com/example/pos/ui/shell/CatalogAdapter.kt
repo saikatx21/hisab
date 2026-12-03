@@ -92,10 +92,20 @@ class CatalogAdapter(
     private fun bindImage(b: ItemListRowBinding, item: ProductEntity) {
         val key = item.imageKey
         if (!key.isNullOrBlank() && PosApi.configured) {
+            b.rowIcon.layoutParams = android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
             b.rowIcon.imageTintList = null
             b.rowIcon.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
             b.rowIcon.load(PosApi.imageUrl(key)) { crossfade(true) }
         } else {
+            val iconSize = (22 * b.root.resources.displayMetrics.density).toInt()
+            b.rowIcon.layoutParams = android.widget.FrameLayout.LayoutParams(
+                iconSize,
+                iconSize,
+                android.view.Gravity.CENTER,
+            )
             b.rowIcon.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             b.rowIcon.imageTintList = android.content.res.ColorStateList.valueOf(
                 androidx.core.content.ContextCompat.getColor(b.root.context, R.color.color_brand_teal_dark),

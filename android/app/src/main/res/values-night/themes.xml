@@ -31,18 +31,4 @@
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
     </style>
 
-    <style name="TextAppearance.Hisab.Wordmark" parent="TextAppearance.Material3.HeadlineSmall">
-        <item name="android:fontFamily">@font/navi_headline_regular</item>
-        <item name="android:textColor">@color/color_text_on_brand</item>
-    </style>
-
-    <style name="TextAppearance.Hisab.Section" parent="TextAppearance.Material3.TitleMedium">
-        <item name="android:fontFamily">@font/navi_body_demibold</item>
-        <item name="android:textColor">@color/color_text_primary</item>
-    </style>
-
-    <style name="TextAppearance.Hisab.Amount" parent="TextAppearance.Material3.HeadlineSmall">
-        <item name="android:fontFamily">@font/navi_body_demibold</item>
-        <item name="android:textColor">@color/color_text_primary</item>
-    </style>
 </resources>

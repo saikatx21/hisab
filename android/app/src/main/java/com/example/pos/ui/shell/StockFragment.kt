@@ -46,6 +46,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private var isShowingInactive = false
     private var selectedItemIds: Set<String> = emptySet()
     private var catalogRefreshGeneration = 0L
+    private var pendingCreateItemPhoto: Uri? = null
+    private var createItemPhotoStatus: TextView? = null
     private val adapter = CatalogAdapter(::showDetails, ::onSelectionChanged) {
         PosApi.signedIn && PosApi.canWriteInventory
     }
@@ -58,6 +60,13 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     private var pendingReconcileExistingStock = false
+
+    private val itemPhotoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            pendingCreateItemPhoto = uri
+            createItemPhotoStatus?.setText(R.string.item_image_selected)
+        }
+    }
 
     private val importStockLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -538,6 +547,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             return
         }
         val content = DialogItemCreateBinding.inflate(layoutInflater)
+        pendingCreateItemPhoto = null
+        createItemPhotoStatus = content.itemPhotoStatus
+        content.itemPhotoChoose.setOnClickListener { itemPhotoPicker.launch("image/*") }
         val kinds = listOf("good", "service")
         val gstRates = listOf(0, 25, 300, 500, 1200, 1800, 2800)
         val gstLabels = listOf("0%", "0.25%", "3%", "5%", "12%", "18%", "28%")
@@ -620,10 +632,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
+                            val photo = pendingCreateItemPhoto
+                            pendingCreateItemPhoto = null
+                            createItemPhotoStatus = null
                             dialog.dismiss()
                             Snackbar.make(b.root, R.string.item_create_success, Snackbar.LENGTH_SHORT).show()
                             resetCatalogueFilters()
                             refreshCatalog()
+                            if (photo != null) uploadCreatedItemPhoto(id, photo)
                         }
                         is PosApi.WriteResult.NotSignedIn ->
                             content.itemStatus.text = getString(R.string.item_create_requires_admin)
@@ -635,7 +651,46 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 }
             }
         }
+        dialog.setOnDismissListener { createItemPhotoStatus = null }
         dialog.show()
+    }
+
+    private fun uploadCreatedItemPhoto(itemId: String, uri: Uri) {
+        val appContext = requireContext().applicationContext
+        Snackbar.make(b.root, R.string.item_image_uploading, Snackbar.LENGTH_LONG).show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                ItemPhotoProcessor.downscaleJpeg(appContext.contentResolver, uri)
+            }
+            if (!isAdded) return@launch
+            if (bytes == null) {
+                Snackbar.make(b.root, R.string.item_image_upload_failed, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            val result = withContext(Dispatchers.IO) { PosApi.uploadItemImage(itemId, bytes) }
+            if (!isAdded) return@launch
+            when (result) {
+                is PosApi.WriteResult.Ok -> {
+                    withContext(Dispatchers.IO) {
+                        PosDb.get(appContext).dao().setProductImageKey(itemId, "items/$itemId")
+                    }
+                    if (isAdded) {
+                        Snackbar.make(b.root, R.string.item_image_uploaded, Snackbar.LENGTH_LONG).show()
+                        refreshCatalog(showSuccess = false)
+                    }
+                }
+                is PosApi.WriteResult.NotSignedIn ->
+                    Snackbar.make(b.root, R.string.parties_not_signed_in, Snackbar.LENGTH_LONG).show()
+                is PosApi.WriteResult.NetworkError ->
+                    Snackbar.make(b.root, R.string.item_image_upload_failed, Snackbar.LENGTH_LONG).show()
+                is PosApi.WriteResult.Rejected ->
+                    Snackbar.make(
+                        b.root,
+                        getString(R.string.item_image_upload_failed) + " (${result.message})",
+                        Snackbar.LENGTH_LONG,
+                    ).show()
+            }
+        }
     }
 
     private fun showUnifiedItemImport() {

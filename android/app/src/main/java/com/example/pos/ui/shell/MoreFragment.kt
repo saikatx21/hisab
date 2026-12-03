@@ -26,6 +26,7 @@ import com.example.pos.data.CompanyExportBlockReason
 import com.example.pos.data.companyExportBlockReason
 import com.example.pos.net.PosApi
 import com.example.pos.ui.ThemeDialog
+import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -75,7 +76,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         ) { ThemeDialog(requireContext(), themeManager).show() }
 
         val account = Sections.section(b.pageBody, getString(R.string.more_section_account))
-        val user = PosApi.currentUsername
+        val user = (PosApi.currentDisplayName ?: PosApi.currentUsername)?.let(::displayName)
         Sections.row(
             account,
             R.drawable.ic_lock,
@@ -96,7 +97,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         Sections.row(
             company,
             R.drawable.ic_cloud,
-            companyProfile?.legalName?.takeIf { it.isNotBlank() } ?: getString(R.string.company_title),
+            companyProfile?.legalName?.takeIf { it.isNotBlank() }?.let(::displayName)
+                ?: getString(R.string.company_title),
             companyProfile?.let {
                 it.companyCode?.let { code -> "Company code · $code" }
                     ?: getString(R.string.company_loading)
@@ -806,7 +808,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     private fun confirmSignOut() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.login_title)
-            .setMessage(getString(R.string.login_signed_in, PosApi.currentUsername ?: "", "session"))
+            .setMessage(getString(
+                R.string.login_signed_in,
+                displayName(PosApi.currentDisplayName ?: PosApi.currentUsername.orEmpty()),
+                "session",
+            ))
             .setPositiveButton(R.string.login_signout_action) { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
                     withContext(Dispatchers.IO) { PosApi.logout() }
@@ -844,7 +850,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 profile?.let {
                     getString(
                         R.string.company_details,
-                        it.legalName.ifBlank { "Unnamed company" },
+                        displayName(it.legalName.ifBlank { "Unnamed company" }),
                         it.companyCode ?: "—",
                         PosApi.currentUsername ?: "—",
                     )

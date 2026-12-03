@@ -34,24 +34,38 @@ class UpiPaymentPosterView @JvmOverloads constructor(
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = resolveSize((340 * resources.displayMetrics.density).toInt(), widthMeasureSpec)
+        val density = resources.displayMetrics.density
+        val desiredWidth = (340 * density).toInt()
+        val widthLimit = when (MeasureSpec.getMode(widthMeasureSpec)) {
+            MeasureSpec.UNSPECIFIED -> desiredWidth
+            else -> minOf(desiredWidth, MeasureSpec.getSize(widthMeasureSpec))
+        }
+        val heightLimit = when (MeasureSpec.getMode(heightMeasureSpec)) {
+            MeasureSpec.UNSPECIFIED -> Int.MAX_VALUE
+            else -> MeasureSpec.getSize(heightMeasureSpec)
+        }
+        val width = minOf(widthLimit, (heightLimit * 1086f / 1448f).toInt())
         val height = (width * 1448f / 1086f).toInt()
-        setMeasuredDimension(width, resolveSize(height, heightMeasureSpec))
+        setMeasuredDimension(width, height)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val sx = width.toFloat() / 1086f
-        val sy = height.toFloat() / 1448f
+        val scale = minOf(width / 1086f, height / 1448f)
+        val left = (width - 1086f * scale) / 2f
+        val top = (height - 1448f * scale) / 2f
         canvas.save()
-        canvas.scale(sx, sy)
+        canvas.translate(left, top)
+        canvas.scale(scale, scale)
         canvas.drawBitmap(poster, null, RectF(0f, 0f, 1086f, 1448f), bitmapPaint)
 
         // Cover only the template QR window; keep its border and surrounding marks.
         val qrWindow = RectF(180f, 291f, 910f, 966f)
         val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         canvas.drawRect(qrWindow, white)
-        canvas.drawBitmap(qr, null, RectF(215f, 301f, 875f, 961f), bitmapPaint)
+        // The poster's inner opening is wider than it is tall. Center a true
+        // square inside that opening so the QR has even margins and stays sharp.
+        canvas.drawBitmap(qr, null, RectF(207f, 293f, 879f, 965f), bitmapPaint)
 
         // The template's printed sample VPA must never disagree with the shop settings.
         val label = RectF(180f, 990f, 907f, 1082f)
@@ -72,8 +86,8 @@ class UpiPaymentPosterView @JvmOverloads constructor(
             val matrix = QRCodeWriter().encode(
                 value,
                 BarcodeFormat.QR_CODE,
-                660,
-                660,
+                672,
+                672,
                 mapOf(EncodeHintType.MARGIN to 4),
             )
             val pixels = IntArray(matrix.width * matrix.height)

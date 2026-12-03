@@ -1,10 +1,6 @@
 package com.example.pos.ui.shell
 
 import android.os.Bundle
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.net.Uri
 import android.view.View
 import android.view.Gravity
@@ -14,10 +10,10 @@ import android.widget.TextView
 import android.widget.ArrayAdapter
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.result.contract.ActivityResultContracts
-import android.content.ContentResolver
 import android.widget.Toast
 import com.example.pos.R
 import com.example.pos.data.ProductEntity
+import com.example.pos.data.PosDb
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.net.PosApi
@@ -37,7 +33,6 @@ import com.example.pos.ui.shell.BookReportKind
 import com.example.pos.ui.shell.BookReportPresentation
 import com.example.pos.ui.shell.ReportRenderer
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 
 /** Item detail and master-data controls backed by the tenant-scoped catalogue. */
 class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
@@ -169,10 +164,11 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
     }
 
     private fun uploadItemPhoto(itemId: String, uri: Uri) {
-        val resolver = requireContext().contentResolver
+        val appContext = requireContext().applicationContext
+        val resolver = appContext.contentResolver
         Toast.makeText(requireContext(), R.string.item_image_uploading, Toast.LENGTH_SHORT).show()
         viewLifecycleOwner.lifecycleScope.launch {
-            val bytes = withContext(Dispatchers.IO) { downscaleJpeg(resolver, uri) }
+            val bytes = withContext(Dispatchers.IO) { ItemPhotoProcessor.downscaleJpeg(resolver, uri) }
             if (!isAdded) return@launch
             if (bytes == null) {
                 Toast.makeText(requireContext(), R.string.item_image_upload_failed, Toast.LENGTH_LONG).show()
@@ -181,7 +177,12 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             val result = withContext(Dispatchers.IO) { PosApi.uploadItemImage(itemId, bytes) }
             if (!isAdded) return@launch
             when (result) {
-                is PosApi.WriteResult.Ok -> Toast.makeText(requireContext(), R.string.item_image_uploaded, Toast.LENGTH_LONG).show()
+                is PosApi.WriteResult.Ok -> {
+                    withContext(Dispatchers.IO) {
+                        PosDb.get(appContext).dao().setProductImageKey(itemId, "items/$itemId")
+                    }
+                    if (isAdded) Toast.makeText(requireContext(), R.string.item_image_uploaded, Toast.LENGTH_LONG).show()
+                }
                 is PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.parties_not_signed_in, Toast.LENGTH_LONG).show()
                 is PosApi.WriteResult.NetworkError -> Toast.makeText(requireContext(), R.string.item_image_upload_failed, Toast.LENGTH_LONG).show()
                 is PosApi.WriteResult.Rejected -> Toast.makeText(
@@ -194,59 +195,6 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
     }
 
     /** Bound decode memory and encoded size before the existing R2 upload accepts the photo. */
-    private fun downscaleJpeg(resolver: ContentResolver, uri: Uri): ByteArray? = runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1600) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        var bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: return null
-        try {
-            val maxEdge = 1280
-            if (maxOf(bitmap.width, bitmap.height) > maxEdge) {
-                val scale = maxEdge.toFloat() / maxOf(bitmap.width, bitmap.height)
-                val scaled = Bitmap.createScaledBitmap(
-                    bitmap,
-                    (bitmap.width * scale).toInt().coerceAtLeast(1),
-                    (bitmap.height * scale).toInt().coerceAtLeast(1),
-                    true,
-                )
-                if (scaled !== bitmap) bitmap.recycle()
-                bitmap = scaled
-            }
-            val orientation = resolver.openInputStream(uri)?.use {
-                ExifInterface(it).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION,
-                    ExifInterface.ORIENTATION_NORMAL,
-                )
-            } ?: ExifInterface.ORIENTATION_NORMAL
-            val rotation = when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                else -> 0f
-            }
-            if (rotation != 0f) {
-                val matrix = Matrix().apply { postRotate(rotation) }
-                val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-                if (rotated !== bitmap) bitmap.recycle()
-                bitmap = rotated
-            }
-            var encoded: ByteArray
-            var quality = 88
-            do {
-                val output = ByteArrayOutputStream()
-                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
-                encoded = output.toByteArray()
-                quality -= 8
-            } while (encoded.size > 1_850_000 && quality >= 48)
-            encoded.takeIf { it.size <= 1_900_000 }
-        } finally {
-            bitmap.recycle()
-        }
-    }.getOrNull()
-
     private fun showItemActivityReport(itemId: String) {
         showFilteredItemReport(
             itemId,
