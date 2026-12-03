@@ -141,6 +141,53 @@ test('the same owner username can create a second isolated company', async t => 
   assert.notEqual(users[0].company_id, users[1].company_id);
 });
 
+test('owner company deletion requires the correct company code and current password', async t => {
+  const f = fixture(t);
+  const created = await createCompany(f, {
+    company_code: 'delete-shop',
+    legal_name: 'Delete Shop',
+    username: 'owner',
+    password: 'hunter2hunter',
+  });
+  const body = await created.json();
+  assert.equal(created.status, 201, JSON.stringify(body));
+  f.env.COMPANY_ID = body.company.id;
+
+  const base = { method: 'DELETE', token: body.token };
+  const wrongCode = await f.call('/company', {
+    ...base,
+    body: { company_code: 'wrong-code', current_password: 'hunter2hunter' },
+  });
+  assert.equal(wrongCode.status, 400);
+
+  const wrongPassword = await f.call('/company', {
+    ...base,
+    body: { company_code: 'delete-shop', current_password: 'not-the-password' },
+  });
+  assert.equal(wrongPassword.status, 401);
+  assert.equal(
+    f.sqlite.prepare('SELECT COUNT(*) AS n FROM companies WHERE id = ?').get(body.company.id).n,
+    1,
+    'invalid confirmations must not delete any company rows',
+  );
+
+  const deleted = await f.call('/company', {
+    ...base,
+    body: { company_code: 'delete-shop', current_password: 'hunter2hunter' },
+  });
+  const result = await deleted.json();
+  assert.equal(deleted.status, 200, JSON.stringify(result));
+  assert.equal(result.ok, true);
+  assert.equal(
+    f.sqlite.prepare('SELECT COUNT(*) AS n FROM companies WHERE id = ?').get(body.company.id).n,
+    0,
+  );
+  assert.equal(
+    f.sqlite.prepare('SELECT COUNT(*) AS n FROM auth_users WHERE company_id = ?').get(body.company.id).n,
+    0,
+  );
+});
+
 test('company profile falls back to the registry when copied settings are blank', async t => {
   const f = fixture(t);
   const created = await createCompany(f, {
