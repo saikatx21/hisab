@@ -51,7 +51,12 @@ function fixture(t, { companyId = 'default' } = {}) {
       bind: (...values) => statement(sql, values),
       async all() { return { results: sqlite.prepare(sql).all(...params) }; },
       async first() { return sqlite.prepare(sql).get(...params) ?? null; },
-      async run() { return sqlite.prepare(sql).run(...params); },
+      async run() {
+        if (/^PRAGMA (table_info|foreign_key_list)/i.test(sql.trim())) {
+          return { results: sqlite.prepare(sql).all(...params) };
+        }
+        return sqlite.prepare(sql).run(...params);
+      },
     };
   }
   const DB = {

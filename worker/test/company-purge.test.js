@@ -62,16 +62,24 @@ function fixture() {
     COMMIT;
   `);
 
+  let requestCount = 0;
   function statement(sql, params = []) {
     return {
       bind: (...values) => statement(sql, values),
-      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
-      async run() { return sqlite.prepare(sql).run(...params); },
+      async all() { requestCount += 1; return { results: sqlite.prepare(sql).all(...params) }; },
+      async run() {
+        if (/^PRAGMA (table_info|foreign_key_list)/i.test(sql.trim())) {
+          return { results: sqlite.prepare(sql).all(...params) };
+        }
+        return sqlite.prepare(sql).run(...params);
+      },
     };
   }
   const db = {
     prepare: sql => statement(sql),
+    get requestCount() { return requestCount; },
     async batch(statements) {
+      requestCount += 1;
       sqlite.exec('BEGIN');
       try {
         const results = [];
@@ -107,4 +115,5 @@ test('purges one company and dependent rows while preserving other tenants and s
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM product_images WHERE product_id = ?').get('item-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM people WHERE id = ?').get('person-a').n, 1);
+  assert.equal(db.requestCount, 3, 'purge should use one catalog query, one schema batch, and one atomic delete batch');
 });

@@ -9,20 +9,36 @@ export async function purgeCompanyData(db, companyId) {
   const tableRows = rows(await db.prepare(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
   ).all());
-  const schemas = new Map();
-
+  const schemaRequests = [];
   for (const { name } of tableRows) {
     if (typeof name !== 'string' || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
     const table = quote(name);
-    const columns = rows(await db.prepare(`PRAGMA table_info(${table})`).all());
-    const foreignKeys = rows(await db.prepare(`PRAGMA foreign_key_list(${table})`).all());
-    schemas.set(name, {
-      columns: new Set(columns.map(column => column.name)),
-      primaryKey: columns.filter(column => Number(column.pk) > 0)
-        .sort((a, b) => Number(a.pk) - Number(b.pk)).map(column => column.name),
-      foreignKeys,
-    });
+    schemaRequests.push(
+      { name, kind: 'columns', sql: 'PRAGMA table_info(' + table + ')' },
+      { name, kind: 'foreignKeys', sql: 'PRAGMA foreign_key_list(' + table + ')' },
+    );
   }
+
+  // One D1 batch keeps schema discovery below the per-invocation query budget
+  // even as the product gains tenant-scoped tables. Results stay paired by index.
+  const schemaResults = await db.batch(schemaRequests.map(request => db.prepare(request.sql)));
+  const schemas = new Map();
+  schemaRequests.forEach((request, index) => {
+    const metadata = rows(schemaResults[index]);
+    const schema = schemas.get(request.name) ?? {
+      columns: new Set(),
+      primaryKey: [],
+      foreignKeys: [],
+    };
+    if (request.kind === 'columns') {
+      schema.columns = new Set(metadata.map(column => column.name));
+      schema.primaryKey = metadata.filter(column => Number(column.pk) > 0)
+        .sort((a, b) => Number(a.pk) - Number(b.pk)).map(column => column.name);
+    } else {
+      schema.foreignKeys = metadata;
+    }
+    schemas.set(request.name, schema);
+  });
 
   if (!schemas.has('companies') || !schemas.has('auth_users')) {
     throw new Error('company registry is unavailable');
