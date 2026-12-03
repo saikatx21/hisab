@@ -23,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import androidx.room.withTransaction
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.pos.data.CustomerEntity
@@ -662,6 +663,7 @@ class MainActivity : AppCompatActivity() {
 
         cartView.lastId = p.id
         renderCart()
+        if (want <= limit) b.entry.setText("")
     }
 
     private fun changeQty(line: CartLine, qty: Int) {
@@ -821,44 +823,29 @@ class MainActivity : AppCompatActivity() {
         b.charge.isEnabled = false
         b.charge.setText(R.string.pos_sale_posting)
         showSaleFeedback(getString(R.string.pos_sale_posting))
-        lastSaleRejection = null
         lifecycleScope.launch {
-            // Persist the intent before the network call so an app/process crash
-            // cannot lose a sale between the button tap and the HTTP request.
-            withContext(Dispatchers.IO) { dao.queueSale(sale) }
-            val submission = withContext(Dispatchers.IO) {
-                try {
-                    if (PosApi.pushSale(sale)) {
-                        dao.markSynced(sale.clientRef)
-                        SaleSubmission.POSTED
-                    } else {
-                        SaleSubmission.PENDING
+            try {
+                // Save locally before updating cached stock; background sync handles server posting.
+                withContext(Dispatchers.IO) {
+                    PosDb.get(this@MainActivity).withTransaction {
+                        dao.queueSale(sale)
+                        sold.forEach { (id, qty) ->
+                            dao.decrementStock(id, qty.toLong() * StockQuantityPolicy.SCALE)
+                        }
                     }
-                } catch (e: PosApi.PermanentRejection) {
-                    lastSaleRejection = e.message
-                    dao.markFailed(sale.clientRef)
-                    SaleSubmission.REJECTED
-                } catch (_: Exception) {
-                    SaleSubmission.PENDING
                 }
-            }
-
-            if (submission == SaleSubmission.REJECTED) {
+            } catch (e: Exception) {
                 b.charge.isEnabled = true
                 b.charge.setText(R.string.pos_charge_sale)
-                refreshSyncStatus()
-                val reason = lastSaleRejection?.takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-                showSaleFeedback(getString(R.string.pos_sale_rejected) + reason, isError = true)
+                showSaleFeedback(e.message ?: getString(R.string.pos_sale_rejected), isError = true)
                 return@launch
             }
-
-            sold.forEach { (id, qty) -> dao.decrementStock(id, qty.toLong() * StockQuantityPolicy.SCALE) }
 
             cart.clear()
             splitPayments = emptyList()
             clearCreditCustomer()
             cartView.lastId = null
-            catalog = dao.products()
+            catalog = withContext(Dispatchers.IO) { dao.products() }
             renderCategoryFilters()
             showFiltered()
             renderCart()
@@ -869,21 +856,12 @@ class MainActivity : AppCompatActivity() {
             b.print.isEnabled = true
             b.share.isEnabled = true
 
-            if (submission == SaleSubmission.PENDING) SyncWorker.enqueue(this@MainActivity)
+            SyncWorker.enqueue(this@MainActivity)
             refreshSyncStatus()
-            val amount = formatMoney(total)
-            val message = when {
-                submission == SaleSubmission.PENDING -> getString(R.string.pos_sale_pending, amount)
-                selectedMode == "credit" -> getString(R.string.pos_credit_sale_posted, amount)
-                else -> getString(R.string.pos_sale_posted, amount)
-            }
-            showSaleFeedback(message, isPending = submission == SaleSubmission.PENDING)
+            showSaleFeedback(getString(R.string.pos_sale_pending, formatMoney(total)), isPending = true)
             b.entry.requestFocus()
         }
     }
-
-    private enum class SaleSubmission { POSTED, PENDING, REJECTED }
-    private var lastSaleRejection: String? = null
 
     /** A UPI QR is only a payment request. Posting still follows the cashier's confirmation. */
     @SuppressLint("RestrictedApi") // Zero dialog insets keep the payment poster aligned to its square border.
@@ -935,6 +913,12 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             dialog.show()
+            val density = resources.displayMetrics.density
+            val dialogWidth = minOf(
+                (380 * density).toInt(),
+                resources.displayMetrics.widthPixels - (24 * density).toInt(),
+            )
+            dialog.window?.setLayout(dialogWidth, WindowManager.LayoutParams.WRAP_CONTENT)
         }
     }
 

@@ -852,7 +852,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         R.string.company_details,
                         displayName(it.legalName.ifBlank { "Unnamed company" }),
                         it.companyCode ?: "—",
-                        PosApi.currentUsername ?: "—",
+                        PosApi.currentUsername?.let(::displayName) ?: "—",
                     )
                 } ?: getString(R.string.company_unavailable),
             )
@@ -1127,7 +1127,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun confirmRestoreParty(party: PosApi.Party) {
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle(party.name)
+            .setTitle(displayName(party.name))
             .setPositiveButton(R.string.recycle_bin_restore_action) { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) { PosApi.restoreParty(party.id) }

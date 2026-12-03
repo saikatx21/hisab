@@ -42,6 +42,11 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                 // MainActivity surfaces the failed count so it gets noticed.
                 Log.e(TAG, "sale rejected, needs attention: ${sale.clientRef}", e)
                 dao.markFailed(sale.clientRef)
+                runCatching {
+                    dao.replaceCatalog(PosApi.fetchProducts())
+                }.onFailure { refreshError ->
+                    Log.w(TAG, "catalog refresh after rejected sale failed", refreshError)
+                }
             } catch (e: Exception) {
                 // Network died mid-drain. Stop; retry keeps the rest queued.
                 Log.w(TAG, "sync interrupted", e)
@@ -58,7 +63,8 @@ class SyncWorker(context: Context, params: WorkerParameters) :
 
         /**
          * Request a drain. Safe to call on every sale and on app start:
-         * KEEP means an already-queued run is reused rather than stacked.
+         * APPEND_OR_REPLACE queues behind a drain already in progress so a sale
+         * inserted mid-drain is not missed.
          */
         fun enqueue(context: Context) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
@@ -70,7 +76,7 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                 .build()
 
             WorkManager.getInstance(context)
-                .enqueueUniqueWork(WORK, ExistingWorkPolicy.KEEP, request)
+                .enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
     }
 }
