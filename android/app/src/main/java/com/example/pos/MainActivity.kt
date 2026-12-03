@@ -35,6 +35,7 @@ import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerCachePolicy
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.payment.PaymentAllocation
+import com.example.pos.payment.UpiQrDisplayPolicy
 import com.example.pos.payment.CreditSalePolicy
 import com.example.pos.payment.SINGLE_PAYMENT_MODES
 import com.example.pos.payment.SplitPaymentEvaluation
@@ -893,6 +894,7 @@ class MainActivity : AppCompatActivity() {
                 return@launch
             }
             val qr = withContext(Dispatchers.Default) {
+                UpiPaymentPosterView.preloadPoster(this@MainActivity)
                 UpiPaymentPosterView.createQr(payment.uri)
             }
             if (isFinishing || isDestroyed) return@launch
@@ -921,6 +923,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             dialog.show()
+            dialog.window?.let { qrWindow ->
+                val previousBrightness = qrWindow.attributes.screenBrightness
+                dialog.setOnDismissListener {
+                    qrWindow.attributes = qrWindow.attributes.apply {
+                        screenBrightness = previousBrightness
+                    }
+                }
+                qrWindow.attributes = qrWindow.attributes.apply {
+                    screenBrightness = UpiQrDisplayPolicy.temporaryBrightness(previousBrightness)
+                }
+            }
             val density = resources.displayMetrics.density
             val dialogWidth = minOf(
                 (440 * density).toInt(),

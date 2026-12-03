@@ -24,7 +24,7 @@ class UpiPaymentPosterView @JvmOverloads constructor(
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
-    private val poster = BitmapFactory.decodeResource(resources, R.drawable.upi_payment_poster)
+    private val poster = cachedPoster(context)
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = false }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -62,9 +62,8 @@ class UpiPaymentPosterView @JvmOverloads constructor(
         val qrWindow = RectF(180f, 278f, 910f, 966f)
         val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         canvas.drawRect(qrWindow, white)
-        // Match the nearly-square opening inside the printed border. Two quiet
-        // modules in the bitmap preserve scan margin while using the opening fully.
-        canvas.drawBitmap(qr, null, RectF(203f, 279f, 887f, 963f), bitmapPaint)
+        // Fill almost the full framed opening while preserving the QR quiet zone.
+        canvas.drawBitmap(qr, null, RectF(195f, 279f, 891f, 963f), bitmapPaint)
 
         // The template's printed sample VPA must never disagree with the shop settings.
         val label = RectF(180f, 990f, 907f, 1082f)
@@ -81,6 +80,15 @@ class UpiPaymentPosterView @JvmOverloads constructor(
     }
 
     companion object {
+        @Volatile private var posterBitmap: Bitmap? = null
+
+        fun preloadPoster(context: Context) { cachedPoster(context) }
+
+        private fun cachedPoster(context: Context): Bitmap = posterBitmap ?: synchronized(this) {
+            posterBitmap ?: requireNotNull(BitmapFactory.decodeResource(context.resources, R.drawable.upi_payment_poster))
+                .also { posterBitmap = it }
+        }
+
         fun createQr(value: String): Bitmap {
             val matrix = QRCodeWriter().encode(
                 value,

@@ -8,6 +8,11 @@ function fixture() {
   sqlite.exec(`
     PRAGMA foreign_keys = ON;
     CREATE TABLE companies (id TEXT PRIMARY KEY);
+    CREATE TABLE accounts (
+      code TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id),
+      parent_code TEXT REFERENCES accounts(code)
+    );
     CREATE TABLE products (
       id TEXT PRIMARY KEY,
       company_id TEXT NOT NULL REFERENCES companies(id),
@@ -30,6 +35,8 @@ function fixture() {
       person_id TEXT REFERENCES people(id)
     );
     INSERT INTO companies VALUES ('company-a'), ('company-b');
+    INSERT INTO accounts VALUES
+      ('a-root', 'company-a', NULL), ('a-child', 'company-a', 'a-root'), ('b-root', 'company-b', NULL);
     INSERT INTO products VALUES ('item-a', 'company-a', 'A'), ('item-b', 'company-b', 'B');
     INSERT INTO product_images VALUES (1, 'item-a', 'items/item-a'), (2, 'item-b', 'items/item-b');
     INSERT INTO parties VALUES ('party-a', 'company-a', 'A'), ('party-b', 'company-b', 'B');
@@ -70,12 +77,14 @@ test('purges one company and dependent rows while preserving other tenants and s
 
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM companies WHERE id = ?').get('company-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM products WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM accounts WHERE company_id = ?').get('company-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM product_images WHERE product_id = ?').get('item-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM auth_users WHERE company_id = ?').get('company-a').n, 0);
 
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM companies WHERE id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM products WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM accounts WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM product_images WHERE product_id = ?').get('item-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM people WHERE id = ?').get('person-a').n, 1);

@@ -94,7 +94,12 @@ export async function purgeCompanyData(db, companyId) {
   for (const [childName, schema] of schemas) {
     if (!targeted.has(childName)) continue;
     for (const foreignKey of schema.foreignKeys) {
-      if (targeted.has(foreignKey.table)) children.get(foreignKey.table).add(childName);
+      // Self-referencing company tables (such as the chart of accounts) are
+      // deleted by one company-scoped DELETE statement. Treating the self FK
+      // as a table-order dependency creates a false graph cycle and aborts the purge.
+      if (foreignKey.table !== childName && targeted.has(foreignKey.table)) {
+        children.get(foreignKey.table).add(childName);
+      }
     }
   }
   const orderedTables = [];
