@@ -1092,6 +1092,38 @@ async function authSignupComplete(request, env) {
 
   const personId = crypto.randomUUID();
   const passwordHash = await hashPassword(password);
+  const existingPerson = await env.DB.prepare(
+    'SELECT id FROM people WHERE email = ?',
+  ).bind(challenge.email).first();
+  if (existingPerson) {
+    const usernameOwner = await env.DB.prepare(
+      'SELECT id FROM people WHERE username = ? AND email <> ?',
+    ).bind(username, challenge.email).first();
+    if (usernameOwner) return json({ error: 'that username is already taken' }, 409);
+
+    // A verified email may belong to an orphaned person left after their last
+    // company was purged. Remove that identity and its authentication factors
+    // only if no company still links to it; a linked account remains untouched.
+    const cleanup = await env.DB.batch([
+      env.DB.prepare(`DELETE FROM person_recovery_codes
+        WHERE person_id = ? AND NOT EXISTS (SELECT 1 FROM auth_users WHERE person_id = ?)`)
+        .bind(existingPerson.id, existingPerson.id),
+      env.DB.prepare(`DELETE FROM webauthn_credentials
+        WHERE person_id = ? AND NOT EXISTS (SELECT 1 FROM auth_users WHERE person_id = ?)`)
+        .bind(existingPerson.id, existingPerson.id),
+      env.DB.prepare(`DELETE FROM otp_challenges
+        WHERE person_id = ? AND NOT EXISTS (SELECT 1 FROM auth_users WHERE person_id = ?)`)
+        .bind(existingPerson.id, existingPerson.id),
+      env.DB.prepare(`DELETE FROM people
+        WHERE id = ? AND NOT EXISTS (SELECT 1 FROM auth_users WHERE person_id = ?)`)
+        .bind(existingPerson.id, existingPerson.id),
+    ]);
+    const removedPerson = Number(cleanup?.[3]?.meta?.changes ?? cleanup?.[3]?.changes ?? 0) > 0;
+    if (!removedPerson) {
+      return json({ error: 'an account with this email already exists; sign in to that account' }, 409);
+    }
+  }
+
   try {
     await env.DB.prepare(
       `INSERT INTO people

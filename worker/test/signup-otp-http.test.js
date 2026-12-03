@@ -41,6 +41,7 @@ const migrations = [
   '0037_remove_global_username_unique.sql',
   '0038_user_company_links.sql',
   '0048_people_otp_webauthn.sql',
+  '0053_company_purge_immutable_guard.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -216,6 +217,69 @@ test('the full happy path creates a people row with no plaintext password stored
   assert.ok(row.email_verified_at);
   assert.notEqual(row.password_hash, 'hunter2hunter');
   assert.ok(row.password_hash.length > 20);
+});
+
+test('an owner can recreate a purged company with the same verified email', async t => {
+  const f = fixture(t);
+  const mail = captureOtp(f);
+  const email = 'restart@example.com';
+  const firstChallenge = await (await start(f, email)).json();
+  const firstGrant = (await (await verify(f, firstChallenge.challenge_id, mail.codeFor(email))).json()).signup_token;
+  const first = await complete(f, firstGrant, 'restart-owner', 'password1');
+  const firstBody = await first.json();
+  assert.equal(first.status, 201, JSON.stringify(firstBody));
+
+  const oldPersonId = firstBody.person_id;
+  f.sqlite.prepare(
+    "UPDATE people SET totp_secret_enc = 'old-secret', totp_enabled = 1, preferred_2fa = 'totp' WHERE id = ?",
+  ).run(oldPersonId);
+  f.sqlite.prepare(
+    "INSERT INTO person_recovery_codes (id, person_id, code_hash) VALUES ('old-recovery', ?, 'hash')",
+  ).run(oldPersonId);
+  f.sqlite.prepare(
+    "INSERT INTO webauthn_credentials (id, person_id, credential_id, public_key) VALUES ('old-key', ?, 'credential', 'public-key')",
+  ).run(oldPersonId);
+
+  const deleted = await f.call('/company', {
+    method: 'DELETE', token: firstBody.token,
+    body: { company_code: 'sample', current_password: 'password1' },
+  });
+  assert.equal(deleted.status, 200, await deleted.text());
+
+  const nextChallenge = await (await start(f, email)).json();
+  const nextGrant = (await (await verify(f, nextChallenge.challenge_id, mail.codeFor(email))).json()).signup_token;
+  const recreated = await complete(f, nextGrant, 'restart-owner', 'newpassword1');
+  const recreatedBody = await recreated.json();
+  assert.equal(recreated.status, 201, JSON.stringify(recreatedBody));
+  assert.equal(recreatedBody.user.company_code, 'sample');
+  assert.notEqual(recreatedBody.person_id, oldPersonId);
+  const freshPerson = f.sqlite.prepare('SELECT * FROM people WHERE id = ?').get(recreatedBody.person_id);
+  assert.equal(freshPerson.totp_enabled, 0);
+  assert.equal(freshPerson.totp_secret_enc, null);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM person_recovery_codes WHERE person_id = ?').get(oldPersonId).n, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM webauthn_credentials WHERE person_id = ?').get(oldPersonId).n, 0);
+});
+
+test('a verified email still linked to a company is never removed during signup', async t => {
+  const f = fixture(t);
+  const mail = captureOtp(f);
+  const email = 'active@example.com';
+  const firstChallenge = await (await start(f, email)).json();
+  const firstGrant = (await (await verify(f, firstChallenge.challenge_id, mail.codeFor(email))).json()).signup_token;
+  const first = await complete(f, firstGrant, 'active-owner', 'password1');
+  const firstBody = await first.json();
+  assert.equal(first.status, 201, JSON.stringify(firstBody));
+  f.sqlite.prepare(
+    "INSERT INTO person_recovery_codes (id, person_id, code_hash) VALUES ('active-recovery', ?, 'hash')",
+  ).run(firstBody.person_id);
+
+  const secondChallenge = await (await start(f, email)).json();
+  const secondGrant = (await (await verify(f, secondChallenge.challenge_id, mail.codeFor(email))).json()).signup_token;
+  const duplicate = await complete(f, secondGrant, 'active-owner', 'newpassword1');
+  assert.equal(duplicate.status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM people WHERE id = ?').get(firstBody.person_id).n, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM auth_users WHERE person_id = ?').get(firstBody.person_id).n, 1);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM person_recovery_codes WHERE id = ?').get('active-recovery').n, 1);
 });
 
 test('completing signup twice with the same signup_token is refused the second time', async t => {
