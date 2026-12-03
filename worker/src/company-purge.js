@@ -294,12 +294,20 @@ export async function purgeCompanyData(db, companyId) {
   };
   for (const name of targeted) visit(name);
 
-  const statements = [db.prepare('PRAGMA defer_foreign_keys = ON'), ...orderedTables.map(name => {
-    const alternatives = predicates.get(name);
-    const where = alternatives.map(item => `(${item.sql})`).join(' OR ');
-    const params = alternatives.flatMap(item => item.params);
-    return db.prepare(`DELETE FROM ${quote(name)} WHERE ${where}`).bind(...params);
-  })];
+  const statements = [
+    db.prepare('PRAGMA defer_foreign_keys = ON'),
+    // This single-use marker is created and consumed inside the same atomic
+    // batch. Database immutability triggers allow deletion only while this
+    // owner-authorized company purge is in progress.
+    db.prepare('INSERT INTO company_purge_permits (company_ref) VALUES (?)').bind(companyId),
+    ...orderedTables.map(name => {
+      const alternatives = predicates.get(name);
+      const where = alternatives.map(item => `(${item.sql})`).join(' OR ');
+      const params = alternatives.flatMap(item => item.params);
+      return db.prepare(`DELETE FROM ${quote(name)} WHERE ${where}`).bind(...params);
+    }),
+    db.prepare('DELETE FROM company_purge_permits WHERE company_ref = ?').bind(companyId),
+  ];
   if (!statements.length) throw new Error('company data schema is empty');
   await db.batch(statements);
 }

@@ -39,6 +39,7 @@ const migrations = [
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0037_remove_global_username_unique.sql',
+  '0053_company_purge_immutable_guard.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
