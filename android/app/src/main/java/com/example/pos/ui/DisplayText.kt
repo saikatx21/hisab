@@ -1,5 +1,7 @@
 package com.example.pos.ui
 
+import java.util.Locale
+
 /**
  * Formats names for presentation without changing the value saved or sent to
  * the server. Lowercase words get an initial capital, while already mixed- or
@@ -10,7 +12,7 @@ fun displayName(value: String): String = value
     .split(Regex("\\s+"))
     .filter(String::isNotEmpty)
     .joinToString(" ") { word ->
-        val lower = word.lowercase()
+        val lower = word.lowercase(Locale.ROOT)
         if (word != lower) word
-        else lower.replaceFirstChar { it.titlecase() }
+        else lower.replaceFirstChar { it.titlecase(Locale.ROOT) }
     }

@@ -19,13 +19,12 @@ import com.google.zxing.qrcode.QRCodeWriter
 /** Draws the supplied payment poster with a fresh amount-bound UPI QR. */
 class UpiPaymentPosterView @JvmOverloads constructor(
     context: Context,
-    private val paymentUri: String,
     private val vpa: String,
+    private val qr: Bitmap,
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
     private val poster = BitmapFactory.decodeResource(resources, R.drawable.upi_payment_poster)
-    private val qr = makeQr(paymentUri)
     private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = false }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
@@ -35,7 +34,7 @@ class UpiPaymentPosterView @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val density = resources.displayMetrics.density
-        val desiredWidth = (380 * density).toInt()
+        val desiredWidth = (440 * density).toInt()
         val widthLimit = when (MeasureSpec.getMode(widthMeasureSpec)) {
             MeasureSpec.UNSPECIFIED -> desiredWidth
             else -> minOf(desiredWidth, MeasureSpec.getSize(widthMeasureSpec))
@@ -63,9 +62,9 @@ class UpiPaymentPosterView @JvmOverloads constructor(
         val qrWindow = RectF(180f, 278f, 910f, 966f)
         val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         canvas.drawRect(qrWindow, white)
-        // The poster's inner opening is wider than it is tall. Center a true
-        // square inside that opening so the QR has even margins and stays sharp.
-        canvas.drawBitmap(qr, null, RectF(205f, 281f, 885f, 961f), bitmapPaint)
+        // Match the nearly-square opening inside the printed border. Two quiet
+        // modules in the bitmap preserve scan margin while using the opening fully.
+        canvas.drawBitmap(qr, null, RectF(203f, 279f, 887f, 963f), bitmapPaint)
 
         // The template's printed sample VPA must never disagree with the shop settings.
         val label = RectF(180f, 990f, 907f, 1082f)
@@ -82,13 +81,13 @@ class UpiPaymentPosterView @JvmOverloads constructor(
     }
 
     companion object {
-        private fun makeQr(value: String): Bitmap {
+        fun createQr(value: String): Bitmap {
             val matrix = QRCodeWriter().encode(
                 value,
                 BarcodeFormat.QR_CODE,
-                680,
-                680,
-                mapOf(EncodeHintType.MARGIN to 4),
+                512,
+                512,
+                mapOf(EncodeHintType.MARGIN to 2),
             )
             val pixels = IntArray(matrix.width * matrix.height)
             for (y in 0 until matrix.height) {

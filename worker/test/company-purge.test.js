@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { purgeCompanyData } from '../src/company-purge.js';
+
+function fixture() {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec(`
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE companies (id TEXT PRIMARY KEY);
+    CREATE TABLE products (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id),
+      name TEXT NOT NULL
+    );
+    CREATE TABLE product_images (
+      id INTEGER PRIMARY KEY,
+      product_id TEXT NOT NULL REFERENCES products(id),
+      image_key TEXT NOT NULL
+    );
+    CREATE TABLE parties (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id),
+      name TEXT NOT NULL
+    );
+    CREATE TABLE people (id TEXT PRIMARY KEY, email TEXT NOT NULL);
+    CREATE TABLE auth_users (
+      id TEXT PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id),
+      person_id TEXT REFERENCES people(id)
+    );
+    INSERT INTO companies VALUES ('company-a'), ('company-b');
+    INSERT INTO products VALUES ('item-a', 'company-a', 'A'), ('item-b', 'company-b', 'B');
+    INSERT INTO product_images VALUES (1, 'item-a', 'items/item-a'), (2, 'item-b', 'items/item-b');
+    INSERT INTO parties VALUES ('party-a', 'company-a', 'A'), ('party-b', 'company-b', 'B');
+    INSERT INTO people VALUES ('person-a', 'shared@example.test');
+    INSERT INTO auth_users VALUES ('user-a', 'company-a', 'person-a');
+  `);
+
+  function statement(sql, params = []) {
+    return {
+      bind: (...values) => statement(sql, values),
+      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async run() { return sqlite.prepare(sql).run(...params); },
+    };
+  }
+  const db = {
+    prepare: sql => statement(sql),
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = [];
+        for (const entry of statements) results.push(await entry.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  return { sqlite, db };
+}
+
+test('purges one company and dependent rows while preserving other tenants and shared people', async t => {
+  const { sqlite, db } = fixture();
+  t.after(() => sqlite.close());
+
+  await purgeCompanyData(db, 'company-a');
+
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM companies WHERE id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM products WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM product_images WHERE product_id = ?').get('item-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM auth_users WHERE company_id = ?').get('company-a').n, 0);
+
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM companies WHERE id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM products WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM product_images WHERE product_id = ?').get('item-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM people WHERE id = ?').get('person-a').n, 1);
+});

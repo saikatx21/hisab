@@ -25,6 +25,7 @@ import com.example.pos.data.CompanyBackupPdf
 import com.example.pos.data.CompanyExportBlockReason
 import com.example.pos.data.companyExportBlockReason
 import com.example.pos.net.PosApi
+import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.ThemeDialog
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -105,6 +106,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             } ?: if (PosApi.signedIn) getString(R.string.company_loading)
             else getString(R.string.company_signed_out),
         ) { showCompany() }
+        if (PosApi.signedIn && PosApi.currentRole == "owner") {
+            Sections.row(
+                company,
+                R.drawable.ic_lock,
+                getString(R.string.company_delete_title),
+                getString(R.string.company_delete_subtitle),
+            ) { showDeleteCompanyDialog() }
+        }
 
         val business = Sections.section(b.pageBody, getString(R.string.more_section_business))
         val vpa = merchantUpiVpa
@@ -859,6 +868,124 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
     }
 
+    private fun showDeleteCompanyDialog() {
+        if (!PosApi.signedIn || PosApi.currentRole != "owner") {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.company_delete_title)
+                .setMessage(R.string.company_delete_unavailable)
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+        val profile = companyProfile
+        if (profile == null) {
+            loadCompanyProfile()
+            Toast.makeText(requireContext(), R.string.company_loading, Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (profile.companyCode.isNullOrBlank()) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.company_delete_title)
+                .setMessage(R.string.company_delete_unavailable)
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+
+        val context = requireContext()
+        val appContext = context.applicationContext
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, 0, pad, 0)
+        }
+        val warning = TextView(context).apply {
+            setText(R.string.company_delete_warning)
+            val bottom = (12 * resources.displayMetrics.density).toInt()
+            setPadding(0, 0, 0, bottom)
+        }
+        val codeLayout = TextInputLayout(context).apply {
+            hint = getString(R.string.company_delete_confirm_code, profile.companyCode)
+        }
+        val codeField = TextInputEditText(codeLayout.context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setSingleLine(true)
+        }
+        codeLayout.addView(codeField)
+        val passwordLayout = TextInputLayout(context).apply {
+            hint = getString(R.string.company_delete_password)
+            endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE
+        }
+        val passwordField = TextInputEditText(passwordLayout.context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setSingleLine(true)
+        }
+        passwordLayout.addView(passwordField)
+        content.addView(warning)
+        content.addView(codeLayout)
+        content.addView(passwordLayout)
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.company_delete_title)
+            .setView(content)
+            .setPositiveButton(R.string.company_delete_action, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val companyCode = codeField.text?.toString()?.trim().orEmpty()
+                val password = passwordField.text?.toString().orEmpty()
+                if (companyCode.isBlank() || password.isBlank()) {
+                    codeLayout.error = if (companyCode.isBlank()) getString(R.string.company_delete_required) else null
+                    passwordLayout.error = if (password.isBlank()) getString(R.string.company_delete_required) else null
+                    return@setOnClickListener
+                }
+                codeLayout.error = null
+                passwordLayout.error = null
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        val dao = PosDb.get(appContext).dao()
+                        if (dao.pendingCount() > 0 || dao.failedCount() > 0) {
+                            return@withContext PosApi.DeleteCompanyResult(
+                                false,
+                                appContext.getString(R.string.company_delete_pending_sales),
+                            )
+                        }
+                        PosApi.deleteCompany(companyCode, password)
+                    }
+                    if (result.deleted) {
+                        withContext(Dispatchers.IO) {
+                            SyncWorker.cancel(appContext)
+                            PosApi.logout()
+                            PosDb.clearCompanyCache(appContext, profile.companyId)
+                            PosDb.switchCatalogScope(appContext, null)
+                        }
+                        companyProfile = null
+                        dialog.dismiss()
+                        if (!isAdded) return@launch
+                        Toast.makeText(
+                            requireContext(),
+                            if (result.imageCleanupPending) R.string.company_delete_success_images_pending
+                            else R.string.company_delete_success,
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        render()
+                    } else {
+                        if (!isAdded) return@launch
+                        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.company_delete_title)
+                            .setMessage(result.message ?: getString(R.string.company_delete_failed))
+                            .setPositiveButton(R.string.close, null)
+                            .show()
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun loadCompanyProfile() {
         if (!PosApi.signedIn) return
         viewLifecycleOwner.lifecycleScope.launch {
@@ -895,7 +1022,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val current = withContext(Dispatchers.IO) { PosApi.fetchMerchantUpi() }
             if (current != null) {
                 content.upiVpa.setText(current.vpa)
-                content.upiName.setText(current.name)
+                content.upiName.setText(displayName(current.name))
             }
         }
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -1117,7 +1244,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             dialog.dismiss()
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.recycle_bin_dialog_title)
-                .setItems(inactive.map { "${it.name} · ${it.code}" }.toTypedArray()) { _, which ->
+            .setItems(inactive.map { "${displayName(it.name)} · ${it.code}" }.toTypedArray()) { _, which ->
                     confirmRestoreParty(inactive[which])
                 }
                 .setNegativeButton(R.string.close, null)

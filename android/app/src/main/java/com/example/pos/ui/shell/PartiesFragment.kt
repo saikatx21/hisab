@@ -298,7 +298,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             } else {
                 groups.joinToString("\n\n") { group ->
                     buildString {
-                        append(group.name)
+                        append(displayName(group.name))
                         group.label?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
                         group.description?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
                     }
@@ -509,7 +509,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         content.partyCustomer.isChecked = type == PartyPolicy.PartyType.CUSTOMER
         content.partySupplier.isChecked = type == PartyPolicy.PartyType.SUPPLIER
         content.partyCode.setText(party.code)
-        content.partyName.setText(party.name)
+        content.partyName.setText(displayName(party.name))
         content.partyGstin.setText(party.gstin.orEmpty())
         content.partyPhone.setText(party.phone.orEmpty())
         var selectedGroupId = party.groupId

@@ -892,8 +892,16 @@ class MainActivity : AppCompatActivity() {
                 showSaleFeedback(getString(R.string.pos_upi_qr_failed), isError = true)
                 return@launch
             }
-            val poster = UpiPaymentPosterView(this@MainActivity, payment.uri, payment.vpa).apply {
-                contentDescription = getString(R.string.pos_upi_qr_accessibility, payment.payeeName, payment.vpa)
+            val qr = withContext(Dispatchers.Default) {
+                UpiPaymentPosterView.createQr(payment.uri)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val poster = UpiPaymentPosterView(this@MainActivity, payment.vpa, qr).apply {
+                contentDescription = getString(
+                    R.string.pos_upi_qr_accessibility,
+                    displayName(payment.payeeName),
+                    payment.vpa,
+                )
             }
             val dialog = MaterialAlertDialogBuilder(this@MainActivity)
                 .setTitle(getString(R.string.pos_upi_title, formatMoney(amountPaise)))
@@ -915,8 +923,8 @@ class MainActivity : AppCompatActivity() {
             dialog.show()
             val density = resources.displayMetrics.density
             val dialogWidth = minOf(
-                (380 * density).toInt(),
-                resources.displayMetrics.widthPixels - (24 * density).toInt(),
+                (440 * density).toInt(),
+                resources.displayMetrics.widthPixels - (16 * density).toInt(),
             )
             dialog.window?.setLayout(dialogWidth, WindowManager.LayoutParams.WRAP_CONTENT)
         }
@@ -1340,6 +1348,7 @@ class MainActivity : AppCompatActivity() {
         selectedCustomerId = state.getInt(KEY_CUSTOMER_ID, 0).takeIf { it > 0 }
         selectedCustomerName = state.getString(KEY_CUSTOMER_NAME)
             ?.takeIf { selectedCustomerId != null }
+            ?.let(::displayName)
         selectedCustomerSessionId = state.getString(KEY_CUSTOMER_SESSION)
         discardStaleCreditCustomer()
         if (!CreditSalePolicy.requiresCustomer(paymentDraft.selectedMode)) {

@@ -94,6 +94,7 @@ import {
 import { planReturn, RefundRejection } from './refunds.js';
 import { clientUpdateManifestFromBucket, clientUpdateApk, publishClientUpdate } from './client-update.js';
 import { buildCompanyExport, encodeCompanyExportXls } from './company-export.js';
+import { purgeCompanyData } from './company-purge.js';
 import { encryptField, decryptField, isEncryptedField, FieldCryptoError } from './crypto.js';
 import { sendEmail, otpEmailBody, EmailError } from './email.js';
 import {
@@ -258,6 +259,7 @@ export default {
          route('/auth/switch-company', 'POST', null, () => authSwitchCompany(request, env, auth)) ??
          route('/audit-log', 'GET', 'admin.all', () => listAuditLog(url, env)) ??
          route('/company/transfer-ownership', 'POST', null, () => transferPrimaryAdmin(request, env, auth)) ??
+         route('/company', 'DELETE', null, () => deleteCompany(request, env, auth)) ??
          route('/items', 'POST', 'inventory.write', () => createItem(request, env)) ??
          route('/items/import', 'POST', 'inventory.write', () => importItems(request, env)) ??
          routeId('/items/:id', 'PATCH', 'inventory.write', p => updateItem(p.id, request, env)) ??
@@ -1337,6 +1339,76 @@ async function transferPrimaryAdmin(request, env, auth) {
   ];
   await env.DB.batch(statements);
   return json({ ok: true, new_owner_user_id, previous_owner_user_id: auth.userId });
+}
+
+/** Permanently remove the authenticated owner's complete company data. */
+async function deleteCompany(request, env, auth) {
+  if (!auth || auth.authType !== 'session') {
+    return json({ error: 'a signed-in owner session is required' }, 401);
+  }
+  if (auth.role !== 'owner') return json({ error: 'only the company owner may delete it' }, 403);
+
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const password = body?.current_password;
+  const confirmation = typeof body?.company_code === 'string' ? body.company_code.trim() : '';
+  if (typeof password !== 'string' || !password) {
+    return json({ error: 'current_password is required' }, 400);
+  }
+  if (!confirmation || confirmation.length > 64) {
+    return json({ error: 'type the company code to confirm deletion' }, 400);
+  }
+
+  const companyId = companyIdFor(env);
+  if (companyId === 'default' || auth.companyId !== companyId) {
+    return json({ error: 'the default company cannot be deleted' }, 403);
+  }
+
+  const company = await env.DB.prepare(
+    'SELECT id, code, legal_name FROM companies WHERE id = ? AND is_active = 1',
+  ).bind(companyId).first();
+  if (!company) return json({ error: 'company not found or already deleted' }, 404);
+  if (confirmation.toUpperCase() !== String(company.code ?? '').toUpperCase()) {
+    return json({ error: 'company code does not match' }, 400);
+  }
+
+  const caller = await env.DB.prepare(
+    'SELECT password_hash, role, is_active FROM auth_users WHERE id = ? AND company_id = ?',
+  ).bind(auth.userId, companyId).first();
+  if (!caller || caller.role !== 'owner' || caller.is_active !== 1 ||
+      !(await verifyPassword(password, caller.password_hash))) {
+    return json({ error: 'owner password is incorrect' }, 401);
+  }
+
+  let imageKeys = [];
+  try {
+    const products = await env.DB.prepare(
+      'SELECT id FROM products WHERE company_id = ?',
+    ).bind(companyId).all();
+    imageKeys = (products?.results ?? []).map(row => row.id).filter(id => typeof id === 'string')
+      .map(id => `items/${id}`);
+    await purgeCompanyData(env.DB, companyId);
+  } catch (error) {
+    console.error('company purge failed:', error?.message ?? error);
+    return json({ error: 'company data could not be fully deleted; no completion was reported' }, 500);
+  }
+
+  let imageCleanupPending = imageKeys.length > 0 && !env.IMAGES;
+  if (env.IMAGES && imageKeys.length) {
+    try {
+      for (let offset = 0; offset < imageKeys.length; offset += 1000) {
+        await env.IMAGES.delete(imageKeys.slice(offset, offset + 1000));
+      }
+    } catch (error) {
+      imageCleanupPending = true;
+      console.error('company image cleanup failed:', error?.message ?? error);
+    }
+  }
+  return json({ ok: true, image_cleanup_pending: imageCleanupPending });
 }
 
 /**

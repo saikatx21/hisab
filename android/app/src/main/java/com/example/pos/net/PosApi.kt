@@ -89,6 +89,7 @@ object PosApi {
 
     val signedIn: Boolean get() = sessionToken != null
     val currentDisplayName: String? get() = session?.displayName?.takeIf(String::isNotBlank)
+    val currentRole: String? get() = session?.role
 
     /** True when the signed-in user carries admin privileges (owner/admin). */
     val isAdmin: Boolean
@@ -752,6 +753,44 @@ object PosApi {
     )
 
     data class CompanyProfile(val companyId: String, val legalName: String, val companyCode: String?)
+
+    data class DeleteCompanyResult(
+        val deleted: Boolean,
+        val message: String? = null,
+        val imageCleanupPending: Boolean = false,
+    )
+
+    /** Permanently delete the active company after server-side owner reauthentication. */
+    fun deleteCompany(companyCode: String, currentPassword: String): DeleteCompanyResult {
+        if (!configured || sessionToken == null) {
+            return DeleteCompanyResult(false, "Sign in to the company owner account first.")
+        }
+        val body = JSONObject()
+            .put("company_code", companyCode)
+            .put("current_password", currentPassword)
+            .toString()
+        val req = Request.Builder().url("$BASE/company")
+            .header("Content-Type", "application/json")
+            .auth()
+            .delete(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { response ->
+                val payload = JSONObject(response.body?.string().orEmpty().ifBlank { "{}" })
+                if (!response.isSuccessful) {
+                    DeleteCompanyResult(false, payload.optString("error").ifBlank { "Company deletion failed." })
+                } else {
+                    DeleteCompanyResult(
+                        deleted = payload.optBoolean("ok"),
+                        message = payload.optString("error").takeIf(String::isNotBlank),
+                        imageCleanupPending = payload.optBoolean("image_cleanup_pending"),
+                    )
+                }
+            }
+        }.getOrElse {
+            DeleteCompanyResult(false, "Could not reach the server. The company was not reported as deleted.")
+        }
+    }
 
     /** Invoice/document numbering prefixes (admin-only to read/write, same gate as settings). */
     data class InvoiceNumbering(val invoiceSeries: String, val serviceInvoiceSeries: String)

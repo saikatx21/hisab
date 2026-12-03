@@ -595,4 +595,16 @@
     <string name="update_install">Install update</string>
     <string name="update_install_failed_title">Could not start installation</string>
     <string name="update_install_failed">The update was verified but Android could not open the installer. Check your install permissions and try again.</string>
+    <string name="company_delete_title">Delete company permanently</string>
+    <string name="company_delete_subtitle">Permanently remove this company and its server data</string>
+    <string name="company_delete_unavailable">Only the signed-in company owner can delete a company. Load the company profile and try again.</string>
+    <string name="company_delete_warning">This permanently removes all server records for this company, including books, stock, parties, company users, settings, audit history and item photos. It cannot be undone. Your global Hisab sign-in identity remains, but its membership in this company is removed. Unsent or rejected sales on this device must be resolved first. Locally stored completed sale records are retained because this device's sale archive is shared across companies.</string>
+    <string name="company_delete_confirm_code">Type company code: %1$s</string>
+    <string name="company_delete_password">Current owner password</string>
+    <string name="company_delete_action">Delete permanently</string>
+    <string name="company_delete_required">Required</string>
+    <string name="company_delete_pending_sales">Resolve all unsent and rejected sales before deleting this company. No company data was deleted.</string>
+    <string name="company_delete_success">Company data deleted. The local completed-sale archive was retained.</string>
+    <string name="company_delete_success_images_pending">Company data deleted, but item photos could not be removed. Contact support to finish storage cleanup.</string>
+    <string name="company_delete_failed">Company deletion failed. The server did not confirm a complete deletion.</string>
 </resources>

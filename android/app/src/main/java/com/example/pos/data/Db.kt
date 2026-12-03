@@ -364,5 +364,10 @@ abstract class PosDb : RoomDatabase() {
                 else putString(CATALOG_SCOPE_KEY, current)
             }.apply()
         }
+
+        /** Remove the private lookup cache for a company after its server purge. */
+        suspend fun clearCompanyCache(context: Context, companyId: String) {
+            get(context.applicationContext).dao().clearCustomers(companyId)
+        }
     }
 }

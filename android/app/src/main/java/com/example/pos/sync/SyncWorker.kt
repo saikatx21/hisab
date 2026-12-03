@@ -78,5 +78,9 @@ class SyncWorker(context: Context, params: WorkerParameters) :
             WorkManager.getInstance(context)
                 .enqueueUniqueWork(WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
         }
+
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK)
+        }
     }
 }
