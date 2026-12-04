@@ -29,7 +29,7 @@ class ShellDestinationTest {
         assertEquals("Good morning", greetingFor(11))
         assertEquals("Good afternoon", greetingFor(12))
         assertEquals("Good afternoon", greetingFor(16))
-        assertEquals("Good evening", greetingFor(17))
-        assertEquals("Good evening", greetingFor(23))
+        assertEquals("Good Evening", greetingFor(17))
+        assertEquals("Good Evening", greetingFor(23))
     }
 }

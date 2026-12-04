@@ -5,11 +5,15 @@ import android.net.Uri
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.result.contract.ActivityResultContracts
 import com.example.pos.BuildConfig
@@ -20,6 +24,7 @@ import com.example.pos.databinding.DialogCompanyCreateBinding
 import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.DialogUpiSettingsBinding
 import com.example.pos.databinding.FragmentPageBinding
+import com.example.pos.databinding.ViewDashboardSnapshotBinding
 import com.example.pos.data.PosDb
 import com.example.pos.data.CompanyBackupPdf
 import com.example.pos.data.CompanyExportBlockReason
@@ -29,6 +34,8 @@ import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.ThemeDialog
 import com.example.pos.ui.displayName
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.card.MaterialCardView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -38,6 +45,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private var merchantUpiVpa: String? = null
     private var companyProfile: PosApi.CompanyProfile? = null
+    private var deviceSnapshotBinding: ViewDashboardSnapshotBinding? = null
+    private var deviceSnapshotGeneration = 0L
     private var pendingCompanyExport: ByteArray? = null
     private val jsonExportDestinationLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -136,13 +145,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             ),
         ) { showConnectionDetails() }
 
-        val parties = Sections.section(b.pageBody, getString(R.string.more_section_parties))
-        Sections.row(
-            parties,
-            R.drawable.ic_lock,
-            getString(R.string.parties_title),
-            getString(R.string.parties_subtitle),
-        ) { shell.openParties() }
+        val snapshot = ViewDashboardSnapshotBinding.inflate(layoutInflater, b.pageBody, false)
+        deviceSnapshotBinding = snapshot
+        b.pageBody.addView(snapshot.root)
+        snapshot.snapshotCachedMetric.setOnClickListener { shell.navigateTo(ShellDestination.STOCK) }
+        snapshot.snapshotPendingMetric.setOnClickListener { shell.openSalesQueue() }
+        snapshot.snapshotRejectedMetric.setOnClickListener { shell.openSalesQueue() }
+        loadDeviceSnapshot(snapshot)
 
         val services = Sections.section(b.pageBody, getString(R.string.more_section_services))
         Sections.row(
@@ -190,6 +199,61 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.app_name),
             getString(R.string.more_version, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
         )
+    }
+
+    private fun loadDeviceSnapshot(snapshot: ViewDashboardSnapshotBinding) {
+        val request = ++deviceSnapshotGeneration
+        with(snapshot) {
+            snapshotProgress.isVisible = true
+            snapshotLoading.isVisible = true
+            snapshotMetrics.isVisible = false
+            snapshotEmpty.root.isVisible = false
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val context = requireContext()
+                val result = withContext(Dispatchers.IO) {
+                    PosDb.switchCatalogScope(context, PosApi.currentCompanyId)
+                    val db = PosDb.get(context)
+                    db.withTransaction {
+                        val dao = db.dao()
+                        Triple(dao.products().size, dao.pendingCount(), dao.failedCount())
+                    }
+                }
+                if (!isAdded || deviceSnapshotBinding !== snapshot || request != deviceSnapshotGeneration) return@launch
+                with(snapshot) {
+                    snapshotProgress.isVisible = false
+                    snapshotLoading.isVisible = false
+                    snapshotEmpty.root.isVisible = false
+                    snapshotMetrics.isVisible = true
+                    snapshotCachedValue.text = result.first.toString()
+                    snapshotPendingValue.text = result.second.toString()
+                    snapshotRejectedValue.text = result.third.toString()
+                    snapshotCachedMetric.contentDescription = getString(R.string.home_snapshot_cached_content_description, result.first)
+                    snapshotPendingMetric.contentDescription = getString(R.string.home_snapshot_pending_content_description, result.second)
+                    snapshotRejectedMetric.contentDescription = getString(R.string.home_snapshot_rejected_content_description, result.third)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isAdded || deviceSnapshotBinding !== snapshot || request != deviceSnapshotGeneration) return@launch
+                with(snapshot) {
+                    snapshotProgress.isVisible = false
+                    snapshotLoading.isVisible = false
+                    snapshotMetrics.isVisible = false
+                    snapshotEmpty.emptyIcon.setImageResource(R.drawable.ic_info)
+                    snapshotEmpty.emptyTitle.setText(R.string.home_snapshot_error_title)
+                    snapshotEmpty.emptyBody.setText(R.string.home_snapshot_error_body)
+                    snapshotEmpty.root.isVisible = true
+                }
+            }
+        }
+    }
+
+    override fun onDestroyView() {
+        deviceSnapshotGeneration++
+        deviceSnapshotBinding = null
+        super.onDestroyView()
     }
 
     private fun prepareCompanyExport() {
@@ -396,15 +460,18 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val field = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(12))
+            isSingleLine = true
+            minHeight = context.dp(52)
         }
         input.addView(field)
-        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(input)
-            addView(status)
-        }
+        val status = securityStatus(context)
+        val body = dialogSecurityTile(
+            context,
+            getString(R.string.second_factor_tile_heading),
+            getString(R.string.second_factor_tile_description),
+            input,
+            status,
+        )
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.second_factor_title)
             .setView(body)
@@ -476,14 +543,19 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val input = TextInputLayout(context).apply { hint = getString(R.string.login_password_hint) }
         val password = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            minHeight = context.dp(52)
         }
         input.addView(password)
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(TextView(context).apply { setText(R.string.two_factor_password_prompt) })
-            addView(input)
-        }
+        val body = dialogSecurityTile(
+            context,
+            getString(R.string.two_factor_setup_tile_heading),
+            getString(R.string.two_factor_tile_description),
+            TextView(context).apply {
+                setText(R.string.two_factor_password_prompt)
+                setTextAppearance(R.style.TextAppearance_Hisab.Body)
+            },
+            input,
+        )
         MaterialAlertDialogBuilder(context)
             .setTitle(R.string.two_factor_title)
             .setView(body)
@@ -519,17 +591,22 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             filters = arrayOf(InputFilter.LengthFilter(6))
         }
         input.addView(field)
-        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(TextView(context).apply {
-                text = getString(R.string.two_factor_scan, enrollment.secret)
-                setTextIsSelectable(true)
-            })
-            addView(input)
-            addView(status)
+        val status = securityStatus(context)
+        val secret = TextView(context).apply {
+            text = getString(R.string.two_factor_secret_value, enrollment.secret)
+            setTextIsSelectable(true)
+            setTextAppearance(R.style.TextAppearance_Hisab.Title)
+            setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
+            background = context.getDrawable(R.drawable.panel_background)
         }
+        val body = dialogSecurityTile(
+            context,
+            getString(R.string.two_factor_confirm_tile_heading),
+            getString(R.string.two_factor_secret_caption),
+            secret,
+            input,
+            status,
+        )
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.two_factor_title)
             .setView(body)
@@ -551,9 +628,25 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     } else {
                         dialog.dismiss()
                         Toast.makeText(requireContext(), R.string.two_factor_enabled, Toast.LENGTH_SHORT).show()
-                        MaterialAlertDialogBuilder(requireContext())
+                        val recoveryContext = requireContext()
+                        val recoveryCodes = TextView(recoveryContext).apply {
+                            text = codes.joinToString("\n")
+                            typeface = android.graphics.Typeface.MONOSPACE
+                            textSize = 15f
+                            setTextColor(recoveryContext.getColor(R.color.color_text_primary))
+                            setTextIsSelectable(true)
+                            setPadding(recoveryContext.dp(12), recoveryContext.dp(14),
+                                recoveryContext.dp(12), recoveryContext.dp(14))
+                            background = recoveryContext.getDrawable(R.drawable.panel_background)
+                        }
+                        MaterialAlertDialogBuilder(recoveryContext)
                             .setTitle(R.string.two_factor_recovery_title)
-                            .setMessage(getString(R.string.two_factor_recovery_body, codes.joinToString("\n")))
+                            .setView(dialogSecurityTile(
+                                recoveryContext,
+                                getString(R.string.two_factor_recovery_tile_heading),
+                                getString(R.string.two_factor_recovery_tile_description),
+                                recoveryCodes,
+                            ))
                             .setPositiveButton(R.string.close, null)
                             .show()
                     }
@@ -562,6 +655,83 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         dialog.show()
     }
+
+    private fun dialogSecurityTile(
+        context: android.content.Context,
+        title: String,
+        description: String,
+        vararg content: View,
+    ): View {
+        val card = MaterialCardView(context).apply {
+            radius = context.dp(18).toFloat()
+            cardElevation = 0f
+            strokeWidth = context.dp(1)
+            strokeColor = context.getColor(R.color.color_border)
+            setCardBackgroundColor(context.getColor(R.color.color_surface_elevated))
+        }
+        val contentColumn = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(context.dp(16), context.dp(16), context.dp(16), context.dp(16))
+        }
+        val heading = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val badge = MaterialCardView(context).apply {
+            radius = context.dp(13).toFloat()
+            cardElevation = 0f
+            setCardBackgroundColor(context.getColor(R.color.color_brand_mint))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val shield = ImageView(context).apply {
+            setImageResource(R.drawable.ic_shield)
+            setColorFilter(context.getColor(R.color.color_brand_teal))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        badge.addView(shield, FrameLayout.LayoutParams(context.dp(22), context.dp(22), android.view.Gravity.CENTER))
+        heading.addView(badge, LinearLayout.LayoutParams(context.dp(44), context.dp(44)))
+        val labels = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(context.dp(12), 0, 0, 0)
+        }
+        labels.addView(TextView(context).apply {
+            text = title
+            setTextAppearance(R.style.TextAppearance_Hisab.Title)
+        })
+        labels.addView(TextView(context).apply {
+            text = description
+            setTextAppearance(R.style.TextAppearance_Hisab.Body)
+            setTextColor(context.getColor(R.color.color_text_secondary))
+        })
+        heading.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        contentColumn.addView(heading)
+        content.forEach { child ->
+            contentColumn.addView(child, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = context.dp(14) })
+        }
+        card.addView(contentColumn)
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(context.dp(20), context.dp(12), context.dp(20), 0)
+            addView(card, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
+    }
+
+    private fun securityStatus(context: android.content.Context): TextView = TextView(context).apply {
+        setTextAppearance(R.style.TextAppearance_Hisab.Body)
+        setTextColor(context.getColor(R.color.color_text_secondary))
+        setPadding(context.dp(4), context.dp(4), context.dp(4), context.dp(4))
+        minimumHeight = context.dp(24)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+
+    private fun android.content.Context.dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     private fun showSignupChoice() {
         MaterialAlertDialogBuilder(requireContext())

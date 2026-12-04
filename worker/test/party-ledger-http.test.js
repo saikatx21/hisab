@@ -385,3 +385,48 @@ test('item-by-party report shows saved sales and purchase links for the selected
   const isolated = await (await f.call('/reports/item-party-activity?from=2020-01-01&to=2035-01-01')).json();
   assert.deepEqual(isolated.items, [], 'party item report must not leak another company’s documents');
 });
+
+test('dashboard party balances match party ledgers and stay company-scoped', async t => {
+  const f = fixture(t);
+  await makeParty(f, {
+    code: 'CUST', name: 'Customer', party_type: 'customer',
+    opening_balance_paise: 100000, opening_balance_dir: 'dr', opening_balance_as_on: '2026-04-01',
+  });
+  await makeParty(f, {
+    code: 'SUP', name: 'Supplier', party_type: 'supplier',
+    opening_balance_paise: 75000, opening_balance_dir: 'cr', opening_balance_as_on: '2026-04-01',
+  });
+  const customerId = partyId(f, 'CUST');
+  const supplierId = partyId(f, 'SUP');
+  await creditSale(f, customerId, { client_ref: 'SALE-BALANCE01', business_date: '2026-04-10' });
+  const invoicePaise = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE party_id = ?').get(customerId).amount_paise;
+  await f.call(`/parties/${customerId}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 25000, client_ref: 'RCPT-BALANCE01', txn_date: '2026-04-11' },
+  });
+  await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: 20000, client_ref: 'PAY-BALANCE01', txn_date: '2026-04-11' },
+  });
+  await f.call(`/parties/${customerId}`, { method: 'PATCH', body: { is_active: false } });
+
+  f.env.COMPANY_ID = 'other-company';
+  await makeParty(f, { code: 'OTHER', name: 'Other tenant', party_type: 'customer',
+    opening_balance_paise: 500000, opening_balance_dir: 'dr', opening_balance_as_on: '2026-04-01' });
+  f.env.COMPANY_ID = 'default';
+
+  const customersResponse = await f.call('/reports/party-balances?party_type=customer');
+  assert.equal(customersResponse.status, 200);
+  const customers = await customersResponse.json();
+  assert.deepEqual(customers.parties.map(row => row.id), [customerId]);
+  assert.equal(customers.parties[0].outstanding_paise, 100000 + invoicePaise - 25000);
+  const customerLedger = await (await f.call(`/parties/${customerId}/ledger`)).json();
+  assert.equal(customers.parties[0].outstanding_paise, customerLedger.outstanding_paise);
+
+  const suppliersResponse = await f.call('/reports/party-balances?party_type=supplier');
+  const suppliers = await suppliersResponse.json();
+  assert.equal(suppliers.parties[0].id, supplierId);
+  const supplierLedger = await (await f.call(`/parties/${supplierId}/ledger`)).json();
+  assert.equal(suppliers.parties[0].outstanding_paise, supplierLedger.outstanding_paise);
+
+  assert.equal((await f.call('/reports/party-balances', { token: TOKEN })).status, 401);
+  assert.equal((await f.call('/reports/party-balances?party_type=invalid')).status, 400);
+});

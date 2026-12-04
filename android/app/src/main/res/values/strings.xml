@@ -45,14 +45,14 @@
     <string name="home_quick_actions">Your workspace</string>
     <string name="qa_sell">New sale</string>
     <string name="qa_sell_hint">Items, payments &amp; receipts</string>
-    <string name="qa_stock">Items &amp; stock</string>
+    <string name="qa_stock">STOCK INFO</string>
     <string name="qa_stock_hint">Your catalogue workspace</string>
     <string name="qa_books">Books &amp; reports</string>
     <string name="qa_books_hint">Accounting workspace</string>
     <string name="qa_settings">Display &amp; settings</string>
     <string name="qa_settings_hint">Make Hisab your own</string>
 
-    <string name="stock_title">Items &amp; stock</string>
+    <string name="stock_title">STOCK INFO</string>
     <string name="stock_subtitle">Browse the catalogue saved on this device.</string>
     <string name="stock_empty_title">No saved items yet</string>
     <string name="stock_empty_body">Tap Refresh catalogue with a configured connection to load items onto this device.</string>
@@ -68,7 +68,7 @@
     <string name="item_create_success">Item created on the server.</string>
     <string name="item_create_failed">Could not create item: %1$s</string>
     <string name="item_create_invalid">Enter an ID, name, price and the required HSN/SAC fields.</string>
-    <string name="item_import">Import items from spreadsheet</string>
+    <string name="item_import">Item bulk import</string>
     <string name="item_import_requires_admin">Sign in as owner or admin to import items.</string>
     <string name="item_import_empty">The CSV file is empty.</string>
     <string name="item_import_working">Validating items on the server…</string>
@@ -83,12 +83,6 @@
     <string name="item_import_format">Choose a CSV, XLS or XLSX sheet with these columns: Unique ID, Item Name, Sale Price, Purchase Price, Item Stock Qty, Item Stock Value and Item Category. Hisab ignores sheet IDs and issues its own ID for each new item; existing items are matched by name and keep their current ID. Sale and purchase prices update from the sheet. Enable Reconcile existing stock to set existing quantities to the sheet count through ledger adjustments. Existing stock keeps its FIFO carrying value; differences are reported, not revalued. For new items, blank Stock Value means quantity × purchase price. Nonzero Stock Value is ignored and reported when quantity is 0.</string>
     <string name="item_import_reconcile_option">Reconcile existing stock quantities to this sheet</string>
     <string name="stock_import">Reconcile stock count</string>
-    <string name="stock_bulk_add">Bulk add stock</string>
-    <string name="stock_bulk_add_format">Use product_id,qty,cost_paise. product_id is the existing item ID, qty is the quantity to add, and cost_paise is the total cost for that row in paise (₹1.00 = 100 paise). This posts each accepted row as opening stock through the stock ledger. Review your file before confirming.</string>
-    <string name="stock_bulk_add_confirm_title">Confirm bulk stock addition</string>
-    <string name="stock_bulk_add_confirm">This uploads the selected file and records its valid rows as stock additions with their total cost. Continue only after reviewing the file.</string>
-    <string name="stock_bulk_add_post">Post stock additions</string>
-    <string name="stock_bulk_add_result">Added stock for %1$d of %2$d rows; %3$d rows need attention.</string>
     <string name="import_download_template">Download template</string>
     <string name="import_template_saved">CSV template saved.</string>
     <string name="import_template_save_failed">Could not save the CSV template.</string>
@@ -355,8 +349,8 @@
     <string name="shortcut_stock_reports_long">Open item and stock reports</string>
     <string name="shortcut_item_catalogue_short">Item catalogue</string>
     <string name="shortcut_item_catalogue_long">Search and manage items</string>
-    <string name="shortcut_add_stock_short">Add stock</string>
-    <string name="shortcut_add_stock_long">Import a stock addition sheet</string>
+    <string name="shortcut_add_stock_short">Item import</string>
+    <string name="shortcut_add_stock_long">Bulk import new items or update item and stock information</string>
     <string name="report_stock_detail_hint">Review opening stock, receipts, sales, returns and closing balances.</string>
     <string name="report_stock_transfers">Stock transfers</string>
     <string name="report_stock_transfers_hint">Review item quantities moved between locations and their carried FIFO value.</string>
@@ -616,4 +610,14 @@
     <string name="company_delete_success">Company data deleted. The local completed-sale archive was retained.</string>
     <string name="company_delete_success_images_pending">Company data deleted, but item photos could not be removed. Contact support to finish storage cleanup.</string>
     <string name="company_delete_failed">Company deletion failed. The server did not confirm a complete deletion.</string>
+    <string name="second_factor_tile_description">Enter the code for the verification method shown below. A recovery code also works if needed.</string>
+    <string name="two_factor_tile_description">Confirm your password to begin secure authenticator setup.</string>
+    <string name="two_factor_secret_caption">Add this key to your authenticator app, then enter the six-digit code it shows.</string>
+    <string name="two_factor_recovery_tile_description">Save these one-time codes somewhere private. Each code can be used once if your authenticator is unavailable.</string>
+    <string name="second_factor_tile_heading">One quick security check</string>
+    <string name="two_factor_setup_tile_heading">Protect your Hisab account</string>
+    <string name="two_factor_confirm_tile_heading">Connect your authenticator</string>
+    <string name="two_factor_recovery_tile_heading">Keep these codes private</string>
+    <string name="two_factor_secret_value">Secret key: %1$s</string>
+    <string name="report_pdf_column_details">Details</string>
 </resources>

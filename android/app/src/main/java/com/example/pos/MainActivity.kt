@@ -6,6 +6,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.EditText
@@ -664,7 +665,14 @@ class MainActivity : AppCompatActivity() {
 
         cartView.lastId = p.id
         renderCart()
-        if (want <= limit) b.entry.setText("")
+        if (want <= limit) {
+            b.entry.setText("")
+            b.entry.requestFocus()
+            b.entry.post {
+                (getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                    ?.showSoftInput(b.entry, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
     }
 
     private fun changeQty(line: CartLine, qty: Int) {

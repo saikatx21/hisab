@@ -9,7 +9,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
-        android:padding="16dp">
+        android:padding="12dp">
 
         <TextView
             android:layout_width="match_parent"
@@ -27,8 +27,8 @@
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="104dp"
-            android:layout_marginTop="16dp">
+            android:minHeight="72dp"
+            android:layout_marginTop="8dp">
 
             <LinearLayout
                 android:id="@+id/snapshot_metrics"
@@ -54,7 +54,7 @@
                         android:id="@+id/snapshot_cached_value"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textAppearance="@style/TextAppearance.Hisab.Display" />
+                        android:textAppearance="@style/TextAppearance.Hisab.Title" />
 
                     <TextView
                         android:layout_width="match_parent"
@@ -81,7 +81,7 @@
                         android:id="@+id/snapshot_pending_value"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textAppearance="@style/TextAppearance.Hisab.Display" />
+                        android:textAppearance="@style/TextAppearance.Hisab.Title" />
 
                     <TextView
                         android:layout_width="match_parent"
@@ -107,7 +107,7 @@
                         android:id="@+id/snapshot_rejected_value"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:textAppearance="@style/TextAppearance.Hisab.Display" />
+                        android:textAppearance="@style/TextAppearance.Hisab.Title" />
 
                     <TextView
                         android:layout_width="match_parent"
@@ -149,7 +149,7 @@
             android:id="@+id/snapshot_scope"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
+            android:layout_marginTop="8dp"
             android:text="@string/home_snapshot_scope"
             android:textAppearance="@style/TextAppearance.Hisab.Label" />
     </LinearLayout>

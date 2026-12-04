@@ -82,6 +82,7 @@ import {
   reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportFixedAssetRegister,
+  reportPartyBalances,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
@@ -218,6 +219,8 @@ export default {
         route('/reports/trial-balance', 'GET', 'reports.view', () => reportResponse(url, env, buildTrialBalance)) ??
         route('/reports/profit-loss', 'GET', 'reports.view', () => reportResponse(url, env, reportProfitLoss)) ??
         route('/reports/balance-sheet', 'GET', 'reports.view', () => reportResponse(url, env, reportBalanceSheet)) ??
+        route('/reports/party-balances', 'GET', 'reports.view', () => reportResponse(url, env,
+          (db, options) => reportPartyBalances(db, { ...options, partyType: url.searchParams.get('party_type') }))) ??
         route('/reports/sales-register', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesRegister)) ??
         route('/reports/sales-trend', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesTrend)) ??
         route('/reports/purchase-register', 'GET', 'reports.view', () => reportResponse(url, env, reportPurchaseRegister)) ??

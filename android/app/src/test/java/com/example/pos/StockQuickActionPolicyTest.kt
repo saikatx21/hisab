@@ -6,9 +6,9 @@ import org.junit.Test
 
 class StockQuickActionPolicyTest {
     @Test
-    fun exposesEveryItemAndStockActionFromOneTouchMenu() {
+    fun exposesItemAndStockActionsWithoutLegacyBulkAdd() {
         assertEquals(
-            listOf("CREATE_ITEM", "ADJUST_STOCK", "IMPORT_ITEMS", "RECONCILE_STOCK", "ADD_STOCK", "SCAN_ITEM", "STOCK_REPORTS", "EXPORT_ITEMS"),
+            listOf("CREATE_ITEM", "ADJUST_STOCK", "IMPORT_ITEMS", "RECONCILE_STOCK", "SCAN_ITEM", "STOCK_REPORTS", "EXPORT_ITEMS"),
             StockQuickAction.entries.map { it.name },
         )
     }

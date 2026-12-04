@@ -27,5 +27,5 @@ enum class ShellDestination(val opensTill: Boolean = false) {
 fun greetingFor(hour: Int): String = when (hour) {
     in 0..11 -> "Good morning"
     in 12..16 -> "Good afternoon"
-    else -> "Good evening"
+    else -> "Good Evening"
 }

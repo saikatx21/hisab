@@ -149,22 +149,26 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         firstRow.addView(metricCard(
             getString(R.string.dashboard_net_profit),
             data.profit?.optLong("net_profit_paise")?.let(::formatPaise) ?: unavailable(),
+            onClick = { shell.navigateTo(ShellDestination.BOOKS) },
         ), weightedParams())
         firstRow.addView(metricCard(
             getString(R.string.dashboard_stock_value),
             stockValue(data.stock)?.let(::formatPaise) ?: unavailable(),
+            onClick = { shell.navigateTo(ShellDestination.STOCK) },
         ), weightedParams())
         secondRow.addView(metricCard(
             getString(R.string.dashboard_debtors),
             data.balance?.optJSONObject("assets")?.optLong("sundry_debtors_paise")?.let(::formatPaise)
                 ?: unavailable(),
             getString(R.string.dashboard_as_of, asOf),
+            onClick = { shell.openPartyBalanceBreakdown("customer") },
         ), weightedParams())
         secondRow.addView(metricCard(
             getString(R.string.dashboard_creditors),
             data.balance?.optJSONObject("liabilities")?.optLong("sundry_creditors_paise")?.let(::formatPaise)
                 ?: unavailable(),
             getString(R.string.dashboard_as_of, asOf),
+            onClick = { shell.openPartyBalanceBreakdown("supplier") },
         ), weightedParams())
         grid.addView(firstRow)
         grid.addView(secondRow)
@@ -214,7 +218,12 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         }
     }
 
-    private fun metricCard(title: String, value: String, subtitle: String? = null): MaterialCardView =
+    private fun metricCard(
+        title: String,
+        value: String,
+        subtitle: String? = null,
+        onClick: (() -> Unit)? = null,
+    ): MaterialCardView =
         MaterialCardView(requireContext()).apply {
             radius = dp(12).toFloat()
             strokeWidth = dp(1)
@@ -243,7 +252,14 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 setPadding(0, dp(3), 0, 0)
             })
             addView(column)
-            contentDescription = "$title, $value${subtitle?.let { ", $it" }.orEmpty()}"
+            if (onClick != null) {
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+                contentDescription = "$title, $value. ${getString(R.string.dashboard_open_details)}"
+            } else {
+                contentDescription = "$title, $value${subtitle?.let { ", $it" }.orEmpty()}"
+            }
         }
 
     private fun stockValue(payload: JSONObject?): Long? = payload?.optJSONObject("totals")

@@ -59,9 +59,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private var selectedType: PartyPolicy.PartyType? = null
     private var filterSessionId: String? = null
     private var loadJob: Job? = null
+    private var pendingLedgerPartyId: Int? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        pendingLedgerPartyId = arguments?.getInt(ARG_OPEN_LEDGER_PARTY_ID)?.takeIf { it > 0 }
         b.header.headerTitle.setText(R.string.parties_title)
         b.header.headerSubtitle.setText(R.string.parties_screen_subtitle)
         val currentSessionId = PosApi.customerLookupSessionId
@@ -171,6 +173,14 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 return
             }
             list.removeAllViews()
+            pendingLedgerPartyId?.let { partyId ->
+                val target = loaded.firstOrNull { it.id == partyId }
+                pendingLedgerPartyId = null
+                if (target != null) {
+                    showLedger(target)
+                    return
+                }
+            }
             val shown = loaded.filter { p ->
                 PartyPolicy.matchesListFilter(p.name, p.code, p.phone, p.partyType, searchQuery, selectedType)
             }
@@ -876,5 +886,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private fun launchDocumentPicker(launch: () -> Unit) {
         val shell = activity as? ShellActivity
         if (shell == null) launch() else shell.launchDocumentPicker(launch)
+    }
+
+    companion object {
+        private const val ARG_OPEN_LEDGER_PARTY_ID = "open_ledger_party_id"
+
+        fun newInstanceForLedger(partyId: Int) = PartiesFragment().apply {
+            arguments = Bundle().apply { putInt(ARG_OPEN_LEDGER_PARTY_ID, partyId) }
+        }
     }
 }

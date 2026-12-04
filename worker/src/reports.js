@@ -288,6 +288,53 @@ export async function reportBalanceSheet(db, options = {}) {
   };
 }
 
+/** Current party sub-ledger balances, scoped to the active company. */
+export async function reportPartyBalances(db, options = {}) {
+  const { companyId, partyType } = options;
+  if (partyType !== 'customer' && partyType !== 'supplier') {
+    throw new InvalidReportPeriod('party_type must be customer or supplier');
+  }
+
+  // Match partyLedger(): natural receivables/payables increase from customer
+  // invoices and correctly directed opening balances, and reduce by receipts
+  // or supplier payments. Inactive parties remain here so outstanding balances
+  // never disappear when a master is deactivated.
+  const { results } = await db.prepare(`
+    WITH movements AS (
+      SELECT id AS party_id,
+        CASE
+          WHEN (party_type = 'customer' AND opening_balance_dir = 'dr')
+            OR (party_type = 'supplier' AND opening_balance_dir = 'cr')
+          THEN opening_balance_paise
+          ELSE -opening_balance_paise
+        END AS delta_paise
+      FROM parties
+      WHERE company_id = ? AND opening_balance_dir != 'none'
+      UNION ALL
+      SELECT party_id, amount_paise
+      FROM party_invoices
+      WHERE company_id = ?
+      UNION ALL
+      SELECT party_id, -amount_paise
+      FROM party_transactions
+      WHERE company_id = ?
+    ), balances AS (
+      SELECT party_id, SUM(delta_paise) AS outstanding_paise
+      FROM movements
+      GROUP BY party_id
+    )
+    SELECT p.id, p.code, p.name, p.party_type,
+           COALESCE(b.outstanding_paise, 0) AS outstanding_paise
+    FROM parties p
+    LEFT JOIN balances b ON b.party_id = p.id
+    WHERE p.company_id = ? AND p.party_type = ?
+      AND COALESCE(b.outstanding_paise, 0) != 0
+    ORDER BY ABS(COALESCE(b.outstanding_paise, 0)) DESC, p.name COLLATE NOCASE, p.id
+  `).bind(companyId, companyId, companyId, companyId, partyType).all();
+
+  return { party_type: partyType, parties: results };
+}
+
 export async function reportSalesRegister(db, options = {}) {
   const period = await reportPeriod(db, options);
   const saleCompany = options.companyId == null ? '' : ' AND s.company_id = ?';

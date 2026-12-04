@@ -272,10 +272,27 @@ object ReportRenderer {
         val contentWidth = pageWidth - margin * 2
         val ink = Color.rgb(24, 43, 56)
         val muted = Color.rgb(76, 96, 108)
-        val teal = Color.rgb(14, 112, 122)
+        val family = ReportPdfLayoutPolicy.family(report.kind)
+        val accent = when (family) {
+            ReportPdfLayoutPolicy.Family.LEDGER -> Color.rgb(22, 111, 119)
+            ReportPdfLayoutPolicy.Family.STATEMENT -> Color.rgb(37, 79, 120)
+            ReportPdfLayoutPolicy.Family.REGISTER -> Color.rgb(145, 82, 28)
+            ReportPdfLayoutPolicy.Family.TAX -> Color.rgb(103, 71, 145)
+            ReportPdfLayoutPolicy.Family.INVENTORY -> Color.rgb(43, 111, 73)
+            ReportPdfLayoutPolicy.Family.OPERATIONS -> Color.rgb(74, 94, 111)
+        }
+        val accentSurface = when (family) {
+            ReportPdfLayoutPolicy.Family.LEDGER -> Color.rgb(235, 246, 247)
+            ReportPdfLayoutPolicy.Family.STATEMENT -> Color.rgb(237, 243, 249)
+            ReportPdfLayoutPolicy.Family.REGISTER -> Color.rgb(250, 243, 234)
+            ReportPdfLayoutPolicy.Family.TAX -> Color.rgb(245, 240, 250)
+            ReportPdfLayoutPolicy.Family.INVENTORY -> Color.rgb(237, 247, 240)
+            ReportPdfLayoutPolicy.Family.OPERATIONS -> Color.rgb(240, 244, 247)
+        }
+        val teal = accent
         val line = Color.rgb(214, 225, 230)
         val surface = Color.rgb(247, 250, 251)
-        val tealSurface = Color.rgb(236, 246, 247)
+        val tealSurface = accentSurface
         val warningSurface = Color.rgb(255, 248, 231)
         val warningInk = Color.rgb(112, 76, 12)
         val errorSurface = Color.rgb(255, 241, 240)
@@ -351,7 +368,14 @@ object ReportRenderer {
             canvas.drawColor(Color.WHITE)
             canvas.drawRect(0f, 0f, pageWidth.toFloat(), 4f, tealPaint)
             canvas.drawText("HISAB", margin, 25f, brand)
-            val kicker = "BUSINESS REPORT"
+            val kicker = when (family) {
+                ReportPdfLayoutPolicy.Family.LEDGER -> "BOOKS & LEDGER"
+                ReportPdfLayoutPolicy.Family.STATEMENT -> "FINANCIAL STATEMENT"
+                ReportPdfLayoutPolicy.Family.REGISTER -> "TRANSACTION REGISTER"
+                ReportPdfLayoutPolicy.Family.TAX -> "GST COMPLIANCE"
+                ReportPdfLayoutPolicy.Family.INVENTORY -> "INVENTORY REPORT"
+                ReportPdfLayoutPolicy.Family.OPERATIONS -> "BUSINESS ACTIVITY"
+            }
             canvas.drawText(kicker, pageWidth - margin - reportKicker.measureText(kicker), 25f, reportKicker)
             companyLines.forEachIndexed { index, text ->
                 canvas.drawText(text, margin, companyTop + (index + 1) * companyLineHeight, companyPaint)
@@ -544,6 +568,85 @@ object ReportRenderer {
             y += 7f
         }
 
+        fun reportTable(rows: List<ReportRow>) {
+            val first = rows.firstOrNull() ?: return
+            val fieldLabels = first.fields.map { context.getString(it.label) }
+            if (rows.any { row -> row.fields.map { it.label } != first.fields.map { it.label } }) {
+                rows.forEach { reportRow(it) }
+                return
+            }
+            val columnCount = fieldLabels.size + 2
+            val weights = when {
+                columnCount <= 3 -> listOf(0.40f, 0.24f) + List(fieldLabels.size) { 0.36f / fieldLabels.size.coerceAtLeast(1) }
+                else -> listOf(0.31f, 0.21f) + List(fieldLabels.size) { 0.48f / fieldLabels.size.coerceAtLeast(1) }
+            }
+            val widths = weights.map { contentWidth * it }
+            val lefts = widths.runningFold(margin) { current, width -> current + width }.dropLast(1)
+            val headers = listOf(
+                when (report.kind) {
+                    BookReportKind.TRIAL_BALANCE -> context.getString(R.string.report_accounts)
+                    BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER -> context.getString(R.string.report_documents)
+                    BookReportKind.STOCK_SUMMARY, BookReportKind.STOCK_CATEGORY_SUMMARY,
+                    BookReportKind.LOW_STOCK -> context.getString(R.string.report_stock_items)
+                    else -> context.getString(R.string.report_accounts)
+                },
+                context.getString(R.string.report_pdf_column_details),
+            ) + fieldLabels
+            val cellPadding = 5f
+            val cellLineHeight = 10f
+            val headerHeight = maxOf(23f, headers.mapIndexed { index, text ->
+                wrapped(text, small, widths[index] - cellPadding * 2).size * cellLineHeight + 8f
+            }.maxOrNull() ?: 23f)
+
+            fun drawTableHeader() {
+                val canvas = page!!.canvas
+                canvas.drawRoundRect(margin, y, pageWidth - margin, y + headerHeight, 3f, 3f, tealSurfacePaint)
+                headers.forEachIndexed { index, text ->
+                    val lines = wrapped(text, small, widths[index] - cellPadding * 2)
+                    lines.forEachIndexed { line, value ->
+                        canvas.drawText(value, lefts[index] + cellPadding,
+                            y + 10f + line * cellLineHeight, brand)
+                    }
+                }
+                canvas.drawLine(margin, y + headerHeight, pageWidth - margin, y + headerHeight, border)
+                y += headerHeight
+            }
+
+            ensureSpace(headerHeight)
+            drawTableHeader()
+            rows.forEachIndexed { rowIndex, row ->
+                val detail = row.metadata.map { display(context, it) }.filter(String::isNotBlank).joinToString(" · ")
+                val values = listOf(display(context, row.title), detail) + row.fields.map { display(context, it.value) }
+                val wrappedCells = values.mapIndexed { index, text ->
+                    wrapped(text, if (index >= 2) value else body, widths[index] - cellPadding * 2)
+                }
+                val lineCount = wrappedCells.maxOf { it.size.coerceAtLeast(1) }
+                val rowHeight = maxOf(24f, 8f + lineCount * cellLineHeight)
+                if (ensureSpace(rowHeight + headerHeight)) drawTableHeader()
+                val top = y
+                val canvas = page!!.canvas
+                if (rowIndex % 2 == 1) {
+                    canvas.drawRect(margin, top, pageWidth - margin, top + rowHeight, surfacePaint)
+                }
+                values.forEachIndexed { index, _ ->
+                    val lines = wrappedCells[index]
+                    lines.forEachIndexed { lineIndex, text ->
+                        val baseline = top + 13f + lineIndex * cellLineHeight
+                        if (index >= 2) {
+                            val x = lefts[index] + widths[index] - cellPadding - value.measureText(text)
+                            canvas.drawText(text, x.coerceAtLeast(lefts[index] + cellPadding), baseline, value)
+                        } else {
+                            canvas.drawText(text, lefts[index] + cellPadding, baseline,
+                                if (index == 0) bold else small)
+                        }
+                    }
+                    if (index > 0) canvas.drawLine(lefts[index], top, lefts[index], top + rowHeight, divider)
+                }
+                canvas.drawLine(margin, top + rowHeight, pageWidth - margin, top + rowHeight, divider)
+                y += rowHeight
+            }
+        }
+
         try {
             if (report.notice != null) {
                 // Start lazily so a notice-only report still receives a header.
@@ -562,7 +665,8 @@ object ReportRenderer {
                 if (section.rows.isEmpty()) return@forEach
                 if (page == null) startPage()
                 sectionTitle(context.getString(section.title))
-                section.rows.forEach { reportRow(it) }
+                if (ReportPdfLayoutPolicy.usesTable(report.kind)) reportTable(section.rows)
+                else section.rows.forEach { reportRow(it) }
             }
             if (report.validationIssues.isNotEmpty()) {
                 if (page == null) startPage()

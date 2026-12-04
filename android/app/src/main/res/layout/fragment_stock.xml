@@ -42,6 +42,9 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/refresh_catalog"
             style="?attr/materialButtonOutlinedStyle"
+            app:icon="@drawable/ic_refresh"
+            app:iconGravity="textStart"
+            app:cornerRadius="12dp"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
@@ -50,7 +53,10 @@
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/create_item"
-            style="?attr/materialButtonOutlinedStyle"
+            style="?attr/materialButtonStyle"
+            app:icon="@drawable/ic_add"
+            app:iconGravity="textStart"
+            app:cornerRadius="12dp"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
@@ -62,6 +68,7 @@
     <com.google.android.material.button.MaterialButton
         android:id="@+id/stock_quick_actions"
         style="?attr/materialButtonOutlinedStyle"
+        app:cornerRadius="12dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
@@ -118,21 +125,15 @@
             android:textAllCaps="false"
             android:visibility="gone" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/bulk_add_stock"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="0"
-            android:text="@string/stock_bulk_add"
-            android:textAllCaps="false"
-            android:visibility="gone" />
     </LinearLayout>
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/view_inactive_items"
         style="?attr/materialButtonOutlinedStyle"
+        app:icon="@drawable/ic_archive"
+        app:iconGravity="textStart"
+        app:cornerRadius="12dp"
+        android:minHeight="48dp"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"

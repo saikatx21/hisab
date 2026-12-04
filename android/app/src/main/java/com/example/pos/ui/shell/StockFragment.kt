@@ -74,10 +74,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         uri?.let { previewStockReconciliation(it) }
     }
 
-    private val bulkAddStockLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri -> uri?.let { confirmBulkStockAddition(it) } }
-
     private var pendingTemplate: String? = null
     private val saveTemplateLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/csv"),
@@ -131,18 +127,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             } else {
                 launchDocumentPicker {
                     importStockLauncher.launch(arrayOf(
-                        "text/csv", "application/csv", "application/vnd.ms-excel",
-                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                    ))
-                }
-            }
-        }
-        b.bulkAddStock.setOnClickListener {
-            if (!PosApi.signedIn || !PosApi.canWriteInventory) {
-                Snackbar.make(b.root, R.string.stock_adjust_requires_admin, Snackbar.LENGTH_LONG).show()
-            } else {
-                launchDocumentPicker {
-                    bulkAddStockLauncher.launch(arrayOf(
                         "text/csv", "application/csv", "application/vnd.ms-excel",
                         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
                     ))
@@ -243,7 +227,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val groups = listOf(
             R.string.stock_tools_inventory to listOf(
                 StockQuickAction.ADJUST_STOCK,
-                StockQuickAction.ADD_STOCK,
                 StockQuickAction.RECONCILE_STOCK,
             ),
             R.string.stock_tools_catalogue to listOf(
@@ -269,6 +252,15 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     text = getString(action.label)
                     isAllCaps = false
                     minHeight = (48 * resources.displayMetrics.density).toInt()
+                    cornerRadius = (12 * resources.displayMetrics.density).toInt()
+                    iconPadding = (12 * resources.displayMetrics.density).toInt()
+                    iconSize = (20 * resources.displayMetrics.density).toInt()
+                    setIconResource(when (action) {
+                        StockQuickAction.STOCK_REPORTS -> R.drawable.ic_nav_books
+                        StockQuickAction.EXPORT_ITEMS -> R.drawable.ic_cloud
+                        else -> R.drawable.ic_nav_stock
+                    })
+                    iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START
                     setOnClickListener {
                         dialog.dismiss()
                         when (action) {
@@ -276,7 +268,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             StockQuickAction.ADJUST_STOCK -> b.adjustStock.performClick()
                             StockQuickAction.IMPORT_ITEMS -> b.importItems.performClick()
                             StockQuickAction.RECONCILE_STOCK -> b.importStock.performClick()
-                            StockQuickAction.ADD_STOCK -> b.bulkAddStock.performClick()
                             StockQuickAction.SCAN_ITEM -> launchStockBarcodeScan()
                             StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
                             StockQuickAction.EXPORT_ITEMS -> exportStockItems()
@@ -299,7 +290,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             AppShortcutAction.CREATE_ITEM -> b.createItem.performClick()
             AppShortcutAction.STOCK_ACTIONS -> showStockQuickActions()
             AppShortcutAction.ITEM_CATALOGUE -> b.catalogueSearch.requestFocus()
-            AppShortcutAction.ADD_STOCK -> b.bulkAddStock.performClick()
+            AppShortcutAction.ADD_STOCK -> b.importItems.performClick()
         }
     }
 
@@ -871,63 +862,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             .setMessage(message)
             .setPositiveButton(R.string.close, null)
             .show()
-    }
-
-    private fun confirmBulkStockAddition(uri: Uri) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val upload = withContext(Dispatchers.IO) {
-                    ImportFileReader.read(requireContext(), uri)
-                }
-                if (!isAdded) return@launch
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.stock_bulk_add_confirm_title)
-                    .setMessage(R.string.stock_bulk_add_confirm)
-                    .setNegativeButton(R.string.close, null)
-                    .setPositiveButton(R.string.stock_bulk_add_post) { _, _ ->
-                        postBulkStockAddition(upload)
-                    }
-                    .show()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showImportReport(getString(R.string.stock_import_failed, e.message ?: "could not read file"))
-            }
-        }
-    }
-
-    private fun postBulkStockAddition(upload: ImportFileReader.Upload) {
-        b.bulkAddStock.isEnabled = false
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                when (val result = withContext(Dispatchers.IO) {
-                    PosApi.importStock(upload.bytes, upload.contentType)
-                }) {
-                    is PosApi.StockImportResult.Ok -> {
-                        showImportReport(getString(
-                            R.string.stock_bulk_add_result,
-                            result.added,
-                            result.totalRows,
-                            result.errors,
-                        ))
-                        resetCatalogueFilters()
-                        refreshCatalog(showSuccess = false)
-                    }
-                    PosApi.StockImportResult.NotSignedIn ->
-                        showImportReport(getString(R.string.stock_adjust_requires_admin))
-                    PosApi.StockImportResult.NetworkError ->
-                        showImportReport(getString(R.string.stock_import_failed_network))
-                    is PosApi.StockImportResult.Rejected ->
-                        showImportReport(getString(R.string.stock_import_failed, result.message))
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                showImportReport(getString(R.string.stock_import_failed, e.message ?: "could not post stock"))
-            } finally {
-                b.bulkAddStock.isEnabled = true
-            }
-        }
     }
 
     private fun previewStockReconciliation(uri: Uri) {

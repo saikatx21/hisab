@@ -207,6 +207,24 @@ class ShellActivity : AppCompatActivity() {
             .commit()
     }
 
+    fun openPartyBalanceBreakdown(partyType: String) {
+        if (partyType != "customer" && partyType != "supplier") return
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, PartyBalanceBreakdownFragment.newInstance(partyType), TAG_PARTY_BALANCES)
+            .addToBackStack(TAG_PARTY_BALANCES)
+            .commit()
+    }
+
+    /** Open the established interactive party ledger from a dashboard balance row. */
+    fun openPartyLedger(partyId: Int) {
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, PartiesFragment.newInstanceForLedger(partyId), TAG_PARTY_LEDGER_DRILLDOWN)
+            .addToBackStack(TAG_PARTY_LEDGER_DRILLDOWN)
+            .commit()
+    }
+
     /** Push the combined item/party search screen, reached from the Home entry row. */
     fun openSearch() {
         if (supportFragmentManager.findFragmentByTag(TAG_SEARCH) != null) return
@@ -436,6 +454,8 @@ class ShellActivity : AppCompatActivity() {
         const val KEY_ROOT_WARNING_SHOWN = "root_warning_shown"
         const val TAG_SERVICES = "services_workspace"
         const val TAG_PARTIES = "parties_workspace"
+        const val TAG_PARTY_BALANCES = "party_balance_breakdown"
+        const val TAG_PARTY_LEDGER_DRILLDOWN = "party_ledger_drilldown"
         const val TAG_SEARCH = "global_search"
         const val TAG_PARTY_DETAILS = "party_details_workspace"
         const val TAG_ITEM_DETAILS = "item_details_workspace"

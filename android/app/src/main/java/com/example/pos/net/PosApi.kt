@@ -1617,6 +1617,8 @@ object PosApi {
         val groupId: Int? = null,
     )
 
+    data class PartyBalance(val party: Party, val outstandingPaise: Long)
+
     data class PartyGroup(
         val id: Int,
         val name: String,
@@ -1643,6 +1645,34 @@ object PosApi {
                         gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
                         phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
                         groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Read server-calculated current debtor/creditor balances for dashboard drill-down. */
+    fun fetchPartyBalances(partyType: String): List<PartyBalance>? {
+        if (partyType != "customer" && partyType != "supplier") return null
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/reports/party-balances?party_type=$partyType")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val rows = JSONObject(res.body?.string().orEmpty()).optJSONArray("parties") ?: JSONArray()
+                List(rows.length()) { i ->
+                    val row = rows.getJSONObject(i)
+                    PartyBalance(
+                        party = Party(
+                            id = row.optInt("id"),
+                            code = row.optString("code", ""),
+                            name = row.optString("name", ""),
+                            partyType = row.optString("party_type", partyType),
+                            gstin = null,
+                            phone = null,
+                        ),
+                        outstandingPaise = row.optLong("outstanding_paise"),
                     )
                 }
             }

@@ -1,6 +1,7 @@
 package com.example.pos
 
 import com.example.pos.ui.shell.ReportPdfLayoutPolicy
+import com.example.pos.ui.shell.BookReportKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,5 +34,19 @@ class ReportPdfLayoutPolicyTest {
             ReportPdfLayoutPolicy.fieldRowHeight(labelLines = 3, valueLines = 2),
             0.01f,
         )
+    }
+
+    @Test
+    fun reportFamiliesHaveDistinctVisualIdentitiesAndDenseReportsUseTables() {
+        assertEquals(ReportPdfLayoutPolicy.Family.REGISTER, ReportPdfLayoutPolicy.family(BookReportKind.SALES_REGISTER))
+        assertEquals(ReportPdfLayoutPolicy.Family.STATEMENT, ReportPdfLayoutPolicy.family(BookReportKind.BALANCE_SHEET))
+        assertEquals(ReportPdfLayoutPolicy.Family.TAX, ReportPdfLayoutPolicy.family(BookReportKind.GSTR1))
+        assertEquals(ReportPdfLayoutPolicy.Family.INVENTORY, ReportPdfLayoutPolicy.family(BookReportKind.STOCK_SUMMARY))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.TRIAL_BALANCE))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.SALES_REGISTER))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.STOCK_SUMMARY))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.CASH_BOOK))
+        assertTrue(!ReportPdfLayoutPolicy.usesTable(BookReportKind.PROFIT_LOSS))
+        assertTrue(!ReportPdfLayoutPolicy.usesTable(BookReportKind.STOCK_DETAIL))
     }
 }
