@@ -2,7 +2,7 @@
 
 **Canvas:** No Design canvas tool was available; HTML artboards are the live design record. Open `designs/round-1/pos-directions-index.html` (serve from the repository root with a local static server if needed).
 **Design system:** Locked in `design-system.md`; prototype tokens in `design-tokens.css`.
-**Current round:** Round 5 · Home B and Dashboard B selected; dashboard implementation is in place, with Android build verification pending.
+**Current round:** Round 9 · align Android, browser clients, tokens, and preview with designs/theme-round-7/theme.md; preserve behavior and existing theme modes.
 **UX handoff:** `design-brief.md` and `ux-brief.md` (approved).
 
 ## Round 1 · Directions
@@ -74,3 +74,27 @@ PDF export uses Android's existing `android.graphics.pdf.PdfDocument`. `ReportRe
 ## Earlier POS/Home-only artifacts
 
 Existing files under `designs/final/`, `designs/round-5/`, `design-system.md`, and `design-tokens.css` are historical for the narrower POS/Home redesign and are not the locked system for this full-app redesign.
+
+
+## Round 6 · Theme refresh directions
+
+The user reported that Light mode feels weak because theme changes mostly affect the app gradient. Reopened the color direction while preserving Navi, Light/Dark/System, current palette selection support, and core behavior. Created three standalone previews in designs/theme-round-6/: A · Deep Teal Ledger, B · Field Sage, C · Market Clay. Each includes the same Home workbench and a Light/Dark toggle for comparison.
+
+**Outcome:** Rejected by the user. These previews were too generic and did not fit the requested visual quality. No app tokens were changed in that round.
+
+
+## Round 7 · Premium and bold variations
+
+The user rejected all Round 6 directions as missing on palette, layout, and overall feel, then selected both Premium/Polished and Bright/Bold. Created three new Home workbench variations in designs/theme-round-7/: Premium with a pop (premium-led), Polished energy (balanced), and Bright counter (bold-led). Each uses the bundled Navi fonts, distinctive layout styling, and light/dark comparison.
+
+**Outcome:** Rejected by the user. The user clarified that they want an original, coordinated, interactive Hisab design, not copied app layouts or another palette-only mockup.
+
+
+## Round 8 · Build the real theme system
+
+The user clarified: create an original design that looks polished, feels interactive, and places controls with the features they serve. Do not copy another app. Updated the six Android light palettes with high-contrast semantic roles, applied global Navi typography and Material button/card styles, made Home sale/search actions clearer and interactive, and added matching shared styles to browser POS/Admin/Reports. Existing modes, palettes, routes and business behavior are preserved. XML resources parse and light/dark text/action contrasts exceed 4.5:1. Worker unit suite: 689/690; its sole failure is the unrelated pre-existing uncommitted bank-account field-encryption assertion. Android unit tests/build and on-device visual verification remain pending because Java/Gradle are unavailable in this checkout.
+
+
+## Round 9 · Apply the supplied theme definition
+
+Aligned the active Android and browser palettes with designs/theme-round-7/theme.md: Fresh Finance is the default, with Teal / Sky / Coral, Navy / Gold / Emerald, Indigo / Sky / Yellow, and Charcoal / Blue / Yellow as alternatives. Added palette-specific Android role attributes for accent, pending, and readable credit/debit/pending text; status bar backgrounds now track the selected surface. Updated the interactive Home/Stock preview and web token sheet to use the exact light palette values, semantic status chips, and named palette choices. Navi font and the existing business flows remain unchanged. Android behavior, APIs, data, and accounting logic are untouched. XML parsing, preview JavaScript syntax, and git diff --check pass. Android Gradle build remains unavailable on this machine.

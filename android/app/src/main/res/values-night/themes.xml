@@ -3,10 +3,17 @@
     <style name="Theme.Hisab" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:fontFamily">@font/navi_body_regular</item>
         <item name="fontFamily">@font/navi_body_regular</item>
+        <item name="materialButtonStyle">@style/Widget.Hisab.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.Hisab.Button.Outlined</item>
         <item name="hisabSurfaceBase">@color/palette_hisab_surface_base</item>
         <item name="hisabNavyDeep">@color/palette_hisab_brand_navy_deep</item>
         <item name="hisabSuccess">@color/palette_hisab_success</item>
         <item name="hisabDanger">@color/palette_hisab_danger</item>
+        <item name="hisabPending">@color/palette_hisab_pending</item>
+        <item name="hisabAccent">@color/palette_hisab_accent</item>
+        <item name="hisabCreditText">@color/palette_hisab_success_text</item>
+        <item name="hisabDebitText">@color/palette_hisab_danger_text</item>
+        <item name="hisabPendingText">@color/palette_hisab_pending_text</item>
         <item name="hisabProductPlaceholder">@color/palette_hisab_product_placeholder</item>
         <item name="hisabProductInitial">@color/palette_hisab_product_initial</item>
         <item name="hisabCartSelected">@color/palette_hisab_cart_selected</item>
@@ -25,7 +32,7 @@
         <item name="colorOnSurfaceVariant">@color/palette_hisab_text_secondary</item>
         <item name="colorOutline">@color/palette_hisab_border</item>
         <item name="android:windowBackground">@color/palette_hisab_surface_base</item>
-        <item name="android:statusBarColor">@color/palette_hisab_brand_navy_deep</item>
+        <item name="android:statusBarColor">@color/palette_hisab_surface_base</item>
         <item name="android:navigationBarColor">@color/palette_hisab_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>

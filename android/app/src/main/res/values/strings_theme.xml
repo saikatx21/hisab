@@ -7,10 +7,10 @@
     <string name="theme_appearance_title">Appearance</string>
     <string name="theme_done">Done</string>
 
-    <string name="palette_hisab">Hisab Navy / Teal</string>
-    <string name="palette_ocean">Ocean Blue</string>
-    <string name="palette_forest">Forest Emerald</string>
-    <string name="palette_saffron">Saffron Amber</string>
+    <string name="palette_hisab">Fresh Finance</string>
+    <string name="palette_ocean">Teal, Sky, Coral</string>
+    <string name="palette_forest">Navy, Gold, Emerald</string>
+    <string name="palette_saffron">Indigo, Sky, Yellow</string>
     <string name="palette_plum">Plum Violet</string>
-    <string name="palette_graphite">Graphite</string>
+    <string name="palette_graphite">Charcoal, Blue, Yellow</string>
 </resources>

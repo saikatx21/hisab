@@ -1,18 +1,19 @@
-/* Hisab Full-App UI reference tokens. See design-system.md. */
+/* Hisab design tokens follow designs/theme-round-7/theme.md. Navi remains bundled. */
 @font-face{font-family:NaviHeadline;src:url('web/assets/fonts/Navi_Headline_Regular%20(1).ttf') format('truetype');font-weight:400;font-display:swap}
 @font-face{font-family:NaviBody;src:url('web/assets/fonts/Navi_Body_Regular%20(1).ttf') format('truetype');font-weight:400;font-display:swap}
 @font-face{font-family:NaviBody;src:url('web/assets/fonts/Navi_Body_DemiBold.ttf') format('truetype');font-weight:600 800;font-display:swap}
-:root{
-  --hisab-canvas:#F5F3E9;--hisab-surface:#FFFFFF;--hisab-surface-raised:#F7F5EA;
-  --hisab-text:#101B19;--hisab-text-muted:#59645E;--hisab-border:#DEDCCF;
-  --hisab-action:#FFD84D;--hisab-action-text:#101B19;--hisab-action-secondary:#B74320;
-  --hisab-success:#145A3D;--hisab-success-surface:#E4F3E8;
-  --hisab-pending:#6A4C00;--hisab-pending-surface:#FFF1BE;
-  --hisab-error:#922B1D;--hisab-error-surface:#FFEBE7;
-  --hisab-space-1:4px;--hisab-space-2:8px;--hisab-space-3:12px;
-  --hisab-space-4:16px;--hisab-space-5:24px;--hisab-space-6:32px;
-  --hisab-radius-control:10px;--hisab-radius-card:14px;--hisab-radius-pill:999px;
-  --hisab-target-min:44px;
-  font-family:NaviBody,'Segoe UI',sans-serif;color:var(--hisab-text);background:var(--hisab-canvas)
+:root,:root[data-theme="fresh-finance"]{
+ color-scheme:light;--hisab-primary:#1D4ED8;--hisab-secondary:#0EA5E9;--hisab-accent:#F59E0B;
+ --hisab-credit:#16A34A;--hisab-debit:#DC2626;--hisab-pending:#D97706;--hisab-page:#F8FAFC;
+ --hisab-surface:#FFFFFF;--hisab-border:#E2E8F0;--hisab-text:#0F172A;--hisab-text-muted:#64748B;--hisab-on-primary:#FFFFFF;
+ --hisab-credit-bg:#DCFCE7;--hisab-credit-text:#14532D;--hisab-debit-bg:#FEE2E2;--hisab-debit-text:#7F1D1D;--hisab-pending-bg:#FEF3C7;--hisab-pending-text:#78350F;
+ --hisab-surface-raised:#F1F5F9;--hisab-primary-soft:#EFF6FF;--hisab-primary-dark:#1E40AF;
+ --hisab-space-1:4px;--hisab-space-2:8px;--hisab-space-3:12px;--hisab-space-4:16px;--hisab-space-5:24px;--hisab-space-6:32px;
+ --hisab-radius-control:12px;--hisab-radius-card:18px;--hisab-radius-pill:999px;--hisab-target-min:48px;
+ font-family:NaviBody,"Segoe UI",sans-serif;color:var(--hisab-text);background:var(--hisab-page)
 }
+:root[data-theme="teal-coral"]{--hisab-primary:#0F766E;--hisab-secondary:#38BDF8;--hisab-accent:#F97316;--hisab-credit:#22C55E;--hisab-debit:#E11D48;--hisab-pending:#EA580C;--hisab-page:#F0FDFA;--hisab-surface:#FFFFFF;--hisab-border:#CCFBF1;--hisab-text:#134E4A;--hisab-text-muted:#5E7C7A;--hisab-on-primary:#FFFFFF;--hisab-credit-bg:#DCFCE7;--hisab-credit-text:#14532D;--hisab-debit-bg:#FFE4E6;--hisab-debit-text:#881337;--hisab-pending-bg:#FFEDD5;--hisab-pending-text:#7C2D12;--hisab-surface-raised:#E6FFFB;--hisab-primary-soft:#CCFBF1;--hisab-primary-dark:#115E59}
+:root[data-theme="navy-gold"]{--hisab-primary:#0B1F3A;--hisab-secondary:#2563EB;--hisab-accent:#D4A017;--hisab-credit:#059669;--hisab-debit:#BE123C;--hisab-pending:#B45309;--hisab-page:#F9FAFB;--hisab-surface:#FFFFFF;--hisab-border:#E5E7EB;--hisab-text:#0B1F3A;--hisab-text-muted:#6B7280;--hisab-on-primary:#FFFFFF;--hisab-credit-bg:#D1FAE5;--hisab-credit-text:#064E3B;--hisab-debit-bg:#FFE4E6;--hisab-debit-text:#881337;--hisab-pending-bg:#FDF3CC;--hisab-pending-text:#5C4400;--hisab-surface-raised:#F3F4F6;--hisab-primary-soft:#EFF6FF;--hisab-primary-dark:#08182D}
+:root[data-theme="indigo-sky"]{--hisab-primary:#4338CA;--hisab-secondary:#38BDF8;--hisab-accent:#FACC15;--hisab-credit:#16A34A;--hisab-debit:#EF4444;--hisab-pending:#CA8A04;--hisab-page:#F5F7FF;--hisab-surface:#FFFFFF;--hisab-border:#E0E7FF;--hisab-text:#1E1B4B;--hisab-text-muted:#6366A0;--hisab-on-primary:#FFFFFF;--hisab-credit-bg:#DCFCE7;--hisab-credit-text:#14532D;--hisab-debit-bg:#FEE2E2;--hisab-debit-text:#7F1D1D;--hisab-pending-bg:#FEF9C3;--hisab-pending-text:#713F12;--hisab-surface-raised:#EEF2FF;--hisab-primary-soft:#E0E7FF;--hisab-primary-dark:#312E81}
+:root[data-theme="charcoal-blue"]{--hisab-primary:#1F2937;--hisab-secondary:#2563EB;--hisab-accent:#EAB308;--hisab-credit:#16A34A;--hisab-debit:#DC2626;--hisab-pending:#CA8A04;--hisab-page:#F9FAFB;--hisab-surface:#FFFFFF;--hisab-border:#E5E7EB;--hisab-text:#111827;--hisab-text-muted:#6B7280;--hisab-on-primary:#FFFFFF;--hisab-credit-bg:#DCFCE7;--hisab-credit-text:#14532D;--hisab-debit-bg:#FEE2E2;--hisab-debit-text:#7F1D1D;--hisab-pending-bg:#FEF9C3;--hisab-pending-text:#713F12;--hisab-surface-raised:#F3F4F6;--hisab-primary-soft:#E5E7EB;--hisab-primary-dark:#111827}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}

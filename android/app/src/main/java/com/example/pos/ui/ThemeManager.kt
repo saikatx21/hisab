@@ -28,19 +28,18 @@ class ThemeManager(context: Context) {
         @ColorRes val swatchColorRes: Int,
         @StyleRes val themeRes: Int,
     ) {
-        HISAB(R.string.palette_hisab, R.color.palette_hisab_brand_teal, R.style.Theme_Hisab),
-        OCEAN(R.string.palette_ocean, R.color.palette_ocean_brand_teal, R.style.Theme_Hisab_Ocean),
-        FOREST(R.string.palette_forest, R.color.palette_forest_brand_teal, R.style.Theme_Hisab_Forest),
-        SAFFRON(R.string.palette_saffron, R.color.palette_saffron_brand_teal, R.style.Theme_Hisab_Saffron),
-        PLUM(R.string.palette_plum, R.color.palette_plum_brand_teal, R.style.Theme_Hisab_Plum),
-        GRAPHITE(R.string.palette_graphite, R.color.palette_graphite_brand_teal, R.style.Theme_Hisab_Graphite),
+        FRESH_FINANCE(R.string.palette_hisab, R.color.palette_hisab_brand_navy, R.style.Theme_Hisab),
+        TEAL_CORAL(R.string.palette_ocean, R.color.palette_ocean_brand_navy, R.style.Theme_Hisab_Ocean),
+        NAVY_GOLD(R.string.palette_forest, R.color.palette_forest_brand_navy, R.style.Theme_Hisab_Forest),
+        INDIGO_SKY(R.string.palette_saffron, R.color.palette_saffron_brand_navy, R.style.Theme_Hisab_Saffron),
+        CHARCOAL_BLUE(R.string.palette_graphite, R.color.palette_graphite_brand_navy, R.style.Theme_Hisab_Graphite),
     }
 
     val themeMode: ThemeMode
         get() = parseMode(preferences.getString(KEY_MODE, ThemeMode.SYSTEM.name))
 
     val palette: Palette
-        get() = parsePalette(preferences.getString(KEY_PALETTE, Palette.HISAB.name))
+        get() = parsePalette(preferences.getString(KEY_PALETTE, Palette.FRESH_FINANCE.name))
 
     /** Apply before Activity content is inflated so relaunches never flash a wrong theme. */
     fun apply() {
@@ -93,9 +92,17 @@ class ThemeManager(context: Context) {
             value?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM
 
-        internal fun parsePalette(value: String?): Palette =
-            value?.let { runCatching { Palette.valueOf(it) }.getOrNull() }
-                ?: Palette.HISAB
+        internal fun parsePalette(value: String?): Palette {
+            val saved = value?.trim()?.uppercase() ?: return Palette.FRESH_FINANCE
+            return when (saved) {
+                "HISAB" -> Palette.FRESH_FINANCE
+                "OCEAN" -> Palette.TEAL_CORAL
+                "FOREST" -> Palette.NAVY_GOLD
+                "SAFFRON", "PLUM" -> Palette.INDIGO_SKY
+                "GRAPHITE" -> Palette.CHARCOAL_BLUE
+                else -> runCatching { Palette.valueOf(saved) }.getOrDefault(Palette.FRESH_FINANCE)
+            }
+        }
 
         internal fun nightModeFor(mode: ThemeMode): Int = when (mode) {
             ThemeMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO

@@ -1,6 +1,6 @@
 # Hisab — Full-App UI Design Handoff
 
-**Status:** UX handoff approved. POS hero and design system are approved. Home B and Dashboard B are selected; Dashboard B's added finance figures and illustrative sales graph are ready for review.
+**Status:** Full-app UX handoff approved. Follow the supplied theme.md for its five palettes and financial color roles, with Navi type and original Hisab layouts; no third-party screen layout is copied.
 
 ## POS and Stock extensions approved — 2026-12-03
 
@@ -113,3 +113,10 @@ Use plain, brief, specific language. State what happened, what did not, and the 
 - Which logo/mark presentation should remain?
 - What are the current sale-flow tap and elapsed-time baselines?
 - After the POS hero, which secondary-role workflow should receive the next detailed UI pass?
+
+
+## Theme and interaction direction — 2026-12-04
+
+- Light mode uses a clear neutral canvas, white working surfaces, deep readable text, a strong palette action color, and a bright accent reserved for emphasis. Dark mode retains its separate dark surfaces and tonal accents. All six palette choices and Light/Dark/System modes remain available.
+- Controls, labels, card surfaces, navigation states, and feedback respond to the selected palette, not only the Home header. Use Navi across Android and web.
+- Place each action beside its related task and make the main next step obvious; preserve current routes, roles, data, and transaction behavior.

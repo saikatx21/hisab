@@ -19,8 +19,7 @@
         app:boxCornerRadiusBottomStart="12dp"
         app:boxCornerRadiusTopEnd="12dp"
         app:boxCornerRadiusTopStart="12dp"
-        app:startIconDrawable="@android:drawable/ic_menu_camera"
-        app:startIconContentDescription="@string/scan_barcode_action"
+        app:startIconDrawable="@android:drawable/ic_menu_search"
         app:endIconMode="clear_text">
 
         <com.google.android.material.textfield.TextInputEditText

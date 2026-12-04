@@ -166,7 +166,7 @@
         android:paddingTop="8dp"
         android:paddingEnd="12dp"
         android:paddingBottom="8dp"
-        android:textColor="@color/color_danger"
+        android:textColor="@color/color_text_primary"
         android:textSize="14sp"
         android:visibility="gone" />
 

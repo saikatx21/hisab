@@ -96,7 +96,7 @@
             android:minWidth="0dp"
             android:paddingHorizontal="0dp"
             android:text="×"
-            android:textColor="@color/color_danger"
+            android:textColor="@color/color_text_secondary"
             android:textSize="20sp" />
     </LinearLayout>
 </LinearLayout>

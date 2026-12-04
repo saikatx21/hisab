@@ -1,30 +1,26 @@
 # Hisab · Full-App Design System
 
-**Status:** Phase 3 Round 4 · locked from the user-approved Compact Ledger POS screens. Applies to Android and browser POS, Admin, and Reports as screens are approved in Round 5.
-**Reference screens:** `designs/round-1/full-app-variants/c-craft-compact-ledger.html` and `c-craft-order-preview.html`.
+**Status:** Full-app implementation direction aligned to the supplied theme.md. Fresh Finance is the default; four named alternatives preserve the same semantic roles. Applies across Android and browser POS, Admin, and Reports.
+**Reference:** Existing Hisab tasks, Navi typefaces, approved Home/POS flows, and the supplied theme definition; no third-party screen layout is copied.
 **Font:** bundled Navi family. No font dependency or framework change.
 
 ## Foundations
 
 ### Color roles
 
-Use semantic roles, not hard-coded colors in new UI. The selected POS screen establishes a warm paper background, white surfaces, dark ink, muted supporting text, and a golden action accent. Reuse these roles across layouts while keeping each existing theme mode and palette selectable.
+Use the exact light-mode palettes and roles from designs/theme-round-7/theme.md. The first theme, Fresh Finance, is the default. Settings exposes Fresh Finance, Teal / Sky / Coral, Navy / Gold / Emerald, Indigo / Sky / Yellow, and Charcoal / Blue / Yellow.
 
-| Role | Light reference | Use |
-|---|---|---|
-| Canvas | `#F5F3E9` | Main page background |
-| Surface | `#FFFFFF` | Fields, rows, cards, navigation |
-| Surface raised | `#F7F5EA` | Quiet selected/secondary controls |
-| Text primary | `#101B19` | Main text and high-priority actions |
-| Text secondary | `#59645E` | Hints, metadata, supporting labels |
-| Border | `#DEDCCF` | Fine separators and control outlines |
-| Action | `#FFD84D` | Primary action and selected add affordance, with dark text |
-| Action secondary | `#B74320` | Emphasis, focus indicator, secondary links |
-| Success | `#145A3D` on `#E4F3E8` | Confirmed/saved state |
-| Pending | `#6A4C00` on `#FFF1BE` | Queued or waiting state; never implies posted |
-| Error | `#922B1D` on `#FFEBE7` | Rejected, invalid, or failed state |
+| Role | Use |
+|---|---|
+| Primary / on-primary | Main actions, selected navigation, and readable text on primary controls. |
+| Secondary | Supporting links and secondary controls; not the primary charge action. |
+| Accent / pending | Amber and yellow are reserved for pending, due, and warning states. |
+| Credit | Credit, received amounts, and profit only. |
+| Debit | Debit, paid-out amounts, and loss only; never use red for buttons. |
+| Page / surface / border | Canvas, working surfaces, and visible control boundaries. |
+| Text / muted text | Main data and supporting labels at accessible contrast. |
 
-The table defines the Hisab light reference. Existing dark mode and all six palettes remain supported; map their existing theme values to the same semantic roles rather than forcing the light values into them. Check contrast in each retained combination during implementation.
+Generic success and error messages use neutral text with explicit labels/icons; do not reuse financial colors for decorative buttons or generic feedback. Dark mode uses separate dark surfaces and contrast-adjusted semantic tones while preserving each palette's hue.
 
 ### Typography
 
@@ -37,7 +33,7 @@ The table defines the Hisab light reference. Existing dark mode and all six pale
 ### Spacing, shape, and elevation
 
 - Base spacing: 4px; scale: 4, 8, 12, 16, 24, 32.
-- Control radius: 8–11px; card radius: 12–16px; pill shape only for status and category chips.
+- Control radius: 12–14px; card radius: 16–18px; pill shape only for status and category chips.
 - Prefer thin borders and spacing to nested cards. Use elevation only for floating/docked actions and modal layers.
 - Touch targets: at least 48dp Android and 44px web for dense controls; prefer 48dp for primary actions and item selection.
 
@@ -47,12 +43,12 @@ Use the existing native vector icons where suitable. Icons use a consistent outl
 
 ## Core components
 
-- **Primary action:** dark ink or palette action fill with readable contrast; one dominant action per screen. Keep the label explicit and include amount where relevant.
+- **Primary action:** saturated palette fill with readable contrast; one dominant action per screen and close to the data or task it affects. Keep the label explicit and include amount where relevant.
 - **Secondary action:** surface or transparent background with a fine border; do not compete with the primary action.
 - **Search/input:** white or theme surface, fine border, visible focus ring, persistent label or accessible name. Scan is secondary to text search in the hawker flow.
 - **Item row:** name and unit first, price aligned consistently, one clear add target, selected quantity visible where relevant.
 - **Selected-item preview:** distinct review step before charging, with item name, quantity controls, line amount, total, and a clear return to item selection.
-- **Navigation:** retain existing Android navigation behavior and web security gates. Use a clear selected state and keep labels short; POS destination is “Sale.”
+- **Navigation:** retain Home · Stock · Dashboard · Books · More on Android, and existing web security gates. Start sale is launched from Home. Use clear selected states and label every action.
 - **Status notice:** semantic icon/color plus plain text. Distinguish loading, empty, no-match, saved, queued/pending, rejected, and stale states. Color alone never conveys the result.
 - **Dialog/bottom sheet:** use for a consequential decision or compact task only. Prefer an inline recovery path when it preserves context.
 

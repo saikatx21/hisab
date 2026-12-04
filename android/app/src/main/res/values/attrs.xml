@@ -5,6 +5,11 @@
     <attr name="hisabNavyDeep" format="color" />
     <attr name="hisabSuccess" format="color" />
     <attr name="hisabDanger" format="color" />
+    <attr name="hisabPending" format="color" />
+    <attr name="hisabAccent" format="color" />
+    <attr name="hisabCreditText" format="color" />
+    <attr name="hisabDebitText" format="color" />
+    <attr name="hisabPendingText" format="color" />
     <attr name="hisabProductPlaceholder" format="color" />
     <attr name="hisabProductInitial" format="color" />
     <attr name="hisabCartSelected" format="color" />

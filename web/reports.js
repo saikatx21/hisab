@@ -349,7 +349,7 @@ var Reports = (function () {
     rows.push('<tr class="subtotal"><td style="padding-left:18px; font-weight:600;">Total Operating Expenses (IV)</td><td class="r" style="font-weight:600;">' + formatRupees(totalExpenses) + '</td><td></td></tr>');
 
     // Section V: Net Profit / Loss
-    rows.push('<tr class="total"><td style="font-weight:700; font-size:14px;">V. NET PROFIT / (LOSS) FOR THE PERIOD (III - IV)</td><td class="r" style="font-weight:700; font-size:14px;' + (netProfit >= 0 ? 'color:var(--ok);' : 'color:var(--bad);') + '">' + formatRupees(netProfit) + '</td><td></td></tr>');
+    rows.push('<tr class="total"><td style="font-weight:700; font-size:14px;">V. NET PROFIT / (LOSS) FOR THE PERIOD (III - IV)</td><td class="r" style="font-weight:700; font-size:14px;' + (netProfit >= 0 ? 'color:var(--credit-text);' : 'color:var(--debit-text);') + '">' + formatRupees(netProfit) + '</td><td></td></tr>');
 
     $('pl-items').innerHTML = rows.join('');
   }

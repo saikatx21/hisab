@@ -565,9 +565,9 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.getColor(
                 this,
                 when {
-                    isError -> R.color.color_danger
-                    isPending -> R.color.color_brand_teal_dark
-                    else -> R.color.color_success
+                    isError -> R.color.color_text_primary
+                    isPending -> R.color.color_pending
+                    else -> R.color.color_text_primary
                 },
             ),
         )
@@ -1306,11 +1306,11 @@ class MainActivity : AppCompatActivity() {
         when {
             failed > 0 -> {
                 b.syncStatus.text = "$failed sale(s) REJECTED · not recorded on the server"
-                b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_danger))
+                b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_text_primary))
             }
             pending > 0 -> {
                 b.syncStatus.text = "$pending sale(s) waiting to sync"
-                b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_text_secondary))
+                b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_pending))
             }
             else -> {
                 b.syncStatus.text = "Sales queue · all recorded or empty"

@@ -3,6 +3,8 @@
     <style name="Theme.Hisab" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:fontFamily">@font/navi_body_regular</item>
         <item name="fontFamily">@font/navi_body_regular</item>
+        <item name="materialButtonStyle">@style/Widget.Hisab.Button</item>
+        <item name="materialButtonOutlinedStyle">@style/Widget.Hisab.Button.Outlined</item>
         <item name="hisabSurfaceBase">@color/palette_hisab_surface_base</item>
         <item name="hisabNavyDeep">@color/palette_hisab_brand_navy_deep</item>
         <item name="hisabSuccess">@color/palette_hisab_success</item>
@@ -11,6 +13,11 @@
         <item name="hisabProductInitial">@color/palette_hisab_product_initial</item>
         <item name="hisabCartSelected">@color/palette_hisab_cart_selected</item>
         <item name="hisabScrim">@color/palette_hisab_scrim</item>
+        <item name="hisabAccent">@color/palette_hisab_accent</item>
+        <item name="hisabPending">@color/palette_hisab_pending</item>
+        <item name="hisabCreditText">@color/palette_hisab_success_text</item>
+        <item name="hisabDebitText">@color/palette_hisab_danger_text</item>
+        <item name="hisabPendingText">@color/palette_hisab_pending_text</item>
         <item name="colorPrimary">@color/palette_hisab_brand_navy</item>
         <item name="colorOnPrimary">@color/palette_hisab_text_on_brand</item>
         <item name="colorSecondary">@color/palette_hisab_brand_teal</item>
@@ -25,7 +32,7 @@
         <item name="colorOnSurfaceVariant">@color/palette_hisab_text_secondary</item>
         <item name="colorOutline">@color/palette_hisab_border</item>
         <item name="android:windowBackground">@color/palette_hisab_surface_base</item>
-        <item name="android:statusBarColor">@color/palette_hisab_brand_navy_deep</item>
+        <item name="android:statusBarColor">@color/palette_hisab_surface_base</item>
         <item name="android:navigationBarColor">@color/palette_hisab_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
@@ -40,6 +47,11 @@
         <item name="hisabProductInitial">@color/palette_ocean_product_initial</item>
         <item name="hisabCartSelected">@color/palette_ocean_cart_selected</item>
         <item name="hisabScrim">@color/palette_ocean_scrim</item>
+        <item name="hisabAccent">@color/palette_ocean_accent</item>
+        <item name="hisabPending">@color/palette_ocean_pending</item>
+        <item name="hisabCreditText">@color/palette_ocean_success_text</item>
+        <item name="hisabDebitText">@color/palette_ocean_danger_text</item>
+        <item name="hisabPendingText">@color/palette_ocean_pending_text</item>
         <item name="colorPrimary">@color/palette_ocean_brand_navy</item>
         <item name="colorOnPrimary">@color/palette_ocean_text_on_brand</item>
         <item name="colorSecondary">@color/palette_ocean_brand_teal</item>
@@ -54,7 +66,7 @@
         <item name="colorOnSurfaceVariant">@color/palette_ocean_text_secondary</item>
         <item name="colorOutline">@color/palette_ocean_border</item>
         <item name="android:windowBackground">@color/palette_ocean_surface_base</item>
-        <item name="android:statusBarColor">@color/palette_ocean_brand_navy_deep</item>
+        <item name="android:statusBarColor">@color/palette_ocean_surface_base</item>
         <item name="android:navigationBarColor">@color/palette_ocean_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
@@ -69,6 +81,11 @@
         <item name="hisabProductInitial">@color/palette_forest_product_initial</item>
         <item name="hisabCartSelected">@color/palette_forest_cart_selected</item>
         <item name="hisabScrim">@color/palette_forest_scrim</item>
+        <item name="hisabAccent">@color/palette_forest_accent</item>
+        <item name="hisabPending">@color/palette_forest_pending</item>
+        <item name="hisabCreditText">@color/palette_forest_success_text</item>
+        <item name="hisabDebitText">@color/palette_forest_danger_text</item>
+        <item name="hisabPendingText">@color/palette_forest_pending_text</item>
         <item name="colorPrimary">@color/palette_forest_brand_navy</item>
         <item name="colorOnPrimary">@color/palette_forest_text_on_brand</item>
         <item name="colorSecondary">@color/palette_forest_brand_teal</item>
@@ -83,7 +100,7 @@
         <item name="colorOnSurfaceVariant">@color/palette_forest_text_secondary</item>
         <item name="colorOutline">@color/palette_forest_border</item>
         <item name="android:windowBackground">@color/palette_forest_surface_base</item>
-        <item name="android:statusBarColor">@color/palette_forest_brand_navy_deep</item>
+        <item name="android:statusBarColor">@color/palette_forest_surface_base</item>
         <item name="android:navigationBarColor">@color/palette_forest_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
@@ -98,6 +115,11 @@
         <item name="hisabProductInitial">@color/palette_saffron_product_initial</item>
         <item name="hisabCartSelected">@color/palette_saffron_cart_selected</item>
         <item name="hisabScrim">@color/palette_saffron_scrim</item>
+        <item name="hisabAccent">@color/palette_saffron_accent</item>
+        <item name="hisabPending">@color/palette_saffron_pending</item>
+        <item name="hisabCreditText">@color/palette_saffron_success_text</item>
+        <item name="hisabDebitText">@color/palette_saffron_danger_text</item>
+        <item name="hisabPendingText">@color/palette_saffron_pending_text</item>
         <item name="colorPrimary">@color/palette_saffron_brand_navy</item>
         <item name="colorOnPrimary">@color/palette_saffron_text_on_brand</item>
         <item name="colorSecondary">@color/palette_saffron_brand_teal</item>
@@ -112,7 +134,7 @@
         <item name="colorOnSurfaceVariant">@color/palette_saffron_text_secondary</item>
         <item name="colorOutline">@color/palette_saffron_border</item>
         <item name="android:windowBackground">@color/palette_saffron_surface_base</item>
-        <item name="android:statusBarColor">@color/palette_saffron_brand_navy_deep</item>
+        <item name="android:statusBarColor">@color/palette_saffron_surface_base</item>
         <item name="android:navigationBarColor">@color/palette_saffron_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
@@ -127,6 +149,11 @@
         <item name="hisabProductInitial">@color/palette_plum_product_initial</item>
         <item name="hisabCartSelected">@color/palette_plum_cart_selected</item>
         <item name="hisabScrim">@color/palette_plum_scrim</item>
+        <item name="hisabAccent">@color/palette_plum_accent</item>
+        <item name="hisabPending">@color/palette_plum_pending</item>
+        <item name="hisabCreditText">@color/palette_plum_success_text</item>
+        <item name="hisabDebitText">@color/palette_plum_danger_text</item>
+        <item name="hisabPendingText">@color/palette_plum_pending_text</item>
         <item name="colorPrimary">@color/palette_plum_brand_navy</item>
         <item name="colorOnPrimary">@color/palette_plum_text_on_brand</item>
         <item name="colorSecondary">@color/palette_plum_brand_teal</item>
@@ -141,7 +168,7 @@
         <item name="colorOnSurfaceVariant">@color/palette_plum_text_secondary</item>
         <item name="colorOutline">@color/palette_plum_border</item>
         <item name="android:windowBackground">@color/palette_plum_surface_base</item>
-        <item name="android:statusBarColor">@color/palette_plum_brand_navy_deep</item>
+        <item name="android:statusBarColor">@color/palette_plum_surface_base</item>
         <item name="android:navigationBarColor">@color/palette_plum_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
@@ -156,6 +183,11 @@
         <item name="hisabProductInitial">@color/palette_graphite_product_initial</item>
         <item name="hisabCartSelected">@color/palette_graphite_cart_selected</item>
         <item name="hisabScrim">@color/palette_graphite_scrim</item>
+        <item name="hisabAccent">@color/palette_graphite_accent</item>
+        <item name="hisabPending">@color/palette_graphite_pending</item>
+        <item name="hisabCreditText">@color/palette_graphite_success_text</item>
+        <item name="hisabDebitText">@color/palette_graphite_danger_text</item>
+        <item name="hisabPendingText">@color/palette_graphite_pending_text</item>
         <item name="colorPrimary">@color/palette_graphite_brand_navy</item>
         <item name="colorOnPrimary">@color/palette_graphite_text_on_brand</item>
         <item name="colorSecondary">@color/palette_graphite_brand_teal</item>
@@ -170,7 +202,7 @@
         <item name="colorOnSurfaceVariant">@color/palette_graphite_text_secondary</item>
         <item name="colorOutline">@color/palette_graphite_border</item>
         <item name="android:windowBackground">@color/palette_graphite_surface_base</item>
-        <item name="android:statusBarColor">@color/palette_graphite_brand_navy_deep</item>
+        <item name="android:statusBarColor">@color/palette_graphite_surface_base</item>
         <item name="android:navigationBarColor">@color/palette_graphite_surface_base</item>
         <item name="android:windowLightStatusBar">@bool/window_light_status_bar</item>
         <item tools:ignore="NewApi" tools:targetApi="27" name="android:windowLightNavigationBar">@bool/window_light_navigation_bar</item>
@@ -178,7 +210,7 @@
 
     <style name="TextAppearance.Hisab.Wordmark" parent="TextAppearance.Material3.HeadlineSmall">
         <item name="android:fontFamily">@font/navi_headline_regular</item>
-        <item name="android:textColor">@color/color_text_on_brand</item>
+        <item name="android:textColor">@color/color_brand_navy</item>
     </style>
 
     <style name="TextAppearance.Hisab.Section" parent="TextAppearance.Material3.TitleMedium">
