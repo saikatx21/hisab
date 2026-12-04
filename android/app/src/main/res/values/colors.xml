@@ -130,6 +130,12 @@
     <color name="palette_saffron_accent">#FACC15</color>
     <color name="palette_graphite_pending">#CA8A04</color>
     <color name="palette_graphite_accent">#EAB308</color>
+    <color name="palette_plum_accent">#E7A94B</color>
+    <color name="palette_plum_pending">#B7791F</color>
+    <color name="palette_plum_success_text">#14532D</color>
+    <color name="palette_plum_danger_text">#7F1D1D</color>
+    <color name="palette_plum_pending_text">#78350F</color>
+
     <color name="palette_hisab_success_text">#14532D</color>
     <color name="palette_hisab_danger_text">#7F1D1D</color>
     <color name="palette_hisab_pending_text">#78350F</color>
