@@ -15,6 +15,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
+import androidx.room.withTransaction
 import androidx.activity.result.contract.ActivityResultContracts
 import com.example.pos.BuildConfig
 import com.example.pos.R
@@ -552,7 +553,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.two_factor_tile_description),
             TextView(context).apply {
                 setText(R.string.two_factor_password_prompt)
-                setTextAppearance(R.style.TextAppearance_Hisab.Body)
+                setTextAppearance(R.style.TextAppearance_Hisab_Body)
             },
             input,
         )
@@ -595,7 +596,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val secret = TextView(context).apply {
             text = getString(R.string.two_factor_secret_value, enrollment.secret)
             setTextIsSelectable(true)
-            setTextAppearance(R.style.TextAppearance_Hisab.Title)
+            setTextAppearance(R.style.TextAppearance_Hisab_Title)
             setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
             background = context.getDrawable(R.drawable.panel_background)
         }
@@ -696,11 +697,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         labels.addView(TextView(context).apply {
             text = title
-            setTextAppearance(R.style.TextAppearance_Hisab.Title)
+            setTextAppearance(R.style.TextAppearance_Hisab_Title)
         })
         labels.addView(TextView(context).apply {
             text = description
-            setTextAppearance(R.style.TextAppearance_Hisab.Body)
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
             setTextColor(context.getColor(R.color.color_text_secondary))
         })
         heading.addView(labels, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -723,7 +724,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     }
 
     private fun securityStatus(context: android.content.Context): TextView = TextView(context).apply {
-        setTextAppearance(R.style.TextAppearance_Hisab.Body)
+        setTextAppearance(R.style.TextAppearance_Hisab_Body)
         setTextColor(context.getColor(R.color.color_text_secondary))
         setPadding(context.dp(4), context.dp(4), context.dp(4), context.dp(4))
         minimumHeight = context.dp(24)

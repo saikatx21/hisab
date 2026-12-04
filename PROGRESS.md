@@ -2,6 +2,8 @@
 
 ## Current resume card — Full Android + Web UI/UX redesign — 2026-12-04
 
+- Android build repair (2026-12-04): production tag v1.1.27 exposed Kotlin errors in MoreFragment: missing Room withTransaction import and invalid dotted generated style references. Added the import and switched references to generated underscore identifiers; preparing v1.1.28 for remote release verification because this machine has no Java/Gradle.
+
 **Project phase:** 6. **Branch:** feat/p6-secure-onboarding.
 
 - Auth popup and PDF report presentation update (2026-12-04): OTP, password-confirmed 2FA setup, authenticator confirmation and recovery codes now use theme-aware Navi/Material security tiles with readable helper/status text and larger touch inputs. Android PDF reports now identify their report family and render trial balance, cash book, sales/purchase registers, and stock summaries as paginated tables; financial statements and detailed reports retain their hierarchy. No auth, report data, or accounting calculations changed. `git diff --check` and Android strings XML parsing passed. Android Gradle tests/build are pending: this checkout has no Gradle wrapper and `gradle` is not installed. Next verify on the Android CI build and preview light/dark report dialogs.
