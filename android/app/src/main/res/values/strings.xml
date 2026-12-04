@@ -45,8 +45,8 @@
     <string name="home_quick_actions">Your workspace</string>
     <string name="qa_sell">New sale</string>
     <string name="qa_sell_hint">Items, payments &amp; receipts</string>
-    <string name="qa_stock">STOCK INFO</string>
-    <string name="qa_stock_hint">Your catalogue workspace</string>
+    <string name="qa_stock">Items</string>
+    <string name="qa_stock_hint">Manage catalogue</string>
     <string name="qa_books">Books &amp; reports</string>
     <string name="qa_books_hint">Accounting workspace</string>
     <string name="qa_settings">Display &amp; settings</string>
