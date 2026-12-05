@@ -142,7 +142,7 @@
             android:contentDescription="@string/item_share_content_description"
             android:padding="10dp"
             android:src="@android:drawable/ic_menu_share"
-            android:tint="?attr/colorOnSurfaceVariant" />
+            app:tint="?attr/colorOnSurfaceVariant" />
 
         <ImageView
             android:id="@+id/chevron"
