@@ -4,10 +4,10 @@ import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
 import androidx.core.widget.NestedScrollView
+import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.net.PosApi
-import com.example.pos.ui.displayName
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.datepicker.MaterialDatePicker
@@ -24,7 +24,7 @@ import java.util.TimeZone
 
 /** Server-backed books and reports. No report is calculated or cached locally. */
 class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBinding>(com.example.pos.databinding.FragmentPageBinding::inflate) {
-
+    private var reportQuery = ""
     private var companyProfile: PosApi.CompanyProfile? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -38,72 +38,93 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         b.header.headerTitle.setText(R.string.books_title)
         b.header.headerSubtitle.setText(R.string.books_subtitle)
 
-        val access = Sections.section(b.pageBody, getString(R.string.books_section_access))
-        if (!PosApi.signedIn || !PosApi.isAdmin) {
-            Sections.empty(
-                access,
-                R.drawable.ic_lock,
-                getString(R.string.signin_required_title),
-                getString(R.string.signin_required_body),
-            )
-        } else {
-            Sections.row(
-                access,
-                R.drawable.ic_cloud,
-                companyProfile?.legalName?.takeIf { it.isNotBlank() }?.let(::displayName)
-                    ?: getString(R.string.company_title),
-                companyProfile?.let {
-                    it.companyCode?.let { code -> "Company code · $code" }
-                        ?: getString(R.string.company_loading)
-                } ?: getString(R.string.company_loading),
-            )
+        val searchLayout = com.google.android.material.textfield.TextInputLayout(requireContext()).apply {
+            boxBackgroundMode = com.google.android.material.textfield.TextInputLayout.BOX_BACKGROUND_OUTLINE
+            hint = getString(R.string.books_report_search)
+            startIconDrawable = androidx.core.content.ContextCompat.getDrawable(requireContext(), android.R.drawable.ic_menu_search)
+            endIconMode = com.google.android.material.textfield.TextInputLayout.END_ICON_CLEAR_TEXT
+        }
+        val search = com.google.android.material.textfield.TextInputEditText(searchLayout.context).apply {
+            setSingleLine(true)
+            setText(reportQuery)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            doAfterTextChanged { reportQuery = it?.toString().orEmpty(); renderReportGroups() }
+        }
+        searchLayout.addView(search)
+        b.pageBody.addView(searchLayout, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply { setMargins(dp(14), dp(4), dp(14), dp(8)) })
+
+        val groups = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        groups.tag = REPORT_GROUPS_TAG
+        b.pageBody.addView(groups)
+        renderReportGroups()
+    }
+
+    private fun renderReportGroups() {
+        val groups = b.pageBody.findViewWithTag<LinearLayout>(REPORT_GROUPS_TAG) ?: return
+        groups.removeAllViews()
+        val query = reportQuery.trim()
+        fun addGroup(title: Int, entries: List<Triple<Int, Int, BookReportKind>>) {
+            val visible = entries.filter { (name, hint, _) ->
+                query.isBlank() || getString(name).contains(query, true) || getString(hint).contains(query, true)
+            }
+            if (visible.isEmpty()) return
+            val rows = Sections.section(groups, getString(title))
+            visible.forEach { (name, hint, kind) -> reportRow(rows, name, hint, kind) }
         }
 
-        val boundary = Sections.section(b.pageBody, getString(R.string.books_section_boundary))
-        Sections.row(boundary, R.drawable.ic_nav_sell, getString(R.string.books_boundary_sell), getString(R.string.books_boundary_sell_hint)) {
-            (activity as? ShellActivity)?.navigateTo(ShellDestination.SELL)
+        addGroup(R.string.books_group_transactions, listOf(
+            Triple(R.string.report_sales_register, R.string.report_sales_register_hint, BookReportKind.SALES_REGISTER),
+            Triple(R.string.report_purchase_register, R.string.report_purchase_register_hint, BookReportKind.PURCHASE_REGISTER),
+            Triple(R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK),
+            Triple(R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS),
+            Triple(R.string.report_balance_sheet, R.string.report_balance_sheet_hint, BookReportKind.BALANCE_SHEET),
+            Triple(R.string.report_trial_balance, R.string.report_trial_balance_hint, BookReportKind.TRIAL_BALANCE),
+            Triple(R.string.report_cash_book, R.string.report_cash_book_hint, BookReportKind.CASH_BOOK),
+        ))
+
+        if (query.isBlank() || listOf(
+                R.string.books_party_balances, R.string.dashboard_debtors, R.string.dashboard_creditors,
+            ).any { getString(it).contains(query, true) }) {
+            Sections.section(groups, getString(R.string.books_group_parties)).apply {
+                Sections.row(this, R.drawable.ic_people, getString(R.string.books_party_balances), getString(R.string.books_party_balances_hint)) {
+                    (activity as? ShellActivity)?.openPartyBalanceBreakdown("customer")
+                }
+                Sections.row(this, R.drawable.ic_people, getString(R.string.dashboard_debtors), getString(R.string.dashboard_party_balance_subtitle)) {
+                    (activity as? ShellActivity)?.openPartyBalanceBreakdown("customer")
+                }
+                Sections.row(this, R.drawable.ic_people, getString(R.string.dashboard_creditors), getString(R.string.dashboard_party_balance_subtitle)) {
+                    (activity as? ShellActivity)?.openPartyBalanceBreakdown("supplier")
+                }
+            }
         }
-        Sections.row(boundary, R.drawable.ic_nav_stock, getString(R.string.books_boundary_stock), getString(R.string.books_boundary_stock_hint)) {
-            (activity as? ShellActivity)?.navigateTo(ShellDestination.STOCK)
+
+        addGroup(R.string.books_group_items_stock, listOf(
+            Triple(R.string.report_stock_summary, R.string.report_stock_summary_hint, BookReportKind.STOCK_SUMMARY),
+            Triple(R.string.report_stock_by_category, R.string.report_stock_by_category_hint, BookReportKind.STOCK_CATEGORY_SUMMARY),
+            Triple(R.string.report_low_stock, R.string.report_low_stock_hint, BookReportKind.LOW_STOCK),
+            Triple(R.string.report_stock_detail, R.string.report_stock_detail_hint, BookReportKind.STOCK_DETAIL),
+            Triple(R.string.report_stock_transfers, R.string.report_stock_transfers_hint, BookReportKind.STOCK_TRANSFERS),
+            Triple(R.string.report_item_activity, R.string.report_item_activity_hint, BookReportKind.ITEM_ACTIVITY),
+            Triple(R.string.report_item_party_activity, R.string.report_item_party_activity_hint, BookReportKind.ITEM_PARTY_ACTIVITY),
+            Triple(R.string.report_item_category_activity, R.string.report_item_category_activity_hint, BookReportKind.ITEM_CATEGORY_ACTIVITY),
+        ))
+        addGroup(R.string.books_group_gst_other, listOf(
+            Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
+            Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
+        ))
+        if (groups.childCount == 0) {
+            Sections.empty(groups, R.drawable.ic_nav_books, getString(R.string.books_no_reports_title), getString(R.string.books_no_reports_body))
         }
-        Sections.row(boundary, R.drawable.ic_cloud, getString(R.string.books_boundary_queue), getString(R.string.books_boundary_queue_hint)) {
-            (activity as? ShellActivity)?.navigateTo(ShellDestination.SELL)
-        }
-
-        val financial = Sections.section(b.pageBody, getString(R.string.books_section_financial))
-        reportRow(financial, R.string.report_trial_balance, R.string.report_trial_balance_hint, BookReportKind.TRIAL_BALANCE)
-        reportRow(financial, R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK)
-        reportRow(financial, R.string.report_cash_book, R.string.report_cash_book_hint, BookReportKind.CASH_BOOK)
-        reportRow(financial, R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS)
-        reportRow(financial, R.string.report_balance_sheet, R.string.report_balance_sheet_hint, BookReportKind.BALANCE_SHEET)
-
-        val documents = Sections.section(b.pageBody, getString(R.string.books_section_documents))
-        reportRow(documents, R.string.report_sales_register, R.string.report_sales_register_hint, BookReportKind.SALES_REGISTER)
-        reportRow(documents, R.string.report_purchase_register, R.string.report_purchase_register_hint, BookReportKind.PURCHASE_REGISTER)
-        reportRow(documents, R.string.report_item_activity, R.string.report_item_activity_hint, BookReportKind.ITEM_ACTIVITY)
-        reportRow(documents, R.string.report_item_party_activity, R.string.report_item_party_activity_hint, BookReportKind.ITEM_PARTY_ACTIVITY)
-        lockedRow(documents, R.string.workspace_purchases, R.string.workspace_purchases_hint)
-        lockedRow(documents, R.string.workspace_credit_notes, R.string.workspace_credit_notes_hint)
-        lockedRow(documents, R.string.workspace_debit_notes, R.string.workspace_debit_notes_hint)
-
-        val stock = Sections.section(b.pageBody, getString(R.string.report_stock_summary))
-        reportRow(stock, R.string.report_stock_summary, R.string.report_stock_summary_hint, BookReportKind.STOCK_SUMMARY)
-        reportRow(stock, R.string.report_stock_by_category, R.string.report_stock_by_category_hint, BookReportKind.STOCK_CATEGORY_SUMMARY)
-        reportRow(stock, R.string.report_low_stock, R.string.report_low_stock_hint, BookReportKind.LOW_STOCK)
-        reportRow(stock, R.string.report_stock_detail, R.string.report_stock_detail_hint, BookReportKind.STOCK_DETAIL)
-        reportRow(stock, R.string.report_stock_transfers, R.string.report_stock_transfers_hint, BookReportKind.STOCK_TRANSFERS)
-        reportRow(stock, R.string.report_item_category_activity, R.string.report_item_category_activity_hint, BookReportKind.ITEM_CATEGORY_ACTIVITY)
-
-        val tax = Sections.section(b.pageBody, getString(R.string.books_section_tax))
-        reportRow(tax, R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1)
-        reportRow(tax, R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B)
     }
 
     private fun loadCompanyProfile() {
         if (!PosApi.signedIn) return
         viewLifecycleOwner.lifecycleScope.launch {
             companyProfile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
-            if (isAdded) render()
         }
     }
 
@@ -120,6 +141,21 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             }
             showReport(kind)
         }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    fun openReportFromShortcut(kind: BookReportKind) {
+        if (!isAdded) return
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.signin_required_title)
+                .setMessage(R.string.signin_required_body)
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+        showReport(kind)
     }
 
     /**
@@ -261,5 +297,9 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             .setMessage(getString(description) + "\n\n" + getString(R.string.signin_required_body))
             .setPositiveButton(R.string.close, null)
             .show()
+    }
+
+    private companion object {
+        const val REPORT_GROUPS_TAG = "books_report_groups"
     }
 }

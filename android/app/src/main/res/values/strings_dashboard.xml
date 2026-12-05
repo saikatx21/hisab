@@ -30,6 +30,7 @@
     <string name="dashboard_login_title">Sign in to view your dashboard</string>
     <string name="dashboard_login_body">Business reports are available only to authorized company users.</string>
     <string name="dashboard_sales_section">Sales · last 7 days</string>
+    <string name="dashboard_most_used_reports">Most-used Reports</string>
     <string name="dashboard_sales_total">Net sales</string>
     <string name="dashboard_sales_range">%1$s – %2$s · Sales Register</string>
     <string name="dashboard_today_sales">Today</string>
@@ -38,6 +39,11 @@
     <string name="dashboard_attention_section">Needs attention</string>
     <string name="dashboard_net_profit">Net profit · this month</string>
     <string name="dashboard_stock_value">Stock value</string>
+    <string name="dashboard_purchases">Purchases</string>
+    <string name="dashboard_expenses">Expenses</string>
+    <string name="dashboard_cash_in_hand">Cash in hand</string>
+    <string name="dashboard_bank_balance">Bank balance</string>
+    <string name="dashboard_this_month">This month</string>
     <string name="dashboard_debtors">Sundry debtors</string>
     <string name="dashboard_creditors">Sundry creditors</string>
     <string name="dashboard_as_of">Balance Sheet · as of %1$s</string>

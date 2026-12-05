@@ -78,35 +78,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         b.pageBody.removeAllViews()
 
         val themeManager = shell.themeManager
-        val display = Sections.section(b.pageBody, getString(R.string.more_section_display))
-        Sections.row(
-            display,
-            R.drawable.ic_palette,
-            getString(R.string.theme_dialog_title),
-            themeManager.getThemeDisplayName(themeManager.themeMode),
-        ) { ThemeDialog(requireContext(), themeManager).show() }
-
-        val account = Sections.section(b.pageBody, getString(R.string.more_section_account))
         val user = (PosApi.currentDisplayName ?: PosApi.currentUsername)?.let(::displayName)
-        Sections.row(
-            account,
-            R.drawable.ic_lock,
-            getString(R.string.login_title),
-            if (user != null) getString(R.string.login_signed_in, user, "session")
-            else getString(R.string.login_signed_out),
-        ) { if (user != null) confirmSignOut() else showLogin() }
-        if (user != null) {
-            Sections.row(
-                account,
-                R.drawable.ic_lock,
-                getString(R.string.two_factor_title),
-                getString(R.string.two_factor_subtitle),
-            ) { showTotpSetup() }
-        }
 
-        val company = Sections.section(b.pageBody, getString(R.string.more_section_company))
+        val business = Sections.section(b.pageBody, getString(R.string.more_group_business))
         Sections.row(
-            company,
+            business,
             R.drawable.ic_cloud,
             companyProfile?.legalName?.takeIf { it.isNotBlank() }?.let(::displayName)
                 ?: getString(R.string.company_title),
@@ -118,26 +94,46 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         ) { showCompany() }
         if (PosApi.signedIn && PosApi.currentRole == "owner") {
             Sections.row(
-                company,
+                business,
                 R.drawable.ic_lock,
                 getString(R.string.company_delete_title),
                 getString(R.string.company_delete_subtitle),
             ) { showDeleteCompanyDialog() }
         }
-
-        val business = Sections.section(b.pageBody, getString(R.string.more_section_business))
-        val vpa = merchantUpiVpa
+        if (PosApi.signedIn) {
+            Sections.row(
+                business,
+                R.drawable.ic_cloud,
+                getString(R.string.firm_switch_title),
+                getString(R.string.firm_switch_subtitle),
+            ) { showFirmSwitcher() }
+        }
         Sections.row(
             business,
+            R.drawable.ic_nav_stock,
+            getString(R.string.services_title),
+            getString(R.string.services_subtitle),
+        ) { shell.openServices() }
+
+        val cash = Sections.section(b.pageBody, getString(R.string.more_group_cash_bank))
+        val vpa = merchantUpiVpa
+        Sections.row(
+            cash,
             R.drawable.ic_cloud,
             getString(R.string.business_upi_title),
             if (!vpa.isNullOrBlank()) getString(R.string.business_upi_subtitle_set, vpa)
             else getString(R.string.business_upi_subtitle_unset),
         ) { showUpiSettings() }
-
-        val connection = Sections.section(b.pageBody, getString(R.string.more_section_connection))
         Sections.row(
-            connection,
+            cash,
+            R.drawable.ic_nav_books,
+            getString(R.string.report_cash_book),
+            getString(R.string.report_cash_book_hint),
+        ) { shell.openBookReport(BookReportKind.CASH_BOOK) }
+
+        val data = Sections.section(b.pageBody, getString(R.string.more_group_data_connection))
+        Sections.row(
+            data,
             R.drawable.ic_cloud,
             getString(R.string.more_server),
             getString(
@@ -148,48 +144,73 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
         val snapshot = ViewDashboardSnapshotBinding.inflate(layoutInflater, b.pageBody, false)
         deviceSnapshotBinding = snapshot
-        b.pageBody.addView(snapshot.root)
+        data.addView(snapshot.root)
         snapshot.snapshotCachedMetric.setOnClickListener { shell.navigateTo(ShellDestination.STOCK) }
         snapshot.snapshotPendingMetric.setOnClickListener { shell.openSalesQueue() }
         snapshot.snapshotRejectedMetric.setOnClickListener { shell.openSalesQueue() }
         loadDeviceSnapshot(snapshot)
 
-        val services = Sections.section(b.pageBody, getString(R.string.more_section_services))
-        Sections.row(
-            services,
-            R.drawable.ic_nav_stock,
-            getString(R.string.services_title),
-            getString(R.string.services_subtitle),
-        ) { shell.openServices() }
-
         if (PosApi.signedIn) {
-            val firm = Sections.section(b.pageBody, getString(R.string.more_section_firm))
-            Sections.row(
-                firm,
-                R.drawable.ic_cloud,
-                getString(R.string.firm_switch_title),
-                getString(R.string.firm_switch_subtitle),
-            ) { showFirmSwitcher() }
-            Sections.row(
-                firm,
-                R.drawable.ic_cloud,
-                getString(R.string.invoice_numbering_title),
-                getString(R.string.invoice_numbering_subtitle),
-            ) { showInvoiceNumbering() }
             if (PosApi.isAdmin) {
                 Sections.row(
-                    firm,
-                    R.drawable.ic_lock,
-                    getString(R.string.recycle_bin_title),
-                    getString(R.string.recycle_bin_subtitle),
-                ) { showRecycleBin() }
-                val export = Sections.section(b.pageBody, getString(R.string.more_section_export))
-                Sections.row(
-                    export,
+                    data,
                     R.drawable.ic_cloud,
                     getString(R.string.company_export_title),
                     getString(R.string.company_export_subtitle),
                 ) { prepareCompanyExport() }
+            }
+        }
+
+        val settings = Sections.section(b.pageBody, getString(R.string.more_group_settings))
+        Sections.row(
+            settings,
+            R.drawable.ic_palette,
+            getString(R.string.theme_dialog_title),
+            themeManager.getThemeDisplayName(themeManager.themeMode),
+        ) { ThemeDialog(requireContext(), themeManager).show() }
+        if (PosApi.signedIn) {
+            Sections.row(
+                settings,
+                R.drawable.ic_cloud,
+                getString(R.string.invoice_numbering_title),
+                getString(R.string.invoice_numbering_subtitle),
+            ) { showInvoiceNumbering() }
+        }
+        Sections.row(
+            settings,
+            R.drawable.ic_lock,
+            getString(R.string.login_title),
+            if (user != null) getString(R.string.login_signed_in, user, "session")
+            else getString(R.string.login_signed_out),
+        ) { if (user != null) confirmSignOut() else showLogin() }
+        if (user != null) {
+            Sections.row(
+                settings,
+                R.drawable.ic_lock,
+                getString(R.string.two_factor_title),
+                getString(R.string.two_factor_subtitle),
+            ) { showTotpSetup() }
+        }
+        if (PosApi.signedIn) {
+            Sections.row(
+                settings,
+                R.drawable.ic_cloud,
+                getString(R.string.party_settings_shortcut),
+                getString(R.string.party_settings_shortcut_hint),
+            ) { shell.openParties() }
+            Sections.row(
+                settings,
+                R.drawable.ic_nav_stock,
+                getString(R.string.item_settings_shortcut),
+                getString(R.string.item_settings_shortcut_hint),
+            ) { shell.navigateTo(ShellDestination.STOCK) }
+            if (PosApi.isAdmin) {
+                Sections.row(
+                    settings,
+                    R.drawable.ic_lock,
+                    getString(R.string.recycle_bin_title),
+                    getString(R.string.recycle_bin_subtitle),
+                ) { showRecycleBin() }
             }
         }
 

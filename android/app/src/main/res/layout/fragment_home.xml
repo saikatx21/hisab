@@ -1,176 +1,202 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.core.widget.NestedScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/color_surface_base"
-    android:fillViewport="true">
+    android:background="@color/color_surface_base">
 
-    <LinearLayout
+    <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingBottom="24dp">
+        android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:fillViewport="true"
+        android:paddingBottom="80dp">
 
-        <!-- Workspace identity is a distinct card, separated from live actions. -->
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.Hisab.Card"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="16dp"
-            android:layout_marginTop="12dp">
+            android:orientation="vertical"
+            android:paddingHorizontal="14dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="12dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:paddingHorizontal="18dp"
-                android:paddingTop="18dp"
-                android:paddingBottom="18dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="52dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
                 <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/app_name"
-                    android:textAppearance="@style/TextAppearance.Hisab.Wordmark"
-                    android:textSize="22sp" />
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/product_photo_background"
+                    android:fontFamily="@font/navi_body_demibold"
+                    android:gravity="center"
+                    android:text="H"
+                    android:textColor="?attr/colorPrimary"
+                    android:textSize="17sp" />
 
                 <TextView
                     android:id="@+id/company_identity"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
+                    android:layout_marginStart="9dp"
                     android:layout_weight="1"
                     android:ellipsize="end"
-                    android:gravity="end"
                     android:maxLines="1"
-                    android:textAppearance="@style/TextAppearance.Hisab.Label"
-                    android:textColor="?attr/colorPrimary" />
+                    android:textAppearance="@style/TextAppearance.Hisab.Title" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/home_sync_status"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/sync_status_content_description"
+                    android:minWidth="48dp"
+                    android:padding="0dp"
+                    app:icon="@drawable/ic_cloud"
+                    app:iconGravity="textStart"
+                    app:iconSize="21dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/home_settings"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="6dp"
+                    android:contentDescription="@string/qa_settings"
+                    android:minWidth="48dp"
+                    android:padding="0dp"
+                    app:icon="@drawable/ic_palette"
+                    app:iconGravity="textStart"
+                    app:iconSize="21dp" />
             </LinearLayout>
 
             <TextView
-                android:id="@+id/greeting"
+                android:id="@+id/home_kicker"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="8dp"
+                android:text="@string/home_kicker"
+                android:textAppearance="@style/TextAppearance.Hisab.Overline"
+                android:textColor="?attr/colorPrimary" />
+
+            <TextView
+                android:id="@+id/home_page_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
                 android:accessibilityHeading="true"
+                android:text="@string/home_workspace_title"
                 android:textAppearance="@style/TextAppearance.Hisab.PageTitle" />
 
-            <TextView
-                android:id="@+id/today"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="5dp"
-                android:textColor="@color/color_text_secondary"
-                android:textSize="14sp" />
-
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <LinearLayout
-            android:id="@+id/home_body"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingStart="16dp"
-            android:paddingTop="12dp"
-            android:paddingEnd="16dp">
-
-            <com.google.android.material.card.MaterialCardView
-                android:id="@+id/home_sync_status"
+            <com.google.android.material.button.MaterialButtonToggleGroup
+                android:id="@+id/home_tabs"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
-                android:clickable="true"
-                android:focusable="true"
-                android:minHeight="52dp"
-                android:foreground="?attr/selectableItemBackground"
-                app:cardBackgroundColor="?attr/colorPrimaryContainer"
-                app:cardCornerRadius="12dp"
-                app:cardElevation="0dp">
+                android:background="@color/color_surface_container"
+                android:padding="4dp"
+                app:checkedButton="@id/home_tab_transactions"
+                app:selectionRequired="true"
+                app:singleSelection="true">
 
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:minHeight="52dp"
-                    android:orientation="horizontal"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp">
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/home_tab_transactions"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:text="@string/home_tab_transactions"
+                    android:textAllCaps="false" />
 
-                    <TextView
-                        android:id="@+id/home_sync_status_text"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:fontFamily="@font/navi_body_demibold"
-                        android:text="@string/home_sync_checking"
-                        android:textColor="?attr/colorOnPrimaryContainer"
-                        android:textSize="14sp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/home_tab_parties"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="0dp"
+                    android:layout_height="48dp"
+                    android:layout_weight="1"
+                    android:text="@string/home_tab_parties"
+                    android:textAllCaps="false" />
+            </com.google.android.material.button.MaterialButtonToggleGroup>
 
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:contentDescription="@null"
-                        android:src="@drawable/ic_chevron_right"
-                        app:tint="?attr/colorOnPrimaryContainer" />
-                </LinearLayout>
-            </com.google.android.material.card.MaterialCardView>
-
-            <include
-                android:id="@+id/home_search_entry"
-                layout="@layout/view_home_search_entry" />
-
-            <include
-                android:id="@+id/home_parties_entry"
+            <LinearLayout
+                android:id="@+id/home_quick_links"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                layout="@layout/view_home_parties_entry" />
-
-            <include
-                android:id="@+id/home_sell_action"
-                layout="@layout/view_home_sell_action" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="6dp"
-                android:layout_marginTop="15dp"
-                android:layout_marginBottom="4dp"
-                android:text="@string/home_daily_tools"
-                android:textAppearance="@style/TextAppearance.Hisab.SectionTitle" />
+                android:layout_marginTop="8dp"
+                android:orientation="vertical" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:baselineAligned="false"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <include
-                    android:id="@+id/qa_stock"
-                    layout="@layout/view_quick_action" />
+                <com.google.android.material.textfield.TextInputLayout
+                    android:id="@+id/home_search_layout"
+                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:hint="@string/home_transaction_search"
+                    app:boxCornerRadiusBottomEnd="15dp"
+                    app:boxCornerRadiusBottomStart="15dp"
+                    app:boxCornerRadiusTopEnd="15dp"
+                    app:boxCornerRadiusTopStart="15dp"
+                    app:endIconMode="clear_text"
+                    app:startIconDrawable="@android:drawable/ic_menu_search">
 
-                <include
-                    android:id="@+id/qa_books"
-                    layout="@layout/view_quick_action" />
+                    <com.google.android.material.textfield.TextInputEditText
+                        android:id="@+id/home_search"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:imeOptions="actionSearch"
+                        android:inputType="text"
+                        android:maxLines="1" />
+                </com.google.android.material.textfield.TextInputLayout>
 
-                <include
-                    android:id="@+id/qa_more"
-                    layout="@layout/view_quick_action" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/home_filter"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:layout_marginStart="8dp"
+                    android:contentDescription="@string/home_filter_content_description"
+                    android:minWidth="48dp"
+                    android:padding="0dp"
+                    app:icon="@drawable/ic_filter"
+                    app:iconGravity="textStart"
+                    app:iconSize="20dp" />
             </LinearLayout>
 
-            <include
-                android:id="@+id/home_stock_info"
+            <LinearLayout
+                android:id="@+id/home_activity"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                layout="@layout/view_home_stock_info" />
+                android:layout_marginTop="6dp"
+                android:orientation="vertical" />
+
+            <LinearLayout
+                android:id="@+id/home_secondary_links"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
         </LinearLayout>
-    </LinearLayout>
-</androidx.core.widget.NestedScrollView>
+    </androidx.core.widget.NestedScrollView>
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/home_fab"
+        style="?attr/materialButtonStyle"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginHorizontal="14dp"
+        android:layout_marginBottom="8dp"
+        android:text="@string/home_start_sale"
+        android:textAllCaps="false"
+        app:cornerRadius="26dp"
+        app:icon="@drawable/ic_add"
+        app:iconGravity="textStart" />
+</FrameLayout>

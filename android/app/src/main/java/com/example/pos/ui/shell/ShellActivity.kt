@@ -172,6 +172,12 @@ class ShellActivity : AppCompatActivity() {
         if (dest.opensTill) openTill() else nav.selectedItemId = menuIdFor(dest)
     }
 
+    fun openBookReport(kind: BookReportKind) {
+        navigateTo(ShellDestination.BOOKS)
+        (supportFragmentManager.findFragmentById(R.id.shell_content) as? BooksFragment)
+            ?.openReportFromShortcut(kind)
+    }
+
     /** Keep the shared-device lock from treating Android's document picker as leaving Hisab. */
     fun launchDocumentPicker(launch: () -> Unit) {
         inactivityLock.prepareForDocumentPicker()
@@ -198,11 +204,17 @@ class ShellActivity : AppCompatActivity() {
     }
 
     /** Push the party master over the shell, like the service workspace. */
-    fun openParties() {
-        if (supportFragmentManager.findFragmentByTag(TAG_PARTIES) != null) return
+    fun openParties(create: Boolean = false, openImport: Boolean = false) {
+        val existing = supportFragmentManager.findFragmentByTag(TAG_PARTIES) as? PartiesFragment
+        if (existing != null) {
+            if (create) existing.requestCreateShortcut()
+            if (openImport) existing.requestImportShortcut()
+            if (!existing.isVisible) supportFragmentManager.popBackStack(TAG_PARTIES, 0)
+            return
+        }
         supportFragmentManager.beginTransaction()
             .setReorderingAllowed(true)
-            .replace(R.id.shell_content, PartiesFragment(), TAG_PARTIES)
+            .replace(R.id.shell_content, PartiesFragment.newInstance(create, openImport), TAG_PARTIES)
             .addToBackStack(TAG_PARTIES)
             .commit()
     }

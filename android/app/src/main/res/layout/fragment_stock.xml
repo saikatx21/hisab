@@ -1,378 +1,386 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/color_surface_base"
-    android:orientation="vertical">
-
-    <include android:id="@+id/header" layout="@layout/view_page_header" />
-
-    <com.google.android.material.textfield.TextInputLayout
-        android:id="@+id/catalogue_search_layout"
-        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="8dp"
-        android:hint="@string/stock_search_hint"
-        app:boxCornerRadiusBottomEnd="12dp"
-        app:boxCornerRadiusBottomStart="12dp"
-        app:boxCornerRadiusTopEnd="12dp"
-        app:boxCornerRadiusTopStart="12dp"
-        app:startIconDrawable="@android:drawable/ic_menu_search"
-        app:endIconMode="clear_text">
-
-        <com.google.android.material.textfield.TextInputEditText
-            android:id="@+id/catalogue_search"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:imeOptions="actionDone"
-            android:inputType="text"
-            android:maxLines="1" />
-    </com.google.android.material.textfield.TextInputLayout>
-
-    <LinearLayout
-        android:id="@+id/stock_overview"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="12dp"
-        android:orientation="horizontal">
-
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.Hisab.Card"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="12dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/stock_metric_items"
-                    android:textAppearance="@style/TextAppearance.Hisab.Label" />
-
-                <TextView
-                    android:id="@+id/stock_metric_item_count"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="0"
-                    android:textAppearance="@style/TextAppearance.Hisab.Display" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.Hisab.Card"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="12dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/stock_metric_available"
-                    android:textAppearance="@style/TextAppearance.Hisab.Label" />
-
-                <TextView
-                    android:id="@+id/stock_metric_available_count"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="0"
-                    android:textAppearance="@style/TextAppearance.Hisab.Display" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.Hisab.Card"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="12dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/stock_metric_out"
-                    android:textAppearance="@style/TextAppearance.Hisab.Label" />
-
-                <TextView
-                    android:id="@+id/stock_metric_out_count"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="0"
-                    android:textAppearance="@style/TextAppearance.Hisab.Display" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-    </LinearLayout>
+    android:background="@color/color_surface_base">
 
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="10dp"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/create_item"
-            style="?attr/materialButtonStyle"
-            app:icon="@drawable/ic_add"
-            app:iconGravity="textStart"
-            app:cornerRadius="12dp"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/item_create"
-            android:textAllCaps="false" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/refresh_catalog"
-            style="?attr/materialButtonOutlinedStyle"
-            app:icon="@drawable/ic_refresh"
-            app:iconGravity="textStart"
-            app:cornerRadius="12dp"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:text="@string/stock_refresh"
-            android:textAllCaps="false" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="6dp"
-        android:orientation="horizontal">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/stock_quick_actions"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/stock_quick_actions"
-            android:textAllCaps="false"
-            app:cornerRadius="12dp"
-            app:icon="@drawable/ic_nav_stock"
-            app:iconGravity="textStart" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/stock_reports_shortcut"
-            style="?attr/materialButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:text="@string/stock_reports_shortcut"
-            android:textAllCaps="false"
-            app:cornerRadius="12dp"
-            app:icon="@drawable/ic_nav_books"
-            app:iconGravity="textStart" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:visibility="gone"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="4dp"
-        android:orientation="horizontal">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/adjust_stock"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/stock_adjust_action"
-            android:textAllCaps="false"
-            android:visibility="gone" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/import_stock"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_marginStart="8dp"
-            android:layout_weight="1"
-            android:text="@string/stock_import"
-            android:textAllCaps="false"
-            android:visibility="gone" />
-    </LinearLayout>
-
-    <LinearLayout
-        android:visibility="gone"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="4dp"
-        android:orientation="horizontal">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/import_items"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/item_import"
-            android:textAllCaps="false"
-            android:visibility="gone" />
-
-    </LinearLayout>
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/view_inactive_items"
-        style="?attr/materialButtonOutlinedStyle"
-        app:icon="@drawable/ic_archive"
-        app:iconGravity="textStart"
-        app:cornerRadius="12dp"
-        android:minHeight="48dp"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="16dp"
-        android:layout_marginTop="4dp"
-        android:text="@string/item_view_inactive"
-        android:textAllCaps="false"
-        android:visibility="gone" />
-
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
-        android:scrollbars="none">
-
-        <com.google.android.material.chip.ChipGroup
-            android:id="@+id/filters"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingHorizontal="16dp"
-            app:checkedChip="@id/filter_all"
-            app:selectionRequired="true"
-            app:singleSelection="true">
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/filter_all"
-                style="@style/Widget.Material3.Chip.Filter"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/stock_filter_all" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/filter_goods"
-                style="@style/Widget.Material3.Chip.Filter"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/stock_filter_goods" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/filter_services"
-                style="@style/Widget.Material3.Chip.Filter"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/stock_filter_services" />
-
-            <com.google.android.material.chip.Chip
-                android:id="@+id/filter_unavailable"
-                style="@style/Widget.Material3.Chip.Filter"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/stock_filter_unavailable" />
-        </com.google.android.material.chip.ChipGroup>
-    </HorizontalScrollView>
-
-    <LinearLayout
-        android:id="@+id/item_selection_actions"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="12dp"
-        android:orientation="vertical"
-        android:visibility="gone">
+        <include android:id="@+id/header" layout="@layout/view_page_header" />
 
         <TextView
-            android:id="@+id/item_selection_status"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="18dp"
+            android:layout_marginTop="2dp"
+            android:text="@string/stock_quick_links_title"
+            android:textAppearance="@style/TextAppearance.Hisab.Label" />
+
+        <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:paddingHorizontal="8dp"
-            android:paddingTop="4dp"
-            android:textAppearance="@style/TextAppearance.Hisab.Label" />
+            android:layout_marginTop="2dp"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingHorizontal="12dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/stock_link_summary"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="104dp"
+                    android:layout_height="68dp"
+                    android:text="@string/stock_link_summary"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="14dp"
+                    app:icon="@drawable/ic_nav_books"
+                    app:iconGravity="top"
+                    app:iconSize="20dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/stock_link_item_tools"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="104dp"
+                    android:layout_height="68dp"
+                    android:layout_marginStart="6dp"
+                    android:text="@string/stock_link_item_tools"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="14dp"
+                    app:icon="@drawable/ic_palette"
+                    app:iconGravity="top"
+                    app:iconSize="20dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/stock_link_import"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="104dp"
+                    android:layout_height="68dp"
+                    android:layout_marginStart="6dp"
+                    android:text="@string/item_import_short"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="14dp"
+                    app:icon="@drawable/ic_cloud"
+                    app:iconGravity="top"
+                    app:iconSize="20dp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/stock_quick_actions"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="104dp"
+                    android:layout_height="68dp"
+                    android:layout_marginStart="6dp"
+                    android:text="@string/stock_quick_actions"
+                    android:textAllCaps="false"
+                    android:textSize="12sp"
+                    app:cornerRadius="14dp"
+                    app:icon="@drawable/ic_nav_stock"
+                    app:iconGravity="top"
+                    app:iconSize="20dp" />
+            </LinearLayout>
+        </HorizontalScrollView>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginHorizontal="14dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/selection_active"
-                style="?attr/materialButtonOutlinedStyle"
+            <com.google.android.material.textfield.TextInputLayout
+                android:id="@+id/catalogue_search_layout"
+                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:textAllCaps="false" />
+                android:hint="@string/stock_search_hint"
+                app:boxCornerRadiusBottomEnd="15dp"
+                app:boxCornerRadiusBottomStart="15dp"
+                app:boxCornerRadiusTopEnd="15dp"
+                app:boxCornerRadiusTopStart="15dp"
+                app:endIconMode="clear_text"
+                app:startIconDrawable="@android:drawable/ic_menu_search">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@+id/catalogue_search"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
+                    android:inputType="text"
+                    android:maxLines="1" />
+            </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/selection_delete"
+                android:id="@+id/catalogue_filter"
                 style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="6dp"
+                android:contentDescription="@string/home_filter_content_description"
+                android:minWidth="48dp"
+                android:padding="0dp"
+                app:icon="@drawable/ic_filter"
+                app:iconGravity="textStart"
+                app:iconSize="20dp" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/refresh_catalog"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:layout_marginStart="4dp"
-                android:layout_weight="1"
-                android:text="@string/item_bulk_delete"
-                android:textAllCaps="false" />
+                android:contentDescription="@string/stock_refresh"
+                android:minWidth="48dp"
+                android:padding="0dp"
+                app:icon="@drawable/ic_refresh"
+                app:iconGravity="textStart"
+                app:iconSize="20dp" />
+        </LinearLayout>
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/selection_cancel"
-                style="?attr/materialButtonOutlinedStyle"
+        <HorizontalScrollView
+            android:id="@+id/filters_scroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/filters"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:text="@string/cancel"
-                android:textAllCaps="false" />
+                android:paddingHorizontal="16dp"
+                app:checkedChip="@id/filter_all"
+                app:selectionRequired="true"
+                app:singleSelection="true">
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/filter_all"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/stock_filter_all" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/filter_goods"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/stock_filter_goods" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/filter_services"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/stock_filter_services" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/filter_unavailable"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/stock_filter_unavailable" />
+            </com.google.android.material.chip.ChipGroup>
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:id="@+id/item_selection_actions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="12dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/item_selection_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="8dp"
+                android:paddingTop="4dp"
+                android:textAppearance="@style/TextAppearance.Hisab.Label" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/selection_active"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textAllCaps="false" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/selection_delete"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:layout_weight="1"
+                    android:text="@string/item_bulk_delete"
+                    android:textAllCaps="false" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/selection_cancel"
+                    style="?attr/materialButtonOutlinedStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:text="@string/cancel"
+                    android:textAllCaps="false" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/view_inactive_items"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="14dp"
+            android:layout_marginTop="4dp"
+            android:text="@string/item_view_inactive"
+            android:textAllCaps="false"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="16dp"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/stock_catalogue_heading"
+                android:textAppearance="@style/TextAppearance.Hisab.SectionTitle" />
+
+            <TextView
+                android:id="@+id/catalogue_status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:textAppearance="@style/TextAppearance.Hisab.Label" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/catalogue_scope"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingHorizontal="16dp"
+            android:paddingTop="2dp"
+            android:text="@string/stock_cache_scope"
+            android:textAppearance="@style/TextAppearance.Hisab.Label" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/catalogue_list"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:paddingBottom="240dp" />
+
+            <include android:id="@+id/empty" layout="@layout/view_empty_state" />
+        </FrameLayout>
+
+        <LinearLayout
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <com.google.android.material.button.MaterialButton android:id="@+id/adjust_stock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/stock_adjust_action" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/import_stock" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/stock_import" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/import_items" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/item_import" />
         </LinearLayout>
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/catalogue_status"
+    <LinearLayout
+        android:id="@+id/stock_reports_group"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="8dp"
-        android:text="@string/stock_cache_scope"
-        android:textAppearance="@style/TextAppearance.Hisab.Label" />
+        android:layout_gravity="bottom"
+        android:background="@color/color_surface_base"
+        android:elevation="4dp"
+        android:orientation="vertical"
+        android:paddingHorizontal="14dp"
+        android:paddingBottom="6dp">
 
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/catalogue_list"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingBottom="16dp" />
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <include android:id="@+id/empty" layout="@layout/view_empty_state" />
-    </FrameLayout>
-</LinearLayout>
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/stock_reports_heading"
+                android:textAppearance="@style/TextAppearance.Hisab.Label" />
+
+            <TextView
+                android:id="@+id/stock_reports_shortcut"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:clickable="true"
+                android:focusable="true"
+                android:padding="8dp"
+                android:text="@string/stock_reports_see_all"
+                android:textColor="?attr/colorPrimary"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/stock_report_movement"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:text="@string/stock_report_movement"
+            android:textAllCaps="false" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/stock_report_summary"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:text="@string/stock_report_summary_item"
+            android:textAllCaps="false" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/stock_report_item_activity"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="38dp"
+            android:text="@string/stock_report_item_activity"
+            android:textAllCaps="false" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/create_item"
+            style="?attr/materialButtonStyle"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:text="@string/stock_add_new_item"
+            android:textAllCaps="false"
+            app:cornerRadius="24dp"
+            app:icon="@drawable/ic_add"
+            app:iconGravity="textStart" />
+    </LinearLayout>
+</FrameLayout>

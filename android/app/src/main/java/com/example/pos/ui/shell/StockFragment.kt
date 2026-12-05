@@ -105,11 +105,24 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueSearch.doAfterTextChanged { render() }
         b.catalogueSearchLayout.setStartIconOnClickListener { launchStockBarcodeScan() }
         b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
+        b.catalogueFilter.setOnClickListener { b.filtersScroll.isVisible = !b.filtersScroll.isVisible }
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
         b.stockQuickActions.setOnClickListener { showStockQuickActions() }
-        b.stockReportsShortcut.setOnClickListener {
-            (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
+        b.stockReportsShortcut.setOnClickListener { (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS) }
+        b.stockLinkSummary.setOnClickListener {
+            (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
+        }
+        b.stockLinkItemTools.setOnClickListener { showStockQuickActions() }
+        b.stockLinkImport.setOnClickListener { b.importItems.performClick() }
+        b.stockReportMovement.setOnClickListener {
+            (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_DETAIL)
+        }
+        b.stockReportSummary.setOnClickListener {
+            (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
+        }
+        b.stockReportItemActivity.setOnClickListener {
+            (activity as? ShellActivity)?.openBookReport(BookReportKind.ITEM_ACTIVITY)
         }
         b.viewInactiveItems.setOnClickListener { showInactiveItems() }
         b.viewInactiveItems.setText(R.string.item_view_inactive)
@@ -183,10 +196,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     private fun render() {
         if (!loaded) return
-        val goods = catalog.filter { it.kind == "good" }
-        b.stockMetricItemCount.text = catalog.size.toString()
-        b.stockMetricAvailableCount.text = goods.count { (it.stockMilli ?: 0L) > 0L }.toString()
-        b.stockMetricOutCount.text = goods.count { it.stockMilli != null && it.stockMilli <= 0L }.toString()
         val term = b.catalogueSearch.text?.toString().orEmpty().trim()
         val shown = catalog.filter { item ->
             val matchesKind = when (b.filters.checkedChipId) {

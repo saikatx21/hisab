@@ -83,6 +83,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     val trend = async { fetchObject("/reports/sales-trend?from=${range.first}&to=${range.second}") }
                     val balance = async { fetchObject("/reports/balance-sheet?as_of=$asOf") }
                     val profit = async { fetchObject("/reports/profit-loss?from=${month.first}&to=${month.second}") }
+                    val purchases = async { fetchObject("/reports/purchase-register?from=${month.first}&to=${month.second}") }
                     val stock = async { fetchObject("/reports/stock") }
                     val lowStock = async { fetchObject("/reports/stock?filter=low_stock") }
                     val queue = runCatching {
@@ -93,6 +94,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                         trend = trend.await(),
                         balance = balance.await(),
                         profit = profit.await(),
+                        purchases = purchases.await(),
                         stock = stock.await(),
                         lowStockCount = lowStock.await()?.optJSONArray("items")?.length(),
                         pendingSales = queue?.first,
@@ -124,7 +126,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             getString(R.string.dashboard_sales_total),
             salesRange,
             trailing = total?.let(::formatPaise) ?: getString(R.string.dashboard_unavailable),
-        ) { shell.navigateTo(ShellDestination.BOOKS) }
+        ) { shell.openBookReport(BookReportKind.SALES_REGISTER) }
         salesSection.addView(
             SalesTrendChartView(requireContext(), days, today),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(188)),
@@ -139,6 +141,20 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             salesSection.addView(this)
         }
 
+        val reports = Sections.section(b.pageBody, getString(R.string.dashboard_most_used_reports))
+        Sections.row(reports, R.drawable.ic_nav_sell, getString(R.string.report_sales_register), getString(R.string.report_sales_register_hint)) {
+            shell.openBookReport(BookReportKind.SALES_REGISTER)
+        }
+        Sections.row(reports, R.drawable.ic_nav_stock, getString(R.string.report_purchase_register), getString(R.string.report_purchase_register_hint)) {
+            shell.openBookReport(BookReportKind.PURCHASE_REGISTER)
+        }
+        Sections.row(reports, R.drawable.ic_nav_books, getString(R.string.report_balance_sheet), getString(R.string.report_balance_sheet_hint)) {
+            shell.openBookReport(BookReportKind.BALANCE_SHEET)
+        }
+        Sections.row(reports, R.drawable.ic_nav_books, getString(R.string.report_profit_loss), getString(R.string.report_profit_loss_hint)) {
+            shell.openBookReport(BookReportKind.PROFIT_LOSS)
+        }
+
         val health = Sections.section(b.pageBody, getString(R.string.dashboard_finance_section))
         val grid = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
@@ -146,15 +162,17 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         }
         val firstRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
         val secondRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+        val thirdRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+        val fourthRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
         firstRow.addView(metricCard(
             getString(R.string.dashboard_net_profit),
             data.profit?.optLong("net_profit_paise")?.let(::formatPaise) ?: unavailable(),
-            onClick = { shell.navigateTo(ShellDestination.BOOKS) },
+            onClick = { shell.openBookReport(BookReportKind.PROFIT_LOSS) },
         ), weightedParams())
         firstRow.addView(metricCard(
             getString(R.string.dashboard_stock_value),
             stockValue(data.stock)?.let(::formatPaise) ?: unavailable(),
-            onClick = { shell.navigateTo(ShellDestination.STOCK) },
+            onClick = { shell.openBookReport(BookReportKind.STOCK_SUMMARY) },
         ), weightedParams())
         secondRow.addView(metricCard(
             getString(R.string.dashboard_debtors),
@@ -170,8 +188,34 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             getString(R.string.dashboard_as_of, asOf),
             onClick = { shell.openPartyBalanceBreakdown("supplier") },
         ), weightedParams())
+        thirdRow.addView(metricCard(
+            getString(R.string.dashboard_purchases),
+            data.purchases?.optJSONObject("totals")?.optLong("total_paise")?.let(::formatPaise) ?: unavailable(),
+            getString(R.string.dashboard_this_month),
+            onClick = { shell.openBookReport(BookReportKind.PURCHASE_REGISTER) },
+        ), weightedParams())
+        thirdRow.addView(metricCard(
+            getString(R.string.dashboard_expenses),
+            data.profit?.optLong("total_other_expenses_paise")?.let(::formatPaise) ?: unavailable(),
+            getString(R.string.dashboard_this_month),
+            onClick = { shell.openBookReport(BookReportKind.PROFIT_LOSS) },
+        ), weightedParams())
+        fourthRow.addView(metricCard(
+            getString(R.string.dashboard_cash_in_hand),
+            data.balance?.optJSONObject("assets")?.optLong("cash_paise")?.let(::formatPaise) ?: unavailable(),
+            getString(R.string.dashboard_as_of, asOf),
+            onClick = { shell.openBookReport(BookReportKind.CASH_BOOK) },
+        ), weightedParams())
+        fourthRow.addView(metricCard(
+            getString(R.string.dashboard_bank_balance),
+            data.balance?.optJSONObject("assets")?.optLong("bank_paise")?.let(::formatPaise) ?: unavailable(),
+            getString(R.string.dashboard_as_of, asOf),
+            onClick = { shell.openBookReport(BookReportKind.CASH_BOOK) },
+        ), weightedParams())
         grid.addView(firstRow)
         grid.addView(secondRow)
+        grid.addView(thirdRow)
+        grid.addView(fourthRow)
         health.addView(grid)
         TextView(requireContext()).apply {
             text = getString(R.string.dashboard_balance_note)
@@ -200,7 +244,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             pending?.toString() ?: unavailable(),
         ) { shell.openSalesQueue() }
 
-        val unavailable = data.trend == null || data.balance == null || data.profit == null ||
+        val unavailable = data.trend == null || data.balance == null || data.profit == null || data.purchases == null ||
             data.stock == null || data.lowStockCount == null || data.pendingSales == null || data.rejectedSales == null
         if (unavailable) {
             MaterialButton(requireContext()).apply {
@@ -300,6 +344,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         val trend: JSONObject?,
         val balance: JSONObject?,
         val profit: JSONObject?,
+        val purchases: JSONObject?,
         val stock: JSONObject?,
         val lowStockCount: Int?,
         val pendingSales: Int?,

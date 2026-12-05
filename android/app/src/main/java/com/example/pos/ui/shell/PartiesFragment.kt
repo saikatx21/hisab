@@ -60,6 +60,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private var filterSessionId: String? = null
     private var loadJob: Job? = null
     private var pendingLedgerPartyId: Int? = null
+    private var createOnNextResume = false
+    private var importOnNextResume = false
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -85,6 +87,23 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             filterSessionId = PosApi.customerLookupSessionId
         }
         render()
+        if (arguments?.getBoolean(ARG_CREATE_ON_OPEN) == true || createOnNextResume) {
+            arguments?.putBoolean(ARG_CREATE_ON_OPEN, false)
+            createOnNextResume = false
+            view?.post { if (isAdded) showCreate() }
+        } else if (arguments?.getBoolean(ARG_IMPORT_ON_OPEN) == true || importOnNextResume) {
+            arguments?.putBoolean(ARG_IMPORT_ON_OPEN, false)
+            importOnNextResume = false
+            view?.post { if (isAdded) showImportChooser() }
+        }
+    }
+
+    fun requestCreateShortcut() {
+        if (isVisible && isResumed) showCreate() else createOnNextResume = true
+    }
+
+    fun requestImportShortcut() {
+        if (isVisible && isResumed) showImportChooser() else importOnNextResume = true
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -98,6 +117,26 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         loadJob?.cancel()
         loadJob = null
         super.onDestroyView()
+    }
+
+    private fun showImportChooser() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_import)
+            .setMessage(R.string.party_import_format)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.choose_file) { _, _ ->
+                launchDocumentPicker {
+                    importPartiesLauncher.launch(arrayOf(
+                        "text/csv", "application/csv", "application/vnd.ms-excel",
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
+                    ))
+                }
+            }
+            .setNeutralButton(R.string.import_download_template) { _, _ ->
+                pendingTemplate = ImportTemplatePolicy.parties()
+                savePartyTemplateLauncher.launch("hisab-party-import-template.csv")
+            }
+            .show()
     }
 
     private fun render() {
@@ -133,25 +172,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             R.drawable.ic_nav_stock,
             getString(R.string.party_import),
             getString(R.string.party_import_hint),
-        ) {
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.party_import)
-                .setMessage(R.string.party_import_format)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.choose_file) { _, _ ->
-                    launchDocumentPicker {
-                        importPartiesLauncher.launch(arrayOf(
-                            "text/csv", "application/csv", "application/vnd.ms-excel",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream",
-                        ))
-                    }
-                }
-                .setNeutralButton(R.string.import_download_template) { _, _ ->
-                    pendingTemplate = ImportTemplatePolicy.parties()
-                    savePartyTemplateLauncher.launch("hisab-party-import-template.csv")
-                }
-                .show()
-        }
+        ) { showImportChooser() }
 
         // A server-side import can add parties the current filter would hide.
         // Reset stale search/filter state so the freshly imported rows are visible
@@ -889,7 +910,16 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     companion object {
+        private const val ARG_CREATE_ON_OPEN = "create_party_on_open"
+        private const val ARG_IMPORT_ON_OPEN = "import_party_on_open"
         private const val ARG_OPEN_LEDGER_PARTY_ID = "open_ledger_party_id"
+
+        fun newInstance(createOnOpen: Boolean = false, importOnOpen: Boolean = false) = PartiesFragment().apply {
+            arguments = Bundle().apply {
+                putBoolean(ARG_CREATE_ON_OPEN, createOnOpen)
+                putBoolean(ARG_IMPORT_ON_OPEN, importOnOpen)
+            }
+        }
 
         fun newInstanceForLedger(partyId: Int) = PartiesFragment().apply {
             arguments = Bundle().apply { putInt(ARG_OPEN_LEDGER_PARTY_ID, partyId) }
