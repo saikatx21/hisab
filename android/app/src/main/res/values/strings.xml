@@ -119,9 +119,9 @@
     <string name="dashboard_no_loans_body">Active Loan Accounts Will Appear Here.</string>
     <string name="dashboard_outstanding_principal">Outstanding Principal</string>
     <string name="dashboard_item_count">%1$d Items</string>
-    <string name="dashboard_sales_change_up">↑ %1$s% Vs Previous Month-To-Date</string>
-    <string name="dashboard_sales_change_down">↓ %1$s% Vs Previous Month-To-Date</string>
-    <string name="dashboard_sales_change_flat">→ %1$s% Vs Previous Month-To-Date</string>
+    <string name="dashboard_sales_change_up">↑ %1$s%% Vs Previous Month-To-Date</string>
+    <string name="dashboard_sales_change_down">↓ %1$s%% Vs Previous Month-To-Date</string>
+    <string name="dashboard_sales_change_flat">→ %1$s%% Vs Previous Month-To-Date</string>
     <string name="dashboard_sales_no_previous_period">No Prior Month-To-Date Sales</string>
     <string name="dashboard_bank_activity">Bank Activity</string>
     <string name="dashboard_this_month_net_movement">This Month Net Movement</string>
