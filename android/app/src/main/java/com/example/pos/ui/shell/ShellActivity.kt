@@ -107,7 +107,7 @@ class ShellActivity : AppCompatActivity() {
             window.decorView.post {
                 if (isFinishing || isDestroyed) return@post
                 when (shortcutAction) {
-                    AppShortcutAction.STOCK_REPORTS -> Unit // The Books tab is already open.
+                    AppShortcutAction.STOCK_REPORTS -> openBookReport(BookReportKind.STOCK_SUMMARY)
                     AppShortcutAction.CREATE_ITEM, AppShortcutAction.STOCK_ACTIONS,
                     AppShortcutAction.ITEM_CATALOGUE, AppShortcutAction.ADD_STOCK ->
                         (supportFragmentManager.findFragmentById(R.id.shell_content) as? StockFragment)

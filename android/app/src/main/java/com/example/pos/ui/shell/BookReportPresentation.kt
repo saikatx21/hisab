@@ -24,7 +24,7 @@ enum class BookReportKind(val titleRes: Int) {
     BALANCE_SHEET(R.string.report_balance_sheet),
     SALES_REGISTER(R.string.report_sales_register),
     PURCHASE_REGISTER(R.string.report_purchase_register),
-    ITEM_ACTIVITY(R.string.report_item_activity),
+    ITEM_ACTIVITY(R.string.report_item_wise_pnl),
     ITEM_PARTY_ACTIVITY(R.string.report_item_party_activity),
     ITEM_CATEGORY_ACTIVITY(R.string.report_item_category_activity),
     GSTR1(R.string.report_gstr1),

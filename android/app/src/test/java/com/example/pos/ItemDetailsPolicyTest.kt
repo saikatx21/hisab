@@ -16,4 +16,10 @@ class ItemDetailsPolicyTest {
         assertEquals("18%", ItemDetailsPolicy.gstRateLabel(1800))
         assertEquals("2.5%", ItemDetailsPolicy.gstRateLabel(250))
     }
+
+    @Test fun liveStockSummaryAndPaiseFormattingAreExact() {
+        assertEquals("12.375 PCS", ItemDetailsPolicy.liveStockSummary("good", "12.375", "PCS"))
+        assertEquals("Non-stock item", ItemDetailsPolicy.liveStockSummary("service", "0", "NA"))
+        assertEquals("1234.56", ItemDetailsPolicy.rupees(123456))
+    }
 }

@@ -545,8 +545,8 @@ object PosApi {
         }
     }
 
-    /** Fetch the saved master fields used by the full item editor. */
-    fun fetchProductForEdit(itemId: String): JSONObject? {
+    /** Fetch the saved company-scoped item fields for details and editing. */
+    fun fetchItemDetails(itemId: String): JSONObject? {
         val encodedId = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
         val req = Request.Builder().url("$BASE/items/$encodedId").auth().build()
         return runCatching {

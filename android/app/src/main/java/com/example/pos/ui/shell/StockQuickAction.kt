@@ -6,6 +6,7 @@ import com.example.pos.R
 /** One-touch entry points for the item and stock workflows already supported by Hisab. */
 enum class StockQuickAction(@StringRes val label: Int) {
     CREATE_ITEM(R.string.item_create),
+    SEARCH_ITEMS(R.string.stock_search_items),
     ADJUST_STOCK(R.string.stock_adjust_action),
     IMPORT_ITEMS(R.string.item_import),
     RECONCILE_STOCK(R.string.stock_import),

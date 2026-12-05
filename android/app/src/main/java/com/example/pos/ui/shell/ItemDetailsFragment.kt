@@ -68,11 +68,23 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         )
 
         val inventory = Sections.section(b.pageBody, getString(R.string.item_details_inventory))
-        Sections.row(
+        val stockRow = Sections.row(
             inventory,
             R.drawable.ic_nav_stock,
             getString(R.string.item_details_stock_label),
-                ItemDetailsPolicy.stockSummary(kind, stockMilli, unit),
+            ItemDetailsPolicy.stockSummary(kind, stockMilli, unit),
+        )
+        val purchasePriceRow = Sections.row(
+            inventory, null, getString(R.string.item_details_purchase_price), getString(R.string.loading_title),
+        )
+        val stockValueRow = Sections.row(
+            inventory, null, getString(R.string.item_details_stock_value), getString(R.string.loading_title),
+        )
+        val reorderRow = Sections.row(
+            inventory, null, getString(R.string.item_details_reorder_level), getString(R.string.loading_title),
+        )
+        val locationRow = Sections.row(
+            inventory, null, getString(R.string.item_details_location), getString(R.string.loading_title),
         )
         Sections.row(
             inventory,
@@ -103,7 +115,18 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             identifiers,
             R.drawable.ic_cloud,
             getString(R.string.item_details_cache_note),
-            getString(R.string.stock_cache_scope),
+            getString(R.string.item_details_live_source_note),
+        )
+
+        loadLiveInventoryDetails(
+            args.getString(ARG_ID).orEmpty(),
+            kind,
+            unit,
+            stockRow.rowSubtitle,
+            purchasePriceRow.rowSubtitle,
+            stockValueRow.rowSubtitle,
+            reorderRow.rowSubtitle,
+            locationRow.rowSubtitle,
         )
 
         if (PosApi.signedIn && PosApi.isAdmin) {
@@ -160,6 +183,50 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             Sections.row(manage, R.drawable.ic_nav_stock, actionTitle, actionHint) {
                 confirmActiveChange(args.getString(ARG_ID).orEmpty(), isActive)
             }
+        }
+    }
+
+    private fun loadLiveInventoryDetails(
+        itemId: String,
+        kind: String,
+        unit: String,
+        stockValue: TextView,
+        purchasePrice: TextView,
+        carryingValue: TextView,
+        reorderLevel: TextView,
+        location: TextView,
+    ) {
+        if (!PosApi.configured || !PosApi.signedIn) {
+            listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
+                .forEach { it.setText(R.string.item_details_live_unavailable) }
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(itemId) }
+            if (!isAdded) return@launch
+            if (saved == null) {
+                listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
+                    .forEach { it.setText(R.string.item_details_live_unavailable) }
+                return@launch
+            }
+            stockValue.text = ItemDetailsPolicy.liveStockSummary(kind, saved.optString("stock", "0"), unit)
+            purchasePrice.text = if (saved.isNull("purchase_price_paise")) {
+                getString(R.string.item_details_not_set)
+            } else {
+                getString(R.string.item_price, ItemDetailsPolicy.rupees(saved.optLong("purchase_price_paise")))
+            }
+            carryingValue.text = if (kind == "service" || saved.isNull("stock_value_paise")) {
+                getString(R.string.item_details_not_applicable)
+            } else {
+                getString(R.string.item_price, ItemDetailsPolicy.rupees(saved.optLong("stock_value_paise")))
+            }
+            reorderLevel.text = if (saved.isNull("minimum_stock_qty")) {
+                getString(R.string.item_details_not_set)
+            } else {
+                "${saved.optLong("minimum_stock_qty")} $unit"
+            }
+            location.text = saved.optString("item_location").takeUnless { saved.isNull("item_location") || it.isBlank() }
+                ?: getString(R.string.item_details_not_set)
         }
     }
 
@@ -297,7 +364,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
     private fun showEdit(args: Bundle) {
         val id = args.getString(ARG_ID).orEmpty()
         viewLifecycleOwner.lifecycleScope.launch {
-            val saved = withContext(Dispatchers.IO) { PosApi.fetchProductForEdit(id) }
+            val saved = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(id) }
             if (!isAdded) return@launch
             if (saved == null) {
                 android.widget.Toast.makeText(requireContext(), R.string.parties_network_error, android.widget.Toast.LENGTH_LONG).show()

@@ -15,4 +15,12 @@ object ItemDetailsPolicy {
 
     fun gstRateLabel(rateBps: Int): String =
         "${BigDecimal.valueOf(rateBps.toLong(), 2).stripTrailingZeros().toPlainString()}%"
+
+    fun liveStockSummary(kind: String, stock: String, unit: String): String = when {
+        kind == "service" -> "Non-stock item"
+        else -> "${StockQuantityPolicy.decimalText(StockQuantityPolicy.parseMilli(stock))} $unit"
+    }
+
+    fun rupees(paise: Long): String = BigDecimal.valueOf(paise, 2).toPlainString()
+
 }

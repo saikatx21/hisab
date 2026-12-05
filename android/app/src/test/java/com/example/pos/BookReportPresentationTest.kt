@@ -4,6 +4,7 @@ import com.example.pos.ui.shell.BookReportKind
 import com.example.pos.ui.shell.BookReportPresentation
 import com.example.pos.ui.shell.ReportPeriod
 import com.example.pos.ui.shell.ReportValue
+import com.example.pos.ui.shell.StockReportShortcutPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -34,6 +35,36 @@ class BookReportPresentationTest {
         assertEquals("/reports/stock-transfers?from=2026-04-01&to=2026-04-30", BookReportKind.STOCK_TRANSFERS.path(range))
         assertEquals("/reports/stock?as_of=2026-04-30&filter=low_stock", BookReportKind.LOW_STOCK.path(ReportPeriod.AsOf("2026-04-30")))
         assertEquals("/reports/stock?from=2026-04-01&to=2026-04-30", BookReportKind.STOCK_DETAIL.path(range))
+    }
+
+    @Test
+    fun stockQuickReportShortcutsUseOnlyImplementedItemAndStockReports() {
+        val shortcuts = StockReportShortcutPolicy.entries()
+        assertEquals(
+            listOf(
+                BookReportKind.STOCK_SUMMARY,
+                BookReportKind.LOW_STOCK,
+                BookReportKind.STOCK_DETAIL,
+                BookReportKind.STOCK_CATEGORY_SUMMARY,
+                BookReportKind.ITEM_ACTIVITY,
+                BookReportKind.ITEM_PARTY_ACTIVITY,
+                BookReportKind.STOCK_TRANSFERS,
+            ),
+            shortcuts.map { it.report },
+        )
+        assertEquals(R.string.report_item_wise_pnl, shortcuts[4].title)
+        assertEquals(
+            listOf(
+                "/reports/stock",
+                "/reports/stock?filter=low_stock",
+                "/reports/stock",
+                "/reports/stock?view=categories",
+                "/reports/item-activity",
+                "/reports/item-party-activity",
+                "/reports/stock-transfers",
+            ),
+            shortcuts.map { it.report.path(null) },
+        )
     }
 
     @Test

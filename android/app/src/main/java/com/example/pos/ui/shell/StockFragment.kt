@@ -113,7 +113,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.stockLinkSummary.setOnClickListener {
             (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
         }
-        b.stockLinkItemTools.setOnClickListener { showStockQuickActions() }
+        b.stockLinkItemTools.setOnClickListener { showItemReports() }
         b.stockLinkImport.setOnClickListener { b.importItems.performClick() }
         b.stockReportMovement.setOnClickListener {
             (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_DETAIL)
@@ -242,10 +242,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val context = requireContext()
         val groups = listOf(
             R.string.stock_tools_inventory to listOf(
+                StockQuickAction.CREATE_ITEM,
                 StockQuickAction.ADJUST_STOCK,
                 StockQuickAction.RECONCILE_STOCK,
             ),
             R.string.stock_tools_catalogue to listOf(
+                StockQuickAction.SEARCH_ITEMS,
                 StockQuickAction.IMPORT_ITEMS,
                 StockQuickAction.SCAN_ITEM,
                 StockQuickAction.EXPORT_ITEMS,
@@ -281,11 +283,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         dialog.dismiss()
                         when (action) {
                             StockQuickAction.CREATE_ITEM -> b.createItem.performClick()
+                            StockQuickAction.SEARCH_ITEMS -> focusCatalogueSearch()
                             StockQuickAction.ADJUST_STOCK -> b.adjustStock.performClick()
                             StockQuickAction.IMPORT_ITEMS -> b.importItems.performClick()
                             StockQuickAction.RECONCILE_STOCK -> b.importStock.performClick()
                             StockQuickAction.SCAN_ITEM -> launchStockBarcodeScan()
-                            StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
+                            StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
                             StockQuickAction.EXPORT_ITEMS -> exportStockItems()
                         }
                     }
@@ -300,13 +303,46 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         dialog.show()
     }
 
+    /** One-touch report shortcuts reuse the existing server-backed Books reports. */
+    private fun showItemReports() {
+        val context = requireContext()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(20, 0, 20, 0)
+        }
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        val rows = Sections.section(content, getString(R.string.books_group_items_stock))
+        StockReportShortcutPolicy.entries().forEach { entry ->
+            Sections.row(rows, R.drawable.ic_nav_books, getString(entry.title), getString(entry.hint)) {
+                dialog.dismiss()
+                (activity as? ShellActivity)?.openBookReport(entry.report)
+            }
+        }
+        dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.stock_item_reports_title)
+            .setView(ScrollView(context).apply { addView(content) })
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.show()
+    }
+
     /** Executes only after the Stock destination is attached by a launcher shortcut. */
     fun handleLauncherShortcut(action: String) {
         when (action) {
             AppShortcutAction.CREATE_ITEM -> b.createItem.performClick()
             AppShortcutAction.STOCK_ACTIONS -> showStockQuickActions()
-            AppShortcutAction.ITEM_CATALOGUE -> b.catalogueSearch.requestFocus()
+            AppShortcutAction.ITEM_CATALOGUE -> focusCatalogueSearch()
             AppShortcutAction.ADD_STOCK -> b.importItems.performClick()
+        }
+    }
+
+    private fun focusCatalogueSearch() {
+        val search = b.catalogueSearch
+        val input = requireContext().getSystemService(android.content.Context.INPUT_METHOD_SERVICE)
+            as? android.view.inputmethod.InputMethodManager
+        search.requestFocus()
+        search.post {
+            input?.showSoftInput(search, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
