@@ -80,6 +80,8 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:gravity="end"
+        android:fontFamily="@font/navi_body_demibold"
+        android:textColor="?attr/colorPrimary"
         android:textAppearance="@style/TextAppearance.Hisab.Title" />
 
     <ImageView

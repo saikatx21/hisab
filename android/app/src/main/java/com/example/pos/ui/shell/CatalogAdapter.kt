@@ -11,7 +11,7 @@ import coil.load
 import com.example.pos.R
 import com.example.pos.data.ProductEntity
 import com.example.pos.stock.StockQuantityPolicy
-import com.example.pos.databinding.ItemListRowBinding
+import com.example.pos.databinding.ItemCatalogRowBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.displayName
 import java.math.BigDecimal
@@ -27,37 +27,35 @@ class CatalogAdapter(
     private val selectedIds = linkedSetOf<String>()
     private var selectionEnabled = false
 
-    class Holder(val binding: ItemListRowBinding) : RecyclerView.ViewHolder(binding.root)
+    class Holder(val binding: ItemCatalogRowBinding) : RecyclerView.ViewHolder(binding.root)
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder = Holder(
-        ItemListRowBinding.inflate(LayoutInflater.from(parent.context), parent, false),
+        ItemCatalogRowBinding.inflate(LayoutInflater.from(parent.context), parent, false),
     )
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = getItem(position)
         val b = holder.binding
         val ctx = b.root.context
-        b.rowTitle.text = displayName(item.name)
-        b.rowTitle.maxLines = 2
+        b.name.text = displayName(item.name)
         bindImage(b, item)
-        b.rowInitials.isVisible = false
-        b.rowSubtitle.text = buildString {
+        b.itemId.text = ctx.getString(R.string.item_detail_id, item.id)
+        b.category.text = buildString {
             append(ctx.getString(if (item.kind == "service") R.string.item_service else R.string.item_goods))
             append(" · ").append(item.category)
-            item.code?.let { append(" · ").append(it) }
-            append(" · ").append(
-                when {
-                    item.kind == "service" -> ctx.getString(R.string.item_non_stock)
-                    item.stockMilli == null -> ctx.getString(R.string.item_stock_unknown)
-                    item.stockMilli <= 0 -> ctx.getString(R.string.item_unavailable)
-                    else -> ctx.getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), item.unit)
-                },
-            )
+            item.code?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
         }
-        b.rowTrailing.text = ctx.getString(R.string.item_price, cachedPrice(item))
-        b.rowSelection.isVisible = selectionEnabled
-        b.rowSelection.isChecked = item.id in selectedIds
-        b.rowChevron.isVisible = !selectionEnabled
+        b.salePrice.text = ctx.getString(R.string.item_price, cachedPrice(item))
+        b.stockQuantity.isVisible = item.kind == "good"
+        b.stockQuantity.text = when {
+            item.kind == "service" -> ""
+            item.stockMilli == null -> ctx.getString(R.string.item_stock_unknown)
+            item.stockMilli <= 0 -> ctx.getString(R.string.item_unavailable)
+            else -> ctx.getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), item.unit)
+        }
+        b.selection.isVisible = selectionEnabled
+        b.selection.isChecked = item.id in selectedIds
+        b.chevron.isVisible = !selectionEnabled
         b.root.setOnClickListener {
             if (selectionEnabled) toggleSelection(item.id) else onClick(item)
         }
@@ -90,30 +88,19 @@ class CatalogAdapter(
         notifyDataSetChanged()
     }
 
-    private fun bindImage(b: ItemListRowBinding, item: ProductEntity) {
+    private fun bindImage(b: ItemCatalogRowBinding, item: ProductEntity) {
         // Prevent an in-flight photo request from painting into a reused row.
-        b.rowIcon.dispose()
+        b.photo.dispose()
         val key = item.imageKey
         if (!key.isNullOrBlank() && PosApi.configured) {
-            b.rowIcon.layoutParams = android.widget.FrameLayout.LayoutParams(
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-            b.rowIcon.imageTintList = null
-            b.rowIcon.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-            b.rowIcon.load(PosApi.imageUrl(key)) { crossfade(true) }
+            b.photo.isVisible = true
+            b.initial.isVisible = false
+            b.photo.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            b.photo.load(PosApi.imageUrl(key)) { crossfade(true) }
         } else {
-            val iconSize = (22 * b.root.resources.displayMetrics.density).toInt()
-            b.rowIcon.layoutParams = android.widget.FrameLayout.LayoutParams(
-                iconSize,
-                iconSize,
-                android.view.Gravity.CENTER,
-            )
-            b.rowIcon.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            b.rowIcon.imageTintList = android.content.res.ColorStateList.valueOf(
-                androidx.core.content.ContextCompat.getColor(b.root.context, R.color.color_brand_teal_dark),
-            )
-            b.rowIcon.setImageResource(if (item.kind == "service") R.drawable.ic_nav_sell else R.drawable.ic_nav_stock)
+            b.photo.isVisible = false
+            b.initial.isVisible = true
+            b.initial.text = displayName(item.name).take(1)
         }
     }
 

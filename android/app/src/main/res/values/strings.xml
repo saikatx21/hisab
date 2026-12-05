@@ -54,6 +54,10 @@
 
     <string name="stock_title">STOCK INFO</string>
     <string name="stock_subtitle">Browse the catalogue saved on this device.</string>
+    <string name="stock_metric_items">Catalogue items</string>
+    <string name="stock_metric_available">In stock</string>
+    <string name="stock_metric_out">Out of stock</string>
+    <string name="stock_reports_shortcut">Stock reports</string>
     <string name="stock_empty_title">No saved items yet</string>
     <string name="stock_empty_body">Tap Refresh catalogue with a configured connection to load items onto this device.</string>
     <string name="stock_refresh">Refresh catalogue</string>

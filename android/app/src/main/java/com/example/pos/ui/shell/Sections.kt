@@ -27,14 +27,28 @@ object Sections {
         val label = TextView(ctx).apply {
             text = heading
             setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
-            setPadding(dp(res, 2), dp(res, 22), 0, dp(res, 10))
+            setPadding(0, 0, 0, 0)
         }
         ViewCompat.setAccessibilityHeading(label, true)
-        parent.addView(label)
+
+        val headingRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(res, 2), dp(res, 18), 0, dp(res, 8))
+            addView(View(ctx).apply {
+                setBackgroundResource(R.color.color_brand_navy)
+                layoutParams = LinearLayout.LayoutParams(dp(res, 4), dp(res, 18))
+            })
+            addView(label, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(res, 10) })
+        }
+        parent.addView(headingRow)
 
         val card = inflater.inflate(R.layout.view_section_card, parent, false) as MaterialCardView
         (card.layoutParams as? LinearLayout.LayoutParams)?.let {
-            it.bottomMargin = dp(res, 4)
+            it.bottomMargin = dp(res, 8)
             card.layoutParams = it
         }
         parent.addView(card)

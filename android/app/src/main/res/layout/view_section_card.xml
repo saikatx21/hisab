@@ -8,5 +8,6 @@
         android:id="@+id/section_rows"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        android:orientation="vertical"
+        android:paddingHorizontal="4dp" />
 </com.google.android.material.card.MaterialCardView>

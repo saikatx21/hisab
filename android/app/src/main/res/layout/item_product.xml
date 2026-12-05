@@ -4,24 +4,24 @@
     style="@style/Widget.Hisab.Card"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="4dp"
+    android:layout_margin="5dp"
     android:clickable="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
-    android:minHeight="168dp"
-    app:cardCornerRadius="16dp"
+    android:minHeight="176dp"
+    app:cardCornerRadius="18dp"
     app:cardElevation="0dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="168dp"
+        android:minHeight="176dp"
         android:orientation="vertical"
         android:padding="10dp">
 
         <FrameLayout
             android:layout_width="match_parent"
-            android:layout_height="68dp"
+            android:layout_height="76dp"
             android:background="@drawable/product_photo_background"
             android:clipToOutline="true">
 

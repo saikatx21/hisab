@@ -108,6 +108,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
         b.stockQuickActions.setOnClickListener { showStockQuickActions() }
+        b.stockReportsShortcut.setOnClickListener {
+            (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
+        }
         b.viewInactiveItems.setOnClickListener { showInactiveItems() }
         b.viewInactiveItems.setText(R.string.item_view_inactive)
         b.selectionActive.setOnClickListener { applySelectedAvailability(isShowingInactive) }
@@ -180,6 +183,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     private fun render() {
         if (!loaded) return
+        val goods = catalog.filter { it.kind == "good" }
+        b.stockMetricItemCount.text = catalog.size.toString()
+        b.stockMetricAvailableCount.text = goods.count { (it.stockMilli ?: 0L) > 0L }.toString()
+        b.stockMetricOutCount.text = goods.count { it.stockMilli != null && it.stockMilli <= 0L }.toString()
         val term = b.catalogueSearch.text?.toString().orEmpty().trim()
         val shown = catalog.filter { item ->
             val matchesKind = when (b.filters.checkedChipId) {

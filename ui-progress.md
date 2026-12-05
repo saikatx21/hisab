@@ -57,6 +57,12 @@ Locked `design-system.md` and `design-tokens.css` from the approved Compact Ledg
 
 ## Round 5 · Screen rollout
 
+### 2026-12-05 · Visible rollout correction
+
+The first release contained only a small visual pass and did not satisfy the approved screen redesign. The follow-up applies a clearer shared identity-card header to Stock, Parties, Dashboard, Books, More, and detail screens; section-group markers and spacing to shared report/dashboard/party lists; and updated Home identity, Stock action hierarchy, and POS tile scale. These changes preserve Navi, theme palettes, routing, and business behavior. This is the first clear Android rollout pass, not a claim that every dialog/form detail has been fully redesigned.
+
+Stock follow-up: the catalogue now opens with three counts sourced from the device cache, side-by-side Add item / Refresh actions, quick stock tools, and a direct Stock reports shortcut into Books. Each catalogue card gives the item photo or initial, stable Hisab item ID, kind/category, sale price, and cached quantity separate visual roles. Tapping and long-press selection behavior remain the existing implementation. Counts are local cached counts; they do not claim server valuation or freshness.
+
 Android Home B and Dashboard B are selected. Tabs are Home · Stock · Dashboard · Books · More; Sale remains on Home, positioned mid-screen or near the bottom. The Android navigation now uses the former Sell slot for Stock and the former Stock slot for Dashboard. Dashboard reads company-scoped sales trend, Balance Sheet, P&L, stock, low-stock and local queue state. `GET /reports/sales-trend` groups saved sales and credit notes by India business day in integer paise; Android only renders the server series. Debtor/creditor values are Balance Sheet control-account totals, behind existing `reports.view` authorization. Targeted Worker report and API tests pass 53/53. Android compilation remains pending because the checkout has no Java, Gradle, or Gradle wrapper. See `PROGRESS.md` for the full-suite and local D1 verification limits.
 
 PDF export uses Android's existing `android.graphics.pdf.PdfDocument`. `ReportRenderer.sharePdf` now draws a branded report header, period, Navi typography, metric cards, section/row structure, pagination, and page numbers using server-returned report values. The company name comes from the existing company profile. No PDF dependency or financial calculation was added. Build verification is pending because this checkout has neither a Gradle wrapper nor a system Gradle executable.
