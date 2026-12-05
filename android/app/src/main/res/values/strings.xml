@@ -35,6 +35,8 @@
     <string name="home_workspace_title">Business at a glance</string>
     <string name="home_tab_transactions">Transactions</string>
     <string name="home_tab_parties">Parties</string>
+    <string name="home_viewing_transactions">Viewing Transactions · swipe left for Parties</string>
+    <string name="home_viewing_parties">Viewing Parties · swipe right for Transactions</string>
     <string name="home_transaction_search">Search transactions</string>
     <string name="home_party_search">Search any party</string>
     <string name="home_filter_content_description">Filter transactions or parties</string>

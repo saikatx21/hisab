@@ -54,9 +54,18 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private var activeTab = R.id.home_tab_transactions
     private var filter = 0
     private var loadGeneration = 0L
+    private var resettingSearchForTabChange = false
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        activeTab = savedInstanceState?.getInt(KEY_ACTIVE_TAB)
+            ?.takeIf { it == R.id.home_tab_transactions || it == R.id.home_tab_parties }
+            ?: R.id.home_tab_transactions
+        b.homeTabs.check(activeTab)
+        updateSectionIndicator()
+        b.homeScroll.onHorizontalSwipe = { towardParties ->
+            b.homeTabs.check(if (towardParties) R.id.home_tab_parties else R.id.home_tab_transactions)
+        }
         b.homeFab.setOnClickListener {
             if (activeTab == R.id.home_tab_parties) shell.openParties(create = true)
             else shell.navigateTo(ShellDestination.SELL)
@@ -64,22 +73,19 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         b.homeSyncStatus.setOnClickListener { shell.openSalesQueue() }
         b.homeSettings.setOnClickListener { shell.navigateTo(ShellDestination.MORE) }
         b.homeSearch.setText("")
-        b.homeSearch.doAfterTextChanged { renderContent() }
+        b.homeSearch.doAfterTextChanged {
+            if (!resettingSearchForTabChange) renderContent()
+        }
         b.homeFilter.setOnClickListener { showFilter() }
         b.homeTabs.addOnButtonCheckedListener { _, checkedId, checked ->
             if (!checked) return@addOnButtonCheckedListener
             activeTab = checkedId
             filter = 0
+            resettingSearchForTabChange = true
             b.homeSearch.setText("")
-            b.homeSearchLayout.hint = getString(
-                if (activeTab == R.id.home_tab_parties) R.string.home_party_search
-                else R.string.home_transaction_search,
-            )
-            b.homeFab.setText(
-                if (activeTab == R.id.home_tab_parties) R.string.home_add_party
-                else R.string.home_start_sale,
-            )
-            renderContent()
+            resettingSearchForTabChange = false
+            updateSectionIndicator()
+            renderContent(animateTabTransition = true)
         }
         b.homeActivity.removeAllViews()
         Sections.empty(
@@ -95,6 +101,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     override fun onResume() {
         super.onResume()
         loadHomeData()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putInt(KEY_ACTIVE_TAB, activeTab)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroyView() {
@@ -259,13 +270,39 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
     }
 
-    private fun renderContent() {
+    private fun renderContent(animateTabTransition: Boolean = false) {
         if (!isAdded) return
         renderQuickLinks()
         val term = b.homeSearch.text?.toString().orEmpty().trim()
         b.homeActivity.removeAllViews()
         b.homeSecondaryLinks.removeAllViews()
         if (activeTab == R.id.home_tab_parties) renderParties(term) else renderTransactions(term)
+        if (animateTabTransition) animateTabContents()
+    }
+
+    private fun animateTabContents() {
+        val enteringFrom = if (activeTab == R.id.home_tab_parties) dp(24).toFloat() else -dp(24).toFloat()
+        listOf(b.homeQuickLinks, b.homeActivity).forEach { content ->
+            content.animate().cancel()
+            content.translationX = enteringFrom
+            content.alpha = 0.45f
+            content.animate()
+                .translationX(0f)
+                .alpha(1f)
+                .setDuration(180)
+                .start()
+        }
+    }
+
+    private fun updateSectionIndicator() {
+        val isParties = activeTab == R.id.home_tab_parties
+        b.homeSearchLayout.hint = getString(
+            if (isParties) R.string.home_party_search else R.string.home_transaction_search,
+        )
+        b.homeFab.setText(if (isParties) R.string.home_add_party else R.string.home_start_sale)
+        b.homeSectionIndicator.setText(
+            if (isParties) R.string.home_viewing_parties else R.string.home_viewing_transactions,
+        )
     }
 
     private fun renderTransactions(term: String) {
@@ -489,4 +526,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private companion object {
+        const val KEY_ACTIVE_TAB = "home_active_content_tab"
+    }
 }

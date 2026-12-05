@@ -5,7 +5,8 @@
     android:layout_height="match_parent"
     android:background="@color/color_surface_base">
 
-    <androidx.core.widget.NestedScrollView
+    <com.example.pos.ui.shell.HomeSwipeScrollView
+        android:id="@+id/home_scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:clipToPadding="false"
@@ -120,6 +121,20 @@
                     android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
+            <TextView
+                android:id="@+id/home_section_indicator"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:accessibilityLiveRegion="polite"
+                android:background="@drawable/icon_bubble"
+                android:paddingHorizontal="12dp"
+                android:paddingVertical="7dp"
+                android:text="@string/home_viewing_transactions"
+                android:textAppearance="@style/TextAppearance.Hisab.Label"
+                android:textColor="?attr/colorPrimary"
+                android:textStyle="bold" />
+
             <LinearLayout
                 android:id="@+id/home_quick_links"
                 android:layout_width="match_parent"
@@ -184,7 +199,7 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
         </LinearLayout>
-    </androidx.core.widget.NestedScrollView>
+    </com.example.pos.ui.shell.HomeSwipeScrollView>
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/home_fab"
