@@ -45,6 +45,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private var catalog: List<ProductEntity> = emptyList()
     private var isShowingInactive = false
     private var selectedItemIds: Set<String> = emptySet()
+    private var selectedBrowseValue: String? = null
+    private var productStockFilter = 0
     private var catalogRefreshGeneration = 0L
     private var pendingCreateItemPhoto: Uri? = null
     private var createItemPhotoStatus: TextView? = null
@@ -104,8 +106,23 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueList.adapter = adapter
         b.catalogueSearch.doAfterTextChanged { render() }
         b.catalogueSearchLayout.setStartIconOnClickListener { launchStockBarcodeScan() }
-        b.filters.setOnCheckedStateChangeListener { _, _ -> render() }
-        b.catalogueFilter.setOnClickListener { b.filtersScroll.isVisible = !b.filtersScroll.isVisible }
+        b.filters.setOnCheckedStateChangeListener { _, _ ->
+            selectedBrowseValue = null
+            productStockFilter = 0
+            adapter.clearSelection()
+            render()
+        }
+        b.catalogueFilter.setOnClickListener {
+            if (b.filters.checkedChipId == R.id.filter_products || b.filters.checkedChipId == R.id.filter_units) {
+                showProductStockFilter()
+            } else {
+                Snackbar.make(b.root, R.string.stock_filter_products_only, Snackbar.LENGTH_SHORT).show()
+            }
+        }
+        b.catalogueGroupBack.setOnClickListener {
+            selectedBrowseValue = null
+            render()
+        }
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
         b.stockQuickActions.setOnClickListener { showStockQuickActions() }
@@ -197,14 +214,26 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun render() {
         if (!loaded) return
         val term = b.catalogueSearch.text?.toString().orEmpty().trim()
+        val selectedTab = b.filters.checkedChipId
+        if (selectedTab == R.id.filter_categories || selectedTab == R.id.filter_units) {
+            renderBrowseGroups(selectedTab, term)
+            return
+        }
+        b.catalogueGroupsScroll.isVisible = false
+        b.catalogueGroupBack.isVisible = false
+        b.catalogueList.isVisible = true
         val shown = catalog.filter { item ->
             val matchesKind = when (b.filters.checkedChipId) {
-                R.id.filter_goods -> item.kind == "good"
+                R.id.filter_products -> item.kind == "good"
                 R.id.filter_services -> item.kind == "service"
-                R.id.filter_unavailable -> item.kind == "good" && item.stockMilli != null && item.stockMilli <= 0
                 else -> true
             }
-            matchesKind && listOf(item.name, item.category, item.code, item.barcode, item.taxCode, item.id)
+            val matchesStock = when (productStockFilter) {
+                1 -> item.stockMilli != null && item.stockMilli > 0
+                2 -> item.stockMilli != null && item.stockMilli <= 0
+                else -> true
+            }
+            matchesKind && matchesStock && listOf(item.name, item.category, item.unit, item.code, item.barcode, item.taxCode, item.id)
                 .any { it?.contains(term, ignoreCase = true) == true }
         }
         adapter.submitList(shown)
@@ -232,9 +261,95 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
     }
 
+    private fun renderBrowseGroups(selectedTab: Int, term: String) {
+        adapter.clearSelection()
+        b.itemSelectionActions.isVisible = false
+        val isCategory = selectedTab == R.id.filter_categories
+        val chosen = selectedBrowseValue
+        if (chosen != null) {
+            b.catalogueGroupsScroll.isVisible = false
+            b.catalogueGroupBack.isVisible = true
+            b.catalogueGroupBack.setText(if (isCategory) R.string.stock_browse_all_categories else R.string.stock_browse_all_units)
+            b.catalogueList.isVisible = true
+            val rows = catalog.filter { item ->
+                val matchesGroup = if (isCategory) CatalogBrowsePolicy.contains(chosen, item.category)
+                    else item.kind == "good" && CatalogBrowsePolicy.contains(chosen, item.unit)
+                val matchesStock = when (productStockFilter) {
+                    1 -> item.stockMilli != null && item.stockMilli > 0
+                    2 -> item.stockMilli != null && item.stockMilli <= 0
+                    else -> true
+                }
+                matchesGroup && matchesStock && listOf(item.name, item.code, item.barcode, item.id)
+                    .any { it?.contains(term, ignoreCase = true) == true }
+            }
+            adapter.submitList(rows)
+            b.catalogueStatus.text = getString(R.string.stock_group_items, rows.size)
+            if (rows.isEmpty()) {
+                empty(getString(R.string.stock_no_matches), getString(R.string.stock_adjust_search))
+            } else {
+                b.empty.root.isVisible = false
+            }
+            return
+        }
+
+        b.catalogueGroupsScroll.isVisible = true
+        b.catalogueGroupBack.isVisible = false
+        b.catalogueList.isVisible = false
+        b.empty.root.isVisible = false
+        b.catalogueGroups.removeAllViews()
+        val groups = if (isCategory) {
+            CatalogBrowsePolicy.groups(catalog.map { it.category })
+        } else {
+            CatalogBrowsePolicy.groups(catalog.filter { it.kind == "good" }.map { it.unit })
+        }.filter { it.name.contains(term, ignoreCase = true) }
+
+        b.catalogueStatus.text = getString(R.string.stock_group_count, groups.size)
+        if (groups.isEmpty()) {
+            Sections.empty(
+                b.catalogueGroups,
+                R.drawable.ic_nav_stock,
+                getString(if (isCategory) R.string.stock_categories_empty else R.string.stock_units_empty),
+                getString(if (isCategory) R.string.stock_categories_empty_hint else R.string.stock_units_empty_hint),
+            )
+            return
+        }
+        val rows = Sections.section(
+            b.catalogueGroups,
+            getString(if (isCategory) R.string.stock_filter_categories else R.string.stock_filter_units),
+        )
+        groups.forEach { group ->
+            Sections.row(
+                rows,
+                R.drawable.ic_nav_stock,
+                com.example.pos.ui.displayName(group.name),
+                trailing = getString(if (isCategory) R.string.stock_category_count else R.string.stock_unit_count, group.count),
+            ) {
+                selectedBrowseValue = group.name
+                render()
+            }
+        }
+    }
+
+    private fun showProductStockFilter() {
+        val options = arrayOf(
+            getString(R.string.stock_filter_option_everything),
+            getString(R.string.stock_filter_option_in_stock),
+            getString(R.string.stock_filter_option_out_of_stock),
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.stock_filter_dialog_title)
+            .setSingleChoiceItems(options, productStockFilter) { dialog, selected ->
+                productStockFilter = selected
+                render()
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     /** Clear stale filters after writes so newly added catalogue/stock rows are visible. */
     private fun resetCatalogueFilters() {
-        if (b.filters.checkedChipId != R.id.filter_all) b.filters.check(R.id.filter_all)
+        if (b.filters.checkedChipId != R.id.filter_products) b.filters.check(R.id.filter_products)
         if (!b.catalogueSearch.text.isNullOrEmpty()) b.catalogueSearch.setText("")
     }
 
@@ -252,7 +367,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 StockQuickAction.SCAN_ITEM,
                 StockQuickAction.EXPORT_ITEMS,
             ),
-            R.string.stock_tools_insights to listOf(StockQuickAction.STOCK_REPORTS),
+            R.string.stock_tools_insights to listOf(
+                StockQuickAction.STOCK_REPORTS,
+                StockQuickAction.ITEM_ACTIVITY_REPORT,
+                StockQuickAction.LOW_STOCK_REPORT,
+            ),
         )
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -274,7 +393,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     iconPadding = (12 * resources.displayMetrics.density).toInt()
                     iconSize = (20 * resources.displayMetrics.density).toInt()
                     setIconResource(when (action) {
-                        StockQuickAction.STOCK_REPORTS -> R.drawable.ic_nav_books
+                        StockQuickAction.STOCK_REPORTS,
+                        StockQuickAction.ITEM_ACTIVITY_REPORT,
+                        StockQuickAction.LOW_STOCK_REPORT -> R.drawable.ic_nav_books
                         StockQuickAction.EXPORT_ITEMS -> R.drawable.ic_cloud
                         else -> R.drawable.ic_nav_stock
                     })
@@ -289,6 +410,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             StockQuickAction.RECONCILE_STOCK -> b.importStock.performClick()
                             StockQuickAction.SCAN_ITEM -> launchStockBarcodeScan()
                             StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
+                            StockQuickAction.ITEM_ACTIVITY_REPORT -> (activity as? ShellActivity)?.openBookReport(BookReportKind.ITEM_ACTIVITY)
+                            StockQuickAction.LOW_STOCK_REPORT -> (activity as? ShellActivity)?.openBookReport(BookReportKind.LOW_STOCK)
                             StockQuickAction.EXPORT_ITEMS -> exportStockItems()
                         }
                     }
@@ -616,7 +739,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val id = content.itemId.text?.toString().orEmpty().trim()
-                val name = content.itemName.text?.toString().orEmpty().trim()
+                val name = displayName(content.itemName.text?.toString().orEmpty()).trim()
                 val category = content.itemCategory.text?.toString().orEmpty()
                 val pricePaise = rupeesToPaise(content.itemPrice.text?.toString())
                 val kind = content.itemKind.text?.toString().orEmpty()

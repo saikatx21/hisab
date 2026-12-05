@@ -339,6 +339,16 @@ export async function reportSalesRegister(db, options = {}) {
   const period = await reportPeriod(db, options);
   const saleCompany = options.companyId == null ? '' : ' AND s.company_id = ?';
   const creditCompany = options.companyId == null ? '' : ' AND cn.company_id = ?';
+  const partyFields = options.companyId == null
+    ? 'NULL AS party_id, NULL AS party_name'
+    : 's.party_id, p.name AS party_name';
+  const salePartyJoin = options.companyId == null
+    ? ''
+    : ' LEFT JOIN parties p ON p.id = s.party_id AND p.company_id = s.company_id';
+  const creditPartyJoins = options.companyId == null
+    ? ''
+    : ` LEFT JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id
+        LEFT JOIN parties p ON p.id = s.party_id AND p.company_id = s.company_id`;
   const binds = options.companyId == null
     ? [period.from_utc, period.to_exclusive_utc, period.from_utc, period.to_exclusive_utc]
     : [period.from_utc, period.to_exclusive_utc, options.companyId,
@@ -351,8 +361,8 @@ export async function reportSalesRegister(db, options = {}) {
             NULL AS registration, NULL AS customer_registered, NULL AS gstr1_table,
             s.taxable_paise, s.cgst_paise, s.sgst_paise, s.igst_paise,
             s.round_off_paise, s.total_paise, s.cogs_paise,
-            s.payment_mode, NULL AS refund_mode, 1 AS tax_adjusted
-       FROM sales s
+            s.payment_mode, ${partyFields}, NULL AS refund_mode, 1 AS tax_adjusted
+       FROM sales s${salePartyJoin}
        WHERE s.sold_at >= ? AND s.sold_at < ?${saleCompany}
       UNION ALL
      SELECT 'credit_note', cn.note_date, cn.client_ref, cn.note_no,
@@ -361,8 +371,8 @@ export async function reportSalesRegister(db, options = {}) {
             cn.registration, cn.customer_registered, cn.gstr1_table,
             -cn.taxable_paise, -cn.cgst_paise, -cn.sgst_paise, -cn.igst_paise,
             -cn.round_off_paise, -cn.total_paise, -cn.cogs_reversed_paise,
-            cn.refund_mode, cn.refund_mode, cn.tax_adjusted
-       FROM credit_notes cn
+            cn.refund_mode, ${partyFields}, cn.refund_mode, cn.tax_adjusted
+       FROM credit_notes cn${creditPartyJoins}
        WHERE cn.note_date >= ? AND cn.note_date < ?${creditCompany}
       ORDER BY document_date, document_type, document_ref`
    ).bind(...binds).all();

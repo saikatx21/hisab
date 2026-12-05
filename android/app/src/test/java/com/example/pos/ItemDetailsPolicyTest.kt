@@ -20,6 +20,6 @@ class ItemDetailsPolicyTest {
     @Test fun liveStockSummaryAndPaiseFormattingAreExact() {
         assertEquals("12.375 PCS", ItemDetailsPolicy.liveStockSummary("good", "12.375", "PCS"))
         assertEquals("Non-stock item", ItemDetailsPolicy.liveStockSummary("service", "0", "NA"))
-        assertEquals("1234.56", ItemDetailsPolicy.rupees(123456))
+        assertEquals("1,234.56", ItemDetailsPolicy.rupees(123456))
     }
 }

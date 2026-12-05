@@ -16,17 +16,20 @@ internal object ReportPdfLayoutPolicy {
 
     fun family(kind: BookReportKind): Family = when (kind) {
         BookReportKind.TRIAL_BALANCE, BookReportKind.PROFIT_LOSS, BookReportKind.BALANCE_SHEET -> Family.STATEMENT
-        BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER -> Family.REGISTER
+        BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER,
+        BookReportKind.FIXED_ASSET_REGISTER -> Family.REGISTER
         BookReportKind.GSTR1, BookReportKind.GSTR3B -> Family.TAX
         BookReportKind.STOCK_SUMMARY, BookReportKind.STOCK_CATEGORY_SUMMARY,
         BookReportKind.LOW_STOCK -> Family.INVENTORY
-        BookReportKind.DAY_BOOK, BookReportKind.CASH_BOOK -> Family.LEDGER
+        BookReportKind.DAY_BOOK, BookReportKind.CASH_BOOK, BookReportKind.LOAN_SUMMARY -> Family.LEDGER
         else -> Family.OPERATIONS
     }
 
     fun usesTable(kind: BookReportKind): Boolean = kind in setOf(
         BookReportKind.TRIAL_BALANCE,
-        BookReportKind.CASH_BOOK,
+        BookReportKind.CASH_BOOK, BookReportKind.BANK_REGISTER,
+        BookReportKind.EXPENSE_SUMMARY,
+        BookReportKind.LOAN_SUMMARY, BookReportKind.FIXED_ASSET_REGISTER,
         BookReportKind.SALES_REGISTER,
         BookReportKind.PURCHASE_REGISTER,
         BookReportKind.STOCK_SUMMARY,

@@ -324,9 +324,15 @@ test('report queries remain bound to the supplied per-shop database', async t =>
       lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 100 }],
     },
   })).status, 201);
+  const partyId = a.sqlite.prepare(
+    'INSERT INTO parties (company_id, code, name, party_type) VALUES (?, ?, ?, ?)'
+  ).run('default', 'A-PARTY', 'Shop A Customer', 'customer').lastInsertRowid;
+  a.sqlite.prepare('UPDATE sales SET party_id = ? WHERE client_ref = ?').run(partyId, client_ref);
   const own = await (await a.call('/reports/sales-register', { token: ADMIN })).json();
   const other = await (await b.call('/reports/sales-register', { token: ADMIN })).json();
-  assert.ok(own.documents.some(row => row.document_ref === client_ref));
+  const ownSale = own.documents.find(row => row.document_ref === client_ref);
+  assert.equal(ownSale.party_id, partyId);
+  assert.equal(ownSale.party_name, 'Shop A Customer');
   assert.ok(!other.documents.some(row => row.document_ref === client_ref));
   for (const [name, value] of [
     ['stock', body => body.totalValuePaise],

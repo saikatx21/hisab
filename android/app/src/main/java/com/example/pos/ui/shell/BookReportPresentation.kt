@@ -1,6 +1,7 @@
 package com.example.pos.ui.shell
 
 import com.example.pos.R
+import com.example.pos.ui.displayName
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -20,6 +21,10 @@ enum class BookReportKind(val titleRes: Int) {
     TRIAL_BALANCE(R.string.report_trial_balance),
     DAY_BOOK(R.string.report_day_book),
     CASH_BOOK(R.string.report_cash_book),
+    BANK_REGISTER(R.string.report_bank_register),
+    EXPENSE_SUMMARY(R.string.report_expense_summary),
+    LOAN_SUMMARY(R.string.report_loan_summary),
+    FIXED_ASSET_REGISTER(R.string.report_fixed_asset_register),
     PROFIT_LOSS(R.string.report_profit_loss),
     BALANCE_SHEET(R.string.report_balance_sheet),
     SALES_REGISTER(R.string.report_sales_register),
@@ -40,6 +45,10 @@ enum class BookReportKind(val titleRes: Int) {
             TRIAL_BALANCE -> "/reports/trial-balance"
             DAY_BOOK -> "/reports/day-book"
             CASH_BOOK -> "/reports/cash-book"
+            BANK_REGISTER -> "/reports/bank-register"
+            EXPENSE_SUMMARY -> "/reports/expense-summary"
+            LOAN_SUMMARY -> "/reports/loan-summary"
+            FIXED_ASSET_REGISTER -> "/reports/fixed-asset-register"
             PROFIT_LOSS -> "/reports/profit-loss"
             BALANCE_SHEET -> "/reports/balance-sheet"
             SALES_REGISTER -> "/reports/sales-register"
@@ -209,6 +218,10 @@ data class BookReportPresentation(
                 BookReportKind.TRIAL_BALANCE -> trialBalance(kind, payload)
                 BookReportKind.DAY_BOOK -> dayBook(kind, payload)
                 BookReportKind.CASH_BOOK -> cashBook(kind, payload)
+                BookReportKind.BANK_REGISTER -> bankRegister(kind, payload)
+                BookReportKind.EXPENSE_SUMMARY -> expenseSummary(kind, payload)
+                BookReportKind.LOAN_SUMMARY -> loanSummary(kind, payload)
+                BookReportKind.FIXED_ASSET_REGISTER -> fixedAssetRegister(kind, payload)
                 BookReportKind.PROFIT_LOSS -> profitAndLoss(kind, payload)
                 BookReportKind.BALANCE_SHEET -> balanceSheet(kind, payload)
                 BookReportKind.SALES_REGISTER -> salesRegister(kind, payload)
@@ -676,6 +689,32 @@ private fun cashBook(kind: BookReportKind, payload: Map<String, Any?>): BookRepo
     )
 }
 
+private fun bankRegister(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val accounts = payload.rows("accounts") ?: return null
+    val totalMovement = payload.paise("total_net_movement_paise") ?: return null
+    val rows = accounts.map { account ->
+        val movement = account.paise("net_movement_paise") ?: return null
+        val transactions = account.paise("transaction_count") ?: return null
+        ReportRow(
+            title = textValue(account.text("account_name")?.let(::displayName).orEmpty()),
+            metadata = listOfNotNull(account.text("bank_name")?.let { textValue(displayName(it)) }),
+            fields = listOf(
+                ReportField(R.string.report_net_movement, ReportValue.ofPaise(movement)),
+                ReportField(R.string.report_transaction_count, ReportValue.Text(transactions.toString())),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = null,
+        metrics = listOf(metric(R.string.report_net_movement, ReportValue.ofPaise(totalMovement))),
+        sections = listOf(ReportSection(R.string.books_group_bank, rows)),
+        validationIssues = emptyList(),
+        isEmpty = accounts.all { (it.paise("transaction_count") ?: 0L) == 0L },
+    )
+}
+
 private fun profitAndLoss(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
     val netProfit = payload.paise("net_profit_paise") ?: return null
     val grossProfit = payload.paise("gross_profit_paise") ?: return null
@@ -736,6 +775,99 @@ private fun profitAndLoss(kind: BookReportKind, payload: Map<String, Any?>): Boo
         sections = listOf(revenueSection, costSection, expenseSection),
         validationIssues = emptyList(),
         isEmpty = revenueTotal == 0L && expenses.isEmpty() && netProfit == 0L,
+    )
+}
+
+private fun expenseSummary(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val categories = payload.rows("categories") ?: return null
+    val total = payload.paise("total_expense_paise") ?: return null
+    val otherIncome = payload.paise("other_income_paise") ?: return null
+    val rows = categories.map { category ->
+        val amount = category.paise("total_paise") ?: return null
+        ReportRow(
+            title = textValue(category.text("name")?.let(::displayName).orEmpty()),
+            fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(amount))),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = null,
+        metrics = listOf(
+            metric(R.string.dashboard_expenses, ReportValue.ofPaise(total)),
+            metric(R.string.report_other_income, ReportValue.ofPaise(otherIncome)),
+        ),
+        sections = listOf(ReportSection(R.string.books_group_expenses, rows)),
+        validationIssues = emptyList(),
+        isEmpty = total == 0L,
+    )
+}
+
+private fun loanSummary(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val loans = payload.rows("loans") ?: return null
+    val totalOutstanding = payload.paise("total_outstanding_paise") ?: return null
+    val rows = loans.map { loan ->
+        val lenderName = loan.text("lender_name")?.let(::displayName)?.takeIf(String::isNotBlank) ?: return null
+        val principal = loan.paise("principal_paise") ?: return null
+        val outstanding = loan.paise("outstanding_principal_paise") ?: return null
+        val tenureMonths = loan.text("tenure_months")?.toIntOrNull()?.takeIf { it >= 0 } ?: return null
+        val active = loan.bool("is_active") ?: return null
+        ReportRow(
+            title = textValue(lenderName),
+            metadata = listOf(ReportValue.Label(if (active) R.string.report_active else R.string.report_inactive)),
+            fields = listOf(
+                ReportField(R.string.report_loan_principal, ReportValue.ofPaise(principal)),
+                ReportField(R.string.report_outstanding_principal, ReportValue.ofPaise(outstanding)),
+                ReportField(R.string.report_loan_tenure_months, ReportValue.Text(tenureMonths.toString())),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = null,
+        notice = null,
+        metrics = listOf(metric(R.string.report_active_outstanding_principal, ReportValue.ofPaise(totalOutstanding))),
+        sections = listOf(ReportSection(R.string.report_loan_accounts, rows)),
+        validationIssues = emptyList(),
+        isEmpty = loans.isEmpty(),
+    )
+}
+
+private fun fixedAssetRegister(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val assets = payload.rows("assets") ?: return null
+    val totalCost = payload.paise("total_cost_paise") ?: return null
+    val totalNetBookValue = payload.paise("total_net_book_value_paise") ?: return null
+    val rows = assets.map { asset ->
+        val assetName = asset.text("asset_name")?.let(::displayName)?.takeIf(String::isNotBlank) ?: return null
+        val cost = asset.paise("cost_paise") ?: return null
+        val depreciation = asset.paise("accumulated_depreciation_paise") ?: return null
+        val netBookValue = asset.paise("net_book_value_paise") ?: return null
+        val active = asset.bool("is_active") ?: return null
+        ReportRow(
+            title = textValue(assetName),
+            metadata = listOfNotNull(
+                asset.text("category")?.let { textValue(displayName(it)) },
+                dateValue(asset.text("purchased_on")),
+                ReportValue.Label(if (active) R.string.report_active else R.string.report_inactive),
+            ),
+            fields = listOf(
+                ReportField(R.string.report_cost, ReportValue.ofPaise(cost)),
+                ReportField(R.string.report_accumulated_depreciation, ReportValue.ofPaise(depreciation)),
+                ReportField(R.string.report_net_book_value, ReportValue.ofPaise(netBookValue)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = null,
+        notice = null,
+        metrics = listOf(
+            metric(R.string.report_total_cost, ReportValue.ofPaise(totalCost)),
+            metric(R.string.report_net_book_value, ReportValue.ofPaise(totalNetBookValue)),
+        ),
+        sections = listOf(ReportSection(R.string.report_fixed_assets, rows)),
+        validationIssues = emptyList(),
+        isEmpty = assets.isEmpty(),
     )
 }
 

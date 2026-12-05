@@ -2,6 +2,7 @@ package com.example.pos.ui.shell
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -16,6 +17,7 @@ import com.example.pos.R
 import com.example.pos.net.PosApi
 import com.example.pos.security.InactivityLockController
 import com.example.pos.security.RootWarningDetector
+import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.ThemeManager
 import com.example.pos.update.ClientUpdate
 import com.example.pos.data.PosDb
@@ -45,6 +47,7 @@ class ShellActivity : AppCompatActivity() {
     private var rootWarningShown = false
     private val updateNoticeStore by lazy { UpdateNoticeStore(this) }
     private var updateCheckInFlight = false
+    val hasPushedScreen: Boolean get() = supportFragmentManager.backStackEntryCount > 0
     private val unlockLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -90,11 +93,15 @@ class ShellActivity : AppCompatActivity() {
                 openTill()
                 false   // keep the current tab highlighted
             } else {
+                while (supportFragmentManager.backStackEntryCount > 0) {
+                    if (!supportFragmentManager.popBackStackImmediate()) break
+                }
                 show(dest)
                 true
             }
         }
         nav.setOnItemReselectedListener { /* already showing */ }
+        supportFragmentManager.addOnBackStackChangedListener { updateNavigationVisibility() }
 
         val shortcutAction = intent?.action?.takeIf(::isStockShortcut)
         val start = shortcutDestination(shortcutAction)
@@ -103,6 +110,7 @@ class ShellActivity : AppCompatActivity() {
         // when rotation changes the bottom bar into a tablet rail.
         nav.selectedItemId = menuIdFor(start)
         show(start)
+        updateNavigationVisibility()
         if (savedInstanceState == null && shortcutAction != null) {
             window.decorView.post {
                 if (isFinishing || isDestroyed) return@post
@@ -110,7 +118,7 @@ class ShellActivity : AppCompatActivity() {
                     AppShortcutAction.STOCK_REPORTS -> openBookReport(BookReportKind.STOCK_SUMMARY)
                     AppShortcutAction.CREATE_ITEM, AppShortcutAction.STOCK_ACTIONS,
                     AppShortcutAction.ITEM_CATALOGUE, AppShortcutAction.ADD_STOCK ->
-                        (supportFragmentManager.findFragmentById(R.id.shell_content) as? StockFragment)
+                        (supportFragmentManager.findFragmentByTag(ShellDestination.STOCK.name) as? StockFragment)
                         ?.handleLauncherShortcut(shortcutAction)
                 }
             }
@@ -169,13 +177,72 @@ class ShellActivity : AppCompatActivity() {
 
     /** For in-app links such as Home quick actions. */
     fun navigateTo(dest: ShellDestination) {
-        if (dest.opensTill) openTill() else nav.selectedItemId = menuIdFor(dest)
+        when {
+            dest.opensTill -> openTill()
+            dest == ShellDestination.BOOKS -> openBooks()
+            else -> {
+                while (supportFragmentManager.backStackEntryCount > 0) {
+                    if (!supportFragmentManager.popBackStackImmediate()) break
+                }
+                nav.selectedItemId = menuIdFor(dest)
+            }
+        }
     }
 
     fun openBookReport(kind: BookReportKind) {
-        navigateTo(ShellDestination.BOOKS)
-        (supportFragmentManager.findFragmentById(R.id.shell_content) as? BooksFragment)
+        openBooks()
+        (supportFragmentManager.findFragmentByTag(TAG_BOOKS) as? BooksFragment)
             ?.openReportFromShortcut(kind)
+    }
+
+    /** Prints or shares an already-synced sale using the Worker-rendered bill. */
+    fun printOrShareSaleBill(clientRef: String, share: Boolean) {
+        lifecycleScope.launch {
+            val bill = withContext(Dispatchers.IO) {
+                runCatching { PosApi.fetchBill(clientRef, "") }.getOrNull()
+            }
+            if (isFinishing || isDestroyed) return@launch
+            if (bill == null) {
+                Toast.makeText(this@ShellActivity, R.string.home_bill_unavailable, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (share) BillPrinter.share(this@ShellActivity, bill.html, bill.invoiceNo)
+            else BillPrinter.print(this@ShellActivity, bill.html, bill.invoiceNo ?: getString(R.string.home_bill_title))
+        }
+    }
+
+    fun openCompanyProfile() {
+        navigateTo(ShellDestination.MORE)
+        (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
+            ?.showCompanyProfile()
+    }
+
+    fun openTransactionSettings() {
+        navigateTo(ShellDestination.MORE)
+        (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
+            ?.openTransactionSettings()
+    }
+
+    private fun openBooks() {
+        val existing = supportFragmentManager.findFragmentByTag(TAG_BOOKS) as? BooksFragment
+        if (existing != null) {
+            if (!existing.isVisible) supportFragmentManager.popBackStackImmediate(TAG_BOOKS, 0)
+            updateNavigationVisibility()
+            return
+        }
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, BooksFragment(), TAG_BOOKS)
+            .addToBackStack(TAG_BOOKS)
+            .commit()
+        supportFragmentManager.executePendingTransactions()
+        updateNavigationVisibility()
+    }
+
+    private fun updateNavigationVisibility() {
+        if (::nav.isInitialized) {
+            nav.visibility = if (supportFragmentManager.backStackEntryCount == 0) View.VISIBLE else View.GONE
+        }
     }
 
     /** Keep the shared-device lock from treating Android's document picker as leaving Hisab. */
@@ -288,31 +355,46 @@ class ShellActivity : AppCompatActivity() {
     )
 
     private fun shortcutDestination(action: String?): ShellDestination? = when (action) {
-        AppShortcutAction.STOCK_REPORTS -> ShellDestination.BOOKS
+        AppShortcutAction.STOCK_REPORTS -> ShellDestination.STOCK
         AppShortcutAction.CREATE_ITEM, AppShortcutAction.STOCK_ACTIONS,
         AppShortcutAction.ITEM_CATALOGUE, AppShortcutAction.ADD_STOCK -> ShellDestination.STOCK
         else -> null
     }
 
     private fun current(): ShellDestination =
-        ShellDestination.parse(supportFragmentManager.findFragmentById(R.id.shell_content)?.tag)
+        destinationFor(nav.selectedItemId) ?: ShellDestination.HOME
 
     private fun show(dest: ShellDestination) {
-        val existing = supportFragmentManager.findFragmentById(R.id.shell_content)
-        if (existing?.tag == dest.name) return
-        val fragment = when (dest) {
-            ShellDestination.HOME -> HomeFragment()
-            ShellDestination.STOCK -> StockFragment()
-            ShellDestination.DASHBOARD -> DashboardFragment()
-            ShellDestination.BOOKS -> BooksFragment()
-            ShellDestination.MORE -> MoreFragment()
-            ShellDestination.SELL -> return
+        if (dest !in ROOT_TABS) return
+        val manager = supportFragmentManager
+        val transaction = manager.beginTransaction().setReorderingAllowed(true)
+        ROOT_TABS.forEach { tab ->
+            val fragment = manager.findFragmentByTag(tab.name)
+            if (fragment == null) {
+                if (tab == dest) {
+                    val newFragment = rootFragment(tab)
+                    transaction.add(R.id.shell_content, newFragment, tab.name)
+                        .setMaxLifecycle(newFragment, androidx.lifecycle.Lifecycle.State.RESUMED)
+                }
+                return@forEach
+            }
+            if (tab == dest) transaction.show(fragment) else transaction.hide(fragment)
+            transaction.setMaxLifecycle(
+                fragment,
+                if (tab == dest) androidx.lifecycle.Lifecycle.State.RESUMED
+                else androidx.lifecycle.Lifecycle.State.STARTED,
+            )
         }
-        supportFragmentManager.beginTransaction()
-            .setReorderingAllowed(true)
-            .replace(R.id.shell_content, fragment, dest.name)
-            // Complete selection before another tap/back/save can observe it.
-            .commitNow()
+        // Hidden root fragments keep their view state; only the selected tab is resumed.
+        transaction.commitNow()
+    }
+
+    private fun rootFragment(destination: ShellDestination) = when (destination) {
+        ShellDestination.HOME -> HomeFragment()
+        ShellDestination.STOCK -> StockFragment()
+        ShellDestination.DASHBOARD -> DashboardFragment()
+        ShellDestination.MORE -> MoreFragment()
+        ShellDestination.SELL, ShellDestination.BOOKS -> error("Not a root tab: $destination")
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -447,7 +529,6 @@ class ShellActivity : AppCompatActivity() {
         R.id.nav_home -> ShellDestination.HOME
         R.id.nav_stock -> ShellDestination.STOCK
         R.id.nav_dashboard -> ShellDestination.DASHBOARD
-        R.id.nav_books -> ShellDestination.BOOKS
         R.id.nav_more -> ShellDestination.MORE
         else -> null
     }
@@ -457,11 +538,17 @@ class ShellActivity : AppCompatActivity() {
         ShellDestination.SELL -> R.id.nav_home
         ShellDestination.STOCK -> R.id.nav_stock
         ShellDestination.DASHBOARD -> R.id.nav_dashboard
-        ShellDestination.BOOKS -> R.id.nav_books
+        ShellDestination.BOOKS -> R.id.nav_more
         ShellDestination.MORE -> R.id.nav_more
     }
 
     private companion object {
+        val ROOT_TABS = listOf(
+            ShellDestination.HOME,
+            ShellDestination.DASHBOARD,
+            ShellDestination.STOCK,
+            ShellDestination.MORE,
+        )
         const val KEY_DEST = "shell_destination"
         const val KEY_ROOT_WARNING_SHOWN = "root_warning_shown"
         const val TAG_SERVICES = "services_workspace"
@@ -469,6 +556,7 @@ class ShellActivity : AppCompatActivity() {
         const val TAG_PARTY_BALANCES = "party_balance_breakdown"
         const val TAG_PARTY_LEDGER_DRILLDOWN = "party_ledger_drilldown"
         const val TAG_SEARCH = "global_search"
+        const val TAG_BOOKS = "books_reports"
         const val TAG_PARTY_DETAILS = "party_details_workspace"
         const val TAG_ITEM_DETAILS = "item_details_workspace"
     }

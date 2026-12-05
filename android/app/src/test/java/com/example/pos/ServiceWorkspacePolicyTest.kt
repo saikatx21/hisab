@@ -81,9 +81,9 @@ class ServiceWorkspacePolicyTest {
     }
 
     @Test fun `service money formatting keeps exact paise`() {
-        assertEquals("₹0.01", formatServicePaise(1))
-        assertEquals("₹12.05", formatServicePaise(1205))
-        assertEquals("₹1000000.00", formatServicePaise(100_000_000))
+        assertEquals("₹ 0.01", formatServicePaise(1))
+        assertEquals("₹ 12.05", formatServicePaise(1205))
+        assertEquals("₹ 10,00,000.00", formatServicePaise(100_000_000))
     }
 
     @Test fun `service duration formatting keeps whole minutes`() {

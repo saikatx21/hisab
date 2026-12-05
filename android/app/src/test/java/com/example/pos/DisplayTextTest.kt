@@ -19,4 +19,14 @@ class DisplayTextTest {
     fun existing_branding_case_is_preserved() {
         assertEquals("eBay GST", displayName("eBay GST"))
     }
+
+    @Test
+    fun all_caps_words_are_title_cased_except_known_acronyms() {
+        assertEquals("Sale : Paid GSTIN", displayName("SALE : PAID GSTIN"))
+    }
+
+    @Test
+    fun names_and_words_with_digits_are_normalized_safely() {
+        assertEquals("Saikat Das CSF-64", displayName("SAIKAT DAS CSF-64"))
+    }
 }

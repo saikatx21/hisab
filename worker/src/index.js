@@ -253,6 +253,8 @@ export default {
          route('/auth/totp/confirm', 'POST', null, () => authTotpConfirm(request, env, auth)) ??
          route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
          route('/auth/me', 'GET', null, () => authMe(auth)) ??
+         route('/company/users', 'GET', 'admin.all', () => listCompanyUsers(env)) ??
+         route('/company/users', 'POST', 'admin.all', () => createCompanyUser(request, env, auth)) ??
          publicRoute('/companies', 'POST', () => authCreateCompany(request, env)) ??
          publicRoute('/auth/signup/start', 'POST', () => authSignupStart(request, env)) ??
          publicRoute('/auth/signup/verify', 'POST', () => authSignupVerify(request, env)) ??
@@ -547,6 +549,9 @@ async function authRegister(request, env, auth) {
     }
 
     const body = await readJson(request);
+    if (hasUsers && auth?.role !== 'owner' && ['owner', 'admin'].includes(body?.role)) {
+      return json({ error: 'only the company owner may create an owner or admin user' }, 403);
+    }
     const user = await createUser(env.DB, {
       companyId,
       username: body?.username,
@@ -558,6 +563,64 @@ async function authRegister(request, env, auth) {
     return json({
       id: user.id, username: user.username, role: user.role,
       display_name: user.displayName, company_id: companyId,
+    }, 201);
+  } catch (err) {
+    if (err instanceof AuthError) return json({ error: err.message }, err.status);
+    throw err;
+  }
+}
+
+/** Return only public identity fields for users in the authenticated company. */
+async function listCompanyUsers(env) {
+  const companyId = companyIdFor(env);
+  const { results } = await env.DB.prepare(
+    `SELECT id, company_id, username, role, display_name, is_active, created_at
+       FROM auth_users
+      WHERE company_id = ?
+      ORDER BY id`,
+  ).bind(companyId).all();
+  return json({ users: results });
+}
+
+/** Owner/admin may add a staff login; ownership is transferred, never created here. */
+async function createCompanyUser(request, env, auth) {
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const role = body?.role ?? 'sales';
+  if (!ROLES.includes(role) || role === 'owner') {
+    return json({ error: 'choose a valid non-owner role; transfer ownership to change the owner' }, 400);
+  }
+  if (role === 'admin' && auth?.role !== 'owner') {
+    return json({ error: 'only the company owner may create an admin user' }, 403);
+  }
+  if (typeof body?.display_name !== 'undefined' && typeof body.display_name !== 'string') {
+    return json({ error: 'display_name must be a string' }, 400);
+  }
+  const displayName = String(body?.display_name ?? '').trim();
+  if (displayName.length > 120) return json({ error: 'display_name must be at most 120 characters' }, 400);
+
+  try {
+    const user = await createUser(env.DB, {
+      companyId: companyIdFor(env),
+      username: body?.username,
+      password: body?.password,
+      role,
+      displayName,
+      actorId: auth?.userId ?? null,
+    });
+    return json({
+      user: {
+        id: user.id,
+        company_id: user.companyId,
+        username: user.username,
+        role: user.role,
+        display_name: user.displayName,
+        is_active: true,
+      },
     }, 201);
   } catch (err) {
     if (err instanceof AuthError) return json({ error: err.message }, err.status);
@@ -3793,10 +3856,27 @@ async function listParties(url, env) {
   if (group !== null && /^\d+$/.test(group)) { where.push('group_id = ?'); binds.push(Number(group)); }
 
   const { results } = await env.DB.prepare(
-    `SELECT ${PARTY_COLUMNS} FROM parties
+    `SELECT ${PARTY_COLUMNS}, activity.last_transaction_date FROM parties
+      LEFT JOIN (
+        SELECT party_id, MAX(activity_date) AS last_transaction_date
+          FROM (
+            SELECT party_id, txn_date AS activity_date
+              FROM party_transactions WHERE company_id = ?
+            UNION ALL
+            SELECT party_id, substr(sold_at, 1, 10) AS activity_date
+              FROM sales WHERE company_id = ? AND party_id IS NOT NULL
+            UNION ALL
+            SELECT party_id, invoice_date AS activity_date
+              FROM purchases WHERE company_id = ? AND party_id IS NOT NULL
+            UNION ALL
+            SELECT id AS party_id, opening_balance_as_on AS activity_date
+              FROM parties WHERE company_id = ? AND opening_balance_dir != 'none'
+          )
+         GROUP BY party_id
+      ) AS activity ON activity.party_id = parties.id
       WHERE ${where.join(' AND ')}
       ORDER BY created_at DESC, id DESC`
-  ).bind(...binds).all();
+  ).bind(companyId, companyId, companyId, companyId, ...binds).all();
   return json(await Promise.all(results.map(row => decryptPartyGstin(row, env))));
 }
 

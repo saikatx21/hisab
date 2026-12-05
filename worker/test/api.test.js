@@ -1403,6 +1403,23 @@ test('bill_format is validated when set', async () => {
   assert.equal(res.status, 400);
 });
 
+test('supported bill format can be saved and read by the till', async () => {
+  try {
+    const saved = await call('/settings', {
+      method: 'PUT', body: JSON.stringify({ bill_format: '80mm' }),
+    }, ADMIN);
+    assert.equal(saved.status, 200);
+
+    const shop = await call('/shop', {}, ADMIN);
+    assert.equal(shop.status, 200);
+    assert.equal((await shop.json()).bill_format, '80mm');
+  } finally {
+    await call('/settings', {
+      method: 'PUT', body: JSON.stringify({ bill_format: '58mm' }),
+    }, ADMIN);
+  }
+});
+
 test('shop details reach the printed bill', async () => {
   try {
     await call('/settings', {

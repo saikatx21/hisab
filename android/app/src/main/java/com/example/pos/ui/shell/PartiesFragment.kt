@@ -19,6 +19,7 @@ import com.example.pos.databinding.DialogPartyTransactionBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.ViewPartyFiltersBinding
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.party.PartyGroupPolicy
 import com.example.pos.party.PartyPolicy
 import com.example.pos.party.PartyTransactionPolicy
@@ -361,8 +362,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val name = content.partyGroupName.text?.toString().orEmpty()
-                val label = content.partyGroupLabel.text?.toString().orEmpty()
+                val name = displayName(content.partyGroupName.text?.toString().orEmpty())
+                val label = displayName(content.partyGroupLabel.text?.toString().orEmpty())
                 val description = content.partyGroupDescription.text?.toString().orEmpty()
                 val problem = PartyGroupPolicy.validate(name, label, description)
                 if (problem != null) {
@@ -415,7 +416,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = content.partyCode.text?.toString().orEmpty()
-                val name = content.partyName.text?.toString().orEmpty()
+                val name = displayName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()
 
@@ -487,7 +488,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             } else {
                 ledger.entries.joinToString("\n") { entry ->
                     val mode = entry.mode?.let { " · $it" }.orEmpty()
-                    "${entry.date} · ${entry.type}$mode · ${money(entry.amountPaise)} → ${money(entry.balancePaise)}\n${entry.narration}"
+                    "${IndianDatePolicy.display(entry.date)} · ${entry.type}$mode · ${money(entry.amountPaise)} → ${money(entry.balancePaise)}\n${entry.narration}"
                 }
             }
 
@@ -581,7 +582,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = content.partyCode.text?.toString().orEmpty()
-                val name = content.partyName.text?.toString().orEmpty()
+                val name = displayName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()
                 val problem = PartyPolicy.validate(code, name, gstin)

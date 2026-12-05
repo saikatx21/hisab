@@ -70,6 +70,17 @@
                 android:textAppearance="@style/TextAppearance.Hisab.Title" />
 
             <TextView
+                android:id="@+id/unit_tag"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="3dp"
+                android:background="@drawable/catalog_unit_tag"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="2dp"
+                android:textColor="?attr/colorSecondary"
+                android:textSize="11sp" />
+
+            <TextView
                 android:id="@+id/item_id"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -105,6 +116,15 @@
                 android:textSize="15sp" />
 
             <TextView
+                android:id="@+id/purchase_price"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="end"
+                android:maxLines="1"
+                android:textAppearance="@style/TextAppearance.Hisab.Label" />
+
+            <TextView
                 android:id="@+id/stock_quantity"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -112,6 +132,17 @@
                 android:gravity="end"
                 android:textAppearance="@style/TextAppearance.Hisab.Label" />
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/share_item"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="4dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/item_share_content_description"
+            android:padding="10dp"
+            android:src="@android:drawable/ic_menu_share"
+            android:tint="?attr/colorOnSurfaceVariant" />
 
         <ImageView
             android:id="@+id/chevron"

@@ -737,7 +737,7 @@ class MainActivity : AppCompatActivity() {
             else ->
                 "$count item(s)   taxable ${formatMoney(subtotalPaise(lines) - tax)}   GST ${formatMoney(tax)}"
         }
-        b.total.text = "Total  ₹${formatMoney(total)}"
+        b.total.text = "Total  ${formatMoney(total)}"
         b.reviewSale.text = getString(R.string.pos_review_sale_action, count, formatMoney(total))
         b.reviewSale.isEnabled = lines.isNotEmpty()
         b.charge.isEnabled = lines.isNotEmpty()
@@ -766,7 +766,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (selectedMode == "split" && !validSplitPayments(splitPayments, total)) {
-            showSaleFeedback("Set split payments equal to ₹${formatMoney(total)}", isError = true)
+            showSaleFeedback("Set split payments equal to ${formatMoney(total)}", isError = true)
             return
         }
         val upiAmountPaise = when (selectedMode) {
@@ -784,7 +784,7 @@ class MainActivity : AppCompatActivity() {
         }
         val paymentsJson = if (selectedMode == "split") {
             if (!validSplitPayments(splitPayments, total)) {
-                showSaleFeedback("Set split payments equal to ₹${formatMoney(total)}", isError = true)
+                showSaleFeedback("Set split payments equal to ${formatMoney(total)}", isError = true)
                 return
             }
             JSONArray().apply {
@@ -966,7 +966,7 @@ class MainActivity : AppCompatActivity() {
         if (isSplit) {
             val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
             b.splitPayment.text = if (validSplitPayments(splitPayments, total)) {
-                "Split payment set · ₹${formatMoney(total)}"
+                "Split payment set · ${formatMoney(total)}"
             } else {
                 "Set split payment"
             }
@@ -1147,7 +1147,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setSingleLine(true)
                 splitPayments.firstOrNull { it.paymentMode == mode }?.amountPaise?.let {
-                    setText(formatMoney(it))
+                    setText(IndianNumberPolicy.amountFromPaise(it.toLong()))
                     setSelection(text?.length ?: 0)
                 }
             }
@@ -1202,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
         fields.values.forEach { it.doAfterTextChanged { renderBalance() } }
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Split payment · ₹${formatMoney(total)}")
+            .setTitle("Split payment · ${formatMoney(total)}")
             .setMessage("Enter one or more amounts. Their total must equal the sale total.")
             .setView(scroll)
             .setNegativeButton("Cancel", null)

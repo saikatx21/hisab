@@ -27,6 +27,8 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
     private var reportQuery = ""
     private var companyProfile: PosApi.CompanyProfile? = null
 
+    private data class ReportGroup(val title: Int, val entries: List<Triple<Int, Int, BookReportKind>>)
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         render()
@@ -67,24 +69,68 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         val groups = b.pageBody.findViewWithTag<LinearLayout>(REPORT_GROUPS_TAG) ?: return
         groups.removeAllViews()
         val query = reportQuery.trim()
-        fun addGroup(title: Int, entries: List<Triple<Int, Int, BookReportKind>>) {
-            val visible = entries.filter { (name, hint, _) ->
+        val reportGroups = listOf(
+            ReportGroup(R.string.books_group_transactions, listOf(
+                Triple(R.string.report_sales_register, R.string.report_sales_register_hint, BookReportKind.SALES_REGISTER),
+                Triple(R.string.report_purchase_register, R.string.report_purchase_register_hint, BookReportKind.PURCHASE_REGISTER),
+                Triple(R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK),
+                Triple(R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS),
+                Triple(R.string.report_balance_sheet, R.string.report_balance_sheet_hint, BookReportKind.BALANCE_SHEET),
+                Triple(R.string.report_trial_balance, R.string.report_trial_balance_hint, BookReportKind.TRIAL_BALANCE),
+                Triple(R.string.report_cash_book, R.string.report_cash_book_hint, BookReportKind.CASH_BOOK),
+            )),
+            ReportGroup(R.string.books_group_items_stock, listOf(
+                Triple(R.string.report_stock_summary, R.string.report_stock_summary_hint, BookReportKind.STOCK_SUMMARY),
+                Triple(R.string.report_stock_by_category, R.string.report_stock_by_category_hint, BookReportKind.STOCK_CATEGORY_SUMMARY),
+                Triple(R.string.report_low_stock, R.string.report_low_stock_hint, BookReportKind.LOW_STOCK),
+                Triple(R.string.report_stock_detail, R.string.report_stock_detail_hint, BookReportKind.STOCK_DETAIL),
+                Triple(R.string.report_stock_transfers, R.string.report_stock_transfers_hint, BookReportKind.STOCK_TRANSFERS),
+                Triple(R.string.report_item_activity, R.string.report_item_activity_hint, BookReportKind.ITEM_ACTIVITY),
+                Triple(R.string.report_item_party_activity, R.string.report_item_party_activity_hint, BookReportKind.ITEM_PARTY_ACTIVITY),
+                Triple(R.string.report_item_category_activity, R.string.report_item_category_activity_hint, BookReportKind.ITEM_CATEGORY_ACTIVITY),
+            )),
+            ReportGroup(R.string.books_group_gst_other, listOf(
+                Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
+                Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
+            )),
+            ReportGroup(R.string.books_group_expenses, listOf(
+                Triple(R.string.report_expense_summary, R.string.report_expense_summary_hint, BookReportKind.EXPENSE_SUMMARY),
+            )),
+            ReportGroup(R.string.books_group_bank, listOf(
+                Triple(R.string.report_bank_register, R.string.report_bank_register_hint, BookReportKind.BANK_REGISTER),
+            )),
+            ReportGroup(R.string.books_group_loans_assets, listOf(
+                Triple(R.string.report_loan_summary, R.string.report_loan_summary_hint, BookReportKind.LOAN_SUMMARY),
+                Triple(R.string.report_fixed_asset_register, R.string.report_fixed_asset_register_hint, BookReportKind.FIXED_ASSET_REGISTER),
+            )),
+        )
+        val preferences = requireContext().getSharedPreferences(REPORT_PINS_PREFERENCES, 0)
+        val pinned = preferences.getStringSet(REPORT_PINS_KEY, emptySet()).orEmpty()
+        val allReports = reportGroups.flatMap(ReportGroup::entries)
+        val pinnedReports = ReportPinPolicy.pinnedFirst(
+            allReports.filter { (name, hint, _) ->
                 query.isBlank() || getString(name).contains(query, true) || getString(hint).contains(query, true)
-            }
-            if (visible.isEmpty()) return
+            },
+            pinned,
+        ) { it.third.name }
+
+        fun addRows(title: Int, entries: List<Triple<Int, Int, BookReportKind>>) {
+            if (entries.isEmpty()) return
             val rows = Sections.section(groups, getString(title))
-            visible.forEach { (name, hint, kind) -> reportRow(rows, name, hint, kind) }
+            entries.forEach { (name, hint, kind) -> reportRow(rows, name, hint, kind, pinned) }
         }
 
-        addGroup(R.string.books_group_transactions, listOf(
-            Triple(R.string.report_sales_register, R.string.report_sales_register_hint, BookReportKind.SALES_REGISTER),
-            Triple(R.string.report_purchase_register, R.string.report_purchase_register_hint, BookReportKind.PURCHASE_REGISTER),
-            Triple(R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK),
-            Triple(R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS),
-            Triple(R.string.report_balance_sheet, R.string.report_balance_sheet_hint, BookReportKind.BALANCE_SHEET),
-            Triple(R.string.report_trial_balance, R.string.report_trial_balance_hint, BookReportKind.TRIAL_BALANCE),
-            Triple(R.string.report_cash_book, R.string.report_cash_book_hint, BookReportKind.CASH_BOOK),
-        ))
+        addRows(R.string.books_pinned_reports, pinnedReports.filter { it.third.name in pinned })
+        fun addGroup(title: Int, entries: List<Triple<Int, Int, BookReportKind>>) {
+            val visible = entries.filter { (name, hint, kind) ->
+                kind.name !in pinned &&
+                    (query.isBlank() || getString(name).contains(query, true) || getString(hint).contains(query, true))
+            }
+            addRows(title, visible)
+        }
+
+        reportGroups.filter { it.title == R.string.books_group_transactions }
+            .forEach { addGroup(it.title, it.entries) }
 
         if (query.isBlank() || listOf(
                 R.string.books_party_balances, R.string.dashboard_debtors, R.string.dashboard_creditors,
@@ -102,20 +148,8 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             }
         }
 
-        addGroup(R.string.books_group_items_stock, listOf(
-            Triple(R.string.report_stock_summary, R.string.report_stock_summary_hint, BookReportKind.STOCK_SUMMARY),
-            Triple(R.string.report_stock_by_category, R.string.report_stock_by_category_hint, BookReportKind.STOCK_CATEGORY_SUMMARY),
-            Triple(R.string.report_low_stock, R.string.report_low_stock_hint, BookReportKind.LOW_STOCK),
-            Triple(R.string.report_stock_detail, R.string.report_stock_detail_hint, BookReportKind.STOCK_DETAIL),
-            Triple(R.string.report_stock_transfers, R.string.report_stock_transfers_hint, BookReportKind.STOCK_TRANSFERS),
-            Triple(R.string.report_item_activity, R.string.report_item_activity_hint, BookReportKind.ITEM_ACTIVITY),
-            Triple(R.string.report_item_party_activity, R.string.report_item_party_activity_hint, BookReportKind.ITEM_PARTY_ACTIVITY),
-            Triple(R.string.report_item_category_activity, R.string.report_item_category_activity_hint, BookReportKind.ITEM_CATEGORY_ACTIVITY),
-        ))
-        addGroup(R.string.books_group_gst_other, listOf(
-            Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
-            Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
-        ))
+        reportGroups.filter { it.title != R.string.books_group_transactions }
+            .forEach { addGroup(it.title, it.entries) }
         if (groups.childCount == 0) {
             Sections.empty(groups, R.drawable.ic_nav_books, getString(R.string.books_no_reports_title), getString(R.string.books_no_reports_body))
         }
@@ -133,14 +167,34 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         title: Int,
         description: Int,
         kind: BookReportKind,
+        pinned: Set<String>,
     ) {
-        Sections.row(container, R.drawable.ic_cloud, getString(title), getString(description)) {
+        val row = Sections.row(container, R.drawable.ic_cloud, getString(title), getString(description)) {
             if (!PosApi.signedIn || !PosApi.isAdmin) {
                 lockedRowDialog(title, description)
                 return@row
             }
             showReport(kind)
         }
+        val isPinned = kind.name in pinned
+        row.root.addView(android.widget.TextView(requireContext()).apply {
+            text = if (isPinned) "★" else "☆"
+            contentDescription = getString(if (isPinned) R.string.books_unpin_report else R.string.books_pin_report)
+            gravity = android.view.Gravity.CENTER
+            minWidth = dp(48)
+            minHeight = dp(48)
+            setTextAppearance(R.style.TextAppearance_Hisab_Title)
+            isFocusable = true
+            isClickable = true
+            setOnClickListener {
+                val next = pinned.toMutableSet().apply {
+                    if (!add(kind.name)) remove(kind.name)
+                }
+                requireContext().getSharedPreferences(REPORT_PINS_PREFERENCES, 0)
+                    .edit().putStringSet(REPORT_PINS_KEY, next).apply()
+                renderReportGroups()
+            }
+        })
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -184,7 +238,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
 
         fun selectedRange(): ReportPeriod.Range = ReportPeriod.thisMonth()
 
-        fun load(period: ReportPeriod) {
+        fun load(period: ReportPeriod?) {
             if (loading) return
             loading = true
             content.removeAllViews()
@@ -268,7 +322,12 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             .setNegativeButton(R.string.close, null)
             .create()
         dialog.show()
-        applyRange(selectedRange())
+        if (kind == BookReportKind.LOAN_SUMMARY || kind == BookReportKind.FIXED_ASSET_REGISTER) {
+            chips.visibility = View.GONE
+            load(null)
+        } else {
+            applyRange(selectedRange())
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -301,5 +360,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
 
     private companion object {
         const val REPORT_GROUPS_TAG = "books_report_groups"
+        const val REPORT_PINS_PREFERENCES = "book_report_pins"
+        const val REPORT_PINS_KEY = "pinned_report_kinds"
     }
 }

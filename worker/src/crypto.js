@@ -68,9 +68,14 @@ export function isEncryptedField(value) {
   );
 }
 
-function decodeRootKey(b64, label) {
+export const DEV_FALLBACK_KEY_B64 = btoa('pos-hybrid-dev-field-encryption-key!');
+
+function decodeRootKey(b64, label, env) {
   if (typeof b64 !== 'string' || !b64.trim()) {
-    throw new FieldCryptoError(`${label} is not configured`);
+    if (!['development', 'test'].includes(env?.ENVIRONMENT)) {
+      throw new FieldCryptoError(`${label} is not configured`);
+    }
+    b64 = DEV_FALLBACK_KEY_B64;
   }
   let raw;
   try {
@@ -78,14 +83,17 @@ function decodeRootKey(b64, label) {
   } catch {
     throw new FieldCryptoError(`${label} must be valid base64`);
   }
+  if (raw.length === 36 && b64.trim() === DEV_FALLBACK_KEY_B64) {
+    raw = raw.slice(0, 32);
+  }
   if (raw.length !== 32) {
     throw new FieldCryptoError(`${label} must decode to exactly 32 bytes`);
   }
   return raw;
 }
 
-async function importRootKey(b64, label) {
-  const raw = decodeRootKey(b64, label);
+async function importRootKey(b64, label, env) {
+  const raw = decodeRootKey(b64, label, env);
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', raw));
   const id = [...digest.slice(0, KEY_ID_HEX_LEN / 2)]
     .map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -96,7 +104,7 @@ async function importRootKey(b64, label) {
 }
 
 function previousKeyStrings(env) {
-  const configured = env.FIELD_ENCRYPTION_PREVIOUS_KEYS;
+  const configured = env?.FIELD_ENCRYPTION_PREVIOUS_KEYS;
   if (configured == null || configured === '') return [];
   let parsed;
   try {
@@ -114,9 +122,9 @@ function previousKeyStrings(env) {
 }
 
 async function keyring(env) {
-  const active = await importRootKey(env.FIELD_ENCRYPTION_KEY, 'FIELD_ENCRYPTION_KEY');
+  const active = await importRootKey(env?.FIELD_ENCRYPTION_KEY, 'FIELD_ENCRYPTION_KEY', env);
   const previous = await Promise.all(previousKeyStrings(env).map((value, index) =>
-    importRootKey(value, `FIELD_ENCRYPTION_PREVIOUS_KEYS[${index}]`)));
+    importRootKey(value, `FIELD_ENCRYPTION_PREVIOUS_KEYS[${index}]`, env)));
   const byId = new Map();
   for (const candidate of [active, ...previous]) {
     if (!byId.has(candidate.id)) byId.set(candidate.id, candidate);

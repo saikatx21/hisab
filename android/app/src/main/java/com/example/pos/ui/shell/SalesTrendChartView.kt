@@ -8,9 +8,9 @@ import android.view.View
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import com.example.pos.R
+import com.example.pos.ui.IndianDatePolicy
+import com.example.pos.ui.IndianNumberPolicy
 import org.json.JSONArray
-import java.math.BigDecimal
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -78,9 +78,11 @@ internal class SalesTrendChartView(
             val x = left + step * index
             val y = bottom - ((point.amountPaise - minValue) / span * (bottom - top)).toFloat()
             if (index == 0) line.moveTo(x, y) else line.lineTo(x, y)
-            val dayLabel = formatWeekday(point.date)
-            val labelWidth = labelPaint.measureText(dayLabel)
-            canvas.drawText(dayLabel, x - labelWidth / 2, height - 8f * density, labelPaint)
+            val dayLabel = axisLabel(point.date, index)
+            if (dayLabel != null) {
+                val labelWidth = labelPaint.measureText(dayLabel)
+                canvas.drawText(dayLabel, x - labelWidth / 2, height - 8f * density, labelPaint)
+            }
         }
 
         canvas.drawPath(line, Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -112,15 +114,20 @@ internal class SalesTrendChartView(
         }
     }
 
+    private fun axisLabel(date: String, index: Int): String? {
+        if (points.size > 8 && index != 0 && index % 7 != 0 && index != points.lastIndex) return null
+        if (points.size > 8) return date.takeLast(2).toIntOrNull()?.toString()
+        return formatWeekday(date)
+    }
+
     private fun formatWeekday(date: String): String = runCatching {
         val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utc }.parse(date)
         parsed?.let { SimpleDateFormat("EE", Locale.getDefault()).apply { timeZone = utc }.format(it) }
     }.getOrNull() ?: date.takeLast(2)
 
-    private fun formatDate(date: String): String = date
+    private fun formatDate(date: String): String = IndianDatePolicy.display(date)
 
-    private fun formatRupees(paise: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
-        .format(BigDecimal.valueOf(paise, 2))
+    private fun formatRupees(paise: Long): String = IndianNumberPolicy.currencyFromPaise(paise)
 
     private data class Point(val date: String, val amountPaise: Long)
 

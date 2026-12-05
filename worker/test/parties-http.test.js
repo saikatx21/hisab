@@ -1,5 +1,5 @@
 /**
- * Party master routes (Phase 6), against the 0019 schema.
+ * Party master routes (Phase 6), against the current company-scoped party schema.
  *
  * These prove the routes validate, scope by company, enforce the session/admin
  * boundary, create parties with and without an opening balance, post the
@@ -35,9 +35,14 @@ const migrations = [
   '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql',
   '0019_parties.sql',
+  '0020_party_transactions.sql',
+  '0021_party_invoices.sql',
+  '0022_stock_adjustments.sql',
   '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql', '0049_import_template_fields.sql',
+  '0050_quantity_milliunits.sql', '0051_stock_adjustment_quantity_milli.sql',
+  '0052_item_party_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'shop-a') {

@@ -1,5 +1,6 @@
 package com.example.pos.ui.shell
 
+import android.content.Intent
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.view.isVisible
@@ -13,8 +14,8 @@ import com.example.pos.data.ProductEntity
 import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.databinding.ItemCatalogRowBinding
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
-import java.math.BigDecimal
 
 /** Read-only catalogue rows with opt-in multi-selection for availability actions. */
 class CatalogAdapter(
@@ -38,6 +39,7 @@ class CatalogAdapter(
         val b = holder.binding
         val ctx = b.root.context
         b.name.text = displayName(item.name)
+        b.unitTag.text = item.unit
         bindImage(b, item)
         b.itemId.text = ctx.getString(R.string.item_detail_id, item.id)
         b.category.text = buildString {
@@ -45,7 +47,13 @@ class CatalogAdapter(
             append(" · ").append(item.category)
             item.code?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
         }
-        b.salePrice.text = ctx.getString(R.string.item_price, cachedPrice(item))
+        b.salePrice.text = ctx.getString(R.string.item_catalog_sale_price, cachedPrice(item))
+        b.purchasePrice.text = item.purchasePricePaise?.let { paise ->
+            ctx.getString(
+                R.string.item_catalog_purchase_price,
+                IndianNumberPolicy.amountFromPaise(paise),
+            )
+        } ?: ctx.getString(R.string.item_catalog_purchase_price_unavailable)
         b.stockQuantity.isVisible = item.kind == "good"
         b.stockQuantity.text = when {
             item.kind == "service" -> ""
@@ -55,6 +63,23 @@ class CatalogAdapter(
         }
         b.selection.isVisible = selectionEnabled
         b.selection.isChecked = item.id in selectedIds
+        b.shareItem.isVisible = !selectionEnabled
+        b.shareItem.contentDescription = ctx.getString(R.string.item_share_content_description, displayName(item.name))
+        b.shareItem.setOnClickListener {
+            val itemCode = CatalogSharePolicy.identifier(item.code, item.id)
+            val shareText = ctx.getString(
+                R.string.item_share_message,
+                displayName(item.name),
+                itemCode,
+                ctx.getString(R.string.item_price, cachedPrice(item)),
+            )
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, shareText)
+            }
+            runCatching { ctx.startActivity(Intent.createChooser(intent, ctx.getString(R.string.item_share_title))) }
+                .onFailure { android.widget.Toast.makeText(ctx, R.string.item_share_unavailable, android.widget.Toast.LENGTH_SHORT).show() }
+        }
         b.chevron.isVisible = !selectionEnabled
         b.root.setOnClickListener {
             if (selectionEnabled) toggleSelection(item.id) else onClick(item)
@@ -114,4 +139,4 @@ class CatalogAdapter(
 
 /** Fixed-scale display of the stored paise; no floating-point conversion or repricing. */
 internal fun cachedPrice(item: ProductEntity): String =
-    BigDecimal.valueOf(item.pricePaise.toLong(), 2).toPlainString()
+    IndianNumberPolicy.amountFromPaise(item.pricePaise.toLong())

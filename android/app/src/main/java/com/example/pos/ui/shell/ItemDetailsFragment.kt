@@ -63,7 +63,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             ItemDetailsPolicy.kindLabel(kind),
             getString(
                 R.string.item_price,
-                BigDecimal.valueOf(args.getInt(ARG_PRICE).toLong(), 2).toPlainString(),
+                ItemDetailsPolicy.rupees(args.getInt(ARG_PRICE).toLong()),
             ),
         )
 
@@ -416,7 +416,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val name = content.itemName.text?.toString().orEmpty().trim()
+                val name = displayName(content.itemName.text?.toString().orEmpty()).trim()
                 val category = content.itemCategory.text?.toString().orEmpty()
                 val pricePaise = parsePricePaise(content.itemPrice.text?.toString())
                 val rate = rates.firstOrNull { it.second == content.itemGstRate.text?.toString() }?.first

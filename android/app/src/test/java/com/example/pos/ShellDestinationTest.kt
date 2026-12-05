@@ -12,7 +12,20 @@ class ShellDestinationTest {
     fun unknown_or_missing_saved_destination_falls_back_to_home() {
         assertEquals(ShellDestination.HOME, ShellDestination.parse(null))
         assertEquals(ShellDestination.HOME, ShellDestination.parse("REPORTS_V9"))
+        assertEquals(ShellDestination.HOME, ShellDestination.parse("BOOKS"))
         assertEquals(ShellDestination.STOCK, ShellDestination.parse("STOCK"))
+    }
+
+    @Test
+    fun each_root_tab_can_be_restored_by_its_saved_destination() {
+        listOf(
+            ShellDestination.HOME,
+            ShellDestination.DASHBOARD,
+            ShellDestination.STOCK,
+            ShellDestination.MORE,
+        ).forEach { destination ->
+            assertEquals(destination, ShellDestination.parse(destination.name))
+        }
     }
 
     @Test

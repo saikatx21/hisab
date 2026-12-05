@@ -13,8 +13,11 @@ import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianNumberPolicy
+import com.example.pos.ui.displayName
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.chip.Chip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -22,8 +25,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.math.BigDecimal
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -74,16 +75,22 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
-            val range = weekRange()
-            val month = monthRange()
+            val range = monthRange()
+            val previousRange = previousMonthToDateRange()
             val asOf = range.second
             val appContext = requireContext().applicationContext
             val dashboard = withContext(Dispatchers.IO) {
                 coroutineScope {
                     val trend = async { fetchObject("/reports/sales-trend?from=${range.first}&to=${range.second}") }
+                    val previousTrend = async {
+                        fetchObject("/reports/sales-trend?from=${previousRange.first}&to=${previousRange.second}")
+                    }
                     val balance = async { fetchObject("/reports/balance-sheet?as_of=$asOf") }
-                    val profit = async { fetchObject("/reports/profit-loss?from=${month.first}&to=${month.second}") }
-                    val purchases = async { fetchObject("/reports/purchase-register?from=${month.first}&to=${month.second}") }
+                    val profit = async { fetchObject("/reports/profit-loss?from=${range.first}&to=${range.second}") }
+                    val purchases = async { fetchObject("/reports/purchase-register?from=${range.first}&to=${range.second}") }
+                    val expenses = async { fetchObject("/reports/expense-summary?from=${range.first}&to=${range.second}") }
+                    val loans = async { fetchObject("/reports/loan-summary") }
+                    val bankRegister = async { fetchObject("/reports/bank-register?from=${range.first}&to=${range.second}") }
                     val stock = async { fetchObject("/reports/stock") }
                     val lowStock = async { fetchObject("/reports/stock?filter=low_stock") }
                     val queue = runCatching {
@@ -92,9 +99,13 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     }.getOrNull()
                     DashboardData(
                         trend = trend.await(),
+                        previousTrend = previousTrend.await(),
                         balance = balance.await(),
                         profit = profit.await(),
                         purchases = purchases.await(),
+                        expenses = expenses.await(),
+                        loans = loans.await(),
+                        bankRegister = bankRegister.await(),
                         stock = stock.await(),
                         lowStockCount = lowStock.await()?.optJSONArray("items")?.length(),
                         pendingSales = queue?.first,
@@ -127,6 +138,32 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             salesRange,
             trailing = total?.let(::formatPaise) ?: getString(R.string.dashboard_unavailable),
         ) { shell.openBookReport(BookReportKind.SALES_REGISTER) }
+        val currentSales = sales?.optLong("total_paise")
+        val previousSales = data.previousTrend?.optLong("total_paise")
+        val change = DashboardSalesTrendPolicy.change(currentSales, previousSales)
+        salesSection.addView(Chip(requireContext()).apply {
+            isCheckable = false
+            isClickable = false
+            isFocusable = false
+            text = when {
+                change == null && previousSales == 0L -> getString(R.string.dashboard_sales_no_previous_period)
+                change == null -> getString(R.string.dashboard_unavailable)
+                change.direction == SalesTrendChange.Direction.UP ->
+                    getString(R.string.dashboard_sales_change_up, change.percentage.toPlainString())
+                change.direction == SalesTrendChange.Direction.DOWN ->
+                    getString(R.string.dashboard_sales_change_down, change.percentage.abs().toPlainString())
+                else -> getString(R.string.dashboard_sales_change_flat, change.percentage.toPlainString())
+            }
+            val (background, foreground) = when (change?.direction) {
+                SalesTrendChange.Direction.UP -> R.color.color_credit_indicator to R.color.color_credit
+                SalesTrendChange.Direction.DOWN -> R.color.color_debit_indicator to R.color.color_debit
+                else -> R.color.color_surface_container to R.color.color_text_secondary
+            }
+            chipBackgroundColor = ContextCompat.getColorStateList(context, background)
+            setTextColor(color(foreground))
+            setPadding(dp(6), 0, dp(6), 0)
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+            .apply { setMargins(dp(12), dp(4), dp(12), dp(4)) })
         salesSection.addView(
             SalesTrendChartView(requireContext(), days, today),
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(188)),
@@ -154,8 +191,15 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         Sections.row(reports, R.drawable.ic_nav_books, getString(R.string.report_profit_loss), getString(R.string.report_profit_loss_hint)) {
             shell.openBookReport(BookReportKind.PROFIT_LOSS)
         }
+        Sections.row(
+            reports,
+            R.drawable.ic_nav_books,
+            getString(R.string.dashboard_reports_see_all),
+            getString(R.string.dashboard_reports_see_all_hint),
+        ) { shell.navigateTo(ShellDestination.BOOKS) }
 
         val health = Sections.section(b.pageBody, getString(R.string.dashboard_finance_section))
+        val itemCount = data.stock?.optJSONArray("items")?.length()
         val grid = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -172,6 +216,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         firstRow.addView(metricCard(
             getString(R.string.dashboard_stock_value),
             stockValue(data.stock)?.let(::formatPaise) ?: unavailable(),
+            itemCount?.let { getString(R.string.dashboard_item_count, it) },
             onClick = { shell.openBookReport(BookReportKind.STOCK_SUMMARY) },
         ), weightedParams())
         secondRow.addView(metricCard(
@@ -225,6 +270,125 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             health.addView(this)
         }
 
+        val expenseSection = Sections.section(b.pageBody, getString(R.string.dashboard_expense_breakdown))
+        val expensePayload = data.expenses
+        if (expensePayload == null) {
+            Sections.empty(
+                expenseSection,
+                R.drawable.ic_info,
+                getString(R.string.dashboard_expenses_unavailable_title),
+                getString(R.string.dashboard_expenses_unavailable_body),
+            )
+        } else {
+            val categories = expensePayload.optJSONArray("categories")
+                ?.let { rows -> (0 until rows.length()).mapNotNull { rows.optJSONObject(it) } }
+                .orEmpty()
+                .mapNotNull { row ->
+                    val name = row.optString("name").trim()
+                    if (name.isEmpty()) null else DashboardExpenseCategory(name, row.optLong("total_paise"))
+                }
+            val visibleCategories = DashboardExpensePolicy.visibleCategories(categories)
+            if (visibleCategories.isEmpty()) {
+                Sections.empty(
+                    expenseSection,
+                    R.drawable.ic_nav_books,
+                    getString(R.string.dashboard_no_expenses_title),
+                    getString(R.string.dashboard_no_expenses_body),
+                )
+            } else {
+                visibleCategories.forEach { category ->
+                    Sections.row(
+                        expenseSection,
+                        R.drawable.ic_nav_books,
+                        displayName(category.name),
+                        getString(R.string.dashboard_this_month),
+                        trailing = formatPaise(category.amountPaise),
+                    ) { shell.openBookReport(BookReportKind.EXPENSE_SUMMARY) }
+                }
+            }
+        }
+
+        val loanSection = Sections.section(b.pageBody, getString(R.string.dashboard_loan_accounts))
+        val loanPayload = data.loans
+        if (loanPayload == null) {
+            Sections.empty(
+                loanSection,
+                R.drawable.ic_info,
+                getString(R.string.dashboard_loans_unavailable_title),
+                getString(R.string.dashboard_loans_unavailable_body),
+            )
+        } else {
+            val loans = loanPayload.optJSONArray("loans")
+                ?.let { rows -> (0 until rows.length()).mapNotNull { rows.optJSONObject(it) } }
+                .orEmpty()
+                .mapNotNull { row ->
+                    val lender = row.optString("lender_name").trim()
+                    if (lender.isEmpty() || !row.has("outstanding_principal_paise")) null
+                    else DashboardLoanAccount(
+                        lenderName = lender,
+                        outstandingPaise = row.optLong("outstanding_principal_paise"),
+                        isActive = row.optBoolean("is_active"),
+                    )
+                }
+            val visibleLoans = DashboardLoanPolicy.visibleAccounts(loans)
+            if (visibleLoans.isEmpty()) {
+                Sections.empty(
+                    loanSection,
+                    R.drawable.ic_nav_books,
+                    getString(R.string.dashboard_no_loans_title),
+                    getString(R.string.dashboard_no_loans_body),
+                )
+            } else {
+                visibleLoans.forEach { loan ->
+                    Sections.row(
+                        loanSection,
+                        R.drawable.ic_nav_books,
+                        displayName(loan.lenderName),
+                        getString(R.string.dashboard_outstanding_principal),
+                        trailing = formatPaise(loan.outstandingPaise),
+                    ) { shell.openBookReport(BookReportKind.LOAN_SUMMARY) }
+                }
+            }
+        }
+
+        val bankSection = Sections.section(b.pageBody, getString(R.string.dashboard_bank_activity))
+        val bankPayload = data.bankRegister
+        if (bankPayload == null) {
+            Sections.empty(
+                bankSection,
+                R.drawable.ic_info,
+                getString(R.string.dashboard_bank_unavailable_title),
+                getString(R.string.dashboard_bank_unavailable_body),
+            )
+        } else {
+            val accounts = bankPayload.optJSONArray("accounts")
+                ?.let { rows -> (0 until rows.length()).mapNotNull { rows.optJSONObject(it) } }
+                .orEmpty()
+            if (accounts.isEmpty()) {
+                Sections.empty(
+                    bankSection,
+                    R.drawable.ic_nav_books,
+                    getString(R.string.dashboard_no_bank_activity_title),
+                    getString(R.string.dashboard_no_bank_activity_body),
+                )
+            } else {
+                accounts.forEach { account ->
+                    val accountName = account.optString("account_name").trim()
+                    if (accountName.isNotEmpty()) {
+                        val bankName = account.optString("bank_name").takeUnless { it == "null" || it.isBlank() }
+                        Sections.row(
+                            bankSection,
+                            R.drawable.ic_nav_books,
+                            displayName(accountName),
+                            listOfNotNull(bankName?.let(::displayName), getString(R.string.dashboard_this_month_net_movement))
+                                .joinToString(" · "),
+                            trailing = formatPaise(account.optLong("net_movement_paise")),
+                        ) { shell.openBookReport(BookReportKind.BANK_REGISTER) }
+                    }
+                }
+            }
+        }
+
         val attention = Sections.section(b.pageBody, getString(R.string.dashboard_attention_section))
         Sections.row(
             attention, R.drawable.ic_info, getString(R.string.dashboard_low_stock),
@@ -244,8 +408,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             pending?.toString() ?: unavailable(),
         ) { shell.openSalesQueue() }
 
-        val unavailable = data.trend == null || data.balance == null || data.profit == null || data.purchases == null ||
-            data.stock == null || data.lowStockCount == null || data.pendingSales == null || data.rejectedSales == null
+        val unavailable = data.trend == null || data.previousTrend == null || data.balance == null || data.profit == null || data.purchases == null ||
+            data.expenses == null || data.loans == null || data.bankRegister == null || data.stock == null || data.lowStockCount == null ||
+            data.pendingSales == null || data.rejectedSales == null
         if (unavailable) {
             MaterialButton(requireContext()).apply {
                 text = getString(R.string.dashboard_retry)
@@ -315,19 +480,21 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
     private fun color(@ColorRes resource: Int): Int =
         checkNotNull(ContextCompat.getColorStateList(requireContext(), resource)).defaultColor
 
-    private fun formatPaise(value: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
-        .format(BigDecimal.valueOf(value, 2))
-
-    private fun weekRange(): Pair<String, String> {
-        val calendar = indiaCalendar()
-        val end = indiaDate(calendar.time)
-        calendar.add(Calendar.DAY_OF_MONTH, -6)
-        return indiaDate(calendar.time) to end
-    }
+    private fun formatPaise(value: Long): String = IndianNumberPolicy.currencyFromPaise(value)
 
     private fun monthRange(): Pair<String, String> {
         val calendar = indiaCalendar().apply { set(Calendar.DAY_OF_MONTH, 1) }
         return indiaDate(calendar.time) to indiaDate(Date())
+    }
+
+    private fun previousMonthToDateRange(): Pair<String, String> {
+        val calendar = indiaCalendar()
+        val elapsedDay = calendar.get(Calendar.DAY_OF_MONTH)
+        calendar.add(Calendar.MONTH, -1)
+        calendar.set(Calendar.DAY_OF_MONTH, minOf(elapsedDay, calendar.getActualMaximum(Calendar.DAY_OF_MONTH)))
+        val end = indiaDate(calendar.time)
+        calendar.set(Calendar.DAY_OF_MONTH, 1)
+        return indiaDate(calendar.time) to end
     }
 
     private fun indiaCalendar(): Calendar = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"), Locale.US)
@@ -342,9 +509,13 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
 
     private data class DashboardData(
         val trend: JSONObject?,
+        val previousTrend: JSONObject?,
         val balance: JSONObject?,
         val profit: JSONObject?,
         val purchases: JSONObject?,
+        val expenses: JSONObject?,
+        val loans: JSONObject?,
+        val bankRegister: JSONObject?,
         val stock: JSONObject?,
         val lowStockCount: Int?,
         val pendingSales: Int?,

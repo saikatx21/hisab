@@ -126,7 +126,7 @@
                 android:layout_width="48dp"
                 android:layout_height="48dp"
                 android:layout_marginStart="6dp"
-                android:contentDescription="@string/home_filter_content_description"
+                android:contentDescription="@string/stock_filter_content_description"
                 android:minWidth="48dp"
                 android:padding="0dp"
                 app:icon="@drawable/ic_filter"
@@ -152,30 +152,23 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:scrollbars="none"
-            android:visibility="gone">
+            android:visibility="visible">
 
             <com.google.android.material.chip.ChipGroup
                 android:id="@+id/filters"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:paddingHorizontal="16dp"
-                app:checkedChip="@id/filter_all"
+                app:checkedChip="@id/filter_products"
                 app:selectionRequired="true"
                 app:singleSelection="true">
 
                 <com.google.android.material.chip.Chip
-                    android:id="@+id/filter_all"
+                    android:id="@+id/filter_products"
                     style="@style/Widget.Material3.Chip.Filter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/stock_filter_all" />
-
-                <com.google.android.material.chip.Chip
-                    android:id="@+id/filter_goods"
-                    style="@style/Widget.Material3.Chip.Filter"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/stock_filter_goods" />
+                    android:text="@string/stock_filter_products" />
 
                 <com.google.android.material.chip.Chip
                     android:id="@+id/filter_services"
@@ -185,11 +178,18 @@
                     android:text="@string/stock_filter_services" />
 
                 <com.google.android.material.chip.Chip
-                    android:id="@+id/filter_unavailable"
+                    android:id="@+id/filter_categories"
                     style="@style/Widget.Material3.Chip.Filter"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="@string/stock_filter_unavailable" />
+                    android:text="@string/stock_filter_categories" />
+
+                <com.google.android.material.chip.Chip
+                    android:id="@+id/filter_units"
+                    style="@style/Widget.Material3.Chip.Filter"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/stock_filter_units" />
             </com.google.android.material.chip.ChipGroup>
         </HorizontalScrollView>
 
@@ -286,10 +286,35 @@
             android:text="@string/stock_cache_scope"
             android:textAppearance="@style/TextAppearance.Hisab.Label" />
 
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/catalogue_group_back"
+            style="?attr/materialButtonTextButtonStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginStart="12dp"
+            android:textAllCaps="false"
+            android:visibility="gone" />
+
         <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1">
+
+            <ScrollView
+                android:id="@+id/catalogue_groups_scroll"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:fillViewport="true"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/catalogue_groups"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="14dp"
+                    android:paddingBottom="240dp" />
+            </ScrollView>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/catalogue_list"

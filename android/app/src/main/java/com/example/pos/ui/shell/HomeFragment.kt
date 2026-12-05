@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -13,9 +14,12 @@ import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianDatePolicy
+import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,15 +28,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.math.BigDecimal
-import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Calendar
-import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** Five-tab home workbench. Recent activity and balances always come from saved company data. */
+/** Home workbench with swipeable transaction and party views backed by saved company data. */
 class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBinding>(
     com.example.pos.databinding.FragmentHomeBinding::inflate,
 ) {
@@ -42,6 +43,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val date: String,
         val mode: String,
         val totalPaise: Long,
+        val saleRef: String?,
+        val partyId: Int?,
+        val partyName: String?,
     )
     private data class QuickLink(val icon: Int, val label: Int, val action: () -> Unit)
 
@@ -72,6 +76,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         b.homeSyncStatus.setOnClickListener { shell.openSalesQueue() }
         b.homeSettings.setOnClickListener { shell.navigateTo(ShellDestination.MORE) }
+        b.companyIdentity.apply {
+            isClickable = true
+            isFocusable = true
+            contentDescription = getString(R.string.home_company_profile_content_description)
+            setOnClickListener { shell.openCompanyProfile() }
+        }
         b.homeSearch.setText("")
         b.homeSearch.doAfterTextChanged {
             if (!resettingSearchForTabChange) renderContent()
@@ -218,15 +228,15 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             listOf(
                 QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { shell.openParties() },
                 QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
-                QuickLink(R.drawable.ic_people, R.string.home_quick_party_tools) { shell.openParties() },
-                QuickLink(R.drawable.ic_nav_more, R.string.nav_more) { shell.navigateTo(ShellDestination.MORE) },
+                QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.navigateTo(ShellDestination.MORE) },
+                QuickLink(R.drawable.ic_nav_more, R.string.home_quick_show_all) { showHomeMoreOptions() },
             )
         } else {
             listOf(
                 QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { shell.navigateTo(ShellDestination.SELL) },
-                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.navigateTo(ShellDestination.BOOKS) },
-                QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.navigateTo(ShellDestination.MORE) },
-                QuickLink(R.drawable.ic_nav_more, R.string.nav_more) { shell.navigateTo(ShellDestination.MORE) },
+                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.openBookReport(BookReportKind.SALES_REGISTER) },
+                QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.openTransactionSettings() },
+                QuickLink(R.drawable.ic_nav_more, R.string.home_quick_show_all) { showHomeMoreOptions() },
             )
         }
         links.forEach { (icon, label, action) ->
@@ -268,6 +278,104 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 marginEnd = dp(6)
             })
         }
+    }
+
+    private fun showHomeMoreOptions() {
+        val isParties = activeTab == R.id.home_tab_parties
+        val actions = if (isParties) {
+            listOf(
+                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { shell.openParties() },
+                QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
+                QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.navigateTo(ShellDestination.MORE) },
+                QuickLink(R.drawable.ic_people, R.string.home_all_parties) { shell.openParties() },
+                QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_debtors) { shell.openPartyBalanceBreakdown("customer") },
+                QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_creditors) { shell.openPartyBalanceBreakdown("supplier") },
+            )
+        } else {
+            listOf(
+                QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { shell.navigateTo(ShellDestination.SELL) },
+                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.openBookReport(BookReportKind.SALES_REGISTER) },
+                QuickLink(R.drawable.ic_nav_books, R.string.report_day_book) { shell.openBookReport(BookReportKind.DAY_BOOK) },
+                QuickLink(R.drawable.ic_nav_books, R.string.report_cash_book) { shell.openBookReport(BookReportKind.CASH_BOOK) },
+                QuickLink(R.drawable.ic_nav_books, R.string.report_profit_loss) { shell.openBookReport(BookReportKind.PROFIT_LOSS) },
+                QuickLink(R.drawable.ic_nav_books, R.string.report_balance_sheet) { shell.openBookReport(BookReportKind.BALANCE_SHEET) },
+                QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.openTransactionSettings() },
+                QuickLink(R.drawable.ic_nav_more, R.string.more_reports_title) { shell.navigateTo(ShellDestination.BOOKS) },
+            )
+        }
+
+        val dialog = BottomSheetDialog(requireContext())
+        val content = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(24))
+        }
+        val heading = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        heading.addView(text(getString(R.string.home_more_options_title), R.style.TextAppearance_Hisab_SectionTitle),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        MaterialButton(requireContext(), null, com.google.android.material.R.attr.materialButtonTextButtonStyle).apply {
+            text = getString(R.string.close)
+            isAllCaps = false
+            minHeight = dp(48)
+            setOnClickListener { dialog.dismiss() }
+            heading.addView(this)
+        }
+        content.addView(heading)
+
+        val grid = GridLayout(requireContext()).apply {
+            columnCount = 3
+            setPadding(0, dp(8), 0, 0)
+        }
+        actions.forEach { (icon, label, action) ->
+            val tile = MaterialCardView(requireContext()).apply {
+                radius = dp(14).toFloat()
+                cardElevation = 0f
+                strokeWidth = dp(1)
+                setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+                setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+                isClickable = true
+                isFocusable = true
+                foreground = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground)).let {
+                    try { it.getDrawable(0) } finally { it.recycle() }
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    action()
+                }
+            }
+            val tileContent = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                minimumHeight = dp(88)
+            }
+            val iconView = android.widget.ImageView(requireContext()).apply {
+                setImageResource(icon)
+                imageTintList = android.content.res.ColorStateList.valueOf(
+                    ContextCompat.getColor(context, R.color.color_brand_navy),
+                )
+                layoutParams = LinearLayout.LayoutParams(dp(23), dp(23))
+            }
+            tileContent.addView(iconView)
+            tileContent.addView(text(getString(label), R.style.TextAppearance_Hisab_Label).apply {
+                gravity = Gravity.CENTER
+                maxLines = 2
+                setPadding(0, dp(5), 0, 0)
+            })
+            tile.addView(tileContent)
+            grid.addView(tile, GridLayout.LayoutParams().apply {
+                rowSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                width = 0
+                height = dp(96)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            })
+        }
+        content.addView(grid)
+        dialog.setContentView(content)
+        dialog.show()
     }
 
     private fun renderContent(animateTabTransition: Boolean = false) {
@@ -379,13 +487,21 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             setPadding(dp(13), dp(12), dp(13), dp(12))
         }
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        val title = txn.number.takeIf(String::isNotBlank)?.let {
+            getString(R.string.home_invoice_number, it)
+        } ?: getString(if (txn.kind == "sale") R.string.home_document_type_sale else R.string.home_document_type_credit_note)
         val name = text(
-            txn.number.ifBlank { getString(if (txn.kind == "sale") R.string.home_document_type_sale else R.string.home_document_type_credit_note) },
+            title,
             R.style.TextAppearance_Hisab_Title,
         )
         top.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         top.addView(text(txn.date, R.style.TextAppearance_Hisab_Label))
         content.addView(top)
+        txn.partyName?.takeIf(String::isNotBlank)?.let { partyName ->
+            content.addView(text(displayName(partyName), R.style.TextAppearance_Hisab_Label).apply {
+                setPadding(0, dp(5), 0, 0)
+            })
+        }
         val middle = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -401,10 +517,76 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val total = text(money(txn.totalPaise), R.style.TextAppearance_Hisab_Title)
         total.gravity = Gravity.END
         content.addView(total)
+        val actions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            setPadding(0, dp(6), 0, 0)
+        }
+        fun actionButton(label: Int, action: () -> Unit) {
+            actions.addView(MaterialButton(
+                context,
+                null,
+                com.google.android.material.R.attr.materialButtonTextButtonStyle,
+            ).apply {
+                text = getString(label)
+                isAllCaps = false
+                minHeight = dp(44)
+                minWidth = dp(48)
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)).apply {
+                marginStart = dp(4)
+            })
+        }
+        val availableActions = HomeTransactionActionPolicy.actions(
+            txn.kind,
+            txn.saleRef,
+            hasParty = txn.partyId?.let { id -> parties.any { it.id == id } } == true,
+        )
+        val saleRef = txn.saleRef
+        if (HomeTransactionActionPolicy.Action.PRINT_BILL in availableActions && saleRef != null) {
+            actionButton(R.string.home_print_bill) { shell.printOrShareSaleBill(saleRef, share = false) }
+            actionButton(R.string.home_share_bill) { shell.printOrShareSaleBill(saleRef, share = true) }
+        }
+        actionButton(R.string.home_transaction_actions) { showTransactionActions(txn) }
+        content.addView(actions)
         addView(content)
+        val party = txn.partyId?.let { partyId -> parties.firstOrNull { it.id == partyId } }
+        if (party != null) {
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { shell.openPartyDetails(party) }
+            contentDescription = getString(R.string.home_transaction_party_content_description, displayName(party.name))
+        }
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(8)
         }
+    }
+
+    private fun showTransactionActions(txn: Transaction) {
+        val party = txn.partyId?.let { id -> parties.firstOrNull { it.id == id } }
+        val actions = HomeTransactionActionPolicy.actions(txn.kind, txn.saleRef, party != null)
+        val labels = actions.map { action ->
+            getString(when (action) {
+                HomeTransactionActionPolicy.Action.OPEN_PARTY -> R.string.home_transaction_open_party
+                HomeTransactionActionPolicy.Action.PRINT_BILL -> R.string.home_print_bill
+                HomeTransactionActionPolicy.Action.SHARE_BILL -> R.string.home_share_bill
+                HomeTransactionActionPolicy.Action.OPEN_SALES_REGISTER -> R.string.home_transaction_open_report
+            })
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_invoice_number, it) }
+                ?: getString(R.string.home_recent_transactions))
+            .setItems(labels.toTypedArray()) { _, which ->
+                when (actions[which]) {
+                    HomeTransactionActionPolicy.Action.OPEN_PARTY -> party?.let(shell::openPartyDetails)
+                    HomeTransactionActionPolicy.Action.PRINT_BILL -> txn.saleRef?.let { shell.printOrShareSaleBill(it, share = false) }
+                    HomeTransactionActionPolicy.Action.SHARE_BILL -> txn.saleRef?.let { shell.printOrShareSaleBill(it, share = true) }
+                    HomeTransactionActionPolicy.Action.OPEN_SALES_REGISTER -> shell.openBookReport(BookReportKind.SALES_REGISTER)
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
     private fun partyCard(party: PosApi.Party): View = MaterialCardView(requireContext()).apply {
@@ -415,7 +597,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
         isClickable = true
         isFocusable = true
-        setOnClickListener { shell.openParties() }
+        setOnClickListener { shell.openPartyDetails(party) }
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -425,6 +607,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         left.addView(text(displayName(party.name), R.style.TextAppearance_Hisab_Title))
         left.addView(text(
             listOfNotNull(party.code.takeIf(String::isNotBlank), party.partyType.replaceFirstChar { it.uppercase() }).joinToString(" · "),
+            R.style.TextAppearance_Hisab_Label,
+        ))
+        left.addView(text(
+            party.lastTransactionDate?.let { getString(R.string.home_party_last_transaction, displayDate(it)) }
+                ?: getString(R.string.home_party_no_transactions),
             R.style.TextAppearance_Hisab_Label,
         ))
         row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -497,19 +684,16 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 date = doc.optString("document_date").take(10).let(::displayDate),
                 mode = doc.optString("payment_mode").takeUnless { it == "null" }.orEmpty(),
                 totalPaise = doc.optLong("total_paise"),
+                saleRef = doc.optString("sale_ref").takeUnless { it == "null" || it.isBlank() },
+                partyId = doc.optInt("party_id").takeIf { !doc.isNull("party_id") && it > 0 },
+                partyName = doc.optString("party_name").takeUnless { it == "null" || it.isBlank() },
             )
         }
     }.getOrDefault(emptyList())
 
-    private fun money(paise: Long): String {
-        val number = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply { maximumFractionDigits = 2 }
-        return number.format(BigDecimal.valueOf(paise, 2))
-    }
+    private fun money(paise: Long): String = IndianNumberPolicy.currencyFromPaise(paise)
 
-    private fun displayDate(value: String): String = runCatching {
-        val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(value) ?: return value
-        SimpleDateFormat("dd MMM, yy", Locale("en", "IN")).format(parsed)
-    }.getOrDefault(value)
+    private fun displayDate(value: String): String = IndianDatePolicy.display(value)
 
     private fun dateKey(calendar: Calendar): String {
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {

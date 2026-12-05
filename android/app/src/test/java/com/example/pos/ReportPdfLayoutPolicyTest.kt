@@ -46,6 +46,11 @@ class ReportPdfLayoutPolicyTest {
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.SALES_REGISTER))
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.STOCK_SUMMARY))
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.CASH_BOOK))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.BANK_REGISTER))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.EXPENSE_SUMMARY))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.LOAN_SUMMARY))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.FIXED_ASSET_REGISTER))
+        assertEquals(ReportPdfLayoutPolicy.Family.REGISTER, ReportPdfLayoutPolicy.family(BookReportKind.FIXED_ASSET_REGISTER))
         assertTrue(!ReportPdfLayoutPolicy.usesTable(BookReportKind.PROFIT_LOSS))
         assertTrue(!ReportPdfLayoutPolicy.usesTable(BookReportKind.STOCK_DETAIL))
     }

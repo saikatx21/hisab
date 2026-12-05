@@ -5,6 +5,7 @@ import android.view.View
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.party.PartyDetailsPolicy
 import com.example.pos.party.PartyTransactionPolicy
 import com.example.pos.ui.displayName
@@ -81,7 +82,7 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     Sections.row(
                         entries,
                         R.drawable.ic_nav_books,
-                        "${entry.date} · ${entry.type}$mode",
+                        "${IndianDatePolicy.display(entry.date)} · ${entry.type}$mode",
                         entry.narration.ifBlank { null },
                         PartyTransactionPolicy.formatPaise(entry.amountPaise),
                     )

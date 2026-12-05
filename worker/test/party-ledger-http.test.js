@@ -95,6 +95,33 @@ const trialNet = sqlite => {
 const acc = (sqlite, code, col) =>
   sqlite.prepare(`SELECT COALESCE(SUM(${col}),0) v FROM voucher_lines WHERE account_code = ?`).get(code).v;
 
+test('party list includes the latest company-scoped activity date', async t => {
+  const f = fixture(t);
+  await makeParty(f, { opening_balance_paise: 10000, opening_balance_dir: 'dr', opening_balance_as_on: '2025-04-01' });
+  const id = partyId(f);
+  f.sqlite.prepare(
+    `INSERT INTO party_transactions
+       (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+     VALUES ('default', ?, 'receipt', 'cash', 100, '2026-10-04', 'receipt-latest', 'receipt-latest')`
+  ).run(id);
+  f.sqlite.prepare(
+    `INSERT INTO sales (client_ref, total, items, sold_at, company_id, party_id)
+     VALUES ('sale-latest', 100, '[]', '2026-11-01T12:00:00.000Z', 'default', ?)`
+  ).run(id);
+  f.sqlite.prepare(
+    `INSERT INTO purchases (supplier_name, invoice_date, company_id, party_id)
+     VALUES ('Supplier', '2026-09-01', 'default', ?)`
+  ).run(id);
+  f.sqlite.prepare(
+    `INSERT INTO party_transactions
+       (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+     VALUES ('another-company', ?, 'receipt', 'cash', 100, '2030-01-01', 'foreign-receipt', 'foreign-receipt')`
+  ).run(id);
+
+  const parties = await (await f.call('/parties')).json();
+  assert.equal(parties[0].last_transaction_date, '2026-11-01');
+});
+
 // --- posting ----------------------------------------------------------------
 
 test('a customer cash receipt posts Dr Cash / Cr Debtors, trial balance net 0', async t => {

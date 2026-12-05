@@ -51,8 +51,8 @@ class PartyTransactionPolicyTest {
     }
 
     @Test fun `paise formatting preserves sign and cents`() {
-        assertEquals("₹0.01", PartyTransactionPolicy.formatPaise(1))
-        assertEquals("₹125.05", PartyTransactionPolicy.formatPaise(12505))
-        assertEquals("-₹5.00", PartyTransactionPolicy.formatPaise(-500))
+        assertEquals("₹ 0.01", PartyTransactionPolicy.formatPaise(1))
+        assertEquals("₹ 125.05", PartyTransactionPolicy.formatPaise(12505))
+        assertEquals("-₹ 5.00", PartyTransactionPolicy.formatPaise(-500))
     }
 }

@@ -1,5 +1,7 @@
 package com.example.pos.ui.shell
 
+import com.example.pos.ui.IndianNumberPolicy
+
 /**
  * Which access state each row of the service workspace is in.
  *
@@ -78,9 +80,7 @@ fun serviceWorkspaceReadOnly(apiConfigured: Boolean): Boolean = !apiConfigured
  */
 fun formatServicePaise(paise: Int): String {
     require(paise >= 0) { "paise must not be negative" }
-    val rupees = paise / 100
-    val remainder = (paise % 100).toString().padStart(2, '0')
-    return "₹$rupees.$remainder"
+    return IndianNumberPolicy.currencyFromPaise(paise.toLong())
 }
 
 /** Render logged minutes as a compact, exact duration. */

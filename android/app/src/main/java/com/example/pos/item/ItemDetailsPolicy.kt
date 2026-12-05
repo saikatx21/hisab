@@ -1,6 +1,7 @@
 package com.example.pos.item
 
 import com.example.pos.stock.StockQuantityPolicy
+import com.example.pos.ui.IndianNumberPolicy
 import java.math.BigDecimal
 
 /** Presentation-only formatting for the cached item detail screen. */
@@ -21,6 +22,6 @@ object ItemDetailsPolicy {
         else -> "${StockQuantityPolicy.decimalText(StockQuantityPolicy.parseMilli(stock))} $unit"
     }
 
-    fun rupees(paise: Long): String = BigDecimal.valueOf(paise, 2).toPlainString()
+    fun rupees(paise: Long): String = IndianNumberPolicy.amountFromPaise(paise)
 
 }

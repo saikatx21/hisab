@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.js';
 import {
-  encryptField, decryptField, isEncryptedField, FieldCryptoError,
+  encryptField, decryptField, isEncryptedField, FieldCryptoError, DEV_FALLBACK_KEY_B64,
 } from '../src/crypto.js';
 
 const FIELD_ENCRYPTION_KEY = Buffer.from('0'.repeat(32)).toString('base64'); // 32 bytes, test-only
@@ -60,6 +60,7 @@ const migrations = [
   '0040_locations.sql',
   '0041_bank_accounts.sql',
   '0049_import_template_fields.sql',
+  '0052_item_party_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -89,7 +90,7 @@ function fixture(t) {
   };
   const env = {
     DB, COMPANY_ID: 'default', POS_TOKEN: 'test-token', POS_ADMIN_TOKEN: 'admin-token-x',
-    FIELD_ENCRYPTION_KEY,
+    FIELD_ENCRYPTION_KEY, ENVIRONMENT: 'test',
   };
   const call = (path, { token = 'admin-token-x', method = 'GET', body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
@@ -337,4 +338,101 @@ test('company GSTIN is encrypted in settings and excluded from the till-scoped s
   assert.equal(settings.gstin, '29ABCDE1234F1Z5');
   const shop = await (await f.call('/shop')).json();
   assert.equal(shop.gstin, undefined);
+});
+
+test('graceful dev/test fallback when FIELD_ENCRYPTION_KEY is missing or empty', async () => {
+  for (const env of [{ ENVIRONMENT: 'development' }, { ENVIRONMENT: 'test' }, { ENVIRONMENT: 'development', FIELD_ENCRYPTION_KEY: '' }, { ENVIRONMENT: 'test', FIELD_ENCRYPTION_KEY: '   ' }]) {
+    const enc = await encryptField('dev-test-gstin-123', env, PARTY_GSTIN_CONTEXT);
+    assert.match(enc, /^v2:[0-9a-f]{16}:[A-Za-z0-9+/=]+:[A-Za-z0-9+/=]+$/);
+    assert.equal(isEncryptedField(enc), true);
+    assert.equal(await decryptField(enc, env, PARTY_GSTIN_CONTEXT), 'dev-test-gstin-123');
+  }
+
+  // Cross-decrypt between empty env and explicit fallback key
+  const encEmpty = await encryptField('cross-check', { ENVIRONMENT: 'test' }, PARTY_GSTIN_CONTEXT);
+  const decryptedWithFallbackKey = await decryptField(
+    encEmpty,
+    { FIELD_ENCRYPTION_KEY: DEV_FALLBACK_KEY_B64 },
+    PARTY_GSTIN_CONTEXT,
+  );
+  assert.equal(decryptedWithFallbackKey, 'cross-check');
+});
+
+test('fails closed when FIELD_ENCRYPTION_KEY is missing in production', async () => {
+  const prodEnv = { ENVIRONMENT: 'production' };
+  await assert.rejects(
+    () => encryptField('prod-secret', prodEnv, PARTY_GSTIN_CONTEXT),
+    FieldCryptoError,
+  );
+
+  await assert.rejects(
+    () => encryptField('prod-secret', {}, PARTY_GSTIN_CONTEXT),
+    FieldCryptoError,
+  );
+  await assert.rejects(
+    () => decryptField(
+      'v2:1234567890abcdef:dGVzdGl2MTIzNDU2:dGVzdGNpcGhlcjEyMzQ1Ng==',
+      prodEnv,
+      PARTY_GSTIN_CONTEXT,
+    ),
+    FieldCryptoError,
+  );
+
+  const prodEnvEmptyKey = { ENVIRONMENT: 'production', FIELD_ENCRYPTION_KEY: '   ' };
+  await assert.rejects(
+    () => encryptField('prod-secret', prodEnvEmptyKey, PARTY_GSTIN_CONTEXT),
+    FieldCryptoError,
+  );
+});
+
+test('POST /parties, POST /bank-accounts, and PUT /settings succeed without FIELD_ENCRYPTION_KEY', async t => {
+  const f = fixture(t);
+  delete f.env.FIELD_ENCRYPTION_KEY;
+
+  // 1. Create party with GSTIN
+  const partyRes = await f.call('/parties', {
+    method: 'POST',
+    body: { code: 'P_NO_KEY', name: 'NoKey Traders', party_type: 'customer', gstin: '29ABCDE1234F1Z5' },
+  });
+  const partyBody = await partyRes.json();
+  assert.equal(partyRes.status, 201, JSON.stringify(partyBody));
+  assert.equal(partyBody.party.gstin, '29ABCDE1234F1Z5');
+
+  // Verify stored encrypted in DB
+  const rawParty = f.sqlite.prepare('SELECT gstin FROM parties WHERE code = ?').get('P_NO_KEY');
+  assert.notEqual(rawParty.gstin, '29ABCDE1234F1Z5');
+  assert.equal(isEncryptedField(rawParty.gstin), true);
+
+  // Read back via GET
+  const getParty = await (await f.call(`/parties/${partyBody.id}`)).json();
+  assert.equal(getParty.gstin, '29ABCDE1234F1Z5');
+
+  // 2. Create bank account
+  const bankRes = await f.call('/bank-accounts', {
+    method: 'POST',
+    body: { account_name: 'Dev Bank', account_number: '987654321098', ifsc: 'SBIN0001234' },
+  });
+  const bankBody = await bankRes.json();
+  assert.equal(bankRes.status, 201, JSON.stringify(bankBody));
+  assert.equal(Object.hasOwn(bankBody, 'account_number'), false,
+    'account creation must not echo the sensitive account number');
+
+  const savedBank = await (await f.call(`/bank-accounts/${bankBody.id}`)).json();
+  assert.equal(savedBank.account_number, '987654321098',
+    'an authorized read returns the decrypted account number');
+
+  // Verify stored encrypted in DB
+  const rawBank = f.sqlite.prepare('SELECT account_number FROM bank_accounts WHERE id = ?').get(bankBody.id);
+  assert.notEqual(rawBank.account_number, '987654321098');
+  assert.equal(isEncryptedField(rawBank.account_number), true);
+
+  // 3. Put settings with encrypted keys
+  const putRes = await f.call('/settings', {
+    method: 'PUT',
+    body: { merchant_upi_vpa: 'devshop@upi', gstin: '27ABCDE1234F1Z9' },
+  });
+  const putBody = await putRes.json();
+  assert.equal(putRes.status, 200, JSON.stringify(putBody));
+  assert.equal(putBody.merchant_upi_vpa, 'devshop@upi');
+  assert.equal(putBody.gstin, '27ABCDE1234F1Z9');
 });

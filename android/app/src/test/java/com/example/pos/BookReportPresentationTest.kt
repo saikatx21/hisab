@@ -27,6 +27,10 @@ class BookReportPresentationTest {
         assertEquals("/reports/balance-sheet?as_of=2026-04-30", BookReportKind.BALANCE_SHEET.path(ReportPeriod.AsOf("2026-04-30")))
         assertEquals("/reports/gstr1?period=042026&preflight=1", BookReportKind.GSTR1.path(ReportPeriod.FilingMonth(2026, 4), preflight = true))
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
+        assertEquals("/reports/bank-register?from=2026-04-01&to=2026-04-30", BookReportKind.BANK_REGISTER.path(range))
+        assertEquals("/reports/expense-summary?from=2026-04-01&to=2026-04-30", BookReportKind.EXPENSE_SUMMARY.path(range))
+        assertEquals("/reports/loan-summary", BookReportKind.LOAN_SUMMARY.path(null))
+        assertEquals("/reports/fixed-asset-register", BookReportKind.FIXED_ASSET_REGISTER.path(null))
         assertEquals("/reports/stock?filter=low_stock", BookReportKind.LOW_STOCK.path(null))
         assertEquals("/reports/stock?view=categories", BookReportKind.STOCK_CATEGORY_SUMMARY.path(null))
         assertEquals("/reports/item-activity?from=2026-04-01&to=2026-04-30", BookReportKind.ITEM_ACTIVITY.path(range))
@@ -83,6 +87,71 @@ class BookReportPresentationTest {
         assertEquals(ReportValue.Text("Tea"), report.sections.single().rows.single().title)
         assertEquals(ReportValue.Text("Corner Shop"), report.sections.single().rows.single().metadata.single())
         assertFalse(report.isEmpty)
+    }
+
+    @Test
+    fun expenseSummaryUsesServerCategoryTotalsWithoutRecalculatingAmounts() {
+        val report = build(BookReportKind.EXPENSE_SUMMARY, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "categories" to listOf(mapOf("name" to "Rent", "total_paise" to 125_000, "transaction_count" to 2)),
+            "total_expense_paise" to 125_000,
+            "other_income_paise" to 50_000,
+        ))
+
+        assertEquals(2, report.metrics.size)
+        assertEquals(1, report.sections.single().rows.size)
+        assertEquals(ReportValue.ofPaise(125_000), report.sections.single().rows.single().fields.single().value)
+    }
+
+    @Test
+    fun bankRegisterLabelsNetMovementInsteadOfCallingItAccountBalance() {
+        val report = build(BookReportKind.BANK_REGISTER, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "accounts" to listOf(mapOf(
+                "account_name" to "Current Account", "bank_name" to "Example Bank",
+                "net_movement_paise" to 20_000, "transaction_count" to 3,
+            )),
+            "total_net_movement_paise" to 20_000,
+        ))
+
+        assertEquals(ReportValue.ofPaise(20_000), report.metrics.single().value)
+        assertEquals(ReportValue.Text("Current Account"), report.sections.single().rows.single().title)
+        assertEquals(ReportValue.ofPaise(20_000), report.sections.single().rows.single().fields.first().value)
+    }
+
+    @Test
+    fun loanSummaryPresentsCurrentServerOutstandingAndPrincipal() {
+        val report = build(BookReportKind.LOAN_SUMMARY, mapOf(
+            "loans" to listOf(mapOf(
+                "lender_name" to "Local Bank", "principal_paise" to 500_000,
+                "outstanding_principal_paise" to 300_000, "tenure_months" to 24,
+                "is_active" to true,
+            )),
+            "total_outstanding_paise" to 300_000,
+        ))
+
+        assertNull(report.period)
+        assertEquals(ReportValue.ofPaise(300_000), report.metrics.single().value)
+        assertEquals(3, report.sections.single().rows.single().fields.size)
+        assertEquals(ReportValue.ofPaise(300_000), report.sections.single().rows.single().fields[1].value)
+    }
+
+    @Test
+    fun fixedAssetRegisterPresentsSavedBookValueWithoutRecomputingIt() {
+        val report = build(BookReportKind.FIXED_ASSET_REGISTER, mapOf(
+            "assets" to listOf(mapOf(
+                "asset_name" to "Counter", "category" to "Equipment", "cost_paise" to 100_000,
+                "accumulated_depreciation_paise" to 20_000, "net_book_value_paise" to 80_000,
+                "purchased_on" to "2026-04-02", "is_active" to true,
+            )),
+            "total_cost_paise" to 100_000,
+            "total_net_book_value_paise" to 80_000,
+        ))
+
+        assertNull(report.period)
+        assertEquals(ReportValue.ofPaise(80_000), report.metrics[1].value)
+        assertEquals(3, report.sections.single().rows.single().fields.size)
+        assertEquals(ReportValue.ofPaise(80_000), report.sections.single().rows.single().fields[2].value)
     }
 
     @Test

@@ -265,6 +265,90 @@ test('an owner can create additional users with a chosen role', async t => {
   assert.equal(out.role, 'sales');
 });
 
+test('an admin cannot create an owner or another admin through legacy registration', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  await register(f, { username: 'manager', password: 'register11', role: 'admin' }, owner.token);
+  const manager = await (await login(f, { username: 'manager', password: 'register11' })).json();
+
+  for (const role of ['admin', 'owner']) {
+    const response = await register(f, { username: `new-${role}`, password: 'register11', role }, manager.token);
+    assert.equal(response.status, 403, await response.text());
+  }
+});
+
+test('company user list is admin-only, company-scoped, and excludes credential fields', async t => {
+  const f = fixture(t);
+  const first = await createCompany(f, {
+    company_code: 'first-shop', legal_name: 'First Shop',
+    username: 'firstowner', password: 'hunter2hunter',
+  });
+  const ownerA = (await first.json()).token;
+  await register(f, {
+    username: 'stockstaff', password: 'register11', role: 'inventory', display_name: 'Stock Staff',
+  }, ownerA);
+  await register(f, {
+    username: 'clerk', password: 'register11', role: 'sales', display_name: 'Front Counter',
+  }, ownerA);
+  const ownerB = (await (await createCompany(f, {
+    company_code: 'second-shop', legal_name: 'Second Shop',
+    username: 'secondowner', password: 'hunter2hunter',
+  })).json()).token;
+  await register(f, {
+    username: 'privateuser', password: 'register11', role: 'sales', display_name: 'Private User',
+  }, ownerB);
+
+  const response = await f.call('/company/users', { token: ownerA });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.users.map(user => user.username), ['firstowner', 'stockstaff', 'clerk']);
+  assert.equal(body.users.find(user => user.username === 'stockstaff').role, 'inventory');
+  assert.ok(body.users.every(user => user.company_id === body.users[0].company_id));
+  assert.ok(body.users.every(user => !('password_hash' in user) && !('person_id' in user)));
+
+  const added = await f.call('/company/users', {
+    method: 'POST', token: ownerA,
+    body: { username: 'newstaff', password: 'register11', role: 'accountant', display_name: 'New Staff' },
+  });
+  const addedBody = await added.json();
+  assert.equal(added.status, 201, JSON.stringify(addedBody));
+  assert.equal(addedBody.user.role, 'accountant');
+  assert.equal(addedBody.user.display_name, 'New Staff');
+  assert.equal('password_hash' in addedBody.user, false);
+  const elevated = await f.call('/company/users', {
+    method: 'POST', token: ownerA,
+    body: { username: 'newowner', password: 'register11', role: 'owner' },
+  });
+  assert.equal(elevated.status, 400, await elevated.text());
+  await register(f, { username: 'manager', password: 'register11', role: 'admin' }, ownerA);
+  const manager = await (await login(f, {
+    company_code: 'first-shop', username: 'manager', password: 'register11',
+  })).json();
+  const adminEscalation = await f.call('/company/users', {
+    method: 'POST', token: manager.token,
+    body: { username: 'new-admin', password: 'register11', role: 'admin' },
+  });
+  assert.equal(adminEscalation.status, 403, await adminEscalation.text());
+
+  const unauthenticated = await f.call('/company/users');
+  assert.equal(unauthenticated.status, 401);
+  const clerk = await login(f, { company_code: 'first-shop', username: 'clerk', password: 'register11' });
+  const clerkToken = (await clerk.json()).token;
+  const denied = await f.call('/company/users', { token: clerkToken });
+  assert.equal(denied.status, 403);
+  const deniedCreate = await f.call('/company/users', {
+    method: 'POST', token: clerkToken,
+    body: { username: 'outside', password: 'register11', role: 'sales' },
+  });
+  assert.equal(deniedCreate.status, 403);
+
+  const responseB = await f.call('/company/users', { token: ownerB });
+  const bodyB = await responseB.json();
+  assert.equal(responseB.status, 200, JSON.stringify(bodyB));
+  assert.deepEqual(bodyB.users.map(user => user.username), ['secondowner', 'privateuser']);
+});
+
 test('login issues a usable session token; /auth/me reflects the identity', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });

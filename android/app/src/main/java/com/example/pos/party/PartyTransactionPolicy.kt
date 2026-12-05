@@ -5,6 +5,7 @@ import java.math.RoundingMode
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
+import com.example.pos.ui.IndianNumberPolicy
 
 /** Pure validation/body construction for party receipts and supplier payments. */
 object PartyTransactionPolicy {
@@ -62,9 +63,5 @@ object PartyTransactionPolicy {
             "\"narration\":\"$escapedNarration\"}"
     }
 
-    fun formatPaise(amount: Int): String {
-        val sign = if (amount < 0) "-" else ""
-        val absolute = amount.toLong().let { if (it < 0) -it else it }
-        return "$sign₹${absolute / 100}.${(absolute % 100).toString().padStart(2, '0')}"
-    }
+    fun formatPaise(amount: Int): String = IndianNumberPolicy.currencyFromPaise(amount.toLong())
 }

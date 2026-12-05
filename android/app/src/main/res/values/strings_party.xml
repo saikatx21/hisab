@@ -156,6 +156,8 @@
     <string name="more_section_business">Business</string>
     <string name="more_group_business">My Business</string>
     <string name="more_group_cash_bank">Cash, Bank &amp; Assets</string>
+    <string name="more_group_important_utilities">Important Utilities</string>
+    <string name="more_group_others">Others</string>
     <string name="more_group_data_connection">Data &amp; Connection</string>
     <string name="more_group_settings">Settings</string>
     <string name="party_settings_shortcut">Party Settings</string>

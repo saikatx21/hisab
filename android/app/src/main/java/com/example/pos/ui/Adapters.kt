@@ -51,7 +51,7 @@ class ProductAdapter(
         val name = displayName(p.name)
 
         b.name.text = name
-        b.price.text = "₹${formatMoney(p.pricePaise)}"
+        b.price.text = formatMoney(p.pricePaise)
 
         // A service has no stock to report, so saying "0 left" would be both
         // wrong and alarming. Show what it is instead.
@@ -67,7 +67,7 @@ class ProductAdapter(
         b.root.isEnabled = sellable
         b.root.alpha = if (sellable) 1f else 0.4f
         b.root.contentDescription =
-            "$name, ₹${formatMoney(p.pricePaise)}, ${if (sellable) "add to cart" else "out of stock"}"
+            "$name, ${formatMoney(p.pricePaise)}, ${if (sellable) "add to cart" else "out of stock"}"
         b.root.setOnClickListener { if (sellable) onTap(p) }
         var startX = 0f
         var startY = 0f

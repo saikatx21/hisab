@@ -3,6 +3,7 @@ package com.example.pos.net
 import android.content.Context
 import com.example.pos.BuildConfig
 import com.example.pos.data.ProductEntity
+import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.data.SaleEntity
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.auth.SessionCredentialStore
@@ -539,6 +540,8 @@ object PosApi {
                     barcode = o.optStringOrNull("barcode"),
                     category = com.example.pos.item.ItemCategoryPolicy.normalize(o.optString("category", "general")),
                     imageKey = o.optStringOrNull("image_key"),
+                    purchasePricePaise = if (o.isNull("purchase_price_paise")) null
+                        else o.optLong("purchase_price_paise").takeIf { it >= 0 },
                 )
             }
             return rows.filter { (active, _) -> active != includeInactive }.map { it.second }
@@ -647,6 +650,29 @@ object PosApi {
         }
     }
 
+    /** Save the company's default printed bill paper size; the Worker validates the allowed formats. */
+    fun updateBillFormat(format: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val body = JSONObject().put("bill_format", format).toString()
+        val req = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val message = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, message.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
     /**
      * Reads private-distribution update metadata. The caller downloads only
      * checksum-bearing APKs and lets Android handle the user-confirmed install.
@@ -753,6 +779,57 @@ object PosApi {
     )
 
     data class CompanyProfile(val companyId: String, val legalName: String, val companyCode: String?)
+
+    data class CompanyUser(
+        val id: Int,
+        val companyId: String,
+        val username: String,
+        val displayName: String,
+        val role: String,
+        val active: Boolean,
+        val createdAt: String,
+    )
+
+    /** User identities are returned only to a session with company-admin permission. */
+    fun fetchCompanyUsers(): List<CompanyUser>? {
+        val token = sessionToken ?: return null
+        val request = Request.Builder()
+            .url("$BASE/company/users")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val users = JSONObject(response.body?.string().orEmpty()).optJSONArray("users")
+                    ?: return@use null
+                List(users.length()) { index ->
+                    val user = users.getJSONObject(index)
+                    CompanyUser(
+                        id = user.optInt("id"),
+                        companyId = user.optString("company_id", ""),
+                        username = user.optString("username", ""),
+                        displayName = user.optString("display_name", ""),
+                        role = user.optString("role", "sales"),
+                        active = user.optInt("is_active", 0) == 1,
+                        createdAt = user.optString("created_at", ""),
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    /** Add a staff login through the company-scoped, server-authorized user route. */
+    fun createCompanyUser(username: String, password: String, role: String, displayName: String): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        if (role == "owner") return WriteResult.Rejected(400, "owner accounts must be transferred")
+        val body = JSONObject()
+            .put("username", username)
+            .put("password", password)
+            .put("role", role)
+            .put("display_name", displayName)
+            .toString()
+        return sessionPost("/company/users", body)
+    }
 
     data class DeleteCompanyResult(
         val deleted: Boolean,
@@ -1523,8 +1600,8 @@ object PosApi {
                 if (proposed != null) for (i in 0 until proposed.length()) {
                     val row = proposed.getJSONObject(i)
                     val direction = if (row.optString("direction") == "in") "Add" else "Remove"
-                    val cost = java.math.BigDecimal.valueOf(row.optLong("cost_paise"), 2).toPlainString()
-                    messages += "${row.optString("product_id")}: $direction ${row.optInt("qty")} units; value ₹$cost"
+                    val cost = IndianNumberPolicy.currencyFromPaise(row.optLong("cost_paise"))
+                    messages += "${row.optString("product_id")}: $direction ${row.optInt("qty")} units; value $cost"
                 }
                 val unchangedRows = body?.optJSONArray("unchanged_items")
                 if (unchangedRows != null) for (i in 0 until unchangedRows.length()) {
@@ -1615,6 +1692,7 @@ object PosApi {
         val gstin: String?,
         val phone: String?,
         val groupId: Int? = null,
+        val lastTransactionDate: String? = null,
     )
 
     data class PartyBalance(val party: Party, val outstandingPaise: Long)
@@ -1645,6 +1723,8 @@ object PosApi {
                         gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
                         phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
                         groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
+                        lastTransactionDate = o.optString("last_transaction_date")
+                            .takeUnless { it == "null" || it.isBlank() },
                     )
                 }
             }

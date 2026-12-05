@@ -7,15 +7,13 @@ import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.math.BigDecimal
-import java.text.NumberFormat
-import java.util.Locale
 
 /** Interactive dashboard drill-down; party rows open the existing ledger actions. */
 class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
@@ -102,8 +100,7 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
         }
     }
 
-    private fun formatPaise(value: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "IN"))
-        .format(BigDecimal.valueOf(value, 2))
+    private fun formatPaise(value: Long): String = IndianNumberPolicy.currencyFromPaise(value)
 
     companion object {
         private const val ARG_PARTY_TYPE = "party_type"

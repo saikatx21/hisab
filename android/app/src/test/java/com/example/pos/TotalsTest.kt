@@ -214,12 +214,12 @@ class TotalsTest {
     // --- formatting --------------------------------------------------------
 
     @Test fun `money formats as two decimals`() {
-        assertEquals("50.00", formatMoney(5000))
-        assertEquals("0.05", formatMoney(5))
-        assertEquals("0.00", formatMoney(0))
-        assertEquals("1234.50", formatMoney(123450))
-        assertEquals("21474836.48", formatMoney(2_147_483_648L))
-        assertEquals("-0.05", formatMoney(-5L))
+        assertEquals("₹ 50.00", formatMoney(5000))
+        assertEquals("₹ 0.05", formatMoney(5))
+        assertEquals("₹ 0.00", formatMoney(0))
+        assertEquals("₹ 1,234.50", formatMoney(123450))
+        assertEquals("₹ 2,14,74,836.48", formatMoney(2_147_483_648L))
+        assertEquals("-₹ 0.05", formatMoney(-5L))
     }
 
     // --- entry parsing -----------------------------------------------------

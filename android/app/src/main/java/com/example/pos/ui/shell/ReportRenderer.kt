@@ -15,15 +15,15 @@ import android.widget.TextView
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.pos.R
+import com.example.pos.ui.IndianDatePolicy
+import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.math.BigDecimal
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * Renders a [BookReportPresentation] as a native, scrollable report instead of
@@ -32,22 +32,7 @@ import java.util.Locale
  */
 object ReportRenderer {
 
-    fun formatRupees(amount: BigDecimal): String {
-        val negative = amount.signum() < 0
-        val normalized = amount.abs().setScale(2, java.math.RoundingMode.HALF_UP).toPlainString()
-        val parts = normalized.split('.')
-        val whole = parts[0]
-        val decimals = parts.getOrElse(1) { "00" }
-        val grouped = when {
-            whole.length <= 3 -> whole
-            else -> {
-                val head = whole.length - 3
-                val firstGroup = whole.substring(0, head).reversed().chunked(2).joinToString(",").reversed()
-                "$firstGroup,${whole.substring(head)}"
-            }
-        }
-        return (if (negative) "-" else "") + "\u20B9 " + grouped + "." + decimals
-    }
+    fun formatRupees(amount: BigDecimal): String = IndianNumberPolicy.currency(amount)
 
     fun display(context: Context, value: ReportValue?): String {
         if (value == null) return ""
@@ -60,11 +45,7 @@ object ReportRenderer {
         }
     }
 
-    private fun formatDate(iso: String): String = runCatching {
-        val input = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        val output = SimpleDateFormat("dd MMM yyyy", Locale.US)
-        output.format(input.parse(iso) ?: return iso)
-    }.getOrDefault(iso)
+    private fun formatDate(iso: String): String = IndianDatePolicy.display(iso)
 
     fun buildView(context: Context, report: BookReportPresentation): View {
         val body = LinearLayout(context).apply {
@@ -341,7 +322,7 @@ object ReportRenderer {
             ?.let(::displayName) ?: "Hisab"
         val reportTitle = context.getString(report.kind.titleRes)
         val reportPeriod = periodLabel(report.period)
-        val generatedOn = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+        val generatedOn = IndianDatePolicy.display(Date())
         val companyLines = wrapped(company, companyPaint, contentWidth)
         val titleLines = wrapped(reportTitle, titlePaint, contentWidth)
         val periodWidth = contentWidth - 150f
@@ -588,6 +569,8 @@ object ReportRenderer {
                     BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER -> context.getString(R.string.report_documents)
                     BookReportKind.STOCK_SUMMARY, BookReportKind.STOCK_CATEGORY_SUMMARY,
                     BookReportKind.LOW_STOCK -> context.getString(R.string.report_stock_items)
+                    BookReportKind.LOAN_SUMMARY -> context.getString(R.string.report_loan_accounts)
+                    BookReportKind.FIXED_ASSET_REGISTER -> context.getString(R.string.report_fixed_assets)
                     else -> context.getString(R.string.report_accounts)
                 },
                 context.getString(R.string.report_pdf_column_details),

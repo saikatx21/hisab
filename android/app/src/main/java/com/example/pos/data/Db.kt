@@ -52,6 +52,8 @@ data class ProductEntity(
     @ColumnInfo(defaultValue = "'general'") val category: String = "general",
     /** R2 object key for the tile image; null renders a coloured initial. */
     val imageKey: String? = null,
+    /** Server-supplied purchase price in paise; nullable for services/legacy items. */
+    @ColumnInfo(name = "purchase_price_paise") val purchasePricePaise: Long? = null,
 )
 
 @Entity(tableName = "sales")
@@ -328,7 +330,15 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, SaleEntity::class], version = 6)
+/** Schema version 7 caches the server's purchase price for offline item cards. */
+val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        // The catalogue is a cache; old rows keep a null price until refreshed.
+        db.execSQL("ALTER TABLE products ADD COLUMN purchase_price_paise INTEGER")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, SaleEntity::class], version = 7)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -342,7 +352,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build().also { instance = it }
         }
 

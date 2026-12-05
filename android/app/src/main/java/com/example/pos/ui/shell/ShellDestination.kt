@@ -18,7 +18,7 @@ enum class ShellDestination(val opensTill: Boolean = false) {
     companion object {
         fun parse(value: String?): ShellDestination =
             value?.let { runCatching { valueOf(it) }.getOrNull() }
-                ?.takeUnless { it.opensTill }
+                ?.takeUnless { it.opensTill || it == BOOKS }
                 ?: HOME
     }
 }

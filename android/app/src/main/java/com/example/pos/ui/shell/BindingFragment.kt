@@ -4,8 +4,10 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageButton
 import androidx.fragment.app.Fragment
 import androidx.viewbinding.ViewBinding
+import com.example.pos.R
 
 /** Fragment base that owns a ViewBinding only between onCreateView and onDestroyView. */
 abstract class BindingFragment<B : ViewBinding>(
@@ -20,6 +22,15 @@ abstract class BindingFragment<B : ViewBinding>(
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View = this.inflater(inflater, container, false).also { binding = it }.root
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        view.findViewById<ImageButton>(R.id.header_back)?.let { back ->
+            back.visibility = if (shell.hasPushedScreen) View.VISIBLE else View.GONE
+            back.setOnClickListener { shell.onBackPressedDispatcher.onBackPressed() }
+            back.post { back.visibility = if (shell.hasPushedScreen) View.VISIBLE else View.GONE }
+        }
+    }
 
     override fun onDestroyView() {
         binding = null
