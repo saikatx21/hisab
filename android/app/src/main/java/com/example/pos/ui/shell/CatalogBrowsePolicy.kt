@@ -10,7 +10,10 @@ internal object CatalogBrowsePolicy {
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .groupBy { it.lowercase(Locale.ROOT) }
-        .map { (_, names) -> Group(names.first(), names.size) }
+        .map { (_, names) ->
+            val displayName = names.minWith(compareBy<String>({ it.lowercase(Locale.ROOT) }, { it }))
+            Group(displayName, names.size)
+        }
         .sortedBy { it.name.lowercase(Locale.ROOT) }
 
     fun contains(groupName: String, value: String): Boolean = groupName.equals(value, ignoreCase = true)
