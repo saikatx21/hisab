@@ -59,7 +59,10 @@ fun taggedReleaseVersionCode(): Int? {
     require(majorNumber <= 2_100 && minorNumber <= 999 && patchNumber <= 999) {
         "Release version $tag exceeds the supported Android versionCode mapping"
     }
-    val code = majorNumber * 1_000_000L + minorNumber * 1_000L + patchNumber
+    // Stable tags occupy a reserved version-code range above non-tag branch
+    // builds, which use baseVersionCode + the CI run number. This lets a user
+    // install the official OTA update over a signed branch APK.
+    val code = 1_000_000L + majorNumber * 1_000_000L + minorNumber * 1_000L + patchNumber
     require(code in 1..2_100_000_000L) { "Release version $tag has an invalid Android versionCode" }
     return code.toInt()
 }
