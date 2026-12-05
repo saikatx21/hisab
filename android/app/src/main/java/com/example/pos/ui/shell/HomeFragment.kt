@@ -315,7 +315,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         heading.addView(text(getString(R.string.home_more_options_title), R.style.TextAppearance_Hisab_SectionTitle),
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        MaterialButton(requireContext(), null, com.google.android.material.R.attr.materialButtonTextButtonStyle).apply {
+        MaterialButton(requireContext()).apply {
             text = getString(R.string.close)
             isAllCaps = false
             minHeight = dp(48)
@@ -523,11 +523,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             setPadding(0, dp(6), 0, 0)
         }
         fun actionButton(label: Int, action: () -> Unit) {
-            actions.addView(MaterialButton(
-                context,
-                null,
-                com.google.android.material.R.attr.materialButtonTextButtonStyle,
-            ).apply {
+            actions.addView(MaterialButton(context).apply {
                 text = getString(label)
                 isAllCaps = false
                 minHeight = dp(44)
