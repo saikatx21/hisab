@@ -33,7 +33,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.14.1"
+          # Keep the tagged release on the exact Gradle line validated by
+          # android-verify.yml. Release builds otherwise fail in Gradle before
+          # APK validation and neither GitHub Releases nor OTA receive an APK.
+          gradle-version: "8.9"
 
       - name: Install Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
