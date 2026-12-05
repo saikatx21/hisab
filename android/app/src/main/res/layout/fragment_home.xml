@@ -23,12 +23,31 @@
             android:paddingEnd="20dp"
             android:paddingBottom="18dp">
 
-            <TextView
-                android:layout_width="wrap_content"
+            <LinearLayout
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/app_name"
-                android:textAppearance="@style/TextAppearance.Hisab.Wordmark"
-                android:textSize="24sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/app_name"
+                    android:textAppearance="@style/TextAppearance.Hisab.Wordmark"
+                    android:textSize="22sp" />
+
+                <TextView
+                    android:id="@+id/company_identity"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:gravity="end"
+                    android:maxLines="1"
+                    android:textAppearance="@style/TextAppearance.Hisab.Label"
+                    android:textColor="?attr/colorPrimary" />
+            </LinearLayout>
 
             <TextView
                 android:id="@+id/greeting"
@@ -46,15 +65,6 @@
                 android:textColor="@color/color_text_secondary"
                 android:textSize="14sp" />
 
-            <TextView
-                android:id="@+id/company_identity"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:maxLines="1"
-                android:ellipsize="end"
-                android:textAppearance="@style/TextAppearance.Hisab.Title"
-                android:textColor="@color/color_brand_navy" />
         </LinearLayout>
 
         <LinearLayout
@@ -75,7 +85,7 @@
                 android:focusable="true"
                 android:minHeight="52dp"
                 android:foreground="?attr/selectableItemBackground"
-                app:cardBackgroundColor="@color/color_brand_mint"
+                app:cardBackgroundColor="?attr/colorPrimaryContainer"
                 app:cardCornerRadius="12dp"
                 app:cardElevation="0dp">
 
@@ -95,7 +105,7 @@
                         android:layout_weight="1"
                         android:fontFamily="@font/navi_body_demibold"
                         android:text="@string/home_sync_checking"
-                        android:textColor="@color/color_text_primary"
+                        android:textColor="?attr/colorOnPrimaryContainer"
                         android:textSize="14sp" />
 
                     <ImageView
@@ -103,7 +113,7 @@
                         android:layout_height="20dp"
                         android:contentDescription="@null"
                         android:src="@drawable/ic_chevron_right"
-                        app:tint="@color/color_text_primary" />
+                        app:tint="?attr/colorOnPrimaryContainer" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -118,6 +128,10 @@
                 android:layout_marginTop="12dp"
                 layout="@layout/view_home_parties_entry" />
 
+            <include
+                android:id="@+id/home_sell_action"
+                layout="@layout/view_home_sell_action" />
+
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -125,7 +139,7 @@
                 android:layout_marginTop="15dp"
                 android:layout_marginBottom="4dp"
                 android:text="@string/home_daily_tools"
-                android:textAppearance="@style/TextAppearance.Hisab.Overline" />
+                android:textAppearance="@style/TextAppearance.Hisab.SectionTitle" />
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -145,10 +159,6 @@
                     android:id="@+id/qa_more"
                     layout="@layout/view_quick_action" />
             </LinearLayout>
-
-            <include
-                android:id="@+id/home_sell_action"
-                layout="@layout/view_home_sell_action" />
 
             <include
                 android:id="@+id/home_stock_info"

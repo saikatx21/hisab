@@ -6,7 +6,7 @@
     android:clickable="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
-    app:cardBackgroundColor="@color/color_brand_navy"
+    app:cardBackgroundColor="?attr/colorPrimary"
     app:cardCornerRadius="18dp"
     app:cardElevation="2dp"
     android:layout_marginTop="12dp">
@@ -34,7 +34,7 @@
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_nav_sell"
-                app:tint="@color/color_text_primary" />
+                app:tint="?attr/colorOnPrimary" />
         </FrameLayout>
 
         <LinearLayout
@@ -50,7 +50,7 @@
                 android:layout_height="wrap_content"
                 android:fontFamily="@font/navi_body_demibold"
                 android:text="@string/home_sell_title"
-                android:textColor="@color/color_text_on_brand"
+                android:textColor="?attr/colorOnPrimary"
                 android:textSize="18sp" />
 
             <TextView
@@ -60,7 +60,7 @@
                 android:layout_marginTop="2dp"
                 android:fontFamily="@font/navi_body_regular"
                 android:text="@string/home_sell_hint"
-                android:textColor="@color/color_text_on_brand"
+                android:textColor="?attr/colorOnPrimary"
                 android:textSize="13sp" />
         </LinearLayout>
 
@@ -69,6 +69,6 @@
             android:layout_height="24dp"
             android:contentDescription="@null"
             android:src="@drawable/ic_chevron_right"
-            app:tint="@color/color_text_on_brand" />
+            app:tint="?attr/colorOnPrimary" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

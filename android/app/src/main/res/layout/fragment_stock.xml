@@ -39,18 +39,6 @@
         android:orientation="horizontal">
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/refresh_catalog"
-            style="?attr/materialButtonOutlinedStyle"
-            app:icon="@drawable/ic_refresh"
-            app:iconGravity="textStart"
-            app:cornerRadius="12dp"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:text="@string/stock_refresh"
-            android:textAllCaps="false" />
-
-        <com.google.android.material.button.MaterialButton
             android:id="@+id/create_item"
             style="?attr/materialButtonStyle"
             app:icon="@drawable/ic_add"
@@ -58,9 +46,21 @@
             app:cornerRadius="12dp"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
             android:layout_weight="1"
             android:text="@string/item_create"
+            android:textAllCaps="false" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/refresh_catalog"
+            style="?attr/materialButtonOutlinedStyle"
+            app:icon="@drawable/ic_refresh"
+            app:iconGravity="textStart"
+            app:cornerRadius="12dp"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:text="@string/stock_refresh"
             android:textAllCaps="false" />
     </LinearLayout>
 

@@ -29,7 +29,7 @@
                 android:layout_gravity="center"
                 android:contentDescription="@null"
                 android:src="@drawable/ic_people"
-                app:tint="@color/color_brand_teal_dark" />
+                app:tint="?attr/colorPrimary" />
         </FrameLayout>
 
         <LinearLayout

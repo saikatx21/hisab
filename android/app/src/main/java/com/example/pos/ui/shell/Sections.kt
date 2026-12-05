@@ -18,7 +18,7 @@ import com.google.android.material.card.MaterialCardView
  */
 object Sections {
 
-    /** Adds an overline heading and an outlined card; returns the card's row container. */
+    /** Adds a readable section heading and a quiet working surface. */
     fun section(parent: LinearLayout, heading: String): LinearLayout {
         val ctx = parent.context
         val inflater = LayoutInflater.from(ctx)
@@ -26,13 +26,17 @@ object Sections {
 
         val label = TextView(ctx).apply {
             text = heading
-            setTextAppearance(R.style.TextAppearance_Hisab_Overline)
-            setPadding(dp(res, 4), dp(res, 18), 0, dp(res, 8))
+            setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
+            setPadding(dp(res, 2), dp(res, 22), 0, dp(res, 10))
         }
         ViewCompat.setAccessibilityHeading(label, true)
         parent.addView(label)
 
         val card = inflater.inflate(R.layout.view_section_card, parent, false) as MaterialCardView
+        (card.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.bottomMargin = dp(res, 4)
+            card.layoutParams = it
+        }
         parent.addView(card)
         return card.findViewById(R.id.section_rows)
     }

@@ -19,7 +19,7 @@
             android:layout_height="28dp"
             android:layout_gravity="center"
             android:contentDescription="@null"
-            app:tint="@color/color_brand_teal_dark" />
+            app:tint="?attr/colorPrimary" />
     </FrameLayout>
 
     <TextView

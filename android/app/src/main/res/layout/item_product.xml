@@ -4,18 +4,18 @@
     style="@style/Widget.Hisab.Card"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="5dp"
+    android:layout_margin="4dp"
     android:clickable="true"
     android:focusable="true"
     android:foreground="?attr/selectableItemBackground"
-    android:minHeight="176dp"
+    android:minHeight="168dp"
     app:cardCornerRadius="16dp"
-    app:cardElevation="1dp">
+    app:cardElevation="0dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="176dp"
+        android:minHeight="168dp"
         android:orientation="vertical"
         android:padding="10dp">
 
@@ -80,7 +80,7 @@
                 android:fontFamily="@font/navi_body_demibold"
                 android:paddingHorizontal="8dp"
                 android:paddingVertical="4dp"
-                android:textColor="@color/color_brand_teal_dark"
+                android:textColor="?attr/colorOnPrimaryContainer"
                 android:textSize="15sp" />
 
             <TextView

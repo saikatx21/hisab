@@ -4,17 +4,19 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:orientation="vertical"
+    android:background="@color/color_surface_container"
     android:paddingStart="20dp"
-    android:paddingTop="20dp"
+    android:paddingTop="24dp"
     android:paddingEnd="20dp"
-    android:paddingBottom="12dp">
+    android:paddingBottom="18dp">
 
     <TextView
         android:id="@+id/header_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:accessibilityHeading="true"
-        android:textAppearance="@style/TextAppearance.Hisab.PageTitle" />
+        android:textAppearance="@style/TextAppearance.Hisab.PageTitle"
+        android:textSize="28sp" />
 
     <TextView
         android:id="@+id/header_subtitle"

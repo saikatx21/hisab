@@ -103,3 +103,10 @@ Aligned the active Android and browser palettes with designs/theme-round-7/theme
 ## Round 10 · Hisab screen structure
 
 The initial handoff was too generic and did not reflect the source map's detailed screen patterns. It has been replaced after reading all sections 1–17: Home now specifies the Transactions/Parties pager, quick links, transaction cards, party rows, contextual FAB and More sheet; Dashboard covers all eight reference groups with truthful data availability; Stock specifies item search, filter, catalogue fields, detail actions and item-report shortcuts; Books/Reports, More, Business Profile, Settings, overlays, interactions, title casing, state matrix, entity fields and accessibility are also mapped. The accompanying [`designs/full-app/hisab-structure-preview.html`](designs/full-app/hisab-structure-preview.html) uses Hisab's Fresh Finance values and bundled Navi webfonts to preview the five-tab structure. Unsupported reference routes/data are explicitly excluded until Hisab has an existing source. This remains a design handoff, not an Android screen implementation or APK build.
+
+
+## Round 11 · First live full-app rollout
+
+- Implemented the approved Navi/Fresh Finance language in the real Android and browser clients: theme-adaptive primary actions and icon surfaces, quieter section cards, sentence-case section headings, larger shared list rows, clearer page headers and navigation, a compact Home company header, and denser POS item cards.
+- Added `web/hisab-design.css` and loaded it from POS, Admin, and Reports. It brings the bundled Navi fonts, responsive page spacing, consistent forms/buttons, tables, report metrics, focus states, and mobile item tiles into the real browser pages.
+- No API, data, role, accounting, stock, payment, or offline behavior changed. XML parsing and `git diff --check` passed. Android build is queued for GitHub CI; the local machine has no Java/Gradle. Next: inspect the CI result, then publish a versioned production release if it passes.
