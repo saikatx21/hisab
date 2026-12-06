@@ -841,7 +841,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             pendingCreateItemPhoto = null
                             createItemPhotoStatus = null
                             dialog.dismiss()
-                            Snackbar.make(b.root, R.string.item_create_success, Snackbar.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.item_create_success))
                             resetCatalogueFilters()
                             refreshCatalog()
                             if (photo != null) uploadCreatedItemPhoto(id, photo)
@@ -1278,7 +1278,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Snackbar.make(b.root, R.string.adjust_success, Snackbar.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.adjust_success))
                             dialog.dismiss()
                             resetCatalogueFilters()
                             refreshCatalog() // reflect the new quantity from the server

@@ -248,7 +248,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     withContext(Dispatchers.IO) {
                         PosDb.get(appContext).dao().setProductImageKey(itemId, "items/$itemId")
                     }
-                    if (isAdded) Toast.makeText(requireContext(), R.string.item_image_uploaded, Toast.LENGTH_LONG).show()
+                    if (isAdded) Sections.success(b.root, getString(R.string.item_image_uploaded))
                 }
                 is PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.parties_not_signed_in, Toast.LENGTH_LONG).show()
                 is PosApi.WriteResult.NetworkError -> Toast.makeText(requireContext(), R.string.item_image_upload_failed, Toast.LENGTH_LONG).show()
@@ -466,7 +466,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             dialog.dismiss()
-                            android.widget.Toast.makeText(requireContext(), R.string.item_edit_saved, android.widget.Toast.LENGTH_SHORT).show()
+                            Sections.success(requireActivity().findViewById(android.R.id.content), getString(R.string.item_edit_saved))
                             requireActivity().onBackPressedDispatcher.onBackPressed()
                         }
                         is PosApi.WriteResult.NotSignedIn -> content.itemStatus.setText(R.string.parties_not_signed_in)
@@ -489,7 +489,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     val result = withContext(Dispatchers.IO) { PosApi.setItemActive(id, activate) }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            android.widget.Toast.makeText(requireContext(), R.string.item_active_updated, android.widget.Toast.LENGTH_SHORT).show()
+                            Sections.success(requireActivity().findViewById(android.R.id.content), getString(R.string.item_active_updated))
                             requireActivity().onBackPressedDispatcher.onBackPressed()
                         }
                         is PosApi.WriteResult.NotSignedIn -> android.widget.Toast.makeText(requireContext(), R.string.parties_not_signed_in, android.widget.Toast.LENGTH_LONG).show()

@@ -11,7 +11,7 @@ Source: `designs/final/AI_IMPLEMENTATION_PROMPT.md`. Scope: native Android app o
 | F-03 | Bottom navigation, state preservation, pushed pages hide nav | Exists | `ShellActivity.kt`, `ShellDestination.kt` | Current Hisab shell has five tabs (Home, Stock, Dashboard, Books, More) per later user direction; tabs retain state and pushed pages hide root navigation. |
 | F-04 | Pushed-screen back/title/subtitle/trailing action | Exists | `ShellActivity.kt`, `fragment_page.xml`, `Sections.kt` | Shared pushed-page header is implemented. |
 | F-05 | One pill FAB per top-level tab | Partial | `HomeFragment.kt`, `StockFragment.kt`, shell pages | Contextual Home/Stock FABs exist; not every tab has one. |
-| F-06 | Short success toast above FAB | Partial | `Sections.kt` (`success`), `PartiesFragment.kt`, `StockFragment.kt` | Party create/edit/group/deactivate/transaction successes now use a shared 2.5-second in-app Snackbar. Other actions and FAB anchoring still need consistent treatment. |
+| F-06 | Short success toast above FAB | Partial | `Sections.kt` (`success`), `PartiesFragment.kt`, `StockFragment.kt`, `ItemDetailsFragment.kt` | Party/item create/edit/group/deactivate/transaction and stock adjustment confirmations use a shared 2.5-second in-app Snackbar. Other actions and FAB anchoring still need consistent treatment. |
 | F-07 | Loading, scrollbar, pull-to-refresh | Partial | `HomeFragment.kt`, `DashboardFragment.kt`, `BooksFragment.kt`, `StockFragment.kt` | Loading and refresh paths exist; consistent pull-to-refresh and thin scrollbar are not universal. |
 
 ## B. Home — Transactions
