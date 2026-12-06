@@ -12,7 +12,7 @@ object ItemDetailsPolicy {
     fun stockSummary(kind: String, stockMilli: Long?, unit: String): String = when {
         kind == "service" -> "Non-stock item"
         stockMilli == null -> "Quantity unknown"
-        else -> "${StockQuantityPolicy.decimalText(stockMilli)} ${displayName(unit)} cached"
+        else -> "${StockQuantityPolicy.decimalText(stockMilli)} ${unit.trim()} cached"
     }
 
     fun gstRateLabel(rateBps: Int): String =
@@ -20,7 +20,7 @@ object ItemDetailsPolicy {
 
     fun liveStockSummary(kind: String, stock: String, unit: String): String = when {
         kind == "service" -> "Non-stock item"
-        else -> "${StockQuantityPolicy.decimalText(StockQuantityPolicy.parseMilli(stock))} ${displayName(unit)}"
+        else -> "${StockQuantityPolicy.decimalText(StockQuantityPolicy.parseMilli(stock))} ${unit.trim()}"
     }
 
     fun rupees(paise: Long): String = IndianNumberPolicy.amountFromPaise(paise)
