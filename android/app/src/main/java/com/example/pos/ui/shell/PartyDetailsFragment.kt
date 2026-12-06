@@ -45,7 +45,7 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         val generation = ++ledgerLoadGeneration
         b.pageBody.removeAllViews()
         val statement = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
-        Sections.empty(statement, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_details_loading))
+        Sections.loading(statement, getString(R.string.loading_title), getString(R.string.parties_details_loading))
         val requestSessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
             try {

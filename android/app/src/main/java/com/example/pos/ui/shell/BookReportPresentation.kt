@@ -41,7 +41,7 @@ enum class BookReportKind(val titleRes: Int) {
     LOW_STOCK(R.string.report_low_stock),
     STOCK_DETAIL(R.string.report_stock_detail);
 
-    fun path(period: ReportPeriod?, preflight: Boolean = false): String {
+    fun path(period: ReportPeriod?, preflight: Boolean = false, itemsWithStockOnly: Boolean = false): String {
         val base = when (this) {
             TRIAL_BALANCE -> "/reports/trial-balance"
             DAY_BOOK -> "/reports/day-book"
@@ -73,6 +73,7 @@ enum class BookReportKind(val titleRes: Int) {
         val query = listOfNotNull(
             periodQuery.takeIf(String::isNotEmpty),
             "filter=low_stock".takeIf { this == LOW_STOCK },
+            "filter=in_stock".takeIf { this == STOCK_SUMMARY && itemsWithStockOnly },
             "view=categories".takeIf { this == STOCK_CATEGORY_SUMMARY },
         ).joinToString("&")
         return if (query.isEmpty()) base else "$base?$query"
@@ -397,7 +398,7 @@ private fun itemCategoryActivity(
             val sum = categoryItems.sumOf { it.paise(key) ?: 0L }
             ReportField(label, ReportValue.ofPaise(sum))
         }
-        ReportRow(title = textValue(category), metadata = emptyList(), fields = fields)
+        ReportRow(title = textValue(displayName(category)), metadata = emptyList(), fields = fields)
     }
     return BookReportPresentation(
         kind = kind,
@@ -755,7 +756,7 @@ private fun profitAndLoss(kind: BookReportKind, payload: Map<String, Any?>): Boo
         R.string.report_expenses,
         expenses.map { expense ->
             ReportRow(
-                title = textValue(expense.text("name") ?: expense.text("code").orEmpty()),
+                title = textValue(expense.text("name")?.let(::displayName) ?: expense.text("code").orEmpty()),
                 metadata = listOfNotNull(expense.text("code")?.let(ReportValue::Text)),
                 fields = listOf(
                     ReportField(R.string.report_amount, ReportValue.ofPaise(expense.paise("amount_paise") ?: 0)),
@@ -1099,8 +1100,7 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
             item.rows("movements").orEmpty().map { movement ->
                 val movementValue = movement.paise("value_delta_paise") ?: return null
                 ReportRow(
-                    title = ReportValue.Text(movement.text("event_type").orEmpty()
-                        .replace('_', ' ').replaceFirstChar { it.uppercase() }),
+                    title = ReportValue.Text(displayName(movement.text("event_type").orEmpty().replace('_', ' '))),
                     metadata = listOfNotNull(movement.text("occurred_at")?.let(ReportValue::Text)),
                     fields = listOf(
                         ReportField(R.string.report_movement_quantity, ReportValue.Text(movement.quantity("qty_delta") ?: return null)),
@@ -1142,17 +1142,28 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
             fields = fields,
         )
     }
+    val displayedRows = if (kind == BookReportKind.STOCK_SUMMARY) {
+        val totalQuantity = totals?.quantity("qty") ?: return null
+        val totalValue = totals?.paise("value_paise") ?: return null
+        rows + ReportRow(
+            title = ReportValue.Label(R.string.report_total),
+            fields = listOf(
+                ReportField(R.string.report_quantity, ReportValue.Text(totalQuantity)),
+                ReportField(R.string.report_value, ReportValue.ofPaise(totalValue)),
+            ),
+        )
+    } else rows
     return BookReportPresentation(
         kind = kind,
         period = payload.periodRange(),
         notice = null,
-        metrics = listOfNotNull(
+        metrics = if (kind == BookReportKind.STOCK_SUMMARY) emptyList() else listOfNotNull(
             totals?.paise("value_paise")?.let { metric(R.string.report_stock_value, ReportValue.ofPaise(it)) },
             if (kind == BookReportKind.STOCK_DETAIL) (totals?.quantity("qty") ?: totals?.quantity("closing_qty"))?.let {
                 ReportField(R.string.report_closing_quantity, ReportValue.Text(it))
             } else null,
         ),
-        sections = listOf(ReportSection(R.string.report_stock_items, rows)),
+        sections = listOf(ReportSection(R.string.report_stock_items, displayedRows)),
         validationIssues = emptyList(),
         isEmpty = items.isEmpty(),
     )

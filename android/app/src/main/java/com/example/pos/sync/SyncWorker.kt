@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
 
@@ -42,11 +43,15 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                 // MainActivity surfaces the failed count so it gets noticed.
                 Log.e(TAG, "sale rejected, needs attention: ${sale.clientRef}", e)
                 dao.markFailed(sale.clientRef)
-                runCatching {
+                try {
                     dao.replaceCatalog(PosApi.fetchProducts())
-                }.onFailure { refreshError ->
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (refreshError: Exception) {
                     Log.w(TAG, "catalog refresh after rejected sale failed", refreshError)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 // Network died mid-drain. Stop; retry keeps the rest queued.
                 Log.w(TAG, "sync interrupted", e)

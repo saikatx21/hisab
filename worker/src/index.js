@@ -364,7 +364,7 @@ async function companyMetadata(db, companyId) {
   }
 }
 
-const ENCRYPTED_SETTING_KEYS = new Set(['gstin', 'merchant_upi_vpa']);
+const ENCRYPTED_SETTING_KEYS = new Set(['gstin', 'merchant_upi_vpa', 'business_signature_png']);
 
 // Universal starter configuration for a tenant that has not overridden a key.
 // These are statutory/formatting defaults, not another tenant's data: unlike
@@ -1557,6 +1557,14 @@ const WRITABLE_SETTINGS = new Set([
   'fy_start', 'invoice_series', 'composition_rate_bps', 'round_off_enabled',
   // Phase 2: what the bill looks like and what it says.
   'bill_format', 'bill_footer', 'address', 'phone',
+  // Additional company-card contact fields. These are descriptive only and do
+  // not participate in tax calculation, invoice numbering, or ledger posting.
+  'phone_2', 'business_email', 'pincode', 'business_description',
+  'business_card_show_gstin',
+  // Descriptive business-card fields only; these never select tax treatment.
+  'business_type', 'business_type_show_on_card',
+  'business_category', 'business_category_show_on_card',
+  'business_signature_png',
   // Phase 3: entity accounting framework + the facts it is derived from, and
   // the service invoice series. accounting_framework_confirmed gates service
   // revenue posting, so it is owner-set here from real entity facts, never
@@ -1588,6 +1596,7 @@ const settingValue = (key, v) => {
   // Store the VPA in its canonical lower-case form (UPI is case-insensitive);
   // putSettings has already validated the shape.
   if (key === 'merchant_upi_vpa') return String(v).trim().toLowerCase();
+  if (key === 'gstin') return String(v).trim().toUpperCase();
   if (key === 'upi_bank_account_id' || key === 'card_bank_account_id') return String(v).trim();
   return String(v);
 };
@@ -1614,11 +1623,32 @@ async function putSettings(request, env) {
   if (body.price_mode && !['inclusive', 'exclusive'].includes(body.price_mode)) {
     return json({ error: 'price_mode must be inclusive or exclusive' }, 400);
   }
+  if (body.business_type !== undefined && body.business_type !== '' &&
+      !['individual', 'proprietorship', 'partnership', 'llp', 'company', 'other'].includes(body.business_type)) {
+    return json({ error: 'business_type must be an available business structure' }, 400);
+  }
+  if (body.business_category !== undefined && body.business_category !== '' &&
+      !['trading', 'manufacturing', 'services', 'other'].includes(body.business_category)) {
+    return json({ error: 'business_category must be trading, manufacturing, services or other' }, 400);
+  }
   if (body.bill_format && !FORMATS.includes(body.bill_format)) {
     return json({ error: `bill_format must be one of: ${FORMATS.join(', ')}` }, 400);
   }
   if (body.state_code !== undefined && !normalizeStateCode(body.state_code)) {
     return json({ error: 'state_code must be a GST state code: 01-38, 97 or 99' }, 400);
+  }
+  if (body.gstin !== undefined) {
+    const gstin = String(body.gstin).trim().toUpperCase();
+    if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(gstin)) {
+      return json({ error: 'gstin must be a valid 15-character GSTIN' }, 400);
+    }
+  }
+  if (body.business_signature_png !== undefined) {
+    const signature = body.business_signature_png;
+    if (typeof signature !== 'string' || signature.length > 80000 ||
+        (signature !== '' && !/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(signature))) {
+      return json({ error: 'business_signature_png must be an empty value or a PNG data URL up to 80 KB' }, 400);
+    }
   }
 
   // Merchant UPI VPA: shape-check before storing, so a malformed VPA never
@@ -1634,6 +1664,26 @@ async function putSettings(request, env) {
   }
   if (body.merchant_upi_name !== undefined && String(body.merchant_upi_name).length > 100) {
     return json({ error: 'merchant_upi_name must be at most 100 chars' }, 400);
+  }
+  const profileFieldLimits = {
+    phone_2: 40,
+    business_email: 254,
+    pincode: 20,
+    business_description: 500,
+  };
+  for (const [key, limit] of Object.entries(profileFieldLimits)) {
+    if (body[key] !== undefined && String(body[key]).length > limit) {
+      return json({ error: `${key} must be at most ${limit} characters` }, 400);
+    }
+  }
+  if (body.business_email !== undefined) {
+    const email = String(body.business_email).trim();
+    if (email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+      return json({ error: 'business_email must be a valid email address' }, 400);
+    }
+  }
+  if (body.business_card_show_gstin !== undefined && typeof body.business_card_show_gstin !== 'boolean') {
+    return json({ error: 'business_card_show_gstin must be a boolean' }, 400);
   }
 
   for (const key of ['upi_bank_account_id', 'card_bank_account_id']) {
@@ -3438,14 +3488,25 @@ async function listLoanPayments(id, url, env) {
     .bind(id, companyId).first();
   if (!loan) return json({ error: 'unknown loan account' }, 404);
 
-  const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 500);
+  const rawLimit = url.searchParams.get('limit');
+  const parsedLimit = rawLimit == null ? 100 : Number(rawLimit);
+  if (!Number.isInteger(parsedLimit) || parsedLimit < 0) {
+    return json({ error: 'limit must be a non-negative integer' }, 400);
+  }
+  const limit = Math.min(parsedLimit || 100, 500);
+  const rawOffset = url.searchParams.get('offset');
+  const offset = rawOffset == null ? 0 : Number(rawOffset);
+  if (!Number.isInteger(offset) || offset < 0 || offset > 1000000) {
+    return json({ error: 'offset must be a non-negative integer up to 1000000' }, 400);
+  }
+  const probeMore = url.searchParams.get('probe_more') === '1';
   const { results } = await env.DB.prepare(
     `SELECT id, amount_paise, principal_paise, interest_paise, mode, txn_date, narration, client_ref
        FROM loan_transactions
       WHERE company_id = ? AND loan_account_id = ?
       ORDER BY txn_date DESC, id DESC
-      LIMIT ?`
-  ).bind(companyId, id, limit).all();
+       LIMIT ? OFFSET ?`
+  ).bind(companyId, id, limit + (probeMore ? 1 : 0), offset).all();
   return json(results);
 }
 
@@ -8764,12 +8825,16 @@ async function reportStock(url, env) {
     .map(({ category, item_count, quantities, values_paise }) => ({
       category, item_count, qty: quantityTotal(quantities), value_paise: paiseTotal(values_paise),
     }));
-  const lowStockOnly = url.searchParams.get('filter') === 'low_stock';
-  const items = lowStockOnly ? currentItems.filter(row => row.low_stock) : currentItems;
+  const stockFilter = url.searchParams.get('filter');
+  const items = stockFilter === 'low_stock'
+    ? currentItems.filter(row => row.low_stock)
+    : stockFilter === 'in_stock'
+      ? currentItems.filter(row => parseQuantityMilli(row.qty, { maxMilli: 100_000_000_000 }) > 0)
+      : currentItems;
   const totals = {
     ...report.totals,
     qty: quantityTotal(items.map(row => row.qty)),
-    value_paise: items.reduce((sum, row) => sum + row.value_paise, 0),
+    value_paise: paiseTotal(items.map(row => row.value_paise)),
   };
   return json({ ...report, items, categories, totals, totalValuePaise: totals.value_paise });
 }

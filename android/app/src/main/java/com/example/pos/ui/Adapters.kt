@@ -66,8 +66,9 @@ class ProductAdapter(
         val sellable = inStock(p)
         b.root.isEnabled = sellable
         b.root.alpha = if (sellable) 1f else 0.4f
-        b.root.contentDescription =
-            "$name, ${formatMoney(p.pricePaise)}, ${if (sellable) "add to cart" else "out of stock"}"
+        b.root.contentDescription = displayName(
+            "$name, ${formatMoney(p.pricePaise)}, ${if (sellable) "add to cart" else "out of stock"}",
+        )
         b.root.setOnClickListener { if (sellable) onTap(p) }
         var startX = 0f
         var startY = 0f
@@ -179,8 +180,8 @@ class CartAdapter(
         b.minus.setOnClickListener { onQtyChange(l, l.qty - 1) }
         b.remove.setOnClickListener { onQtyChange(l, 0) }
 
-        b.plus.contentDescription = "One more $name"
-        b.minus.contentDescription = "One less $name"
-        b.remove.contentDescription = "Remove $name"
+        b.plus.contentDescription = b.root.context.getString(R.string.cart_quantity_increase, name)
+        b.minus.contentDescription = b.root.context.getString(R.string.cart_quantity_decrease, name)
+        b.remove.contentDescription = b.root.context.getString(R.string.cart_remove_item, name)
     }
 }

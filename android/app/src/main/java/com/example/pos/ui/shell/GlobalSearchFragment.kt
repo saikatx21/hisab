@@ -33,6 +33,8 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
     private var partiesAccessible = false
     private var itemsLoadFailed = false
     private var partiesLoadFailed = false
+    private var itemsLoading = false
+    private var partiesLoading = false
     private var partyDataSessionId: String? = null
     private var loadGeneration = 0L
     private var loadJob: Job? = null
@@ -65,6 +67,15 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
         loadJob?.cancel()
         val request = ++loadGeneration
         val requestSessionId = PosApi.customerLookupSessionId
+        partiesAccessible = PosApi.signedIn && PosApi.isAdmin
+        if (partyDataSessionId != requestSessionId) {
+            parties = emptyList()
+            partiesLoadFailed = false
+            partyDataSessionId = requestSessionId
+        }
+        itemsLoading = true
+        partiesLoading = partiesAccessible
+        render()
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 partiesAccessible = PosApi.signedIn && PosApi.isAdmin
@@ -84,6 +95,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                 if (!partiesAccessible) {
                     parties = emptyList()
                     partiesLoadFailed = false
+                    partiesLoading = false
                 } else {
                     try {
                         val loadedParties = withContext(Dispatchers.IO) { PosApi.fetchParties() }
@@ -118,7 +130,11 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
             } catch (_: Exception) {
                 itemsLoadFailed = true
             } finally {
-                if (request == loadGeneration) finishPullToRefresh()
+                if (request == loadGeneration) {
+                    itemsLoading = false
+                    partiesLoading = false
+                    finishPullToRefresh()
+                }
             }
             if (isAdded && request == loadGeneration) render()
         }
@@ -147,7 +163,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
         }
 
         val itemsSection = Sections.section(b.pageBody, getString(R.string.search_section_items))
-        if (itemsLoadFailed) {
+        if (itemsLoadFailed && !itemsLoading) {
             Sections.row(
                 itemsSection,
                 R.drawable.ic_cloud,
@@ -155,7 +171,13 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                 getString(R.string.search_load_failed_body),
             ) { load() }
         }
-        if (matchedItems.isEmpty() && !itemsLoadFailed) {
+        if (matchedItems.isEmpty() && itemsLoading) {
+            Sections.loading(
+                itemsSection,
+                getString(R.string.search_items_loading_title),
+                getString(R.string.search_items_loading_body),
+            )
+        } else if (matchedItems.isEmpty() && !itemsLoadFailed) {
             Sections.empty(
                 itemsSection, R.drawable.ic_nav_stock,
                 getString(R.string.search_no_matches_title), getString(R.string.search_no_matches_body),
@@ -173,6 +195,11 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
             !partiesAccessible -> Sections.empty(
                 partiesSection, R.drawable.ic_lock,
                 getString(R.string.signin_required_title), getString(R.string.parties_requires_admin),
+            )
+            partiesLoading && matchedParties.isEmpty() -> Sections.loading(
+                partiesSection,
+                getString(R.string.search_parties_loading_title),
+                getString(R.string.search_parties_loading_body),
             )
             partiesLoadFailed -> {
                 Sections.row(

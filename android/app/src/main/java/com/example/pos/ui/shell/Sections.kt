@@ -122,7 +122,19 @@ object Sections {
 
     fun empty(container: LinearLayout, @DrawableRes icon: Int, title: String, body: String) {
         val state = ViewEmptyStateBinding.inflate(LayoutInflater.from(container.context), container, false)
+        state.emptyProgress.isVisible = false
+        state.emptyIconBubble.isVisible = true
         state.emptyIcon.setImageResource(icon)
+        state.emptyTitle.text = displayName(title)
+        state.emptyBody.text = body
+        container.addView(state.root)
+    }
+
+    /** Loading state for list/report containers; visually distinct from an empty result. */
+    fun loading(container: LinearLayout, title: String, body: String) {
+        val state = ViewEmptyStateBinding.inflate(LayoutInflater.from(container.context), container, false)
+        state.emptyIconBubble.isVisible = false
+        state.emptyProgress.isVisible = true
         state.emptyTitle.text = displayName(title)
         state.emptyBody.text = body
         container.addView(state.root)

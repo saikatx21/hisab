@@ -115,6 +115,7 @@ class MainActivity : AppCompatActivity() {
     private val cart = linkedMapOf<String, CartLine>()
 
     private var catalog: List<ProductEntity> = emptyList()
+    private var catalogLoading = false
     /** True only after this session has fetched the catalogue from the server. */
     private var serverCatalogLoaded = false
     private var pendingUpiClientRef: String? = null
@@ -196,13 +197,15 @@ class MainActivity : AppCompatActivity() {
         val productColumns = if (resources.configuration.screenWidthDp >= 600) 4 else 2
         b.products.layoutManager = GridLayoutManager(this, productColumns)
         b.products.adapter = products
+        b.catalogRefresh.setColorSchemeColors(ContextCompat.getColor(this, R.color.color_brand_teal))
+        b.catalogRefresh.setOnRefreshListener { loadCatalog() }
         b.cart.layoutManager = LinearLayoutManager(this)
         b.cart.adapter = cartView
 
         // The explicit payment draft owns this selection, not view hierarchy state.
         b.paymode.isSaveEnabled = false
         b.paymode.isSaveFromParentEnabled = false
-        b.paymode.adapter = spinner(payModes.map { it.uppercase() })
+        b.paymode.adapter = spinner(payModes.map(::displayName))
         b.paymode.setSelection(payModes.indexOf(restoredPaymentMode).coerceAtLeast(0), false)
         b.format.adapter = spinner(listOf("58mm roll", "80mm roll", "A4 invoice"))
         b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -309,7 +312,7 @@ class MainActivity : AppCompatActivity() {
                     renderQuantityShortcut()
                 } else {
                     val input = EditText(this).apply {
-                        hint = "Whole units"
+            hint = getString(R.string.pos_quantity_whole_units_hint)
                         inputType = InputType.TYPE_CLASS_NUMBER
                         setSingleLine(true)
                     }
@@ -491,67 +494,79 @@ class MainActivity : AppCompatActivity() {
     // refresh if the network happens to be up.
     // -----------------------------------------------------------------------
     private fun loadCatalog() = lifecycleScope.launch {
-        withContext(Dispatchers.IO) {
-            PosDb.switchCatalogScope(this@MainActivity, PosApi.currentCompanyId)
-        }
-        catalog = dao.products()
-        // A recreated Activity can restore a sale before Room has returned the
-        // cache. Keep those snapshot products available for the cart and tiles.
-        catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }
-        renderCategoryFilters()
-        showFiltered()
-
-        if (!PosApi.configured) {
-            serverCatalogLoaded = false
-            renderCart()
-            status("API not configured · cached catalogue is read-only")
+        if (catalogLoading) {
+            b.catalogRefresh.isRefreshing = false
             return@launch
         }
-
+        catalogLoading = true
+        b.catalogLoadingIndicator.isVisible = catalog.isEmpty()
         try {
-            val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
-            serverCatalogLoaded = true
-            // Replace rather than upsert: an item deactivated on the server must
-            // disappear from this device, or its tile keeps working offline and
-            // every sale of it is rejected at sync.
-            if (cart.isEmpty()) {
-                dao.replaceCatalog(fresh)
-                catalog = fresh
-            } else {
-                // Never reprice a live checkout after a refresh. The cart holds
-                // the exact product prices/settings quoted to the customer.
-                catalog = (cart.values.map { it.product } + fresh).distinctBy { it.id }
+            withContext(Dispatchers.IO) {
+                PosDb.switchCatalogScope(this@MainActivity, PosApi.currentCompanyId)
             }
-
-            // Settings are only allowed to change an empty cart. A server refresh
-            // must not change the amount already shown to a customer.
-            if (cart.isEmpty()) {
-                withContext(Dispatchers.IO) { PosApi.fetchShop() }?.let {
-                    priceMode = it.priceMode
-                    roundOff = it.roundOff
-                    registration = it.registration
-                }
-            }
-
+            catalog = dao.products()
+            // A recreated Activity can restore a sale before Room has returned the
+            // cache. Keep those snapshot products available for the cart and tiles.
+            catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }
             renderCategoryFilters()
             showFiltered()
-            renderCart()   // totals may change if the pricing mode just did
-            status(
-                if (cart.isEmpty()) "Connected · ${fresh.size} items refreshed"
-                else "Connected · catalogue refreshed · sale prices held"
-            )
-        } catch (e: Exception) {
-            serverCatalogLoaded = false
-            // Keep the cached catalog, but distinguish setup/auth failures from
-            // an unavailable server so an operator is not told that offline mode
-            // is the cause when credentials are actually rejected.
-            val message = e.message.orEmpty()
-            val state = when {
-                message.contains(" 401") -> "API authentication failed"
-                message.contains(" 403") -> "API access denied"
-                else -> "Offline or server unavailable"
+
+            if (!PosApi.configured) {
+                serverCatalogLoaded = false
+                renderCart()
+                status("API not configured · cached catalogue is read-only")
+                return@launch
             }
-            status("$state · cached catalogue is read-only (${dao.pendingCount()} queued)")
+
+            try {
+                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
+                serverCatalogLoaded = true
+                // Replace rather than upsert: an item deactivated on the server must
+                // disappear from this device, or its tile keeps working offline and
+                // every sale of it is rejected at sync.
+                if (cart.isEmpty()) {
+                    dao.replaceCatalog(fresh)
+                    catalog = fresh
+                } else {
+                    // Never reprice a live checkout after a refresh. The cart holds
+                    // the exact product prices/settings quoted to the customer.
+                    catalog = (cart.values.map { it.product } + fresh).distinctBy { it.id }
+                }
+
+                // Settings are only allowed to change an empty cart. A server refresh
+                // must not change the amount already shown to a customer.
+                if (cart.isEmpty()) {
+                    withContext(Dispatchers.IO) { PosApi.fetchShop() }?.let {
+                        priceMode = it.priceMode
+                        roundOff = it.roundOff
+                        registration = it.registration
+                    }
+                }
+
+                renderCategoryFilters()
+                showFiltered()
+                renderCart()   // totals may change if the pricing mode just did
+                status(
+                    if (cart.isEmpty()) "Connected · ${fresh.size} items refreshed"
+                    else "Connected · catalogue refreshed · sale prices held"
+                )
+            } catch (e: Exception) {
+                serverCatalogLoaded = false
+                // Keep the cached catalog, but distinguish setup/auth failures from
+                // an unavailable server so an operator is not told that offline mode
+                // is the cause when credentials are actually rejected.
+                val message = e.message.orEmpty()
+                val state = when {
+                    message.contains(" 401") -> "API authentication failed"
+                    message.contains(" 403") -> "API access denied"
+                    else -> "Offline or server unavailable"
+                }
+                status("$state · cached catalogue is read-only (${dao.pendingCount()} queued)")
+            }
+        } finally {
+            catalogLoading = false
+            b.catalogRefresh.isRefreshing = false
+            b.catalogLoadingIndicator.isVisible = false
         }
     }
 
@@ -705,8 +720,8 @@ class MainActivity : AppCompatActivity() {
     private fun confirmClearSale() {
         if (cart.isEmpty()) return
         MaterialAlertDialogBuilder(this)
-            .setTitle("Clear current sale?")
-            .setMessage("Remove all items and payment selections from this checkout?")
+            .setTitle(R.string.pos_clear_sale_title)
+            .setMessage(R.string.pos_clear_sale_message)
             .setNegativeButton(R.string.close, null)
             .setPositiveButton("Clear") { _, _ ->
                 cart.clear()
@@ -739,7 +754,7 @@ class MainActivity : AppCompatActivity() {
             else ->
                 "$count item(s)   taxable ${formatMoney(subtotalPaise(lines) - tax)}   GST ${formatMoney(tax)}"
         }
-        b.total.text = "Total  ${formatMoney(total)}"
+        b.total.text = getString(R.string.pos_total_amount, formatMoney(total))
         b.reviewSale.text = getString(R.string.pos_review_sale_action, count, formatMoney(total))
         b.reviewSale.isEnabled = lines.isNotEmpty()
         b.charge.isEnabled = lines.isNotEmpty()
@@ -1145,7 +1160,7 @@ class MainActivity : AppCompatActivity() {
         val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
         val fields = SINGLE_PAYMENT_MODES.associateWith { mode ->
             EditText(this).apply {
-                hint = "${mode.uppercase()} amount in ₹"
+                hint = "${displayName(mode)} Amount In ₹"
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 gravity = Gravity.CENTER_VERTICAL
                 setSingleLine(true)
@@ -1205,8 +1220,8 @@ class MainActivity : AppCompatActivity() {
         fields.values.forEach { it.doAfterTextChanged { renderBalance() } }
 
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Split payment · ${formatMoney(total)}")
-            .setMessage("Enter one or more amounts. Their total must equal the sale total.")
+        .setTitle(getString(R.string.pos_split_payment_title, formatMoney(total)))
+        .setMessage(R.string.pos_split_payment_message)
             .setView(scroll)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Apply", null)
@@ -1308,15 +1323,15 @@ class MainActivity : AppCompatActivity() {
         val pending = dao.pendingCount()
         when {
             failed > 0 -> {
-                b.syncStatus.text = "$failed sale(s) REJECTED · not recorded on the server"
+                b.syncStatus.text = getString(R.string.pos_queue_rejected, failed)
                 b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_text_primary))
             }
             pending > 0 -> {
-                b.syncStatus.text = "$pending sale(s) waiting to sync"
+                b.syncStatus.text = getString(R.string.pos_queue_pending, pending)
                 b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_pending))
             }
             else -> {
-                b.syncStatus.text = "Sales queue · all recorded or empty"
+                b.syncStatus.setText(R.string.pos_queue_clear)
                 b.syncStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.color_text_secondary))
             }
         }

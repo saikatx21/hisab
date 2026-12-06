@@ -73,9 +73,8 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             return
         }
         if (b.pageBody.childCount == 0) {
-            Sections.empty(
+            Sections.loading(
                 b.pageBody,
-                R.drawable.ic_cloud,
                 getString(R.string.loading_title),
                 getString(R.string.dashboard_loading),
             )
@@ -142,7 +141,14 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     }.maxOrNull()
                 }
             }.getOrNull()
-            render(dashboard.first, range, asOf, refreshedAt, fromCache = !dashboard.second)
+            render(
+                dashboard.first,
+                range,
+                asOf,
+                refreshedAt,
+                fromCache = !dashboard.second,
+                refreshFailed = !dashboard.second,
+            )
             } finally {
                 loading = false
                 finishPullToRefresh()
@@ -201,6 +207,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         asOf: String,
         updatedAtMillis: Long?,
         fromCache: Boolean,
+        refreshFailed: Boolean = false,
     ) {
         if (updatedAtMillis != null) {
             val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(updatedAtMillis))
@@ -210,6 +217,21 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             )
         }
         b.pageBody.removeAllViews()
+        if (refreshFailed) {
+            val refreshError = Sections.section(b.pageBody, getString(R.string.dashboard_title))
+            Sections.empty(
+                refreshError,
+                R.drawable.ic_cloud,
+                getString(R.string.dashboard_refresh_failed_title),
+                getString(R.string.dashboard_failed),
+            )
+            Sections.row(
+                refreshError,
+                R.drawable.ic_cloud,
+                getString(R.string.dashboard_retry),
+                onClick = { loadDashboard() },
+            )
+        }
 
         val sales = data.trend
         val salesSection = Sections.section(b.pageBody, getString(R.string.dashboard_sales_section))
@@ -551,9 +573,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { onClick() }
-                contentDescription = "$title, $value. ${getString(R.string.dashboard_open_details)}"
+            contentDescription = displayName("$title, $value. ${getString(R.string.dashboard_open_details)}")
             } else {
-                contentDescription = "$title, $value${subtitle?.let { ", $it" }.orEmpty()}"
+            contentDescription = displayName("$title, $value${subtitle?.let { ", $it" }.orEmpty()}")
             }
         }
 

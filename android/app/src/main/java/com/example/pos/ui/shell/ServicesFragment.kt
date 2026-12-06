@@ -137,12 +137,20 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
     private fun renderCachedServices() {
         val section = Sections.section(b.pageBody, getString(R.string.services_section_catalogue))
         when {
-            cachedLoadFailed -> Sections.empty(
-                section,
-                R.drawable.ic_cloud,
-                getString(R.string.services_cache_failed_title),
-                getString(R.string.services_cache_failed_body),
-            )
+            cachedLoadFailed -> {
+                Sections.empty(
+                    section,
+                    R.drawable.ic_cloud,
+                    getString(R.string.services_cache_failed_title),
+                    getString(R.string.services_cache_failed_body),
+                )
+                Sections.row(
+                    section,
+                    R.drawable.ic_cloud,
+                    getString(R.string.company_users_retry),
+                    onClick = ::loadWorkspace,
+                )
+            }
             cachedServices.isEmpty() -> Sections.empty(
                 section,
                 R.drawable.ic_nav_stock,
@@ -167,7 +175,7 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
     private fun renderRemoteServices() {
         val section = Sections.section(b.pageBody, getString(R.string.services_section_master))
         if (remoteLoading) {
-            Sections.empty(section, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.services_loading))
+            Sections.loading(section, getString(R.string.loading_title), getString(R.string.services_loading))
             return
         }
         when {
@@ -269,7 +277,7 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
         values: List<T>?,
     ): Boolean {
         if (remoteLoading) {
-            Sections.empty(container, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.services_loading))
+            Sections.loading(container, getString(R.string.loading_title), getString(R.string.services_loading))
             return true
         }
         if (values == null) {

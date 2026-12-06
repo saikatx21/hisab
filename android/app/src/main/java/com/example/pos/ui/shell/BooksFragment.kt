@@ -2,7 +2,9 @@ package com.example.pos.ui.shell
 
 import android.os.Bundle
 import android.view.View
+import android.widget.CheckBox
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.widget.NestedScrollView
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -13,6 +15,7 @@ import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.datepicker.MaterialDatePicker
@@ -209,7 +212,10 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = NestedScrollView(context).apply { addView(rows) }
+        val scroll = NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = SwipeRefreshLayout(context).apply { addView(scroll) }
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.report_loan_statement)
@@ -227,7 +233,11 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             title: Int = R.string.report_loan_statement,
         ) {
             rows.removeAllViews()
-            Sections.empty(rows, R.drawable.ic_nav_books, getString(title), getString(message))
+            if (message == R.string.report_loan_statement_loading) {
+                Sections.loading(rows, getString(title), getString(message))
+            } else {
+                Sections.empty(rows, R.drawable.ic_nav_books, getString(title), getString(message))
+            }
             if (retry) Sections.row(
                 rows,
                 R.drawable.ic_nav_books,
@@ -280,11 +290,17 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
 
     private fun showLoanPayments(loan: PosApi.LoanAccountRecord) {
         val context = requireContext()
+        val pageSize = 100
+        val payments = mutableListOf<PosApi.LoanPaymentRecord>()
+        var hasMore = false
         val rows = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = NestedScrollView(context).apply { addView(rows) }
+        val scroll = NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = SwipeRefreshLayout(context).apply { addView(scroll) }
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(getString(R.string.report_loan_statement_named, displayName(loan.lenderName)))
@@ -295,6 +311,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         val sessionId = PosApi.customerLookupSessionId
         var generation = 0L
         lateinit var load: () -> Unit
+        lateinit var loadMore: () -> Unit
 
         fun showMessage(
             message: Int,
@@ -311,48 +328,95 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             )
         }
 
+        fun renderPayments() {
+            rows.removeAllViews()
+            rows.addView(android.widget.TextView(context).apply {
+                setText(R.string.report_loan_statement_limit_note)
+                setPadding(dp(12), dp(4), dp(12), dp(12))
+            })
+            payments.forEach { payment ->
+                val split = getString(
+                    R.string.report_loan_payment_split,
+                    IndianNumberPolicy.currencyFromPaise(payment.principalPaise),
+                    IndianNumberPolicy.currencyFromPaise(payment.interestPaise),
+                )
+                val subtitle = listOfNotNull(
+                    split,
+                    payment.narration.takeIf(String::isNotBlank)?.let(::displayName),
+                    payment.clientRef.takeIf(String::isNotBlank),
+                ).joinToString(" · ")
+                Sections.row(
+                    rows,
+                    R.drawable.ic_nav_books,
+                    "${IndianDatePolicy.display(payment.date)} · ${displayName(payment.mode)}",
+                    subtitle,
+                    IndianNumberPolicy.currencyFromPaise(payment.amountPaise),
+                )
+            }
+            if (hasMore) {
+                rows.addView(com.google.android.material.button.MaterialButton(context).apply {
+                    setText(R.string.report_loan_statement_load_older)
+                    setOnClickListener { loadMore() }
+                })
+            }
+        }
+
+        loadMore = {
+            if (hasMore && !refresh.isRefreshing) {
+                val request = ++generation
+                val offset = payments.size
+                refresh.isRefreshing = true
+                viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        val page = withContext(Dispatchers.IO) {
+                            PosApi.fetchLoanPayments(loan.id, offset, pageSize, probeMore = true)
+                        }
+                        if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                        if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                            dialog.dismiss()
+                        } else if (page == null) {
+                            com.google.android.material.snackbar.Snackbar.make(
+                                rows,
+                                R.string.report_loan_statement_error,
+                                com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                            ).setAction(R.string.company_users_retry) { loadMore() }.show()
+                        } else {
+                            hasMore = page.size > pageSize
+                            payments.addAll(page.take(pageSize))
+                            renderPayments()
+                        }
+                    } finally {
+                        if (request == generation) refresh.isRefreshing = false
+                    }
+                }
+            }
+        }
+
         load = {
             val request = ++generation
+            payments.clear()
+            hasMore = false
             showMessage(R.string.report_loan_statement_loading)
             refresh.isRefreshing = true
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val payments = withContext(Dispatchers.IO) { PosApi.fetchLoanPayments(loan.id) }
+                    val page = withContext(Dispatchers.IO) {
+                        PosApi.fetchLoanPayments(loan.id, offset = 0, limit = pageSize, probeMore = true)
+                    }
                     if (!isAdded || !dialog.isShowing || request != generation) return@launch
                     if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
                         dialog.dismiss()
-                    } else if (payments == null) {
+                    } else if (page == null) {
                         showMessage(R.string.report_loan_statement_error, retry = true)
-                    } else if (payments.isEmpty()) {
+                    } else if (page.isEmpty()) {
                         showMessage(
                             R.string.report_loan_statement_no_payments_body,
                             title = R.string.report_loan_statement_no_payments_title,
                         )
                     } else {
-                        rows.removeAllViews()
-                        rows.addView(android.widget.TextView(context).apply {
-                            setText(R.string.report_loan_statement_limit_note)
-                            setPadding(dp(12), dp(4), dp(12), dp(12))
-                        })
-                        payments.forEach { payment ->
-                            val split = getString(
-                                R.string.report_loan_payment_split,
-                                IndianNumberPolicy.currencyFromPaise(payment.principalPaise),
-                                IndianNumberPolicy.currencyFromPaise(payment.interestPaise),
-                            )
-                            val subtitle = listOfNotNull(
-                                split,
-                                payment.narration.takeIf(String::isNotBlank)?.let(::displayName),
-                                payment.clientRef.takeIf(String::isNotBlank),
-                            ).joinToString(" · ")
-                            Sections.row(
-                                rows,
-                                R.drawable.ic_nav_books,
-                                "${IndianDatePolicy.display(payment.date)} · ${displayName(payment.mode)}",
-                                subtitle,
-                                IndianNumberPolicy.currencyFromPaise(payment.amountPaise),
-                            )
-                        }
+                        hasMore = page.size > pageSize
+                        payments.addAll(page.take(pageSize))
+                        renderPayments()
                     }
                 } finally {
                     if (request == generation) refresh.isRefreshing = false
@@ -435,20 +499,59 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
         }
+        val itemsWithStockFilter = CheckBox(context).apply {
+            setText(R.string.report_items_with_stock_only)
+            visibility = if (kind == BookReportKind.STOCK_SUMMARY) View.VISIBLE else View.GONE
+        }
         val inner = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 16, 24, 16)
             addView(chips)
+            addView(itemsWithStockFilter)
             addView(content)
         }
-        val scroll = NestedScrollView(context).apply { addView(inner) }
+        val scroll = NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(inner)
+        }
         val reportRefresh = SwipeRefreshLayout(context).apply { addView(scroll) }
 
         var latest: BookReportPresentation? = null
         var loading = false
         var activePeriod: ReportPeriod? = null
+        var onlyItemsWithStock = false
+        var retryReport: (() -> Unit)? = null
 
         fun selectedRange(): ReportPeriod.Range = ReportPeriod.thisMonth()
+
+        fun showLoadError() {
+            content.removeAllViews()
+            Sections.empty(
+                content,
+                R.drawable.ic_nav_books,
+                getString(R.string.report_unavailable_title),
+                getString(R.string.report_load_failed),
+            )
+            Sections.row(
+                content,
+                R.drawable.ic_nav_books,
+                getString(R.string.company_users_retry),
+                onClick = { retryReport?.invoke() },
+            )
+        }
+
+        fun showSnapshotRefreshError() {
+            val context = requireContext()
+            content.addView(TextView(context).apply {
+                setText(R.string.report_load_failed)
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.color_text_secondary))
+                setPadding(dp(12), dp(12), dp(12), dp(4))
+            }, 1.coerceAtMost(content.childCount))
+            content.addView(MaterialButton(context).apply {
+                setText(R.string.company_users_retry)
+                setOnClickListener { retryReport?.invoke() }
+            }, 2.coerceAtMost(content.childCount))
+        }
 
         fun load(period: ReportPeriod?) {
             if (loading) {
@@ -458,13 +561,18 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             loading = true
             activePeriod = period
             content.removeAllViews()
-            content.addView(android.widget.TextView(context).apply {
-                text = context.getString(R.string.loading_title)
-                setPadding(0, 24, 0, 24)
-            })
+            Sections.loading(
+                content,
+                context.getString(R.string.report_loading_title),
+                context.getString(R.string.report_loading_body),
+            )
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val key = kind.path(period, preflight = kind == BookReportKind.GSTR1)
+                    val key = kind.path(
+                        period,
+                        preflight = kind == BookReportKind.GSTR1,
+                        itemsWithStockOnly = onlyItemsWithStock,
+                    )
                     val scope = PosApi.customerCacheScope
                     fun display(body: String, cachedAt: Long, savedSnapshot: Boolean) {
                         content.removeAllViews()
@@ -472,10 +580,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                         val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
                         latest = report
                         if (report == null) {
-                            content.addView(android.widget.TextView(context).apply {
-                                text = context.getString(R.string.report_load_failed)
-                                setPadding(0, 24, 0, 24)
-                            })
+                            showLoadError()
                             return
                         }
                         val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(cachedAt))
@@ -504,11 +609,9 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                         }
                         display(body, System.currentTimeMillis(), savedSnapshot = false)
                     } else if (cached == null) {
-                        content.removeAllViews()
-                        content.addView(android.widget.TextView(context).apply {
-                            text = context.getString(R.string.report_load_failed)
-                            setPadding(0, 24, 0, 24)
-                        })
+                        showLoadError()
+                    } else if (latest != null) {
+                        showSnapshotRefreshError()
                     }
                 } finally {
                     loading = false
@@ -517,7 +620,13 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             }
         }
 
+        retryReport = { load(activePeriod) }
+
         reportRefresh.setOnRefreshListener { load(activePeriod) }
+        itemsWithStockFilter.setOnCheckedChangeListener { _, checked ->
+            onlyItemsWithStock = checked
+            if (kind == BookReportKind.STOCK_SUMMARY) load(activePeriod)
+        }
 
         fun applyRange(range: ReportPeriod.Range) {
             val period = when (kind) {
@@ -569,7 +678,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 latest?.let { ReportRenderer.shareCsv(context, it) }
             }
             .setNeutralButton(R.string.report_share_pdf) { _, _ ->
-                latest?.let { ReportRenderer.sharePdf(context, it, companyProfile?.legalName) }
+                latest?.let { ReportRenderer.sharePdf(context, it, companyProfile?.legalName?.let(::displayName)) }
             }
             .setNegativeButton(R.string.close, null)
             .create()

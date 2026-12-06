@@ -9,6 +9,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.net.PosApi
 import com.example.pos.ui.displayName
+import com.example.pos.ui.titleCaseOnBlur
 import com.example.pos.ui.IndianNumberPolicy
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.button.MaterialButton
@@ -38,9 +39,8 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
     private fun loadAccounts() {
         val request = ++loadGeneration
         b.pageBody.removeAllViews()
-        Sections.empty(
+        Sections.loading(
             b.pageBody,
-            R.drawable.ic_nav_books,
             getString(R.string.bank_accounts_loading_title),
             getString(R.string.bank_accounts_loading),
         )
@@ -98,6 +98,8 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                             linksRows, R.drawable.ic_cloud,
                             getString(R.string.bank_accounts_payment_links_title),
                             getString(R.string.bank_accounts_link_error),
+                            getString(R.string.company_users_retry),
+                            onClick = { loadAccounts() },
                         )
                     } else {
                         listOf("upi", "card").forEach { mode ->
@@ -141,6 +143,7 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         }
         val name = input(form, getString(R.string.bank_accounts_field_name), InputType.TYPE_CLASS_TEXT)
         val bank = input(form, getString(R.string.bank_accounts_field_bank), InputType.TYPE_CLASS_TEXT)
+        name.titleCaseOnBlur()
         val number = input(form, getString(R.string.bank_accounts_field_number), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
         val ifsc = input(form, getString(R.string.bank_accounts_field_ifsc), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
         val error = TextView(context).apply { setTextColor(android.graphics.Color.RED) }
@@ -162,7 +165,7 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
                         PosApi.createBankAccount(
-                            name.text.toString(), bank.text?.toString().orEmpty(),
+                            displayName(name.text?.toString().orEmpty()).trim(), bank.text?.toString().orEmpty(),
                             number.text?.toString().orEmpty(), ifsc.text?.toString().orEmpty(),
                         )
                     }
@@ -218,34 +221,81 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
     }
 
     private fun showTransactions(account: PosApi.BankAccount) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val transactions = withContext(Dispatchers.IO) { PosApi.fetchBankAccountTransactions(account.id) }
-            if (!isAdded) return@launch
-            val content = LinearLayout(requireContext()).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(16), dp(8), dp(16), dp(8))
-            }
-            if (transactions == null) {
-                Sections.empty(content, R.drawable.ic_cloud, getString(R.string.bank_accounts_transactions_error), getString(R.string.parties_network_error))
-            } else if (transactions.isEmpty()) {
-                Sections.empty(content, R.drawable.ic_nav_books, getString(R.string.bank_accounts_transactions_empty), getString(R.string.bank_accounts_transactions_empty_body))
-            } else {
-                transactions.forEach { txn ->
-                    val mode = txn.paymentMode?.let { " · ${it.uppercase()}" }.orEmpty()
-                    Sections.row(
-                        content, R.drawable.ic_nav_books,
-                        txn.narration.ifBlank { getString(R.string.bank_accounts_transaction) },
-                        "${txn.date.take(10)}$mode",
-                        IndianNumberPolicy.currencyFromPaise(txn.amountPaise),
-                    )
+        val context = requireContext()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(displayName(account.accountName))
+            .setView(androidx.core.widget.NestedScrollView(context).apply {
+                configureThinVerticalScrollbar(this)
+                addView(content)
+            })
+            .setPositiveButton(R.string.close, null)
+            .create()
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        var loading = false
+
+        fun loadTransactions() {
+            if (loading) return
+            loading = true
+            content.removeAllViews()
+            Sections.loading(
+                content,
+                getString(R.string.bank_accounts_title),
+                getString(R.string.bank_accounts_transactions_loading),
+            )
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val transactions = withContext(Dispatchers.IO) {
+                        PosApi.fetchBankAccountTransactions(account.id)
+                    }
+                    if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    content.removeAllViews()
+                    if (transactions == null) {
+                        Sections.empty(
+                            content,
+                            R.drawable.ic_cloud,
+                            getString(R.string.bank_accounts_transactions_error),
+                            getString(R.string.parties_network_error),
+                        )
+                        Sections.row(
+                            content,
+                            R.drawable.ic_cloud,
+                            getString(R.string.company_users_retry),
+                            onClick = { loadTransactions() },
+                        )
+                    } else if (transactions.isEmpty()) {
+                        Sections.empty(
+                            content,
+                            R.drawable.ic_nav_books,
+                            getString(R.string.bank_accounts_transactions_empty),
+                            getString(R.string.bank_accounts_transactions_empty_body),
+                        )
+                    } else {
+                        transactions.forEach { txn ->
+                            val mode = txn.paymentMode?.let { " · ${displayName(it)}" }.orEmpty()
+                            Sections.row(
+                                content, R.drawable.ic_nav_books,
+                                txn.narration.ifBlank { getString(R.string.bank_accounts_transaction) },
+                                "${txn.date.take(10)}$mode",
+                                IndianNumberPolicy.currencyFromPaise(txn.amountPaise),
+                            )
+                        }
+                    }
+                } finally {
+                    loading = false
                 }
             }
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(displayName(account.accountName))
-                .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(content) })
-                .setPositiveButton(R.string.close, null)
-                .show()
         }
+
+        dialog.show()
+        loadTransactions()
     }
 
     private fun input(parent: LinearLayout, hint: String, type: Int): TextInputEditText {

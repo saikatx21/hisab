@@ -25,7 +25,7 @@
             android:id="@+id/preview_back"
             android:layout_width="48dp"
             android:layout_height="48dp"
-            android:contentDescription="Back to item selection"
+            android:contentDescription="@string/pos_back_to_item_selection"
             android:background="?attr/selectableItemBackgroundBorderless"
             android:padding="12dp"
             android:src="@drawable/ic_arrow_back"
@@ -51,7 +51,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:alpha="0.9"
-                android:text="New sale · mobile counter"
+                android:text="@string/pos_counter_kicker"
                 android:textColor="@color/color_text_on_brand"
                 android:textSize="12sp" />
         </LinearLayout>
@@ -63,35 +63,53 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:background="@color/color_surface_container"
-        android:orientation="vertical"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
         android:paddingStart="12dp"
         android:paddingTop="5dp"
         android:paddingEnd="12dp"
         android:paddingBottom="4dp">
 
-        <TextView
-            android:id="@+id/status"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:maxLines="2"
-            android:text="Loading local workspace…"
-            android:textColor="@color/color_text_secondary"
-            android:textSize="12sp" />
+        <ProgressBar
+            android:id="@+id/catalog_loading_indicator"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:indeterminate="true"
+            android:indeterminateTint="@color/color_brand_teal"
+            android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/sync_status"
-            android:layout_width="match_parent"
+        <LinearLayout
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:background="?attr/selectableItemBackground"
-            android:clickable="true"
-            android:contentDescription="@string/sync_status_content_description"
-            android:focusable="true"
-            android:gravity="center_vertical"
-            android:minHeight="48dp"
-            android:maxLines="2"
-            android:text="Sales queue · checking local state"
-            android:textColor="@color/color_text_primary"
-            android:textSize="13sp" />
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:paddingStart="8dp">
+
+            <TextView
+                android:id="@+id/status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:maxLines="2"
+                android:text="@string/pos_loading_local_workspace"
+                android:textColor="@color/color_text_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/sync_status"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:contentDescription="@string/sync_status_content_description"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:minHeight="48dp"
+                android:maxLines="2"
+                android:text="@string/pos_queue_checking_state"
+                android:textColor="@color/color_text_primary"
+                android:textSize="13sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <LinearLayout
@@ -117,7 +135,7 @@
             android:id="@+id/entry_layout"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Search item name or code"
+            android:hint="@string/pos_search_item_hint"
             android:paddingStart="4dp"
             android:paddingEnd="4dp"
             app:boxBackgroundMode="outline"
@@ -182,7 +200,7 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Current sale"
+            android:text="@string/pos_current_sale_title"
             android:textAppearance="@style/TextAppearance.Hisab.Section" />
 
         <com.google.android.material.button.MaterialButton
@@ -191,7 +209,7 @@
             android:layout_width="wrap_content"
             android:layout_height="48dp"
             android:minHeight="48dp"
-            android:text="Clear"
+            android:text="@string/pos_clear_action"
             android:textAllCaps="false" />
     </LinearLayout>
 
@@ -229,7 +247,7 @@
                 android:layout_height="match_parent"
                 android:gravity="center"
                 android:padding="16dp"
-                android:text="Scan, search, or tap an item below to start this sale"
+                android:text="@string/pos_start_sale_hint"
                 android:textColor="@color/color_text_secondary"
                 android:textSize="14sp" />
         </FrameLayout>
@@ -247,13 +265,13 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Add an item"
+            android:text="@string/pos_add_item_title"
             android:textAppearance="@style/TextAppearance.Hisab.Section" />
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Tap a product to add"
+            android:text="@string/pos_tap_product_hint"
             android:textColor="@color/color_text_secondary"
             android:textSize="12sp" />
     </LinearLayout>
@@ -287,17 +305,23 @@
         app:strokeColor="@color/color_border"
         app:strokeWidth="0.5dp">
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/products"
+        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+            android:id="@+id/catalog_refresh"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:contentDescription="@string/product_catalog_content_description"
-            android:paddingStart="5dp"
-            android:paddingTop="5dp"
-            android:paddingEnd="5dp"
-            android:paddingBottom="5dp"
-            android:scrollbars="vertical" />
+            android:layout_height="match_parent">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/products"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:contentDescription="@string/product_catalog_content_description"
+                android:paddingStart="5dp"
+                android:paddingTop="5dp"
+                android:paddingEnd="5dp"
+                android:paddingBottom="5dp"
+                android:scrollbars="vertical" />
+        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
     </com.google.android.material.card.MaterialCardView>
 
     <com.google.android.material.button.MaterialButton
@@ -306,7 +330,7 @@
         android:layout_height="54dp"
         android:layout_marginTop="6dp"
         android:enabled="false"
-        android:text="Review sale · 0 items"
+        android:text="@string/pos_review_sale_initial"
         android:textAllCaps="false"
         android:textSize="16sp"
         android:fontFamily="@font/navi_body_demibold"
@@ -352,7 +376,7 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="Total"
+                    android:text="@string/pos_total_label"
                     android:textColor="@color/color_text_secondary"
                     android:textSize="14sp" />
 
@@ -405,7 +429,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:minHeight="48dp"
-                android:text="Set split payment"
+                android:text="@string/pos_split_payment_action"
                 android:textAllCaps="false"
                 android:visibility="gone" />
 
@@ -437,7 +461,7 @@
                     android:layout_weight="1"
                     android:enabled="false"
                     android:minHeight="48dp"
-                    android:text="Print bill"
+                    android:text="@string/pos_print_bill_action"
                     android:textAllCaps="false" />
 
                 <com.google.android.material.button.MaterialButton
@@ -448,7 +472,7 @@
                     android:layout_weight="1"
                     android:enabled="false"
                     android:minHeight="48dp"
-                    android:text="Share / PDF"
+                    android:text="@string/pos_share_pdf_action"
                     android:textAllCaps="false" />
             </LinearLayout>
         </LinearLayout>

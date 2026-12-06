@@ -52,7 +52,7 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
         searchLayout.addView(search)
         b.pageBody.addView(searchLayout)
         val rows = Sections.section(b.pageBody, getString(R.string.dashboard_party_balance_section))
-        Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.dashboard_loading))
+        Sections.loading(rows, getString(R.string.loading_title), getString(R.string.dashboard_loading))
 
         search.doAfterTextChanged { rerenderPartyRows?.invoke(it?.toString().orEmpty()) }
         configurePullToRefresh(b.root) { loadReport(isAllParties, search, rows) }

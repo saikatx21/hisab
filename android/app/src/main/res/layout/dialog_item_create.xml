@@ -16,7 +16,7 @@
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:hint="Item ID (lowercase)">
+            android:hint="@string/item_create_id_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_id"
                 android:layout_width="match_parent"
@@ -43,7 +43,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Item name">
+            android:hint="@string/item_create_name_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_name"
                 android:layout_width="match_parent"
@@ -75,7 +75,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Price (₹)">
+            android:hint="@string/item_create_price_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_price"
                 android:layout_width="match_parent"
@@ -88,7 +88,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Kind">
+            android:hint="@string/item_create_kind_hint">
             <AutoCompleteTextView
                 android:id="@+id/item_kind"
                 android:layout_width="match_parent"
@@ -100,7 +100,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="GST rate">
+            android:hint="@string/item_create_gst_rate_hint">
             <AutoCompleteTextView
                 android:id="@+id/item_gst_rate"
                 android:layout_width="match_parent"
@@ -112,7 +112,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Unit">
+            android:hint="@string/item_create_unit_hint">
             <AutoCompleteTextView
                 android:id="@+id/item_unit"
                 android:layout_width="match_parent"
@@ -124,7 +124,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="HSN / SAC">
+            android:hint="@string/item_create_hsn_sac_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_tax_code"
                 android:layout_width="match_parent"
@@ -137,7 +137,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Short code (optional)">
+            android:hint="@string/item_create_short_code_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_code"
                 android:layout_width="match_parent"
@@ -150,7 +150,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:hint="Barcode (optional)">
+            android:hint="@string/item_create_barcode_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_barcode"
                 android:layout_width="match_parent"
@@ -161,7 +161,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="Purchase price (₹, optional)">
+            android:layout_marginTop="8dp" android:hint="@string/item_create_purchase_price_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_purchase_price" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:inputType="numberDecimal" android:maxLines="1" />
@@ -169,7 +169,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="Opening stock quantity (optional)">
+            android:layout_marginTop="8dp" android:hint="@string/item_create_opening_stock_qty_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_opening_stock_qty" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:inputType="number" android:maxLines="1" />
@@ -177,7 +177,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="Minimum stock quantity (optional)">
+            android:layout_marginTop="8dp" android:hint="@string/item_create_min_stock_qty_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_minimum_stock_qty" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:inputType="number" android:maxLines="1" />
@@ -185,7 +185,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="Item location (optional)">
+            android:layout_marginTop="8dp" android:hint="@string/item_create_location_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_location" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:inputType="textCapWords" android:maxLines="1" />
@@ -193,7 +193,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="Discount type (stored only, optional)">
+            android:layout_marginTop="8dp" android:hint="@string/item_create_discount_type_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_discount_type" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:inputType="textCapWords" android:maxLines="1" />
@@ -201,7 +201,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="Sale discount (stored only, optional)">
+            android:layout_marginTop="8dp" android:hint="@string/item_create_sale_discount_hint">
             <com.google.android.material.textfield.TextInputEditText
                 android:id="@+id/item_sale_discount" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:inputType="text" android:maxLines="1" />
@@ -209,7 +209,7 @@
 
         <com.google.android.material.textfield.TextInputLayout
             android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="8dp" android:hint="Tax inclusive">
+            android:layout_marginTop="8dp" android:hint="@string/item_create_tax_inclusive_hint">
             <AutoCompleteTextView
                 android:id="@+id/item_tax_inclusive" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:inputType="none" />

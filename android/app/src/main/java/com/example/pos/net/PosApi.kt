@@ -815,8 +815,20 @@ object PosApi {
         val legalName: String,
         val companyCode: String?,
         val phone: String?,
+        val phone2: String?,
+        val email: String?,
         val address: String?,
+        val pincode: String?,
+        val description: String?,
         val gstin: String?,
+        val showGstin: Boolean,
+        val stateCode: String?,
+        val gstRegistration: String,
+        val businessType: String?,
+        val showBusinessType: Boolean,
+        val businessCategory: String?,
+        val showBusinessCategory: Boolean,
+        val signaturePngDataUrl: String?,
     )
 
     data class StockLocation(val id: String, val name: String, val active: Boolean)
@@ -1030,9 +1042,15 @@ object PosApi {
     }
 
     /** Read the server-recorded payment split for one company loan account. */
-    fun fetchLoanPayments(loanAccountId: Long): List<LoanPaymentRecord>? {
-        if (loanAccountId <= 0) return null
-        return fetchAdminRows("/loan-accounts/$loanAccountId/payments?limit=500") { row ->
+    fun fetchLoanPayments(
+        loanAccountId: Long,
+        offset: Int = 0,
+        limit: Int = 500,
+        probeMore: Boolean = false,
+    ): List<LoanPaymentRecord>? {
+        if (loanAccountId <= 0 || offset < 0 || offset > 1_000_000 || limit !in 1..500) return null
+        val probeQuery = if (probeMore) "&probe_more=1" else ""
+        return fetchAdminRows("/loan-accounts/$loanAccountId/payments?limit=$limit&offset=$offset$probeQuery") { row ->
             val id = row.optLong("id", -1)
             val amount = row.optLong("amount_paise", -1)
             val principal = row.optLong("principal_paise", -1)
@@ -1262,21 +1280,107 @@ object PosApi {
                     legalName = settings.optString("legal_name").ifBlank { profile.legalName },
                     companyCode = profile.companyCode,
                     phone = settings.optString("phone").trim().takeIf(String::isNotBlank),
+                    phone2 = settings.optString("phone_2").trim().takeIf(String::isNotBlank),
+                    email = settings.optString("business_email").trim().takeIf(String::isNotBlank),
                     address = settings.optString("address").trim().takeIf(String::isNotBlank),
+                    pincode = settings.optString("pincode").trim().takeIf(String::isNotBlank),
+                    description = settings.optString("business_description").trim().takeIf(String::isNotBlank),
                     gstin = settings.optString("gstin").trim().takeIf(String::isNotBlank),
+                    showGstin = settings.optString("business_card_show_gstin") == "1",
+                    stateCode = settings.optString("state_code").trim().takeIf(String::isNotBlank),
+                    gstRegistration = settings.optString("gst_registration").trim().ifBlank { "regular" },
+                    businessType = settings.optString("business_type").trim().takeIf(String::isNotBlank),
+                    showBusinessType = settings.optString("business_type_show_on_card") == "1",
+                    businessCategory = settings.optString("business_category").trim().takeIf(String::isNotBlank),
+                    showBusinessCategory = settings.optString("business_category_show_on_card") == "1",
+                    signaturePngDataUrl = settings.optString("business_signature_png").trim().takeIf(String::isNotBlank),
                 )
             }
         }.getOrNull()
     }
 
-    /** Save only the contact fields already whitelisted by the tenant settings API. */
-    fun updateBusinessCardProfile(legalName: String, phone: String, address: String): WriteResult {
+    /** Save admin-editable company card/contact fields through tenant-scoped settings. */
+    fun updateBusinessCardProfile(
+        legalName: String,
+        phone: String,
+        phone2: String,
+        email: String,
+        address: String,
+        pincode: String,
+        description: String,
+        gstin: String,
+        showGstin: Boolean,
+        businessType: String,
+        showBusinessType: Boolean,
+        businessCategory: String,
+        showBusinessCategory: Boolean,
+    ): WriteResult {
         val token = sessionToken ?: return WriteResult.NotSignedIn
         if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required.")
         val body = JSONObject()
             .put("legal_name", legalName.trim())
             .put("phone", phone.trim())
+            .put("phone_2", phone2.trim())
+            .put("business_email", email.trim())
             .put("address", address.trim())
+            .put("pincode", pincode.trim())
+            .put("business_description", description.trim())
+            .put("gstin", gstin.trim().uppercase(java.util.Locale.ROOT))
+            .put("business_card_show_gstin", showGstin)
+            .put("business_type", businessType)
+            .put("business_type_show_on_card", showBusinessType)
+            .put("business_category", businessCategory)
+            .put("business_category_show_on_card", showBusinessCategory)
+            .toString()
+        val request = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (response.isSuccessful) WriteResult.Ok
+                else {
+                    val error = runCatching {
+                        JSONObject(response.body?.string().orEmpty()).optString("error")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(response.code, error.ifBlank { "server error ${response.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    /** Save or clear the profile signature through the encrypted settings value. */
+    fun updateBusinessSignature(signaturePngDataUrl: String): WriteResult {
+        val token = sessionToken ?: return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required.")
+        val request = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .put(JSONObject().put("business_signature_png", signaturePngDataUrl).toString().toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (response.isSuccessful) WriteResult.Ok
+                else {
+                    val error = runCatching {
+                        JSONObject(response.body?.string().orEmpty()).optString("error")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(response.code, error.ifBlank { "server error ${response.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    /** Update existing seller tax identity fields; Worker validates both values. */
+    fun updateCompanyTaxProfile(stateCode: String, gstRegistration: String): WriteResult {
+        val token = sessionToken ?: return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required.")
+        val body = JSONObject()
+            .put("state_code", stateCode.trim())
+            .put("gst_registration", gstRegistration.trim())
             .toString()
         val request = Request.Builder()
             .url("$BASE/settings")

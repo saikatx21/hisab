@@ -2,8 +2,8 @@
 <resources>
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
-    <string name="theme_system">Use device setting</string>
-    <string name="theme_palette_title">Colour palette</string>
+    <string name="theme_system">Use Device Setting</string>
+    <string name="theme_palette_title">Colour Palette</string>
     <string name="theme_appearance_title">Appearance</string>
     <string name="theme_done">Done</string>
 

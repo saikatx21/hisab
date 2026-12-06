@@ -110,9 +110,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             renderContent(animateTabTransition = true)
         }
         b.homeActivity.removeAllViews()
-        Sections.empty(
+        Sections.loading(
             b.homeActivity,
-            R.drawable.ic_cloud,
             getString(R.string.loading_title),
             getString(R.string.home_transactions_unavailable),
         )
@@ -434,7 +433,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             }
             if (availableParties == null) {
                 partyStatementPickerShowing = false
-                Snackbar.make(b.root, R.string.home_party_statement_failed, Snackbar.LENGTH_LONG).show()
+                Snackbar.make(b.root, R.string.home_party_statement_failed, Snackbar.LENGTH_INDEFINITE)
+                    .setAction(R.string.company_users_retry) { showPartyStatementPicker() }
+                    .show()
                 return@launch
             }
             if (availableParties.isEmpty()) {
@@ -471,6 +472,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             }
             content.addView(refreshStatus)
             val list = ListView(requireContext()).apply {
+                configureThinVerticalScrollbar(this)
                 this.adapter = adapter
                 dividerHeight = dp(1)
             }
@@ -894,7 +896,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val left = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         left.addView(text(displayName(party.name), R.style.TextAppearance_Hisab_Title))
         left.addView(text(
-            listOfNotNull(party.code.takeIf(String::isNotBlank), party.partyType.replaceFirstChar { it.uppercase() }).joinToString(" · "),
+            listOfNotNull(party.code.takeIf(String::isNotBlank), displayName(party.partyType)).joinToString(" · "),
             R.style.TextAppearance_Hisab_Label,
         ))
         left.addView(text(

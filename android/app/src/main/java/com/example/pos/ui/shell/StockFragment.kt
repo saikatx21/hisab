@@ -187,7 +187,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         super.onResume()
         b.viewInactiveItems.isVisible = PosApi.canWriteInventory
         loaded = false
-        empty(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
+        loading(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
         if (locationStockCompanyId != PosApi.currentCompanyId) {
             locationStockCompanyId = PosApi.currentCompanyId
             locationStockSnapshot = null
@@ -300,8 +300,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     private fun showLocationPicker() {
         viewLifecycleOwner.lifecycleScope.launch {
-            val pendingCount = withContext(Dispatchers.IO) {
-                PosDb.get(requireContext()).dao().pendingCount()
+            val pendingCount = try {
+                withContext(Dispatchers.IO) {
+                    PosDb.get(requireContext()).dao().pendingCount()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (isAdded) {
+                    Snackbar.make(b.root, R.string.stock_location_unavailable, Snackbar.LENGTH_INDEFINITE)
+                        .setAction(R.string.company_users_retry) { showLocationPicker() }
+                        .show()
+                }
+                return@launch
             }
             if (!isAdded) return@launch
             if (pendingCount > 0) {
@@ -322,13 +333,21 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             b.catalogueLocation.isEnabled = false
             b.catalogueLocation.setText(R.string.stock_location_loading)
             val expectedCompany = PosApi.currentCompanyId
+            val expectedSession = PosApi.customerLookupSessionId
             viewLifecycleOwner.lifecycleScope.launch {
-                val loadedSnapshot = withContext(Dispatchers.IO) {
-                    runCatching { PosApi.fetchItemLocationStockSnapshot() }.getOrNull()
+                val loadedSnapshot = try {
+                    withContext(Dispatchers.IO) { PosApi.fetchItemLocationStockSnapshot() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
                 if (!isAdded) return@launch
                 b.catalogueLocation.isEnabled = true
-                if (expectedCompany != PosApi.currentCompanyId) return@launch
+                if (expectedCompany != PosApi.currentCompanyId || expectedSession != PosApi.customerLookupSessionId) {
+                    updateLocationButton()
+                    return@launch
+                }
                 val hasPendingSales = withContext(Dispatchers.IO) {
                     PosDb.get(requireContext()).dao().pendingCount() > 0
                 }
@@ -339,7 +358,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 }
                 if (loadedSnapshot == null) {
                     updateLocationButton()
-                    Snackbar.make(b.root, R.string.stock_location_unavailable, Snackbar.LENGTH_LONG).show()
+                    Snackbar.make(b.root, R.string.stock_location_unavailable, Snackbar.LENGTH_INDEFINITE)
+                        .setAction(R.string.company_users_retry) { showLocationPickerForSyncedStock() }
+                        .show()
                     return@launch
                 }
                 locationStockCompanyId = expectedCompany
@@ -575,7 +596,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.stock_quick_actions)
-            .setView(ScrollView(context).apply { addView(content) })
+            .setView(ScrollView(context).apply {
+                configureThinVerticalScrollbar(this)
+                addView(content)
+            })
             .setNegativeButton(R.string.close, null)
             .create()
         dialog.show()
@@ -598,7 +622,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.stock_item_reports_title)
-            .setView(ScrollView(context).apply { addView(content) })
+            .setView(ScrollView(context).apply {
+                configureThinVerticalScrollbar(this)
+                addView(content)
+            })
             .setNegativeButton(R.string.close, null)
             .create()
         dialog.show()
@@ -683,7 +710,13 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     }
                     val locations = async(Dispatchers.IO) {
                         if (includeInactive) null
-                        else runCatching { PosApi.fetchItemLocationStockSnapshot() }.getOrNull()
+                        else try {
+                            PosApi.fetchItemLocationStockSnapshot()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
                     products.await() to locations.await()
                 }
@@ -732,7 +765,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         updateLocationButton()
                     }
                     render()
-                    Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                    Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_INDEFINITE)
+                        .setAction(R.string.company_users_retry) { refreshCatalog(showSuccess = false) }
+                        .show()
                 }
             } finally {
                 if (generation == catalogRefreshGeneration) {
@@ -746,6 +781,17 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun empty(title: String, body: String) {
         b.catalogueList.isVisible = false
         b.empty.root.isVisible = true
+        b.empty.emptyIconBubble.isVisible = true
+        b.empty.emptyProgress.isVisible = false
+        b.empty.emptyTitle.text = title
+        b.empty.emptyBody.text = body
+    }
+
+    private fun loading(title: String, body: String) {
+        b.catalogueList.isVisible = false
+        b.empty.root.isVisible = true
+        b.empty.emptyIconBubble.isVisible = false
+        b.empty.emptyProgress.isVisible = true
         b.empty.emptyTitle.text = title
         b.empty.emptyBody.text = body
     }
@@ -801,16 +847,21 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.viewInactiveItems.isEnabled = false
         val generation = ++catalogRefreshGeneration
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { PosApi.fetchProducts(includeInactive = true) }
+            val items = try {
+                withContext(Dispatchers.IO) { PosApi.fetchProducts(includeInactive = true) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
             if (!isAdded) return@launch
             b.viewInactiveItems.isEnabled = true
             if (generation != catalogRefreshGeneration) return@launch
             b.refreshCatalog.isEnabled = true
-            val items = result.getOrNull()
             if (items == null) {
-                Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
+                Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_INDEFINITE)
+                    .setAction(R.string.company_users_retry) { showInactiveItems() }
+                    .show()
                 return@launch
             }
             isShowingInactive = true

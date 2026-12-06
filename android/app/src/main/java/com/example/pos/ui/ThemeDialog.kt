@@ -69,6 +69,10 @@ class ThemeDialog(
         content.addView(modeGroup)
 
         val scroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = true
+            scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+            isScrollbarFadingEnabled = true
+            setVerticalScrollbarWidth((2f * resources.displayMetrics.density + 0.5f).toInt())
             addView(content)
         }
         val dialog = AlertDialog.Builder(context)

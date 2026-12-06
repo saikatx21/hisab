@@ -30,6 +30,13 @@ abstract class BindingFragment<B : ViewBinding>(
         pullToRefresh?.isRefreshing = false
     }
 
+    protected fun configureThinVerticalScrollbar(view: View) {
+        view.isVerticalScrollBarEnabled = true
+        view.scrollBarStyle = View.SCROLLBARS_INSIDE_OVERLAY
+        view.isScrollbarFadingEnabled = true
+        view.setVerticalScrollbarWidth((2f * resources.displayMetrics.density + 0.5f).toInt())
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,

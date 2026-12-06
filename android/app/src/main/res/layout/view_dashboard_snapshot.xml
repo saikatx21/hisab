@@ -146,6 +146,15 @@
                 android:visibility="gone" />
         </FrameLayout>
 
+        <Button
+            android:id="@+id/snapshot_retry"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:minHeight="48dp"
+            android:text="@string/company_users_retry"
+            android:visibility="gone" />
+
         <TextView
             android:id="@+id/snapshot_scope"
             android:layout_width="match_parent"

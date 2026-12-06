@@ -12,6 +12,7 @@ import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.net.PosApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -29,16 +30,26 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
         val dao = db.dao()
         var failed = false
 
-        val products = runCatching {
+        val products = try {
             withContext(Dispatchers.IO) { PosApi.fetchProducts() }
-        }.getOrNull()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         if (products != null && scope == PosApi.customerCacheScope) {
             withContext(Dispatchers.IO) { dao.replaceCatalogWhenSalesQueueIsClear(products) }
         } else {
             failed = true
         }
 
-        val parties = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+        val parties = try {
+            withContext(Dispatchers.IO) { PosApi.fetchParties() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         if (parties != null && scope == PosApi.customerCacheScope) {
             withContext(Dispatchers.IO) {
                 dao.replaceCompanyParties(
@@ -69,7 +80,13 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
             if (!snapshot.cacheKey.startsWith("/reports/")) continue
             if (System.currentTimeMillis() - snapshot.cachedAtMillis < MIN_REFRESH_AGE_MILLIS) continue
 
-            val response = withContext(Dispatchers.IO) { PosApi.fetchReport(snapshot.cacheKey) }
+            val response = try {
+                withContext(Dispatchers.IO) { PosApi.fetchReport(snapshot.cacheKey) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (response != null && scope == PosApi.customerCacheScope) {
                 ReportSnapshotStore.write(applicationContext, scope, snapshot.cacheKey, response)
             } else {

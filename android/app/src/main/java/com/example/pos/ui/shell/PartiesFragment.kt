@@ -179,17 +179,17 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             getString(R.string.party_import_hint),
         ) { showImportChooser() }
 
-        // A server-side import can add parties the current filter would hide.
-        // Reset stale search/filter state so the freshly imported rows are visible
-        // even when this fragment is opened from the cold (not directly after an
-        // import dialog dismissed).
-        searchQuery = ""
-        selectedType = null
         val requestSessionId = PosApi.customerLookupSessionId
         val filters = ViewPartyFiltersBinding.inflate(layoutInflater, b.pageBody, false)
         b.pageBody.addView(filters.root)
         filters.partySearch.setText(searchQuery)
-        filters.partyFilters.check(R.id.party_filter_all)
+        filters.partyFilters.check(
+            when (selectedType) {
+                PartyPolicy.PartyType.CUSTOMER -> R.id.party_filter_customers
+                PartyPolicy.PartyType.SUPPLIER -> R.id.party_filter_suppliers
+                null -> R.id.party_filter_all
+            },
+        )
         val list = Sections.section(b.pageBody, getString(R.string.parties_section_list))
         var parties: List<PosApi.Party>? = null
         fun showFilteredParties() {
@@ -270,15 +270,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
             showFilteredParties()
         }
-        // While loading, also clear any stale state so a signed-in online open
-        // does not keep an old filter active if the user had one before.
-        if (filters.partyFilters.checkedChipId != R.id.party_filter_all) {
-            filters.partyFilters.check(R.id.party_filter_all)
-        }
         filters.refreshParties.setOnClickListener { render() }
         val appContext = requireContext().applicationContext
         filters.partyResults.setText(R.string.parties_loading)
-        Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
+        Sections.loading(list, getString(R.string.loading_title), getString(R.string.parties_loading))
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
             val scope = PosApi.customerCacheScope
@@ -309,6 +304,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     filters.partyResults.setText(R.string.parties_load_failed_title)
                     Sections.empty(list, R.drawable.ic_cloud,
                         getString(R.string.parties_load_failed_title), getString(R.string.parties_load_failed_body))
+                } else {
+                    filters.partyResults.setText(R.string.parties_cached_refresh_failed)
                 }
             } else {
                 if (scope != null && scope == PosApi.customerCacheScope) {
@@ -361,7 +358,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             orientation = android.widget.LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(context).apply {
             addView(scroll)
             setColorSchemeColors(com.google.android.material.color.MaterialColors.getColor(
@@ -377,14 +377,15 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .create()
         var generation = 0L
         lateinit var loadGroups: () -> Unit
+        val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
         fun showMessage(message: Int, retry: Boolean = false) {
             rows.removeAllViews()
-            rows.addView(android.widget.TextView(context).apply {
-                setText(message)
-                setPadding(dp(4), dp(16), dp(4), dp(16))
-                setTextAppearance(R.style.TextAppearance_Hisab_Body)
-            })
+            if (message == R.string.party_groups_loading) {
+                Sections.loading(rows, getString(R.string.party_groups_title), getString(message))
+            } else {
+                Sections.empty(rows, R.drawable.ic_people, getString(R.string.party_groups_title), getString(message))
+            }
             if (retry) rows.addView(android.widget.Button(context).apply {
                 setText(R.string.company_users_retry)
                 setOnClickListener { loadGroups.invoke() }
@@ -411,18 +412,32 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         }
         loadGroups = {
             val request = ++generation
-            showMessage(R.string.loading_title)
+            showMessage(R.string.party_groups_loading)
             refresh.isRefreshing = true
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
                     if (!isAdded || !dialog.isShowing || request != generation) return@launch
-                    if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
-                        showMessage(R.string.parties_requires_admin)
+                    if (requestCompanyId != PosApi.currentCompanyId ||
+                        requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin
+                    ) {
+                        dialog.dismiss()
                     } else if (groups == null) {
                         showMessage(R.string.party_groups_failed, retry = true)
                     } else {
                         renderGroups(groups)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isAdded && dialog.isShowing && request == generation) {
+                        if (requestCompanyId != PosApi.currentCompanyId ||
+                            requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin
+                        ) {
+                            dialog.dismiss()
+                        } else {
+                            showMessage(R.string.party_groups_failed, retry = true)
+                        }
                     }
                 } finally {
                     if (request == generation) refresh.isRefreshing = false
@@ -553,7 +568,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.parties_ledger_title)
                     .setMessage(R.string.parties_ledger_load_failed)
-                    .setPositiveButton(R.string.close, null)
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ ->
+                        showLedger(party, onPartyUpdated)
+                    }
                     .show()
                 return@launch
             }
@@ -639,7 +657,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         var selectedGroupId = party.groupId
         val groupLabels = buildList {
             add(getString(R.string.party_group_none))
-            groups.orEmpty().forEach { add(it.name) }
+            groups.orEmpty().forEach { add(displayName(it.name)) }
         }
         content.partyGroup.setAdapter(
             ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, groupLabels)

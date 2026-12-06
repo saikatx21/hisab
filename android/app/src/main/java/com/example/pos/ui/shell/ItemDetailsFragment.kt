@@ -263,6 +263,16 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 if (saved == null) {
                     listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
                         .forEach { it.setText(R.string.item_details_live_unavailable) }
+                    com.google.android.material.snackbar.Snackbar.make(
+                        b.pageBody,
+                        R.string.item_details_live_unavailable,
+                        com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE,
+                    ).setAction(R.string.company_users_retry) {
+                        loadLiveInventoryDetails(
+                            itemId, kind, unit, stockValue, purchasePrice, carryingValue, reorderLevel, location,
+                            onFinished,
+                        )
+                    }.show()
                     return@launch
                 }
                 stockValue.text = ItemDetailsPolicy.liveStockSummary(kind, saved.optString("stock", "0"), displayName(unit))
@@ -301,9 +311,8 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         val request = ++stockMovementsLoadGeneration
         val sessionId = PosApi.customerLookupSessionId
         container.removeAllViews()
-        Sections.empty(
+        Sections.loading(
             container,
-            R.drawable.ic_cloud,
             getString(R.string.loading_title),
             getString(R.string.item_details_stock_report_hint),
         )
@@ -532,7 +541,10 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        val scroll = ScrollView(requireContext()).apply { addView(body) }
+        val scroll = ScrollView(requireContext()).apply {
+            configureThinVerticalScrollbar(this)
+            addView(body)
+        }
         val refresh = SwipeRefreshLayout(requireContext()).apply {
             addView(scroll)
             setColorSchemeColors(com.google.android.material.color.MaterialColors.getColor(

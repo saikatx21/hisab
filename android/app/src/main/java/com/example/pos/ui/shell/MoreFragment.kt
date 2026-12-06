@@ -41,6 +41,7 @@ import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.ThemeDialog
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
+import com.example.pos.ui.SignaturePadView
 import com.example.pos.ui.displayName
 import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -56,11 +57,34 @@ import kotlinx.coroutines.withContext
 /** Menu hub for company, reports, utilities, settings, and app information. */
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
+    private val gstStateOptions = listOf(
+        "01" to "Jammu and Kashmir", "02" to "Himachal Pradesh", "03" to "Punjab",
+        "04" to "Chandigarh", "05" to "Uttarakhand", "06" to "Haryana",
+        "07" to "Delhi", "08" to "Rajasthan", "09" to "Uttar Pradesh",
+        "10" to "Bihar", "11" to "Sikkim", "12" to "Arunachal Pradesh",
+        "13" to "Nagaland", "14" to "Manipur", "15" to "Mizoram",
+        "16" to "Tripura", "17" to "Meghalaya", "18" to "Assam",
+        "19" to "West Bengal", "20" to "Jharkhand", "21" to "Odisha",
+        "22" to "Chhattisgarh", "23" to "Madhya Pradesh", "24" to "Gujarat",
+        "25" to "Daman and Diu (legacy)", "26" to "Dadra and Nagar Haveli and Daman and Diu",
+        "27" to "Maharashtra", "28" to "Andhra Pradesh (before division)",
+        "29" to "Karnataka", "30" to "Goa", "31" to "Lakshadweep",
+        "32" to "Kerala", "33" to "Tamil Nadu", "34" to "Puducherry",
+        "35" to "Andaman and Nicobar Islands", "36" to "Telangana",
+        "37" to "Andhra Pradesh", "38" to "Ladakh",
+        "97" to "Other Territory", "99" to "Centre Jurisdiction",
+    )
+
     private var merchantUpiVpa: String? = null
     private var companyProfile: PosApi.CompanyProfile? = null
     private var deviceSnapshotBinding: ViewDashboardSnapshotBinding? = null
     private var deviceSnapshotGeneration = 0L
     private var pendingCompanyExport: ByteArray? = null
+    private var signatureUploadHandler: ((Uri) -> Unit)? = null
+    private val signatureImagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) signatureUploadHandler?.invoke(uri)
+        signatureUploadHandler = null
+    }
     private val jsonExportDestinationLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
@@ -337,12 +361,23 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             ) { showTotpSetup() }
         }
         if (PosApi.signedIn) {
+            addSearchableSetting(
+                R.drawable.ic_cloud,
+                R.string.settings_tax_gst,
+                getString(R.string.settings_tax_gst_description),
+            ) { showCompanyProfile() }
             if (PosApi.isAdmin) {
                 addSearchableSetting(
                     R.drawable.ic_nav_books,
                     R.string.settings_invoice_print,
                     getString(R.string.settings_invoice_print_description),
                 ) { showBillFormatSettings() }
+                addSearchableSetting(
+                    R.drawable.ic_nav_books,
+                    R.string.bank_accounts_title,
+                    getString(R.string.bank_accounts_subtitle) + " · " +
+                        getString(R.string.bank_accounts_payment_links_title),
+                ) { shell.openBankAccounts() }
                 addSearchableSetting(
                     R.drawable.ic_people,
                     R.string.settings_user_management,
@@ -388,6 +423,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             snapshotLoading.isVisible = true
             snapshotMetrics.isVisible = false
             snapshotEmpty.root.isVisible = false
+            snapshotRetry.isVisible = false
         }
         viewLifecycleOwner.lifecycleScope.launch {
             try {
@@ -406,6 +442,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     snapshotLoading.isVisible = false
                     snapshotEmpty.root.isVisible = false
                     snapshotMetrics.isVisible = true
+                    snapshotRetry.isVisible = false
                     snapshotCachedValue.text = result.first.toString()
                     snapshotPendingValue.text = result.second.toString()
                     snapshotRejectedValue.text = result.third.toString()
@@ -425,6 +462,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     snapshotEmpty.emptyTitle.setText(R.string.home_snapshot_error_title)
                     snapshotEmpty.emptyBody.setText(R.string.home_snapshot_error_body)
                     snapshotEmpty.root.isVisible = true
+                    snapshotRetry.isVisible = true
+                    snapshotRetry.setOnClickListener { loadDeviceSnapshot(snapshot) }
                 }
             }
         }
@@ -1038,6 +1077,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val companyCode = companyCodeField.second
         val legalNameField = field(getString(R.string.company_legal_name_hint))
         val legalName = legalNameField.second
+        legalName.titleCaseOnBlur()
         val gstinField = field(getString(R.string.signup_gstin_hint))
         val gstin = gstinField.second
         val stateCodeField = field(
@@ -1178,6 +1218,84 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .show()
     }
 
+    private fun signatureDataUrl(bitmap: android.graphics.Bitmap): String? = runCatching {
+        val output = android.graphics.Bitmap.createBitmap(512, 192, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        val scale = minOf(512f / bitmap.width.coerceAtLeast(1), 192f / bitmap.height.coerceAtLeast(1))
+        val left = (512f - bitmap.width * scale) / 2f
+        val top = (192f - bitmap.height * scale) / 2f
+        val target = android.graphics.RectF(left, top, left + bitmap.width * scale, top + bitmap.height * scale)
+        canvas.drawBitmap(bitmap, null, target, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG))
+        val bytes = java.io.ByteArrayOutputStream().use { stream ->
+            output.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+            stream.toByteArray()
+        }
+        output.recycle()
+        bitmap.recycle()
+        "data:image/png;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    }.getOrNull()
+
+    private fun readSignatureBitmap(uri: Uri): android.graphics.Bitmap? = runCatching {
+        val resolver = requireContext().contentResolver
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (bounds.outWidth / sample > 1024 || bounds.outHeight / sample > 384) sample *= 2
+        val options = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
+        resolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, options) }
+    }.getOrNull()
+
+    private fun signatureDataUrlFromPad(pad: SignaturePadView): String? = runCatching {
+        val output = android.graphics.Bitmap.createBitmap(512, 192, android.graphics.Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(output)
+        canvas.drawColor(android.graphics.Color.WHITE)
+        pad.drawSignature(canvas, output.width, output.height)
+        val bytes = java.io.ByteArrayOutputStream().use { stream ->
+            output.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+            stream.toByteArray()
+        }
+        output.recycle()
+        "data:image/png;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    }.getOrNull()
+
+    private fun showCreateSignatureDialog(onSave: (String) -> Unit) {
+        val context = requireContext()
+        val pad = SignaturePadView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(180))
+        }
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+            addView(pad)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.business_signature_create)
+            .setMessage(R.string.business_signature_draw_hint)
+            .setView(content)
+            .setNeutralButton(R.string.business_signature_clear, null)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.save, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener { pad.clear() }
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!pad.hasSignature) {
+                    com.google.android.material.snackbar.Snackbar.make(content, R.string.business_signature_required, com.google.android.material.snackbar.Snackbar.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val dataUrl = signatureDataUrlFromPad(pad)
+                if (dataUrl == null) {
+                    com.google.android.material.snackbar.Snackbar.make(content, R.string.business_signature_save_failed, com.google.android.material.snackbar.Snackbar.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                onSave(dataUrl)
+                dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
     fun showCompanyProfile() {
         if (!PosApi.signedIn) {
             MaterialAlertDialogBuilder(requireContext())
@@ -1188,24 +1306,47 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             return
         }
         if (!PosApi.isAdmin) {
+            val expectedSession = PosApi.customerLookupSessionId
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.company_title)
                 .setMessage(R.string.company_loading)
                 .setPositiveButton(R.string.close, null)
                 .create()
-            dialog.show()
-            viewLifecycleOwner.lifecycleScope.launch {
-                val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
-                if (!isAdded || !dialog.isShowing) return@launch
-                dialog.setMessage(profile?.let {
-                    getString(
-                        R.string.company_details,
-                        displayName(it.legalName.ifBlank { "Unnamed company" }),
-                        it.companyCode ?: "—",
-                        PosApi.currentUsername?.let(::displayName) ?: "—",
-                    )
-                } ?: getString(R.string.company_unavailable))
+            var retryAvailable = false
+            var requestGeneration = 0L
+            lateinit var loadCompanyProfile: () -> Unit
+            dialog.setOnShowListener {
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    if (retryAvailable) loadCompanyProfile() else dialog.dismiss()
+                }
             }
+            dialog.show()
+            loadCompanyProfile = {
+                val request = ++requestGeneration
+                retryAvailable = false
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setText(R.string.close)
+                dialog.setMessage(R.string.company_loading)
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+                    if (!isAdded || !dialog.isShowing || request != requestGeneration) return@launch
+                    val currentSession = expectedSession == PosApi.customerLookupSessionId
+                    if (profile == null || !currentSession) {
+                        dialog.setMessage(R.string.company_unavailable)
+                        retryAvailable = currentSession
+                        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setText(
+                            if (retryAvailable) R.string.company_users_retry else R.string.close,
+                        )
+                    } else {
+                        dialog.setMessage(getString(
+                            R.string.company_details,
+                            displayName(profile.legalName.ifBlank { "Unnamed company" }),
+                            profile.companyCode ?: "—",
+                            PosApi.currentUsername?.let(::displayName) ?: "—",
+                        ))
+                    }
+                }
+            }
+            loadCompanyProfile()
             return
         }
 
@@ -1277,6 +1418,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setTextAppearance(R.style.TextAppearance_Hisab_Body)
             setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
         }
+        val signaturePreview = ImageView(context).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(android.graphics.Color.WHITE)
+            visibility = View.GONE
+            contentDescription = getString(R.string.business_signature_saved)
+        }
         val cardReadiness = TextView(context).apply {
             setPadding(0, dp(16), 0, dp(6))
             setTextAppearance(R.style.TextAppearance_Hisab_Title)
@@ -1293,22 +1441,77 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             contentDescription = getString(R.string.business_card_readiness_loading)
         }
         val cardTip = TextView(context).apply {
-            setPadding(0, dp(6), 0, 0)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             setTextAppearance(R.style.TextAppearance_Hisab_Body)
             setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
         }
+        val tipCard = MaterialCardView(context).apply {
+            radius = dp(14).toFloat()
+            cardElevation = 0f
+            setCardBackgroundColor(ContextCompat.getColorStateList(context, R.color.color_surface_container))
+            addView(cardTip)
+        }
         cardBody.addView(details)
+        cardBody.addView(signaturePreview, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(60)).apply {
+            topMargin = dp(10)
+        })
         card.addView(cardBody)
         basicDetails.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        lateinit var loadProfile: () -> Unit
+        val retryProfile = com.google.android.material.button.MaterialButton(context).apply {
+            setText(R.string.company_users_retry)
+            visibility = View.GONE
+            setOnClickListener { loadProfile() }
+        }
+        basicDetails.addView(retryProfile)
         basicDetails.addView(cardReadiness)
         basicDetails.addView(cardReadinessProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
-        basicDetails.addView(cardTip)
+        basicDetails.addView(tipCard, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
         val showGstin = CheckBox(context).apply {
             setText(R.string.business_card_show_gstin)
             isEnabled = false
             setPadding(0, dp(8), 0, 0)
         }
         basicDetails.addView(showGstin)
+        lateinit var saveSignature: (String) -> Unit
+        val signatureActions = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val createSignature = com.google.android.material.button.MaterialButton(context).apply {
+            setText(R.string.business_signature_create)
+            setOnClickListener { showCreateSignatureDialog { saveSignature.invoke(it) } }
+        }
+        val uploadSignature = com.google.android.material.button.MaterialButton(context).apply {
+            setText(R.string.business_signature_upload)
+            setOnClickListener {
+                signatureUploadHandler = { uri ->
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val dataUrl = withContext(Dispatchers.IO) {
+                            readSignatureBitmap(uri)?.let(::signatureDataUrl)
+                        }
+                        if (!isAdded) return@launch
+                        if (dataUrl == null) {
+                            Snackbar.make(b.root, R.string.business_signature_load_failed, Snackbar.LENGTH_LONG).show()
+                        } else saveSignature.invoke(dataUrl)
+                    }
+                }
+                signatureImagePicker.launch("image/*")
+            }
+        }
+        signatureActions.addView(createSignature, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        signatureActions.addView(uploadSignature, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(8)
+        })
+        basicDetails.addView(TextView(context).apply {
+            setText(R.string.business_signature_title)
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+            setPadding(0, dp(12), 0, 0)
+        })
+        basicDetails.addView(signatureActions)
         val loading = TextView(context).apply {
             setText(R.string.company_loading)
             setPadding(0, dp(12), 0, dp(4))
@@ -1323,6 +1526,25 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setTextAppearance(R.style.TextAppearance_Hisab_Body)
             setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
         }
+        val stateValue = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
+        }
+        val registrationValue = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
+        }
+        val businessTypeValue = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
+        }
+        val businessCategoryValue = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
+        }
+        var profile: PosApi.BusinessCardProfile? = null
+        lateinit var renderCard: () -> Unit
+        var profileLoadGeneration = 0L
         fun addBusinessFact(label: Int, value: TextView) {
             val fact = MaterialCardView(context).apply {
                 radius = dp(14).toFloat()
@@ -1346,24 +1568,50 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         addBusinessFact(R.string.company_profile_company_code, companyCodeValue)
         addBusinessFact(R.string.company_profile_gstin, gstinValue)
+        addBusinessFact(R.string.company_profile_state, stateValue)
+        addBusinessFact(R.string.company_profile_gst_registration, registrationValue)
+        addBusinessFact(R.string.business_card_business_type, businessTypeValue)
+        addBusinessFact(R.string.business_card_business_category, businessCategoryValue)
+        if (PosApi.signedIn && PosApi.isAdmin) {
+            businessDetails.addView(com.google.android.material.button.MaterialButton(context).apply {
+                setText(R.string.company_tax_profile_edit)
+                setOnClickListener {
+                    val current = profile ?: return@setOnClickListener
+                    showCompanyTaxSettings(current) { updated ->
+                        profile = updated
+                        showGstin.isChecked = updated.showGstin
+                        renderCard()
+                    }
+                }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            })
+        }
 
-        var profile: PosApi.BusinessCardProfile? = null
-        fun renderCard() {
+        renderCard = fun() {
             val data = profile
             if (data == null) {
                 title.setText(R.string.company_title)
                 code.text = ""
                 logo.text = "H"
                 details.setText(R.string.company_unavailable)
+                signaturePreview.setImageDrawable(null)
+                signaturePreview.visibility = View.GONE
                 companyCodeValue.setText(R.string.company_unavailable)
                 gstinValue.setText(R.string.company_unavailable)
+                stateValue.setText(R.string.company_unavailable)
+                registrationValue.setText(R.string.company_unavailable)
+                businessTypeValue.setText(R.string.company_unavailable)
+                businessCategoryValue.setText(R.string.company_unavailable)
                 showGstin.isEnabled = false
                 cardReadiness.setText(R.string.business_card_readiness_loading)
                 cardReadinessProgress.progress = 0
                 cardTip.setText(R.string.business_card_readiness_unavailable)
                 loading.visibility = View.GONE
+                retryProfile.visibility = View.VISIBLE
                 return
             }
+            retryProfile.visibility = View.GONE
             val name = displayName(data.legalName.ifBlank { "Unnamed company" })
             title.text = name
             logo.text = name.firstOrNull()?.uppercaseChar()?.toString() ?: "H"
@@ -1372,14 +1620,41 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 ?: getString(R.string.company_profile_not_set)
             gstinValue.text = data.gstin?.takeIf(String::isNotBlank)
                 ?: getString(R.string.company_profile_not_set)
+            stateValue.text = data.stateCode?.let(::gstStateLabel)
+                ?: getString(R.string.company_profile_not_set)
+            registrationValue.text = getString(gstRegistrationLabel(data.gstRegistration))
+            businessTypeValue.text = data.businessType?.let(::businessTypeLabel)
+                ?: getString(R.string.company_profile_not_set)
+            businessCategoryValue.text = data.businessCategory?.let(::businessCategoryLabel)
+                ?: getString(R.string.company_profile_not_set)
             details.text = listOfNotNull(
                 data.phone?.let { getString(R.string.business_card_phone, it) },
+                data.phone2?.let { getString(R.string.business_card_phone2, it) },
+                data.email?.let { getString(R.string.business_card_email, it) },
                 data.address?.let { getString(R.string.business_card_address, it) },
+                data.pincode?.let { getString(R.string.business_card_pincode, it) },
+                data.description,
                 data.gstin?.takeIf { showGstin.isChecked }?.let { getString(R.string.business_card_gstin, it) },
+                data.businessType?.takeIf { data.showBusinessType }?.let { getString(R.string.business_card_business_type) + ": " + businessTypeLabel(it) },
+                data.businessCategory?.takeIf { data.showBusinessCategory }?.let { getString(R.string.business_card_business_category) + ": " + businessCategoryLabel(it) },
             ).joinToString("\n").ifBlank { getString(R.string.business_card_no_contact_details) }
+            val signature = data.signaturePngDataUrl?.substringAfter(',', "")?.let { encoded ->
+                runCatching {
+                    val bytes = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT)
+                    android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }.getOrNull()
+            }
+            signaturePreview.setImageBitmap(signature)
+            signaturePreview.visibility = if (signature == null) View.GONE else View.VISIBLE
             showGstin.isEnabled = !data.gstin.isNullOrBlank()
-            val completion = listOf(data.legalName, data.phone.orEmpty(), data.address.orEmpty())
-                .count(String::isNotBlank) * 100 / 3
+            val profileContactFields = listOf(
+                data.legalName,
+                data.phone.orEmpty(),
+                data.email.orEmpty(),
+                data.address.orEmpty(),
+                data.pincode.orEmpty(),
+            )
+            val completion = profileContactFields.count(String::isNotBlank) * 100 / profileContactFields.size
             cardReadiness.text = getString(R.string.business_card_readiness, completion)
             cardReadiness.contentDescription = cardReadiness.text
             cardReadinessProgress.progress = completion
@@ -1388,6 +1663,22 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 else R.string.business_card_incomplete_tip,
             )
             loading.visibility = View.GONE
+        }
+        saveSignature = { dataUrl ->
+            viewLifecycleOwner.lifecycleScope.launch {
+                val result = withContext(Dispatchers.IO) { PosApi.updateBusinessSignature(dataUrl) }
+                if (!isAdded) return@launch
+                when (result) {
+                    PosApi.WriteResult.Ok -> {
+                        profile = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+                        renderCard()
+                        Sections.success(b.root, getString(R.string.business_signature_saved))
+                    }
+                    PosApi.WriteResult.NotSignedIn -> Snackbar.make(b.root, R.string.finance_session_required, Snackbar.LENGTH_LONG).show()
+                    PosApi.WriteResult.NetworkError -> Snackbar.make(b.root, R.string.parties_network_error, Snackbar.LENGTH_LONG).show()
+                    is PosApi.WriteResult.Rejected -> Snackbar.make(b.root, result.message, Snackbar.LENGTH_LONG).show()
+                }
+            }
         }
         showGstin.setOnCheckedChangeListener { _, _ -> renderCard() }
 
@@ -1441,7 +1732,101 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     )
                     name.titleCaseOnBlur()
                     val phone = addField(R.string.business_card_phone_field, data.phone.orEmpty(), android.text.InputType.TYPE_CLASS_PHONE)
+                    val phone2 = addField(R.string.business_card_phone2_field, data.phone2.orEmpty(), android.text.InputType.TYPE_CLASS_PHONE)
+                    val email = addField(
+                        R.string.business_card_email_field,
+                        data.email.orEmpty(),
+                        android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+                    )
+                    val gstin = addField(
+                        R.string.business_card_gstin_field,
+                        data.gstin.orEmpty(),
+                        android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS,
+                    ).apply { filters = arrayOf(InputFilter.LengthFilter(15)) }
                     val address = addField(R.string.business_card_address_field, data.address.orEmpty())
+                    val pincode = addField(R.string.business_card_pincode_field, data.pincode.orEmpty(), android.text.InputType.TYPE_CLASS_NUMBER)
+                    val description = addField(R.string.business_card_description_field, data.description.orEmpty())
+                    fun addChoice(
+                        label: Int,
+                        current: String?,
+                        options: List<Pair<String, Int>>,
+                    ): Spinner {
+                        fields.addView(TextView(context).apply {
+                            setText(label)
+                            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+                        })
+                        return Spinner(context).apply {
+                            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_item,
+                                options.map { getString(it.second) }).also {
+                                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                            }
+                            setSelection(options.indexOfFirst { it.first == current }.takeIf { it >= 0 } ?: 0)
+                            fields.addView(this, LinearLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ).apply { bottomMargin = dp(8) })
+                        }
+                    }
+                    val businessTypes = listOf(
+                        "" to R.string.company_profile_not_set,
+                        "individual" to R.string.business_type_individual,
+                        "proprietorship" to R.string.business_type_proprietorship,
+                        "partnership" to R.string.business_type_partnership,
+                        "llp" to R.string.business_type_llp,
+                        "company" to R.string.business_type_company,
+                        "other" to R.string.business_type_other,
+                    )
+                    val businessCategories = listOf(
+                        "" to R.string.company_profile_not_set,
+                        "trading" to R.string.business_category_trading,
+                        "manufacturing" to R.string.business_category_manufacturing,
+                        "services" to R.string.business_category_services,
+                        "other" to R.string.business_category_other,
+                    )
+                    val businessType = addChoice(R.string.business_card_business_type, data.businessType, businessTypes)
+                    val businessCategory = addChoice(R.string.business_card_business_category, data.businessCategory, businessCategories)
+                    val showBusinessType = CheckBox(context).apply {
+                        setText(R.string.business_card_show_business_type)
+                        isChecked = data.showBusinessType
+                        isEnabled = data.businessType != null
+                    }
+                    val showBusinessCategory = CheckBox(context).apply {
+                        setText(R.string.business_card_show_business_category)
+                        isChecked = data.showBusinessCategory
+                        isEnabled = data.businessCategory != null
+                    }
+                    fields.addView(showBusinessType)
+                    fields.addView(showBusinessCategory)
+                    businessType.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                        override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                            showBusinessType.isEnabled = position > 0
+                            if (position == 0) showBusinessType.isChecked = false
+                        }
+                        override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {
+                            showBusinessType.isEnabled = false
+                            showBusinessType.isChecked = false
+                        }
+                    }
+                    businessCategory.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                        override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                            showBusinessCategory.isEnabled = position > 0
+                            if (position == 0) showBusinessCategory.isChecked = false
+                        }
+                        override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {
+                            showBusinessCategory.isEnabled = false
+                            showBusinessCategory.isChecked = false
+                        }
+                    }
+                    val includeGstin = CheckBox(context).apply {
+                        setText(R.string.business_card_show_gstin)
+                        isChecked = data.showGstin
+                        isEnabled = !data.gstin.isNullOrBlank()
+                    }
+                    fields.addView(includeGstin)
+                    gstin.doAfterTextChanged { value ->
+                        includeGstin.isEnabled = !value.isNullOrBlank()
+                        if (value.isNullOrBlank()) includeGstin.isChecked = false
+                    }
                     val editor = MaterialAlertDialogBuilder(context)
                         .setTitle(R.string.business_card_edit)
                         .setView(androidx.core.widget.NestedScrollView(context).apply { addView(fields) })
@@ -1461,7 +1846,17 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                     PosApi.updateBusinessCardProfile(
                                         newName,
                                         phone.text?.toString().orEmpty(),
+                                        phone2.text?.toString().orEmpty(),
+                                        email.text?.toString().orEmpty(),
                                         address.text?.toString().orEmpty(),
+                                        pincode.text?.toString().orEmpty(),
+                                        description.text?.toString().orEmpty(),
+                                        gstin.text?.toString().orEmpty(),
+                                        includeGstin.isChecked,
+                                        businessTypes[businessType.selectedItemPosition].first,
+                                        showBusinessType.isChecked,
+                                        businessCategories[businessCategory.selectedItemPosition].first,
+                                        showBusinessCategory.isChecked,
                                     )
                                 }
                                 if (!isAdded || !editor.isShowing) return@launch
@@ -1469,6 +1864,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                     PosApi.WriteResult.Ok -> {
                                         profile = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
                                         if (isAdded && dialog.isShowing) {
+                                            showGstin.isChecked = profile?.showGstin == true
                                             renderCard()
                                             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = profile != null
                                             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = profile != null
@@ -1494,14 +1890,154 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
         }
         dialog.show()
-        viewLifecycleOwner.lifecycleScope.launch {
-            profile = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
-            if (!isAdded || !dialog.isShowing) return@launch
-            renderCard()
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = profile != null
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = profile != null
+        loadProfile = {
+            val request = ++profileLoadGeneration
+            loading.visibility = View.VISIBLE
+            retryProfile.visibility = View.GONE
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+            viewLifecycleOwner.lifecycleScope.launch {
+                val loaded = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+                if (!isAdded || !dialog.isShowing || request != profileLoadGeneration) return@launch
+                profile = loaded
+                showGstin.isChecked = profile?.showGstin == true
+                renderCard()
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = profile != null
+                dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = profile != null
+            }
         }
+        loadProfile()
     }
+
+    private fun showCompanyTaxSettings(
+        current: PosApi.BusinessCardProfile,
+        onSaved: (PosApi.BusinessCardProfile) -> Unit,
+    ) {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val body = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        body.addView(TextView(context).apply {
+            setText(R.string.company_tax_profile_warning)
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+            setPadding(0, 0, 0, dp(12))
+        })
+        val stateLabels = listOf(getString(R.string.company_tax_profile_select_state)) + gstStateOptions.map { (code, name) ->
+            getString(R.string.company_gst_state_option, code, displayName(name))
+        }
+        val stateSpinner = Spinner(context).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, stateLabels)
+            val selected = gstStateOptions.indexOfFirst { it.first == current.stateCode }
+            setSelection(if (selected >= 0) selected + 1 else 0)
+        }
+        val stateField = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                setText(R.string.company_profile_state)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            })
+            addView(stateSpinner)
+        }
+        body.addView(stateField, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+        val registrations = listOf(
+            R.string.company_gst_regular to "regular",
+            R.string.company_gst_composition to "composition",
+            R.string.company_gst_unregistered to "unregistered",
+        )
+        val registrationSpinner = Spinner(context).apply {
+            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, registrations.map { getString(it.first) })
+            val selected = registrations.indexOfFirst { it.second == current.gstRegistration }
+            if (selected >= 0) setSelection(selected)
+        }
+        val registrationField = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(context).apply {
+                setText(R.string.company_profile_gst_registration)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            })
+            addView(registrationSpinner)
+        }
+        body.addView(registrationField)
+        val error = TextView(context).apply {
+            setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorError))
+            setPadding(0, dp(8), 0, 0)
+        }
+        body.addView(error)
+        val editor = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.company_tax_profile_edit)
+            .setView(body)
+            .setPositiveButton(R.string.save, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        editor.setOnShowListener {
+            editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener { saveButton ->
+                val stateCode = gstStateOptions.getOrNull(stateSpinner.selectedItemPosition - 1)?.first
+                val registration = registrations.getOrNull(registrationSpinner.selectedItemPosition)?.second
+                if (stateCode == null || registration == null) {
+                    error.setText(R.string.company_tax_profile_select_required)
+                    return@setOnClickListener
+                }
+                saveButton.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.updateCompanyTaxProfile(stateCode, registration)
+                    }
+                    if (!isAdded || !editor.isShowing) return@launch
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            val updated = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+                            if (updated == null) {
+                                saveButton.isEnabled = true
+                                error.setText(R.string.company_tax_profile_save_failed)
+                            } else {
+                                onSaved(updated)
+                                editor.dismiss()
+                                Sections.success(requireView(), getString(R.string.company_tax_profile_saved))
+                            }
+                        }
+                        else -> {
+                            saveButton.isEnabled = true
+                            error.text = (result as? PosApi.WriteResult.Rejected)?.message
+                                ?: getString(R.string.company_tax_profile_save_failed)
+                        }
+                    }
+                }
+            }
+        }
+        editor.show()
+    }
+
+    private fun gstStateLabel(code: String): String {
+        val name = gstStateOptions.firstOrNull { it.first == code }?.second ?: return code
+        return getString(R.string.company_gst_state_option, code, displayName(name))
+    }
+
+    private fun gstRegistrationLabel(value: String): Int = when (value) {
+        "composition" -> R.string.company_gst_composition
+        "unregistered" -> R.string.company_gst_unregistered
+        else -> R.string.company_gst_regular
+    }
+
+    private fun businessTypeLabel(value: String): String = getString(when (value) {
+        "individual" -> R.string.business_type_individual
+        "proprietorship" -> R.string.business_type_proprietorship
+        "partnership" -> R.string.business_type_partnership
+        "llp" -> R.string.business_type_llp
+        "company" -> R.string.business_type_company
+        else -> R.string.business_type_other
+    })
+
+    private fun businessCategoryLabel(value: String): String = getString(when (value) {
+        "trading" -> R.string.business_category_trading
+        "manufacturing" -> R.string.business_category_manufacturing
+        "services" -> R.string.business_category_services
+        else -> R.string.business_category_other
+    })
 
     private fun showCompanyUsers() {
         if (!PosApi.isAdmin) return
@@ -1511,6 +2047,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setPadding(dp(20), dp(4), dp(20), dp(8))
         }
         val usersScroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
             addView(content)
         }
         val usersRefresh = SwipeRefreshLayout(context).apply {
@@ -1526,37 +2063,49 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
         fun loading() {
             content.removeAllViews()
-            content.addView(TextView(context).apply {
-                setText(R.string.company_users_loading)
-                setPadding(0, dp(12), 0, dp(12))
-            })
+            Sections.loading(
+                content,
+                getString(R.string.company_users_title),
+                getString(R.string.company_users_loading),
+            )
         }
 
         var loadGeneration = 0L
         fun loadUsers() {
             val generation = ++loadGeneration
+            val requestCompanyId = PosApi.currentCompanyId
+            val requestSessionId = PosApi.customerLookupSessionId
             loading()
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     val users = withContext(Dispatchers.IO) { PosApi.fetchCompanyUsers() }
                     if (!isAdded || !dialog.isShowing || generation != loadGeneration) return@launch
+                    if (requestCompanyId != PosApi.currentCompanyId ||
+                        requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
+                    ) {
+                        dialog.dismiss()
+                        return@launch
+                    }
                     content.removeAllViews()
                     if (users == null) {
-                        content.addView(TextView(context).apply {
-                            setText(R.string.company_users_error)
-                            setPadding(0, dp(12), 0, dp(8))
-                        })
-                        content.addView(android.widget.Button(context).apply {
-                            setText(R.string.company_users_retry)
-                            setOnClickListener { loadUsers() }
-                        })
+                        Sections.empty(
+                            content,
+                            R.drawable.ic_cloud,
+                            getString(R.string.company_users_title),
+                            getString(R.string.company_users_error),
+                        )
+                        Sections.row(content, R.drawable.ic_cloud, getString(R.string.company_users_retry)) {
+                            loadUsers()
+                        }
                         return@launch
                     }
                     if (users.isEmpty()) {
-                        content.addView(TextView(context).apply {
-                            setText(R.string.company_users_empty)
-                            setPadding(0, dp(12), 0, dp(12))
-                        })
+                        Sections.empty(
+                            content,
+                            R.drawable.ic_people,
+                            getString(R.string.company_users_title),
+                            getString(R.string.company_users_empty),
+                        )
                         return@launch
                     }
                     users.forEach { companyUser ->
@@ -1565,6 +2114,27 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         val state = getString(if (companyUser.active) R.string.company_users_active else R.string.company_users_inactive)
                         val subtitle = "${companyUser.username} · $role · $state"
                         Sections.row(content, R.drawable.ic_people, title, subtitle)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isAdded && dialog.isShowing && generation == loadGeneration) {
+                        if (requestCompanyId != PosApi.currentCompanyId ||
+                            requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
+                        ) {
+                            dialog.dismiss()
+                        } else {
+                            content.removeAllViews()
+                            Sections.empty(
+                                content,
+                                R.drawable.ic_cloud,
+                                getString(R.string.company_users_title),
+                                getString(R.string.company_users_error),
+                            )
+                            Sections.row(content, R.drawable.ic_cloud, getString(R.string.company_users_retry)) {
+                                loadUsers()
+                            }
+                        }
                     }
                 } finally {
                     if (generation == loadGeneration) usersRefresh.isRefreshing = false
@@ -1888,7 +2458,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = SwipeRefreshLayout(context).apply {
             addView(scroll)
             setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
@@ -1911,7 +2484,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
         fun showMessage(message: Int, retry: Boolean = false) {
             rows.removeAllViews()
-            Sections.empty(rows, R.drawable.ic_cloud, getString(titleRes), getString(message))
+            if (message == loadingRes) {
+                Sections.loading(rows, getString(loadingRes), getString(message))
+            } else {
+                Sections.empty(rows, R.drawable.ic_cloud, getString(titleRes), getString(message))
+            }
             if (retry) Sections.row(
                 rows,
                 R.drawable.ic_cloud,
@@ -1946,7 +2523,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     throw e
                 } catch (_: Exception) {
                     if (isAdded && dialog.isShowing && request == generation) {
-                        showMessage(errorRes, retry = true)
+                        if (requestCompanyId != PosApi.currentCompanyId ||
+                            requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin
+                        ) {
+                            dialog.dismiss()
+                        } else {
+                            showMessage(errorRes, retry = true)
+                        }
                     }
                 } finally {
                     if (request == generation) refresh.isRefreshing = false
@@ -2025,6 +2608,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val context = requireContext()
         val form = financeForm()
         val lender = financeInput(form, getString(R.string.business_loan_field_lender), InputType.TYPE_CLASS_TEXT)
+            .apply { titleCaseOnBlur() }
         val principal = financeInput(form, getString(R.string.business_loan_field_principal), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val rate = financeInput(form, getString(R.string.business_loan_field_rate), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val tenure = financeInput(form, getString(R.string.business_loan_field_tenure), InputType.TYPE_CLASS_NUMBER)
@@ -2059,7 +2643,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 button.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        PosApi.createLoanAccount(lender.text.toString(), paise!!, rateBps!!, months!!, date.text.toString(), mode.selectedItem.toString().lowercase(), clientRef)
+                        PosApi.createLoanAccount(displayName(lender.text?.toString().orEmpty()).trim(), paise!!, rateBps!!, months!!, date.text.toString(), mode.selectedItem.toString().lowercase(), clientRef)
                     }
                     if (!isAdded) return@launch
                     button.isEnabled = true
@@ -2084,7 +2668,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val context = requireContext()
         val form = financeForm()
         val name = financeInput(form, getString(R.string.business_asset_field_name), InputType.TYPE_CLASS_TEXT)
+            .apply { titleCaseOnBlur() }
         val category = financeInput(form, getString(R.string.business_asset_field_category), InputType.TYPE_CLASS_TEXT)
+            .apply { titleCaseOnBlur() }
         val cost = financeInput(form, getString(R.string.business_asset_field_cost), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val life = financeInput(form, getString(R.string.business_asset_field_life), InputType.TYPE_CLASS_NUMBER)
         val date = financeInput(form, getString(R.string.business_asset_field_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
@@ -2115,7 +2701,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 button.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        PosApi.createFixedAsset(name.text.toString(), category.text.toString(), paise!!, lifeYears!!, date.text.toString(), mode.selectedItem.toString().lowercase(), clientRef)
+                        PosApi.createFixedAsset(displayName(name.text?.toString().orEmpty()).trim(), displayName(category.text?.toString().orEmpty()).trim(), paise!!, lifeYears!!, date.text.toString(), mode.selectedItem.toString().lowercase(), clientRef)
                     }
                     if (!isAdded) return@launch
                     button.isEnabled = true
@@ -2176,7 +2762,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = SwipeRefreshLayout(context).apply {
             addView(scroll)
             setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
@@ -2193,7 +2782,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
         fun showMessage(message: Int, retry: Boolean = false) {
             rows.removeAllViews()
-            Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.report_other_income), getString(message))
+            if (message == R.string.business_other_income_loading) {
+                Sections.loading(rows, getString(R.string.report_other_income), getString(message))
+            } else {
+                Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.report_other_income), getString(message))
+            }
             if (retry) {
                 Sections.row(
                     rows,
@@ -2250,7 +2843,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     throw e
                 } catch (_: Exception) {
                     if (isAdded && dialog.isShowing && request == generation) {
-                        showMessage(R.string.business_other_income_error, retry = true)
+                        if (requestCompanyId != PosApi.currentCompanyId ||
+                            requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin
+                        ) {
+                            dialog.dismiss()
+                        } else {
+                            showMessage(R.string.business_other_income_error, retry = true)
+                        }
                     }
                 } finally {
                     if (request == generation) refresh.isRefreshing = false
@@ -2305,7 +2904,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = SwipeRefreshLayout(context).apply {
             addView(scroll)
             setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
@@ -2324,11 +2926,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
         fun showMessage(message: Int, retry: Boolean = false) {
             rows.removeAllViews()
-            rows.addView(TextView(context).apply {
-                setText(message)
-                setPadding(dp(4), dp(16), dp(4), dp(16))
-                setTextAppearance(R.style.TextAppearance_Hisab_Body)
-            })
+            if (message == R.string.godown_management_loading) {
+                Sections.loading(rows, getString(R.string.godown_management_title), getString(message))
+            } else {
+                Sections.empty(rows, R.drawable.ic_nav_stock, getString(R.string.godown_management_title), getString(message))
+            }
             if (retry) rows.addView(android.widget.Button(context).apply {
                 setText(R.string.company_users_retry)
                 setOnClickListener { loadLocations.invoke() }
@@ -2362,7 +2964,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     if (requestCompanyId != PosApi.currentCompanyId ||
                         requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn
                     ) {
-                        showMessage(R.string.godown_management_error, retry = true)
+                        dialog.dismiss()
+                        return@launch
                     } else if (locations == null) {
                         showMessage(R.string.godown_management_error, retry = true)
                     } else {
@@ -2372,7 +2975,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     throw e
                 } catch (_: Exception) {
                     if (isAdded && dialog.isShowing && request == generation) {
-                        showMessage(R.string.godown_management_error, retry = true)
+                        if (requestCompanyId != PosApi.currentCompanyId ||
+                            requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn
+                        ) {
+                            dialog.dismiss()
+                        } else {
+                            showMessage(R.string.godown_management_error, retry = true)
+                        }
                     }
                 } finally {
                     if (request == generation) refresh.isRefreshing = false
@@ -2443,7 +3052,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = SwipeRefreshLayout(context).apply {
             addView(scroll)
             setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
@@ -2455,15 +3067,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setNegativeButton(R.string.close, null)
             .create()
         var generation = 0L
+        val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
         lateinit var loadCompanies: () -> Unit
         fun showMessage(message: Int, retry: Boolean = false) {
             rows.removeAllViews()
-            rows.addView(TextView(context).apply {
-                setText(message)
-                setPadding(dp(4), dp(16), dp(4), dp(16))
-                setTextAppearance(R.style.TextAppearance_Hisab_Body)
-            })
+            if (message == R.string.firm_switch_loading) {
+                Sections.loading(rows, getString(R.string.firm_switch_title), getString(message))
+            } else {
+                Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.firm_switch_title), getString(message))
+            }
             if (retry) rows.addView(android.widget.Button(context).apply {
                 setText(R.string.company_users_retry)
                 setOnClickListener { loadCompanies.invoke() }
@@ -2507,8 +3120,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 try {
                     val companies = withContext(Dispatchers.IO) { PosApi.fetchLinkedCompanies() }
                     if (!isAdded || !dialog.isShowing || request != generation) return@launch
-                    if (requestSessionId != PosApi.customerLookupSessionId) {
-                        showMessage(R.string.firm_switch_load_failed, retry = true)
+                    if (requestCompanyId != PosApi.currentCompanyId ||
+                        requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn
+                    ) {
+                        dialog.dismiss()
                     } else if (companies == null) {
                         showMessage(R.string.firm_switch_load_failed, retry = true)
                     } else {
@@ -2518,7 +3133,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     throw e
                 } catch (_: Exception) {
                     if (isAdded && dialog.isShowing && request == generation) {
-                        showMessage(R.string.firm_switch_load_failed, retry = true)
+                        if (requestCompanyId != PosApi.currentCompanyId ||
+                            requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn
+                        ) {
+                            dialog.dismiss()
+                        } else {
+                            showMessage(R.string.firm_switch_load_failed, retry = true)
+                        }
                     }
                 } finally {
                     if (request == generation) refresh.isRefreshing = false
@@ -2620,23 +3241,69 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setPositiveButton(R.string.save, null)
             .setNegativeButton(R.string.close, null)
             .create()
-        dialog.show()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val current = withContext(Dispatchers.IO) { PosApi.fetchInvoiceNumbering() }
-            if (!isAdded || !dialog.isShowing) return@launch
-            if (current != null) {
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        var loaded = false
+
+        fun loadNumbering() {
+            if (!isAdded || !dialog.isShowing) return
+            val save = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            save.isEnabled = false
+            content.companyStatus.visibility = View.VISIBLE
+            content.companyStatus.setText(R.string.invoice_numbering_loading)
+            content.companyStatus.isClickable = false
+            content.companyStatus.setOnClickListener(null)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val current = try {
+                    withContext(Dispatchers.IO) { PosApi.fetchInvoiceNumbering() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (!isAdded || !dialog.isShowing) return@launch
+                if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                    dialog.dismiss()
+                    return@launch
+                }
+                if (current == null) {
+                    loaded = false
+                    content.companyStatus.setText(R.string.invoice_numbering_load_failed_retry)
+                    content.companyStatus.isClickable = true
+                    content.companyStatus.isFocusable = true
+                    content.companyStatus.setOnClickListener { loadNumbering() }
+                    return@launch
+                }
                 content.companyLegalName.setText(current.invoiceSeries)
                 content.companyUsername.setText(current.serviceInvoiceSeries)
+                loaded = true
+                content.companyStatus.visibility = View.GONE
+                save.isEnabled = true
             }
         }
         dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val save = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            save.isEnabled = false
+            save.setOnClickListener {
+                if (!loaded) return@setOnClickListener
                 val series = content.companyLegalName.text?.toString()?.trim().orEmpty()
                 val serviceSeries = content.companyUsername.text?.toString()?.trim().orEmpty()
+                save.isEnabled = false
                 content.companyStatus.visibility = View.VISIBLE
                 content.companyStatus.setText(R.string.invoice_numbering_saving)
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) { PosApi.updateInvoiceNumbering(series, serviceSeries) }
+                    val result = try {
+                        withContext(Dispatchers.IO) { PosApi.updateInvoiceNumbering(series, serviceSeries) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    if (!isAdded || !dialog.isShowing) return@launch
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                        dialog.dismiss()
+                        return@launch
+                    }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             Sections.success(b.root, getString(R.string.invoice_numbering_saved))
@@ -2648,10 +3315,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             content.companyStatus.setText(R.string.more_connection_not_configured_body)
                         is PosApi.WriteResult.Rejected ->
                             content.companyStatus.text = getString(R.string.invoice_numbering_failed, result.message)
+                        null -> content.companyStatus.setText(R.string.invoice_numbering_update_failed)
                     }
+                    if (dialog.isShowing && loaded) save.isEnabled = true
                 }
             }
         }
+        dialog.show()
+        loadNumbering()
     }
 
     private fun showBillFormatSettings() {
@@ -2749,7 +3420,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(12))
         }
-        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(rows)
+        }
         val refresh = SwipeRefreshLayout(context).apply {
             addView(scroll)
             setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
@@ -2759,14 +3433,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setView(refresh)
             .setPositiveButton(R.string.close, null)
             .create()
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
 
         fun showMessage(message: Int, retry: Boolean = false, onRetry: (() -> Unit)? = null) {
             rows.removeAllViews()
-            rows.addView(TextView(context).apply {
-                setText(message)
-                setPadding(dp(4), dp(16), dp(4), dp(16))
-                setTextAppearance(R.style.TextAppearance_Hisab_Body)
-            })
+            if (message == R.string.recycle_bin_loading) {
+                Sections.loading(rows, getString(R.string.recycle_bin_dialog_title), getString(message))
+            } else {
+                Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.recycle_bin_dialog_title), getString(message))
+            }
             if (retry) {
                 rows.addView(android.widget.Button(context).apply {
                     setText(R.string.company_users_retry)
@@ -2783,6 +3459,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 try {
                     val inactive = withContext(Dispatchers.IO) { PosApi.fetchInactiveParties() }
                     if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (requestCompanyId != PosApi.currentCompanyId ||
+                        requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
+                    ) {
+                        dialog.dismiss()
+                        return@launch
+                    }
                     rows.removeAllViews()
                     when {
                         inactive == null -> showMessage(
@@ -2795,6 +3477,22 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             Sections.row(rows, R.drawable.ic_people, displayName(party.name), party.code) {
                                 confirmRestoreParty(party) { loadInactiveParties() }
                             }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isAdded && dialog.isShowing && request == generation) {
+                        if (requestCompanyId != PosApi.currentCompanyId ||
+                            requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
+                        ) {
+                            dialog.dismiss()
+                        } else {
+                            showMessage(
+                                R.string.recycle_bin_load_failed,
+                                retry = true,
+                                onRetry = { loadInactiveParties() },
+                            )
                         }
                     }
                 } finally {

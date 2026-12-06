@@ -41,11 +41,17 @@ private fun titleCaseToken(token: String): String {
     if (firstLetter < 0 || lastLetter < firstLetter) return token
 
     val word = token.substring(firstLetter, lastLetter + 1)
+    val formatted = word.split('-').joinToString("-", transform = ::titleCaseWord)
+    return token.replaceRange(firstLetter, lastLetter + 1, formatted)
+}
+
+private fun titleCaseWord(word: String): String {
+    if (word.isEmpty()) return word
     val normalized = word.uppercase(Locale.ROOT)
-    val formatted = when {
+    return when {
+        normalized == "PNL" -> "PnL"
         normalized in titleCaseAcronyms -> normalized
         word.first().isLowerCase() && word.any(Char::isUpperCase) -> word
         else -> word.lowercase(Locale.ROOT).replaceFirstChar { it.titlecase(Locale.ROOT) }
     }
-    return token.replaceRange(firstLetter, lastLetter + 1, formatted)
 }
