@@ -8,6 +8,8 @@ import android.widget.ImageButton
 import androidx.fragment.app.Fragment
 import androidx.viewbinding.ViewBinding
 import com.example.pos.R
+import com.google.android.material.color.MaterialColors
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 
 /** Fragment base that owns a ViewBinding only between onCreateView and onDestroyView. */
 abstract class BindingFragment<B : ViewBinding>(
@@ -15,7 +17,18 @@ abstract class BindingFragment<B : ViewBinding>(
 ) : Fragment() {
 
     private var binding: B? = null
+    private var pullToRefresh: SwipeRefreshLayout? = null
     protected val b: B get() = checkNotNull(binding) { "View accessed outside its lifecycle" }
+
+    protected fun configurePullToRefresh(layout: SwipeRefreshLayout, onRefresh: () -> Unit) {
+        pullToRefresh = layout
+        layout.setColorSchemeColors(MaterialColors.getColor(layout, com.google.android.material.R.attr.colorPrimary))
+        layout.setOnRefreshListener(onRefresh)
+    }
+
+    protected fun finishPullToRefresh() {
+        pullToRefresh?.isRefreshing = false
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -33,6 +46,8 @@ abstract class BindingFragment<B : ViewBinding>(
     }
 
     override fun onDestroyView() {
+        pullToRefresh?.setOnRefreshListener(null)
+        pullToRefresh = null
         binding = null
         super.onDestroyView()
     }

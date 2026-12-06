@@ -11,21 +11,30 @@ import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Interactive dashboard drill-down; party rows open the existing ledger actions. */
+/** Interactive party report and dashboard drill-down; rows open the existing party ledger. */
 class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
     private val partyType: String get() = requireArguments().getString(ARG_PARTY_TYPE).orEmpty()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        val isAllParties = partyType == PARTY_TYPE_ALL
         val isCustomer = partyType == "customer"
         b.header.headerTitle.setText(
-            if (isCustomer) R.string.dashboard_debtor_detail_title else R.string.dashboard_creditor_detail_title,
+            when {
+                isAllParties -> R.string.parties_report_all
+                isCustomer -> R.string.dashboard_debtor_detail_title
+                else -> R.string.dashboard_creditor_detail_title
+            },
         )
-        b.header.headerSubtitle.setText(R.string.dashboard_party_balance_subtitle)
+        b.header.headerSubtitle.setText(
+            if (isAllParties) R.string.parties_report_all_subtitle else R.string.dashboard_party_balance_subtitle,
+        )
         if (!PosApi.signedIn || !PosApi.isAdmin) {
             Sections.empty(
                 b.pageBody,
@@ -45,65 +54,129 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
         val rows = Sections.section(b.pageBody, getString(R.string.dashboard_party_balance_section))
         Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.dashboard_loading))
 
-        viewLifecycleOwner.lifecycleScope.launch {
-            val session = PosApi.customerLookupSessionId
-            val balances = withContext(Dispatchers.IO) { PosApi.fetchPartyBalances(partyType) }
-            if (!isAdded) return@launch
-            if (session != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
-                b.pageBody.removeAllViews()
-                Sections.empty(
-                    b.pageBody,
-                    R.drawable.ic_lock,
-                    getString(R.string.dashboard_login_title),
-                    getString(R.string.dashboard_login_body),
-                )
-                return@launch
-            }
-            if (balances == null) {
-                b.pageBody.removeAllViews()
-                Sections.empty(
-                    b.pageBody,
-                    R.drawable.ic_cloud,
-                    getString(R.string.dashboard_party_balance_failed),
-                    getString(R.string.dashboard_party_balance_subtitle),
-                )
-                return@launch
-            }
+        search.doAfterTextChanged { rerenderPartyRows?.invoke(it?.toString().orEmpty()) }
+        configurePullToRefresh(b.root) { loadReport(isAllParties, search, rows) }
+        loadReport(isAllParties, search, rows)
+    }
 
-            fun renderRows(query: String = search.text?.toString().orEmpty()) {
-                rows.removeAllViews()
-                val shown = balances.filter {
-                    it.party.name.contains(query, ignoreCase = true) ||
-                        it.party.code.contains(query, ignoreCase = true)
-                }
-                if (shown.isEmpty()) {
-                    Sections.empty(
-                        rows,
-                        R.drawable.ic_nav_books,
-                        getString(R.string.dashboard_party_balance_empty_title),
-                        getString(R.string.dashboard_party_balance_empty_body),
+    private var reportLoadGeneration = 0L
+    private var rerenderPartyRows: ((String) -> Unit)? = null
+
+    private fun loadReport(isAllParties: Boolean, search: TextInputEditText, rows: android.widget.LinearLayout) {
+        val generation = ++reportLoadGeneration
+        rerenderPartyRows = null
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+        val session = PosApi.customerLookupSessionId
+        val report = withContext(Dispatchers.IO) {
+            if (!isAllParties) {
+                val balances = PosApi.fetchPartyBalances(partyType)
+                PartyBalanceReport(
+                    parties = balances?.map { it.party },
+                    balances = balances?.associate { it.party.id to it.outstandingPaise },
+                    complete = balances != null,
+                )
+            } else {
+                coroutineScope {
+                    val partiesRequest = async { PosApi.fetchParties() }
+                    val customerBalancesRequest = async { PosApi.fetchPartyBalances("customer") }
+                    val supplierBalancesRequest = async { PosApi.fetchPartyBalances("supplier") }
+                    val parties = partiesRequest.await()
+                    val customerBalances = customerBalancesRequest.await()
+                    val supplierBalances = supplierBalancesRequest.await()
+                    PartyBalanceReport(
+                        parties = parties,
+                        balances = if (customerBalances != null && supplierBalances != null) {
+                            (customerBalances + supplierBalances).associate {
+                                it.party.id to it.outstandingPaise
+                            }
+                        } else null,
+                        complete = parties != null && customerBalances != null && supplierBalances != null,
                     )
-                    return
-                }
-                shown.forEach { balance ->
-                    Sections.row(
-                        rows,
-                        R.drawable.ic_nav_books,
-                        displayName(balance.party.name),
-                        balance.party.code,
-                        formatPaise(balance.outstandingPaise),
-                    ) { shell.openPartyLedger(balance.party.id) }
                 }
             }
-            renderRows()
-            search.doAfterTextChanged { renderRows(it?.toString().orEmpty()) }
+        }
+        if (!isAdded || generation != reportLoadGeneration) return@launch
+        if (session != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+            b.pageBody.removeAllViews()
+            Sections.empty(
+                b.pageBody,
+                R.drawable.ic_lock,
+                getString(R.string.dashboard_login_title),
+                getString(R.string.dashboard_login_body),
+            )
+            return@launch
+        }
+        if (!report.complete || report.parties == null || report.balances == null) {
+            rows.removeAllViews()
+            Sections.empty(
+                rows,
+                R.drawable.ic_cloud,
+                getString(if (isAllParties) R.string.parties_report_all_failed else R.string.dashboard_party_balance_failed),
+                getString(if (isAllParties) R.string.parties_report_all_subtitle else R.string.dashboard_party_balance_subtitle),
+            )
+            Sections.row(
+                rows,
+                R.drawable.ic_cloud,
+                getString(R.string.company_users_retry),
+                onClick = { loadReport(isAllParties, search, rows) },
+            )
+            return@launch
+        }
+
+        fun renderRows(query: String = search.text?.toString().orEmpty()) {
+            rows.removeAllViews()
+            val shown = report.parties.filter {
+                it.name.contains(query, ignoreCase = true) ||
+                    it.code.contains(query, ignoreCase = true)
+            }
+            if (shown.isEmpty()) {
+                Sections.empty(
+                    rows,
+                    R.drawable.ic_nav_books,
+                    getString(if (isAllParties) R.string.parties_report_all_empty_title else R.string.dashboard_party_balance_empty_title),
+                    getString(if (isAllParties) R.string.parties_report_all_empty_body else R.string.dashboard_party_balance_empty_body),
+                )
+                return
+            }
+            shown.forEach { party ->
+                val subtitle = if (isAllParties) {
+                    listOfNotNull(
+                        displayName(party.partyType),
+                        party.code.takeIf(String::isNotBlank),
+                    ).joinToString(" · ")
+                } else party.code
+                // The Worker balance report omits zero balances; a missing
+                // ID here therefore represents the server's zero result.
+                Sections.row(
+                    rows,
+                    R.drawable.ic_nav_books,
+                    displayName(party.name),
+                    subtitle,
+                    formatPaise(report.balances[party.id] ?: 0L),
+                ) { shell.openPartyLedger(party.id) }
+            }
+        }
+        rerenderPartyRows = { query -> renderRows(query) }
+        renderRows()
+
+            } finally {
+                if (generation == reportLoadGeneration) finishPullToRefresh()
+            }
         }
     }
 
     private fun formatPaise(value: Long): String = IndianNumberPolicy.currencyFromPaise(value)
 
+    private data class PartyBalanceReport(
+        val parties: List<PosApi.Party>?,
+        val balances: Map<Int, Long>?,
+        val complete: Boolean,
+    )
+
     companion object {
         private const val ARG_PARTY_TYPE = "party_type"
+        private const val PARTY_TYPE_ALL = "all"
 
         fun newInstance(partyType: String) = PartyBalanceBreakdownFragment().apply {
             arguments = Bundle().apply { putString(ARG_PARTY_TYPE, partyType) }

@@ -56,8 +56,8 @@ class ProductAdapter(
         // A service has no stock to report, so saying "0 left" would be both
         // wrong and alarming. Show what it is instead.
         b.stock.text = when {
-            p.kind == "service" -> "service"
-            else -> "${StockQuantityPolicy.decimalText(p.stockMilli ?: 0)} ${p.unit}"
+            p.kind == "service" -> displayName("service")
+            else -> "${StockQuantityPolicy.decimalText(p.stockMilli ?: 0)} ${displayName(p.unit)}"
         }
         b.code.text = p.code?.let { "[$it]" } ?: ""
 

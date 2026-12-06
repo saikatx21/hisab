@@ -1,15 +1,19 @@
 package com.example.pos.ui.shell
 
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.DrawableRes
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.isVisible
 import com.example.pos.R
 import com.example.pos.databinding.ItemListRowBinding
 import com.example.pos.databinding.ViewEmptyStateBinding
+import com.example.pos.ui.displayName
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.snackbar.Snackbar
 
@@ -21,7 +25,29 @@ object Sections {
 
     /** Short, in-app success feedback that stays visible long enough to read. */
     fun success(anchor: View, message: CharSequence) {
-        Snackbar.make(anchor, message, 2500).show()
+        val root = anchor.rootView
+        val primaryAction = intArrayOf(R.id.home_fab, R.id.create_item, R.id.tab_primary_action, R.id.charge)
+            .asSequence()
+            .mapNotNull { root.findViewById<View>(it) }
+            .firstOrNull { it.isShown }
+        Snackbar.make(anchor, message, 2500).apply {
+            val density = anchor.resources.displayMetrics.density
+            val pill = view
+            pill.backgroundTintList = null
+            pill.background = GradientDrawable().apply {
+                setColor(ContextCompat.getColor(anchor.context, R.color.feedback_success_background))
+                cornerRadius = 48f * density
+            }
+            pill.elevation = 8f * density
+            (pill.layoutParams as? ViewGroup.MarginLayoutParams)?.let { margins ->
+                margins.setMargins((16 * density).toInt(), margins.topMargin, (16 * density).toInt(), margins.bottomMargin)
+                pill.layoutParams = margins
+            }
+            view.findViewById<TextView>(com.google.android.material.R.id.snackbar_text)?.setTextColor(
+                ContextCompat.getColor(anchor.context, R.color.feedback_success_text),
+            )
+            primaryAction?.let { setAnchorView(it) }
+        }.show()
     }
 
     /** Adds a readable section heading and a quiet working surface. */
@@ -31,7 +57,7 @@ object Sections {
         val res = ctx.resources
 
         val label = TextView(ctx).apply {
-            text = heading
+            text = displayName(heading)
             setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
             setPadding(0, 0, 0, 0)
         }
@@ -77,7 +103,7 @@ object Sections {
         row.rowInitials.isVisible = icon == null && initials != null
         row.rowInitials.text = initials
         row.rowIconBubble.isVisible = icon != null || initials != null
-        row.rowTitle.text = title
+        row.rowTitle.text = displayName(title)
         row.rowSubtitle.text = subtitle
         row.rowSubtitle.isVisible = !subtitle.isNullOrBlank()
         row.rowTrailing.text = trailing
@@ -97,7 +123,7 @@ object Sections {
     fun empty(container: LinearLayout, @DrawableRes icon: Int, title: String, body: String) {
         val state = ViewEmptyStateBinding.inflate(LayoutInflater.from(container.context), container, false)
         state.emptyIcon.setImageResource(icon)
-        state.emptyTitle.text = title
+        state.emptyTitle.text = displayName(title)
         state.emptyBody.text = body
         container.addView(state.root)
     }

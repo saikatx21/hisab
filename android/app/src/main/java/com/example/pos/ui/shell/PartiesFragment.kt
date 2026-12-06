@@ -25,6 +25,7 @@ import com.example.pos.party.PartyGroupPolicy
 import com.example.pos.party.PartyPolicy
 import com.example.pos.party.PartyTransactionPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,6 +68,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        configurePullToRefresh(b.root) { render() }
         pendingLedgerPartyId = arguments?.getInt(ARG_OPEN_LEDGER_PARTY_ID)?.takeIf { it > 0 }
         b.header.headerTitle.setText(R.string.parties_title)
         b.header.headerSubtitle.setText(R.string.parties_screen_subtitle)
@@ -153,6 +155,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 getString(R.string.signin_required_title),
                 getString(R.string.parties_requires_admin),
             )
+            finishPullToRefresh()
             return
         }
 
@@ -277,6 +280,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         filters.partyResults.setText(R.string.parties_loading)
         Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
+            try {
             val scope = PosApi.customerCacheScope
             val cached = if (scope != null) {
                 runCatching {
@@ -320,6 +324,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 parties = loaded
                 showFilteredParties()
             }
+            } finally {
+                finishPullToRefresh()
+            }
         }
     }
 
@@ -347,46 +354,96 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     )
 
     private fun showGroups() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
-            if (!isAdded) return@launch
-            if (groups == null) {
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.party_groups_title)
-                    .setMessage(R.string.party_groups_failed)
-                    .setPositiveButton(R.string.close, null)
-                    .show()
-                return@launch
-            }
-            val message = if (groups.isEmpty()) {
-                getString(R.string.party_groups_empty)
-            } else {
-                groups.joinToString("\n\n") { group ->
-                    buildString {
-                        append(displayName(group.name))
-                        group.label?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
-                        group.description?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
-                    }
-                }
-            }
-            val dialog = MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.party_groups_title)
-                .setMessage(message)
-                .setPositiveButton(R.string.party_group_new, null)
-                .setNegativeButton(R.string.close, null)
-                .create()
-            dialog.setOnShowListener {
-                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                    dialog.dismiss()
-                    showCreateGroup()
-                }
-            }
-            dialog.show()
+        val context = requireContext()
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val rows = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
         }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val refresh = androidx.swiperefreshlayout.widget.SwipeRefreshLayout(context).apply {
+            addView(scroll)
+            setColorSchemeColors(com.google.android.material.color.MaterialColors.getColor(
+                this,
+                com.google.android.material.R.attr.colorPrimary,
+            ))
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.party_groups_title)
+            .setView(refresh)
+            .setPositiveButton(R.string.party_group_new, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        var generation = 0L
+        lateinit var loadGroups: () -> Unit
+        val requestSessionId = PosApi.customerLookupSessionId
+        fun showMessage(message: Int, retry: Boolean = false) {
+            rows.removeAllViews()
+            rows.addView(android.widget.TextView(context).apply {
+                setText(message)
+                setPadding(dp(4), dp(16), dp(4), dp(16))
+                setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            })
+            if (retry) rows.addView(android.widget.Button(context).apply {
+                setText(R.string.company_users_retry)
+                setOnClickListener { loadGroups.invoke() }
+            })
+        }
+        fun renderGroups(groups: List<PosApi.PartyGroup>) {
+            rows.removeAllViews()
+            if (groups.isEmpty()) {
+                showMessage(R.string.party_groups_empty)
+                return
+            }
+            groups.forEach { group ->
+                val title = buildString {
+                    append(displayName(group.name))
+                    group.label?.takeIf { it.isNotBlank() }?.let { append(" · ").append(displayName(it)) }
+                }
+                val subtitle = group.description.orEmpty()
+                rows.addView(android.widget.TextView(context).apply {
+                    text = if (subtitle.isBlank()) title else "$title\n$subtitle"
+                    setPadding(dp(4), dp(12), dp(4), dp(12))
+                    setTextAppearance(R.style.TextAppearance_Hisab_Body)
+                })
+            }
+        }
+        loadGroups = {
+            val request = ++generation
+            showMessage(R.string.loading_title)
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                        showMessage(R.string.parties_requires_admin)
+                    } else if (groups == null) {
+                        showMessage(R.string.party_groups_failed, retry = true)
+                    } else {
+                        renderGroups(groups)
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+        refresh.setOnRefreshListener { loadGroups.invoke() }
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                showCreateGroup()
+            }
+        }
+        dialog.show()
+        loadGroups.invoke()
     }
 
     private fun showCreateGroup() {
         val content = DialogPartyGroupCreateBinding.inflate(layoutInflater)
+        content.partyGroupName.titleCaseOnBlur()
+        content.partyGroupLabel.titleCaseOnBlur()
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.party_group_new)
             .setView(content.root)
@@ -431,6 +488,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
 
     private fun showCreate() {
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
+        content.partyName.titleCaseOnBlur()
         content.partyGroupLayout.visibility = View.GONE
         var type = PartyPolicy.PartyType.CUSTOMER
         content.partyCustomer.isChecked = true
@@ -520,8 +578,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 getString(R.string.parties_ledger_empty)
             } else {
                 ledger.entries.joinToString("\n") { entry ->
-                    val mode = entry.mode?.let { " · $it" }.orEmpty()
-                    "${IndianDatePolicy.display(entry.date)} · ${entry.type}$mode · ${money(entry.amountPaise)} → ${money(entry.balancePaise)}\n${entry.narration}"
+                    val mode = entry.mode?.let { " · ${displayName(it)}" }.orEmpty()
+                    "${IndianDatePolicy.display(entry.date)} · ${displayName(entry.type.replace('_', ' '))}$mode · ${money(entry.amountPaise)} → ${money(entry.balancePaise)}\n${entry.narration}"
                 }
             }
 
@@ -566,6 +624,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         onPartyUpdated: (PosApi.Party) -> Unit,
     ) {
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
+        content.partyName.titleCaseOnBlur()
         var type = if (party.partyType == PartyPolicy.PartyType.SUPPLIER.wire) {
             PartyPolicy.PartyType.SUPPLIER
         } else {
@@ -931,7 +990,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private fun saveTemplate(uri: Uri, csv: String) {
         runCatching { ImportTemplatePolicy.write(requireContext(), uri, csv) }
             .onSuccess {
-                Toast.makeText(requireContext(), R.string.import_template_saved, Toast.LENGTH_LONG).show()
+                Sections.success(b.root, getString(R.string.import_template_saved))
             }
             .onFailure {
                 Toast.makeText(requireContext(), R.string.import_template_save_failed, Toast.LENGTH_LONG).show()

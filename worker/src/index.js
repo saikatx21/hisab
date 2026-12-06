@@ -70,7 +70,7 @@ import {
   Invalid as InvalidUpi,
 } from './upi.js';
 import { parseCsv, planPartyImport, planStockImport, planItemImport, planStockReconciliation } from './bulkimport.js';
-import { parseQuantityMilli, quantityFromMilli, paiseForQuantity } from './quantity.js';
+import { parseQuantityMilli, quantityFromMilli, quantityTextFromMilli, paiseForQuantity } from './quantity.js';
 import { workbookToCsv } from './spreadsheet-import.js';
 import { listLocations, createLocation, getOrCreateMainLocation, getOrCreateLocation, LocationError } from './locations.js';
 import { emiAmount, splitEmiPayment, validateLoanTerms, LoanError } from './loans.js';
@@ -209,6 +209,7 @@ export default {
         route('/items', 'GET', 'inventory.read', () => listItems(env, {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
+        route('/items/location-stock', 'GET', 'inventory.read', () => listItemLocationStock(env)) ??
         routeId('/items/:id', 'GET', 'inventory.read', p => getItemDetail(p.id, env)) ??
         route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
@@ -1806,6 +1807,36 @@ async function listItems(env, { includeInactive = false } = {}) {
     stock: r.kind === 'service' ? null : r.stock,
     stock_value_paise: r.kind === 'service' ? null : r.stock_value_paise,
   })));
+}
+
+/** Company-scoped catalogue stock by FIFO lot location, for the Android godown filter. */
+async function listItemLocationStock(env) {
+  const companyId = companyIdFor(env);
+  const [locations, stock] = await Promise.all([
+    listLocations(env.DB, companyId),
+    env.DB.prepare(
+      `SELECT l.product_id AS item_id, COALESCE(l.location_id, '') AS location_id,
+              loc.name AS location_name,
+              SUM(l.qty_remaining_milli) AS qty_milli,
+              SUM(l.cost_remaining_paise) AS value_paise
+         FROM stock_lots l
+         JOIN products p ON p.id = l.product_id AND p.company_id = l.company_id
+         LEFT JOIN locations loc ON loc.id = l.location_id AND loc.company_id = l.company_id
+        WHERE l.company_id = ? AND p.kind = 'good'
+        GROUP BY l.product_id, l.location_id
+        ORDER BY p.name, loc.name`,
+    ).bind(companyId).all(),
+  ]);
+  return json({
+    locations,
+    items: stock.results.map(row => ({
+      item_id: row.item_id,
+      location_id: row.location_id,
+      location_name: row.location_name ?? '',
+      stock_qty: quantityTextFromMilli(Number(row.qty_milli ?? 0)),
+      stock_value_paise: Number(row.value_paise ?? 0),
+    })),
+  });
 }
 
 async function getItemDetail(id, env) {

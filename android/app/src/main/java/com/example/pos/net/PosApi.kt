@@ -548,6 +548,37 @@ object PosApi {
         }
     }
 
+    /** Current company-scoped FIFO stock by godown; values come from the Worker, not client arithmetic. */
+    fun fetchItemLocationStockSnapshot(): ItemLocationStockSnapshot? {
+        val request = Request.Builder().url("$BASE/items/location-stock").auth().build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = JSONObject(response.body?.string().orEmpty())
+                val locationsJson = body.optJSONArray("locations") ?: JSONArray()
+                val stockJson = body.optJSONArray("items") ?: JSONArray()
+                val locations = List(locationsJson.length()) { index ->
+                    val row = locationsJson.getJSONObject(index)
+                    StockLocation(
+                        id = row.getString("id"),
+                        name = row.optString("name", ""),
+                        active = row.optInt("is_active", 1) == 1,
+                    )
+                }
+                val items = List(stockJson.length()) { index ->
+                    val row = stockJson.getJSONObject(index)
+                    ItemLocationStock(
+                        itemId = row.getString("item_id"),
+                        locationId = row.getString("location_id"),
+                        quantityMilli = StockQuantityPolicy.parseMilli(row.optString("stock_qty", "0")),
+                        valuePaise = row.optLong("stock_value_paise"),
+                    )
+                }
+                ItemLocationStockSnapshot(locations, items)
+            }
+        }.getOrNull()
+    }
+
     /** Fetch the saved company-scoped item fields for details and editing. */
     fun fetchItemDetails(itemId: String): JSONObject? {
         val encodedId = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
@@ -780,6 +811,41 @@ object PosApi {
 
     data class CompanyProfile(val companyId: String, val legalName: String, val companyCode: String?)
 
+    data class BusinessCardProfile(
+        val legalName: String,
+        val companyCode: String?,
+        val phone: String?,
+        val address: String?,
+        val gstin: String?,
+    )
+
+    data class StockLocation(val id: String, val name: String, val active: Boolean)
+    data class ItemLocationStock(val itemId: String, val locationId: String, val quantityMilli: Long, val valuePaise: Long)
+    data class ItemLocationStockSnapshot(val locations: List<StockLocation>, val items: List<ItemLocationStock>)
+
+    /** List locations for the signed-in company. The Worker enforces tenant scope. */
+    fun fetchStockLocations(): List<StockLocation>? {
+        val token = sessionToken ?: return null
+        val request = Request.Builder()
+            .url("$BASE/locations")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val locations = JSONArray(response.body?.string().orEmpty())
+                List(locations.length()) { index ->
+                    val location = locations.getJSONObject(index)
+                    StockLocation(
+                        id = location.optString("id", ""),
+                        name = location.optString("name", ""),
+                        active = location.optInt("is_active", 1) == 1,
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
     data class CompanyUser(
         val id: Int,
         val companyId: String,
@@ -789,6 +855,226 @@ object PosApi {
         val active: Boolean,
         val createdAt: String,
     )
+
+    data class OtherIncomeTransaction(
+        val id: Long,
+        val amountPaise: Long,
+        val mode: String,
+        val date: String,
+        val narration: String,
+        val clientRef: String,
+    )
+
+    data class ExpenseCategory(
+        val id: Long,
+        val name: String,
+        val accountCode: String,
+        val active: Boolean,
+    )
+
+    data class ExpenseTransaction(
+        val id: Long,
+        val amountPaise: Long,
+        val mode: String,
+        val date: String,
+        val narration: String,
+        val clientRef: String,
+    )
+
+    data class FixedAssetRecord(
+        val id: Long,
+        val assetName: String,
+        val category: String,
+        val costPaise: Long,
+        val accumulatedDepreciationPaise: Long,
+        val usefulLifeYears: Int,
+        val purchasedOn: String,
+        val active: Boolean,
+    )
+
+    data class LoanAccountRecord(
+        val id: Long,
+        val lenderName: String,
+        val principalPaise: Long,
+        val outstandingPrincipalPaise: Long,
+        val emiPaise: Long,
+        val annualRateBps: Int,
+        val tenureMonths: Int,
+        val startedOn: String,
+        val active: Boolean,
+    )
+
+    data class LoanPaymentRecord(
+        val id: Long,
+        val amountPaise: Long,
+        val principalPaise: Long,
+        val interestPaise: Long,
+        val mode: String,
+        val date: String,
+        val narration: String,
+        val clientRef: String,
+    )
+
+    /** Read the company-scoped Other Income register; posting remains server-side. */
+    fun fetchOtherIncomeTransactions(): List<OtherIncomeTransaction>? {
+        val token = sessionToken ?: return null
+        val request = Request.Builder()
+            .url("$BASE/other-income?limit=100")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rows = JSONArray(response.body?.string().orEmpty())
+                val transactions = mutableListOf<OtherIncomeTransaction>()
+                for (index in 0 until rows.length()) {
+                    val row = rows.getJSONObject(index)
+                    if (!row.has("id") || !row.has("amount_paise") || row.isNull("amount_paise")) {
+                        return@use null
+                    }
+                    val amountPaise = row.optLong("amount_paise", -1)
+                    if (amountPaise <= 0) return@use null
+                    transactions += OtherIncomeTransaction(
+                        id = row.optLong("id"),
+                        amountPaise = amountPaise,
+                        mode = row.optString("mode", ""),
+                        date = row.optString("txn_date", ""),
+                        narration = row.optString("narration", ""),
+                        clientRef = row.optString("client_ref", ""),
+                    )
+                }
+                transactions
+            }
+        }.getOrNull()
+    }
+
+    /** Read company-scoped expense categories and transaction history. */
+    fun fetchExpenseCategories(): List<ExpenseCategory>? = fetchAdminRows("/expense-categories") { row ->
+        val id = row.optLong("id", -1)
+        val name = row.optString("name", "").trim()
+        val accountCode = row.optString("account_code", "").trim()
+        val activeValue = row.optInt("is_active", -1)
+        if (id <= 0 || name.isEmpty() || accountCode.isEmpty() || activeValue !in 0..1) {
+            return@fetchAdminRows null
+        }
+        ExpenseCategory(id, name, accountCode, activeValue == 1)
+    }
+
+    fun fetchExpenseTransactions(categoryId: Long): List<ExpenseTransaction>? {
+        if (categoryId <= 0) return null
+        return fetchAdminRows("/expense-categories/$categoryId/transactions?limit=100") { row ->
+            val id = row.optLong("id", -1)
+            val amount = row.optLong("amount_paise", -1)
+            if (id <= 0 || amount <= 0 || !row.has("amount_paise") || row.isNull("amount_paise")) {
+                return@fetchAdminRows null
+            }
+            ExpenseTransaction(
+                id = id,
+                amountPaise = amount,
+                mode = row.optString("mode", ""),
+                date = row.optString("txn_date", ""),
+                narration = row.optString("narration", ""),
+                clientRef = row.optString("client_ref", ""),
+            )
+        }
+    }
+
+    /** Read company-scoped fixed assets; no client depreciation is calculated. */
+    fun fetchFixedAssets(): List<FixedAssetRecord>? = fetchAdminRows("/fixed-assets") { row ->
+        val id = row.optLong("id", -1)
+        val cost = row.optLong("cost_paise", -1)
+        val accumulated = row.optLong("accumulated_depreciation_paise", -1)
+        val usefulLife = row.optInt("useful_life_years", -1)
+        val activeValue = row.optInt("is_active", -1)
+        val name = row.optString("asset_name", "").trim()
+        val category = row.optString("category", "").trim()
+        if (id < 0 || cost <= 0 || accumulated < 0 || usefulLife <= 0 || activeValue !in 0..1 ||
+            name.isEmpty() || category.isEmpty()
+        ) return@fetchAdminRows null
+        FixedAssetRecord(
+            id = id,
+            assetName = name,
+            category = category,
+            costPaise = cost,
+            accumulatedDepreciationPaise = accumulated,
+            usefulLifeYears = usefulLife,
+            purchasedOn = if (row.isNull("purchased_on")) "" else row.optString("purchased_on", ""),
+            active = activeValue == 1,
+        )
+    }
+
+    /** Read server-calculated EMI and principal values for company loan accounts. */
+    fun fetchLoanAccounts(): List<LoanAccountRecord>? = fetchAdminRows("/loan-accounts") { row ->
+        val id = row.optLong("id", -1)
+        val principal = row.optLong("principal_paise", -1)
+        val outstanding = row.optLong("outstanding_principal_paise", -1)
+        val emi = row.optLong("emi_paise", -1)
+        val rate = row.optInt("annual_rate_bps", -1)
+        val tenure = row.optInt("tenure_months", -1)
+        val activeValue = row.optInt("is_active", -1)
+        val lender = row.optString("lender_name", "").trim()
+        if (id < 0 || principal <= 0 || outstanding < 0 || emi <= 0 || rate < 0 || tenure <= 0 ||
+            activeValue !in 0..1 || lender.isEmpty()
+        ) return@fetchAdminRows null
+        LoanAccountRecord(
+            id = id,
+            lenderName = lender,
+            principalPaise = principal,
+            outstandingPrincipalPaise = outstanding,
+            emiPaise = emi,
+            annualRateBps = rate,
+            tenureMonths = tenure,
+            startedOn = if (row.isNull("started_on")) "" else row.optString("started_on", ""),
+            active = activeValue == 1,
+        )
+    }
+
+    /** Read the server-recorded payment split for one company loan account. */
+    fun fetchLoanPayments(loanAccountId: Long): List<LoanPaymentRecord>? {
+        if (loanAccountId <= 0) return null
+        return fetchAdminRows("/loan-accounts/$loanAccountId/payments?limit=500") { row ->
+            val id = row.optLong("id", -1)
+            val amount = row.optLong("amount_paise", -1)
+            val principal = row.optLong("principal_paise", -1)
+            val interest = row.optLong("interest_paise", -1)
+            if (id <= 0 || amount <= 0 || principal < 0 || interest < 0 ||
+                !row.has("amount_paise") || row.isNull("amount_paise") ||
+                !row.has("principal_paise") || row.isNull("principal_paise") ||
+                !row.has("interest_paise") || row.isNull("interest_paise")
+            ) return@fetchAdminRows null
+            LoanPaymentRecord(
+                id = id,
+                amountPaise = amount,
+                principalPaise = principal,
+                interestPaise = interest,
+                mode = row.optString("mode", ""),
+                date = row.optString("txn_date", ""),
+                narration = row.optString("narration", ""),
+                clientRef = row.optString("client_ref", ""),
+            )
+        }
+    }
+
+    private fun <T> fetchAdminRows(path: String, map: (JSONObject) -> T?): List<T>? {
+        val token = sessionToken ?: return null
+        if (!isAdmin) return null
+        val request = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rows = JSONArray(response.body?.string().orEmpty())
+                val values = mutableListOf<T>()
+                for (index in 0 until rows.length()) {
+                    val value = map(rows.getJSONObject(index)) ?: return@use null
+                    values += value
+                }
+                values
+            }
+        }.getOrNull()
+    }
 
     /** User identities are returned only to a session with company-admin permission. */
     fun fetchCompanyUsers(): List<CompanyUser>? {
@@ -958,6 +1244,58 @@ object PosApi {
         currentCompanyId?.let { companyId ->
             fetchShop()?.let { CompanyProfile(companyId, it.legalName, it.companyCode) }
         }
+
+    /** Admin-only company card fields from the existing tenant-scoped settings endpoint. */
+    fun fetchBusinessCardProfile(): BusinessCardProfile? {
+        val token = sessionToken ?: return null
+        if (!isAdmin) return null
+        val profile = runCatching { fetchCompanyProfile() }.getOrNull() ?: return null
+        val request = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val settings = JSONObject(response.body?.string().orEmpty())
+                BusinessCardProfile(
+                    legalName = settings.optString("legal_name").ifBlank { profile.legalName },
+                    companyCode = profile.companyCode,
+                    phone = settings.optString("phone").trim().takeIf(String::isNotBlank),
+                    address = settings.optString("address").trim().takeIf(String::isNotBlank),
+                    gstin = settings.optString("gstin").trim().takeIf(String::isNotBlank),
+                )
+            }
+        }.getOrNull()
+    }
+
+    /** Save only the contact fields already whitelisted by the tenant settings API. */
+    fun updateBusinessCardProfile(legalName: String, phone: String, address: String): WriteResult {
+        val token = sessionToken ?: return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required.")
+        val body = JSONObject()
+            .put("legal_name", legalName.trim())
+            .put("phone", phone.trim())
+            .put("address", address.trim())
+            .toString()
+        val request = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (response.isSuccessful) WriteResult.Ok
+                else {
+                    val error = runCatching {
+                        JSONObject(response.body?.string().orEmpty()).optString("error")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(response.code, error.ifBlank { "server error ${response.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
 
     // --- multi-firm (F44) ----------------------------------------------------
 
@@ -1848,6 +2186,13 @@ object PosApi {
         if (sessionToken == null) return WriteResult.NotSignedIn
         val body = com.example.pos.party.PartyGroupPolicy.requestBody(name, label, description)
         return sessionPost("/party-groups", body)
+    }
+
+    /** Add a godown/store without changing stock or posting a financial entry. */
+    fun createStockLocation(name: String): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = JSONObject().put("name", name.trim()).toString()
+        return sessionPost("/locations", body)
     }
 
     data class PartyLedgerEntry(

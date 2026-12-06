@@ -43,6 +43,7 @@ class ShellActivity : AppCompatActivity() {
     lateinit var themeManager: ThemeManager
         private set
     private lateinit var nav: NavigationBarView
+    private lateinit var tabPrimaryAction: com.google.android.material.button.MaterialButton
     private lateinit var inactivityLock: InactivityLockController
     private var openingTill = false
     private var rootWarningShown = false
@@ -88,6 +89,8 @@ class ShellActivity : AppCompatActivity() {
         rootWarningShown = savedInstanceState?.getBoolean(KEY_ROOT_WARNING_SHOWN) == true
 
         nav = findViewById(R.id.nav)
+        tabPrimaryAction = findViewById(R.id.tab_primary_action)
+        tabPrimaryAction.setOnClickListener { openTill() }
         nav.setOnItemSelectedListener { item ->
             val dest = destinationFor(item.itemId) ?: return@setOnItemSelectedListener false
             if (dest.opensTill) {
@@ -98,6 +101,7 @@ class ShellActivity : AppCompatActivity() {
                     if (!supportFragmentManager.popBackStackImmediate()) break
                 }
                 show(dest)
+                updatePrimaryTabAction()
                 true
             }
         }
@@ -273,6 +277,24 @@ class ShellActivity : AppCompatActivity() {
         if (::nav.isInitialized) {
             nav.visibility = if (supportFragmentManager.backStackEntryCount == 0) View.VISIBLE else View.GONE
         }
+        updatePrimaryTabAction()
+    }
+
+    private fun updatePrimaryTabAction() {
+        if (!::tabPrimaryAction.isInitialized || !::nav.isInitialized) return
+        val destination = current()
+        val visible = supportFragmentManager.backStackEntryCount == 0 &&
+            (destination == ShellDestination.DASHBOARD || destination == ShellDestination.MORE)
+        tabPrimaryAction.visibility = if (visible) View.VISIBLE else View.GONE
+        val fragmentView = supportFragmentManager.findFragmentByTag(destination.name)?.view ?: return
+        val scroll = fragmentView.findViewById<androidx.core.widget.NestedScrollView>(R.id.page_scroll)
+            ?: (fragmentView as? androidx.core.widget.NestedScrollView)
+            ?: return
+        val content = scroll.getChildAt(0) ?: return
+        val bottomPadding = (if (visible) 88 else 24).let { (it * resources.displayMetrics.density).toInt() }
+        if (content.paddingBottom != bottomPadding) {
+            content.setPadding(content.paddingLeft, content.paddingTop, content.paddingRight, bottomPadding)
+        }
     }
 
     /** Keep the shared-device lock from treating Android's document picker as leaving Hisab. */
@@ -317,7 +339,7 @@ class ShellActivity : AppCompatActivity() {
     }
 
     fun openPartyBalanceBreakdown(partyType: String) {
-        if (partyType != "customer" && partyType != "supplier") return
+        if (partyType != "customer" && partyType != "supplier" && partyType != "all") return
         supportFragmentManager.beginTransaction()
             .setReorderingAllowed(true)
             .replace(R.id.shell_content, PartyBalanceBreakdownFragment.newInstance(partyType), TAG_PARTY_BALANCES)
@@ -417,6 +439,7 @@ class ShellActivity : AppCompatActivity() {
         }
         // Hidden root fragments keep their view state; only the selected tab is resumed.
         transaction.commitNow()
+        updatePrimaryTabAction()
     }
 
     private fun rootFragment(destination: ShellDestination) = when (destination) {

@@ -56,6 +56,7 @@ import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
 import com.example.pos.ui.ProductAdapter
+import com.example.pos.ui.shell.Sections
 import com.example.pos.ui.UpiPaymentPosterView
 import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.availableOf
@@ -471,7 +472,7 @@ class MainActivity : AppCompatActivity() {
         available.forEach { category ->
             val chip = Chip(this).apply {
                 text = if (category == ALL_CATEGORIES) getString(R.string.pos_category_all)
-                else category.replace('_', ' ').replaceFirstChar { it.uppercase() }
+                else displayName(category.replace('_', ' '))
                 isCheckable = true
                 isChecked = category.equals(selectedCategory, ignoreCase = true)
                 minHeight = (48 * resources.displayMetrics.density).toInt()
@@ -868,7 +869,8 @@ class MainActivity : AppCompatActivity() {
 
             SyncWorker.enqueue(this@MainActivity)
             refreshSyncStatus()
-            showSaleFeedback(getString(R.string.pos_sale_pending, formatMoney(total)), isPending = true)
+            clearSaleFeedback()
+            Sections.success(b.charge, getString(R.string.pos_sale_pending, formatMoney(total)))
             b.entry.requestFocus()
         }
     }

@@ -38,12 +38,12 @@ class CatalogAdapter(
         val b = holder.binding
         val ctx = b.root.context
         b.name.text = displayName(item.name)
-        b.unitTag.text = item.unit
+        b.unitTag.text = displayName(item.unit)
         bindImage(b, item)
         b.itemId.text = ctx.getString(R.string.item_detail_id, item.id)
         b.category.text = buildString {
             append(ctx.getString(if (item.kind == "service") R.string.item_service else R.string.item_goods))
-            append(" · ").append(item.category)
+            append(" · ").append(displayName(item.category.replace('_', ' ')))
             item.code?.takeIf { it.isNotBlank() }?.let { append(" · ").append(it) }
         }
         b.salePrice.text = ctx.getString(R.string.item_catalog_sale_price, cachedPrice(item))
@@ -58,7 +58,7 @@ class CatalogAdapter(
             item.kind == "service" -> ""
             item.stockMilli == null -> ctx.getString(R.string.item_stock_unknown)
             item.stockMilli <= 0 -> ctx.getString(R.string.item_unavailable)
-            else -> ctx.getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), item.unit)
+                else -> ctx.getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), displayName(item.unit))
         }
         b.selection.isVisible = selectionEnabled
         b.selection.isChecked = item.id in selectedIds

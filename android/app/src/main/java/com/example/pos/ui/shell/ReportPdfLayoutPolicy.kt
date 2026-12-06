@@ -21,13 +21,14 @@ internal object ReportPdfLayoutPolicy {
         BookReportKind.GSTR1, BookReportKind.GSTR3B -> Family.TAX
         BookReportKind.STOCK_SUMMARY, BookReportKind.STOCK_CATEGORY_SUMMARY,
         BookReportKind.LOW_STOCK -> Family.INVENTORY
-        BookReportKind.DAY_BOOK, BookReportKind.CASH_BOOK, BookReportKind.LOAN_SUMMARY -> Family.LEDGER
+        BookReportKind.DAY_BOOK, BookReportKind.ALL_TRANSACTIONS,
+        BookReportKind.CASH_BOOK, BookReportKind.LOAN_SUMMARY -> Family.LEDGER
         else -> Family.OPERATIONS
     }
 
     fun usesTable(kind: BookReportKind): Boolean = kind in setOf(
         BookReportKind.TRIAL_BALANCE,
-        BookReportKind.CASH_BOOK, BookReportKind.BANK_REGISTER,
+        BookReportKind.ALL_TRANSACTIONS, BookReportKind.CASH_BOOK, BookReportKind.BANK_REGISTER,
         BookReportKind.EXPENSE_SUMMARY,
         BookReportKind.LOAN_SUMMARY, BookReportKind.FIXED_ASSET_REGISTER,
         BookReportKind.SALES_REGISTER,

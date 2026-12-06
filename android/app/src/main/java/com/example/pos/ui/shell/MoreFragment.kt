@@ -6,6 +6,7 @@ import android.text.InputFilter
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ImageView
@@ -16,6 +17,7 @@ import com.google.android.material.textfield.TextInputLayout
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.room.withTransaction
 import androidx.activity.result.contract.ActivityResultContracts
 import com.example.pos.BuildConfig
@@ -34,9 +36,15 @@ import com.example.pos.data.companyExportBlockReason
 import com.example.pos.net.PosApi
 import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.ThemeDialog
+import com.example.pos.ui.IndianDatePolicy
+import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.tabs.TabLayout
+import com.google.android.material.color.MaterialColors
+import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -119,12 +127,34 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.report_expense_summary),
             getString(R.string.report_expense_summary_hint),
         ) { shell.openBookReport(BookReportKind.EXPENSE_SUMMARY) }
+        if (PosApi.signedIn && PosApi.isAdmin) {
+            Sections.row(
+                business,
+                R.drawable.ic_nav_books,
+                getString(R.string.report_other_income),
+                getString(R.string.business_other_income_subtitle),
+            ) { showOtherIncomeTransactions() }
+            Sections.row(
+                business,
+                R.drawable.ic_nav_books,
+                getString(R.string.expense_categories_title),
+                getString(R.string.expense_categories_subtitle),
+            ) { showExpenseCategories() }
+        }
         Sections.row(
             business,
             R.drawable.ic_nav_stock,
             getString(R.string.report_stock_summary),
             getString(R.string.report_stock_summary_hint),
         ) { shell.openBookReport(BookReportKind.STOCK_SUMMARY) }
+        if (PosApi.signedIn) {
+            Sections.row(
+                business,
+                R.drawable.ic_nav_stock,
+                getString(R.string.godown_management_title),
+                getString(R.string.godown_management_subtitle),
+            ) { showStockLocations() }
+        }
         Sections.row(
             business,
             R.drawable.ic_nav_stock,
@@ -166,6 +196,71 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 getString(R.string.bank_accounts_title),
                 getString(R.string.bank_accounts_subtitle),
             ) { shell.openBankAccounts() }
+            Sections.row(
+                cash,
+                R.drawable.ic_nav_books,
+                getString(R.string.report_loan_accounts),
+                getString(R.string.business_loan_accounts_subtitle),
+            ) {
+                showAdminReadOnlyList(
+                    titleRes = R.string.report_loan_accounts,
+                    loadingRes = R.string.business_loans_loading,
+                    errorRes = R.string.business_loans_error,
+                    emptyTitleRes = R.string.business_loans_empty_title,
+                    emptyBodyRes = R.string.business_loans_empty_body,
+                    fetch = { PosApi.fetchLoanAccounts() },
+                ) { parent, loan ->
+                    val rate = java.math.BigDecimal.valueOf(loan.annualRateBps.toLong(), 2)
+                        .stripTrailingZeros().toPlainString() + "%"
+                    val facts = listOfNotNull(
+                        getString(R.string.business_loan_principal, IndianNumberPolicy.currencyFromPaise(loan.principalPaise)),
+                        getString(R.string.business_loan_emi, IndianNumberPolicy.currencyFromPaise(loan.emiPaise)),
+                        getString(R.string.business_loan_terms, rate, loan.tenureMonths),
+                        loan.startedOn.takeIf(String::isNotBlank)?.let { IndianDatePolicy.display(it) },
+                        getString(if (loan.active) R.string.company_users_active else R.string.company_users_inactive),
+                    ).joinToString(" · ")
+                    Sections.row(
+                        parent,
+                        R.drawable.ic_nav_books,
+                        displayName(loan.lenderName),
+                        facts,
+                        IndianNumberPolicy.currencyFromPaise(loan.outstandingPrincipalPaise),
+                    )
+                }
+            }
+            Sections.row(
+                cash,
+                R.drawable.ic_nav_books,
+                getString(R.string.report_fixed_assets),
+                getString(R.string.business_fixed_assets_subtitle),
+            ) {
+                showAdminReadOnlyList(
+                    titleRes = R.string.report_fixed_assets,
+                    loadingRes = R.string.business_assets_loading,
+                    errorRes = R.string.business_assets_error,
+                    emptyTitleRes = R.string.business_assets_empty_title,
+                    emptyBodyRes = R.string.business_assets_empty_body,
+                    fetch = { PosApi.fetchFixedAssets() },
+                ) { parent, asset ->
+                    val facts = listOfNotNull(
+                        displayName(asset.category),
+                        asset.purchasedOn.takeIf(String::isNotBlank)?.let { IndianDatePolicy.display(it) },
+                        getString(R.string.business_asset_life, asset.usefulLifeYears),
+                        getString(
+                            R.string.business_asset_accumulated_depreciation,
+                            IndianNumberPolicy.currencyFromPaise(asset.accumulatedDepreciationPaise),
+                        ),
+                        getString(if (asset.active) R.string.company_users_active else R.string.company_users_inactive),
+                    ).joinToString(" · ")
+                    Sections.row(
+                        parent,
+                        R.drawable.ic_nav_books,
+                        displayName(asset.assetName),
+                        facts,
+                        IndianNumberPolicy.currencyFromPaise(asset.costPaise),
+                    )
+                }
+            }
         }
         Sections.row(
             cash,
@@ -490,7 +585,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             if (!isAdded) return@launch
             if (saved) {
-                Toast.makeText(requireContext(), R.string.company_export_saved, Toast.LENGTH_LONG).show()
+                Sections.success(b.root, getString(R.string.company_export_saved))
             } else {
                 showCompanyExportMessage(R.string.company_export_save_failed)
             }
@@ -542,11 +637,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         PosApi.login(companyCode, username, password)
                     }) {
                         is PosApi.LoginResult.SignedIn -> {
-                            Toast.makeText(
-                                requireContext(),
-                                getString(R.string.login_success, result.session.username),
-                                Toast.LENGTH_SHORT,
-                            ).show()
+                            Sections.success(b.root, getString(R.string.login_success, result.session.username))
                             dialog.dismiss()
                             onCompanyChanged(result.session.companyId)
                         }
@@ -655,11 +746,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         )
                     } else {
                         dialog.dismiss()
-                        Toast.makeText(
-                            requireContext(),
-                            getString(R.string.login_success, session.username),
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        Sections.success(b.root, getString(R.string.login_success, session.username))
                         onCompanyChanged(session.companyId)
                     }
                 }
@@ -758,7 +845,6 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         status.setText(PosApi.lastLoginError ?: getString(R.string.second_factor_totp_invalid))
                     } else {
                         dialog.dismiss()
-                        Toast.makeText(requireContext(), R.string.two_factor_enabled, Toast.LENGTH_SHORT).show()
                         val recoveryContext = requireContext()
                         val recoveryCodes = TextView(recoveryContext).apply {
                             text = codes.joinToString("\n")
@@ -770,7 +856,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                 recoveryContext.dp(12), recoveryContext.dp(14))
                             background = recoveryContext.getDrawable(R.drawable.panel_background)
                         }
-                        MaterialAlertDialogBuilder(recoveryContext)
+                        val recoveryDialog = MaterialAlertDialogBuilder(recoveryContext)
                             .setTitle(R.string.two_factor_recovery_title)
                             .setView(dialogSecurityTile(
                                 recoveryContext,
@@ -779,7 +865,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                 recoveryCodes,
                             ))
                             .setPositiveButton(R.string.close, null)
-                            .show()
+                            .create()
+                        recoveryDialog.setOnDismissListener {
+                            view?.let { Sections.success(it, getString(R.string.two_factor_enabled)) }
+                        }
+                        recoveryDialog.show()
                     }
                 }
             }
@@ -1056,11 +1146,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     if (session == null) {
                         status.setText(PosApi.lastLoginError ?: getString(R.string.signup_failed))
                     } else {
-                        Toast.makeText(
-                            requireContext(),
-                            getString(R.string.login_success, session.username),
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        Sections.success(b.root, getString(R.string.login_success, session.username))
                         dialog.dismiss()
                         onCompanyChanged(session.companyId)
                     }
@@ -1072,6 +1158,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun showCreateCompany() {
         val content = DialogCompanyCreateBinding.inflate(layoutInflater)
+        content.companyLegalName.titleCaseOnBlur()
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.company_create_title)
             .setView(content.root)
@@ -1099,11 +1186,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         PosApi.createCompany(code, legalName, username, password)
                     }
                     if (session != null) {
-                        Toast.makeText(
-                            requireContext(),
-                            getString(R.string.login_success, session.username),
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        Sections.success(b.root, getString(R.string.login_success, session.username))
                         dialog.dismiss()
                         onCompanyChanged(session.companyId)
                     } else {
@@ -1133,7 +1216,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         PosDb.switchCatalogScope(appContext, null)
                     }
                     companyProfile = null
-                    Toast.makeText(requireContext(), R.string.login_signed_out_toast, Toast.LENGTH_SHORT).show()
+                    Sections.success(b.root, getString(R.string.login_signed_out_toast))
                     render()
                 }
             }
@@ -1150,25 +1233,319 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 .show()
             return
         }
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.company_title)
-            .setMessage(R.string.company_loading)
-            .setPositiveButton(R.string.close, null)
-            .create()
-        dialog.show()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
-            if (!isAdded || !dialog.isShowing) return@launch
-            dialog.setMessage(
-                profile?.let {
+        if (!PosApi.isAdmin) {
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.company_title)
+                .setMessage(R.string.company_loading)
+                .setPositiveButton(R.string.close, null)
+                .create()
+            dialog.show()
+            viewLifecycleOwner.lifecycleScope.launch {
+                val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+                if (!isAdded || !dialog.isShowing) return@launch
+                dialog.setMessage(profile?.let {
                     getString(
                         R.string.company_details,
                         displayName(it.legalName.ifBlank { "Unnamed company" }),
                         it.companyCode ?: "—",
                         PosApi.currentUsername?.let(::displayName) ?: "—",
                     )
-                } ?: getString(R.string.company_unavailable),
+                } ?: getString(R.string.company_unavailable))
+            }
+            return
+        }
+
+        val context = requireContext()
+        val preview = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val tabs = TabLayout(context).apply {
+            addTab(newTab().setText(R.string.company_profile_tab_basic))
+            addTab(newTab().setText(R.string.company_profile_tab_business))
+        }
+        val tabPages = FrameLayout(context)
+        val basicDetails = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val businessDetails = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            visibility = View.GONE
+        }
+        tabPages.addView(basicDetails)
+        tabPages.addView(businessDetails)
+        preview.addView(tabs)
+        preview.addView(tabPages, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                basicDetails.visibility = if (tab.position == 0) View.VISIBLE else View.GONE
+                businessDetails.visibility = if (tab.position == 1) View.VISIBLE else View.GONE
+            }
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
+        val card = MaterialCardView(context).apply {
+            radius = dp(20).toFloat()
+            cardElevation = dp(2).toFloat()
+            setCardBackgroundColor(ContextCompat.getColorStateList(context, R.color.color_surface_container))
+        }
+        val cardBody = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+        }
+        val identity = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val logo = TextView(context).apply {
+            gravity = android.view.Gravity.CENTER
+            textSize = 20f
+            setTextColor(ContextCompat.getColorStateList(context, R.color.color_text_on_brand))
+            background = ContextCompat.getDrawable(context, R.drawable.product_photo_background)
+            setBackgroundTintList(ContextCompat.getColorStateList(context, R.color.color_brand_navy))
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        }
+        val identityText = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        val title = TextView(context).apply { setTextAppearance(R.style.TextAppearance_Hisab_Title) }
+        val code = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+        }
+        identityText.addView(title)
+        identityText.addView(code)
+        identity.addView(logo)
+        identity.addView(identityText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        cardBody.addView(identity)
+        val details = TextView(context).apply {
+            setPadding(0, dp(18), 0, 0)
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
+        }
+        val cardReadiness = TextView(context).apply {
+            setPadding(0, dp(16), 0, dp(6))
+            setTextAppearance(R.style.TextAppearance_Hisab_Title)
+            setText(R.string.business_card_readiness_loading)
+            contentDescription = getString(R.string.business_card_readiness_loading)
+        }
+        val cardReadinessProgress = android.widget.ProgressBar(
+            context,
+            null,
+            android.R.attr.progressBarStyleHorizontal,
+        ).apply {
+            max = 100
+            progress = 0
+            contentDescription = getString(R.string.business_card_readiness_loading)
+        }
+        val cardTip = TextView(context).apply {
+            setPadding(0, dp(6), 0, 0)
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+        }
+        cardBody.addView(details)
+        card.addView(cardBody)
+        basicDetails.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        basicDetails.addView(cardReadiness)
+        basicDetails.addView(cardReadinessProgress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(8)))
+        basicDetails.addView(cardTip)
+        val showGstin = CheckBox(context).apply {
+            setText(R.string.business_card_show_gstin)
+            isEnabled = false
+            setPadding(0, dp(8), 0, 0)
+        }
+        basicDetails.addView(showGstin)
+        val loading = TextView(context).apply {
+            setText(R.string.company_loading)
+            setPadding(0, dp(12), 0, dp(4))
+        }
+        basicDetails.addView(loading)
+
+        val companyCodeValue = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
+        }
+        val gstinValue = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_primary))
+        }
+        fun addBusinessFact(label: Int, value: TextView) {
+            val fact = MaterialCardView(context).apply {
+                radius = dp(14).toFloat()
+                cardElevation = 0f
+                setCardBackgroundColor(ContextCompat.getColorStateList(context, R.color.color_surface_container))
+            }
+            val content = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+            }
+            content.addView(TextView(context).apply {
+                setText(label)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+            })
+            content.addView(value)
+            fact.addView(content)
+            businessDetails.addView(fact, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(8)
+            })
+        }
+        addBusinessFact(R.string.company_profile_company_code, companyCodeValue)
+        addBusinessFact(R.string.company_profile_gstin, gstinValue)
+
+        var profile: PosApi.BusinessCardProfile? = null
+        fun renderCard() {
+            val data = profile
+            if (data == null) {
+                title.setText(R.string.company_title)
+                code.text = ""
+                logo.text = "H"
+                details.setText(R.string.company_unavailable)
+                companyCodeValue.setText(R.string.company_unavailable)
+                gstinValue.setText(R.string.company_unavailable)
+                showGstin.isEnabled = false
+                cardReadiness.setText(R.string.business_card_readiness_loading)
+                cardReadinessProgress.progress = 0
+                cardTip.setText(R.string.business_card_readiness_unavailable)
+                loading.visibility = View.GONE
+                return
+            }
+            val name = displayName(data.legalName.ifBlank { "Unnamed company" })
+            title.text = name
+            logo.text = name.firstOrNull()?.uppercaseChar()?.toString() ?: "H"
+            code.text = data.companyCode?.let { getString(R.string.company_code_label, it) }.orEmpty()
+            companyCodeValue.text = data.companyCode?.takeIf(String::isNotBlank)
+                ?: getString(R.string.company_profile_not_set)
+            gstinValue.text = data.gstin?.takeIf(String::isNotBlank)
+                ?: getString(R.string.company_profile_not_set)
+            details.text = listOfNotNull(
+                data.phone?.let { getString(R.string.business_card_phone, it) },
+                data.address?.let { getString(R.string.business_card_address, it) },
+                data.gstin?.takeIf { showGstin.isChecked }?.let { getString(R.string.business_card_gstin, it) },
+            ).joinToString("\n").ifBlank { getString(R.string.business_card_no_contact_details) }
+            showGstin.isEnabled = !data.gstin.isNullOrBlank()
+            val completion = listOf(data.legalName, data.phone.orEmpty(), data.address.orEmpty())
+                .count(String::isNotBlank) * 100 / 3
+            cardReadiness.text = getString(R.string.business_card_readiness, completion)
+            cardReadiness.contentDescription = cardReadiness.text
+            cardReadinessProgress.progress = completion
+            cardTip.setText(
+                if (completion == 100) R.string.business_card_ready_tip
+                else R.string.business_card_incomplete_tip,
             )
+            loading.visibility = View.GONE
+        }
+        showGstin.setOnCheckedChangeListener { _, _ -> renderCard() }
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.business_card_title)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(preview) })
+            .setPositiveButton(R.string.business_card_share, null)
+            .setNeutralButton(R.string.business_card_edit, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).apply {
+                isEnabled = false
+                setOnClickListener {
+                    if (profile == null) return@setOnClickListener
+                    tabs.getTabAt(0)?.select()
+                    card.post {
+                        if (!isAdded || !dialog.isShowing) return@post
+                        val title = getString(R.string.business_card_share)
+                        if (!BusinessCardImageShare.share(context, card, title)) {
+                            Snackbar.make(b.root, R.string.business_card_share_failed, Snackbar.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).apply {
+                isEnabled = profile != null
+                setOnClickListener {
+                    val data = profile ?: return@setOnClickListener
+                    val fields = LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(20), dp(8), dp(20), dp(4))
+                    }
+                    fun addField(label: Int, value: String, type: Int = android.text.InputType.TYPE_CLASS_TEXT): TextInputEditText {
+                        val input = TextInputLayout(context).apply { hint = getString(label) }
+                        val edit = TextInputEditText(context).apply {
+                            setText(value)
+                            inputType = type
+                            isSingleLine = type != android.text.InputType.TYPE_CLASS_TEXT
+                        }
+                        input.addView(edit)
+                        fields.addView(input, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(8)
+                        })
+                        return edit
+                    }
+                    val name = addField(
+                        R.string.business_card_legal_name,
+                        displayName(data.legalName),
+                        android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS,
+                    )
+                    name.titleCaseOnBlur()
+                    val phone = addField(R.string.business_card_phone_field, data.phone.orEmpty(), android.text.InputType.TYPE_CLASS_PHONE)
+                    val address = addField(R.string.business_card_address_field, data.address.orEmpty())
+                    val editor = MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.business_card_edit)
+                        .setView(androidx.core.widget.NestedScrollView(context).apply { addView(fields) })
+                        .setPositiveButton(R.string.save, null)
+                        .setNegativeButton(R.string.cancel, null)
+                        .create()
+                    editor.setOnShowListener {
+                        editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                            val newName = displayName(name.text?.toString().orEmpty()).trim()
+                            if (newName.isBlank()) {
+                                name.error = getString(R.string.business_card_name_required)
+                                return@setOnClickListener
+                            }
+                            editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    PosApi.updateBusinessCardProfile(
+                                        newName,
+                                        phone.text?.toString().orEmpty(),
+                                        address.text?.toString().orEmpty(),
+                                    )
+                                }
+                                if (!isAdded || !editor.isShowing) return@launch
+                                when (result) {
+                                    PosApi.WriteResult.Ok -> {
+                                        profile = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+                                        if (isAdded && dialog.isShowing) {
+                                            renderCard()
+                                            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = profile != null
+                                            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = profile != null
+                                        }
+                                        editor.dismiss()
+                                        Sections.success(requireView(), getString(R.string.business_card_saved))
+                                    }
+                                    else -> {
+                                        editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                        val message = (result as? PosApi.WriteResult.Rejected)?.message
+                                            ?: getString(R.string.business_card_save_failed)
+                                        MaterialAlertDialogBuilder(context)
+                                            .setMessage(message)
+                                            .setPositiveButton(R.string.close, null)
+                                            .show()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    editor.show()
+                }
+            }
+        }
+        dialog.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            profile = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+            if (!isAdded || !dialog.isShowing) return@launch
+            renderCard()
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = profile != null
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = profile != null
         }
     }
 
@@ -1182,9 +1559,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val usersScroll = androidx.core.widget.NestedScrollView(context).apply {
             addView(content)
         }
+        val usersRefresh = SwipeRefreshLayout(context).apply {
+            addView(usersScroll)
+            setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+        }
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.company_users_title)
-            .setView(usersScroll)
+            .setView(usersRefresh)
             .setPositiveButton(R.string.company_users_add, null)
             .setNegativeButton(R.string.close, null)
             .create()
@@ -1197,40 +1578,47 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             })
         }
 
+        var loadGeneration = 0L
         fun loadUsers() {
+            val generation = ++loadGeneration
             loading()
             viewLifecycleOwner.lifecycleScope.launch {
-                val users = withContext(Dispatchers.IO) { PosApi.fetchCompanyUsers() }
-                if (!isAdded || !dialog.isShowing) return@launch
-                content.removeAllViews()
-                if (users == null) {
-                    content.addView(TextView(context).apply {
-                        setText(R.string.company_users_error)
-                        setPadding(0, dp(12), 0, dp(8))
-                    })
-                    content.addView(android.widget.Button(context).apply {
-                        setText(R.string.company_users_retry)
-                        setOnClickListener { loadUsers() }
-                    })
-                    return@launch
-                }
-                if (users.isEmpty()) {
-                    content.addView(TextView(context).apply {
-                        setText(R.string.company_users_empty)
-                        setPadding(0, dp(12), 0, dp(12))
-                    })
-                    return@launch
-                }
-                users.forEach { companyUser ->
-                    val title = displayName(companyUser.displayName.ifBlank { companyUser.username })
-                    val role = displayName(companyUser.role)
-                    val state = getString(if (companyUser.active) R.string.company_users_active else R.string.company_users_inactive)
-                    val subtitle = "${companyUser.username} · $role · $state"
-                    Sections.row(content, R.drawable.ic_people, title, subtitle)
+                try {
+                    val users = withContext(Dispatchers.IO) { PosApi.fetchCompanyUsers() }
+                    if (!isAdded || !dialog.isShowing || generation != loadGeneration) return@launch
+                    content.removeAllViews()
+                    if (users == null) {
+                        content.addView(TextView(context).apply {
+                            setText(R.string.company_users_error)
+                            setPadding(0, dp(12), 0, dp(8))
+                        })
+                        content.addView(android.widget.Button(context).apply {
+                            setText(R.string.company_users_retry)
+                            setOnClickListener { loadUsers() }
+                        })
+                        return@launch
+                    }
+                    if (users.isEmpty()) {
+                        content.addView(TextView(context).apply {
+                            setText(R.string.company_users_empty)
+                            setPadding(0, dp(12), 0, dp(12))
+                        })
+                        return@launch
+                    }
+                    users.forEach { companyUser ->
+                        val title = displayName(companyUser.displayName.ifBlank { companyUser.username })
+                        val role = displayName(companyUser.role)
+                        val state = getString(if (companyUser.active) R.string.company_users_active else R.string.company_users_inactive)
+                        val subtitle = "${companyUser.username} · $role · $state"
+                        Sections.row(content, R.drawable.ic_people, title, subtitle)
+                    }
+                } finally {
+                    if (generation == loadGeneration) usersRefresh.isRefreshing = false
                 }
             }
         }
 
+        usersRefresh.setOnRefreshListener { loadUsers() }
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 showCreateCompanyUser { loadUsers() }
@@ -1259,6 +1647,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         )
         val username = usernameField.second
         val displayNameInput = displayNameField.second
+        displayNameInput.titleCaseOnBlur()
         val password = passwordField.second
         val availableRoles = buildList {
             add("sales")
@@ -1322,7 +1711,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             dialog.dismiss()
-                            Toast.makeText(requireContext(), R.string.company_user_created, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.company_user_created))
                             onCreated()
                         }
                         is PosApi.WriteResult.NotSignedIn -> status.setText(R.string.parties_not_signed_in)
@@ -1437,12 +1826,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         companyProfile = null
                         dialog.dismiss()
                         if (!isAdded) return@launch
-                        Toast.makeText(
-                            requireContext(),
-                            if (result.imageCleanupPending) R.string.company_delete_success_images_pending
-                            else R.string.company_delete_success,
-                            Toast.LENGTH_LONG,
-                        ).show()
+                        Sections.success(b.root, getString(if (result.imageCleanupPending) R.string.company_delete_success_images_pending else R.string.company_delete_success))
                         render()
                     } else {
                         if (!isAdded) return@launch
@@ -1490,6 +1874,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             return
         }
         val content = DialogUpiSettingsBinding.inflate(layoutInflater)
+        content.upiName.titleCaseOnBlur()
         // Pre-fill from the server's current value.
         viewLifecycleOwner.lifecycleScope.launch {
             val current = withContext(Dispatchers.IO) { PosApi.fetchMerchantUpi() }
@@ -1507,7 +1892,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val vpa = content.upiVpa.text?.toString()?.trim().orEmpty()
-                val name = content.upiName.text?.toString()?.trim().orEmpty()
+                val name = displayName(content.upiName.text?.toString().orEmpty()).trim()
                 if (!vpaShape.matches(vpa)) {
                     content.upiStatus.visibility = View.VISIBLE
                     content.upiStatus.setText(R.string.business_upi_invalid)
@@ -1517,7 +1902,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val ok = withContext(Dispatchers.IO) { PosApi.updateMerchantUpi(vpa, name) }
                     if (ok) {
                         merchantUpiVpa = vpa
-                        Toast.makeText(requireContext(), R.string.business_upi_saved, Toast.LENGTH_SHORT).show()
+                        Sections.success(b.root, getString(R.string.business_upi_saved))
                         dialog.dismiss()
                         render()
                     } else {
@@ -1532,48 +1917,451 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     // --- F44: firm switching ---------------------------------------------
 
+    private fun <T> showAdminReadOnlyList(
+        titleRes: Int,
+        loadingRes: Int,
+        errorRes: Int,
+        emptyTitleRes: Int,
+        emptyBodyRes: Int,
+        fetch: () -> List<T>?,
+        renderRow: (LinearLayout, T) -> Unit,
+    ) {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val refresh = SwipeRefreshLayout(context).apply {
+            addView(scroll)
+            setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(titleRes)
+            .setView(refresh)
+            .setPositiveButton(R.string.close, null)
+            .create()
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
+        var generation = 0L
+        lateinit var load: () -> Unit
+
+        fun showMessage(message: Int, retry: Boolean = false) {
+            rows.removeAllViews()
+            Sections.empty(rows, R.drawable.ic_cloud, getString(titleRes), getString(message))
+            if (retry) Sections.row(
+                rows,
+                R.drawable.ic_cloud,
+                getString(R.string.company_users_retry),
+                onClick = { load.invoke() },
+            )
+        }
+
+        load = {
+            val request = ++generation
+            showMessage(loadingRes)
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val result = withContext(Dispatchers.IO) { fetch() }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (requestCompanyId != PosApi.currentCompanyId ||
+                        requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin
+                    ) {
+                        dialog.dismiss()
+                    } else if (result == null) {
+                        showMessage(errorRes, retry = true)
+                    } else {
+                        rows.removeAllViews()
+                        if (result.isEmpty()) {
+                            Sections.empty(rows, R.drawable.ic_nav_books, getString(emptyTitleRes), getString(emptyBodyRes))
+                        } else {
+                            result.forEach { item -> renderRow(rows, item) }
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isAdded && dialog.isShowing && request == generation) {
+                        showMessage(errorRes, retry = true)
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+
+        refresh.setOnRefreshListener { load() }
+        dialog.show()
+        load()
+    }
+
+    private fun showOtherIncomeTransactions() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val refresh = SwipeRefreshLayout(context).apply {
+            addView(scroll)
+            setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.report_other_income)
+            .setView(refresh)
+            .setPositiveButton(R.string.close, null)
+            .create()
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
+        var generation = 0L
+        lateinit var loadTransactions: () -> Unit
+
+        fun showMessage(message: Int, retry: Boolean = false) {
+            rows.removeAllViews()
+            Sections.empty(rows, R.drawable.ic_cloud, getString(R.string.report_other_income), getString(message))
+            if (retry) {
+                Sections.row(
+                    rows,
+                    R.drawable.ic_cloud,
+                    getString(R.string.company_users_retry),
+                    onClick = { loadTransactions.invoke() },
+                )
+            }
+        }
+
+        fun renderTransactions(transactions: List<PosApi.OtherIncomeTransaction>) {
+            rows.removeAllViews()
+            if (transactions.isEmpty()) {
+                Sections.empty(
+                    rows,
+                    R.drawable.ic_nav_books,
+                    getString(R.string.business_other_income_empty_title),
+                    getString(R.string.business_other_income_empty_body),
+                )
+                return
+            }
+            transactions.forEach { transaction ->
+                val subtitle = transaction.narration.ifBlank { transaction.clientRef }
+                Sections.row(
+                    rows,
+                    R.drawable.ic_nav_books,
+                    "${IndianDatePolicy.display(transaction.date)} · ${displayName(transaction.mode)}",
+                    subtitle,
+                    IndianNumberPolicy.currencyFromPaise(transaction.amountPaise),
+                )
+            }
+        }
+
+        loadTransactions = {
+            val request = ++generation
+            showMessage(R.string.business_other_income_loading)
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val transactions = withContext(Dispatchers.IO) {
+                        PosApi.fetchOtherIncomeTransactions()
+                    }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (requestCompanyId != PosApi.currentCompanyId ||
+                        requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin
+                    ) {
+                        dialog.dismiss()
+                    } else if (transactions == null) {
+                        showMessage(R.string.business_other_income_error, retry = true)
+                    } else {
+                        renderTransactions(transactions)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isAdded && dialog.isShowing && request == generation) {
+                        showMessage(R.string.business_other_income_error, retry = true)
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+
+        refresh.setOnRefreshListener { loadTransactions() }
+        dialog.show()
+        loadTransactions()
+    }
+
+    private fun showExpenseCategories() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        showAdminReadOnlyList(
+            titleRes = R.string.expense_categories_title,
+            loadingRes = R.string.expense_categories_loading,
+            errorRes = R.string.expense_categories_error,
+            emptyTitleRes = R.string.expense_categories_empty_title,
+            emptyBodyRes = R.string.expense_categories_empty_body,
+            fetch = { PosApi.fetchExpenseCategories() },
+        ) { parent, category ->
+            val details = getString(
+                if (category.active) R.string.expense_category_active else R.string.expense_category_inactive,
+            ) + " · ${category.accountCode}"
+            Sections.row(parent, R.drawable.ic_nav_books, displayName(category.name), details) {
+                showAdminReadOnlyList(
+                    titleRes = R.string.expense_category_transactions_title,
+                    loadingRes = R.string.expense_category_transactions_loading,
+                    errorRes = R.string.expense_category_transactions_error,
+                    emptyTitleRes = R.string.expense_category_transactions_empty_title,
+                    emptyBodyRes = R.string.expense_category_transactions_empty_body,
+                    fetch = { PosApi.fetchExpenseTransactions(category.id) },
+                ) { transactionRows, transaction ->
+                    val subtitle = transaction.narration.ifBlank { transaction.clientRef }
+                    Sections.row(
+                        transactionRows,
+                        R.drawable.ic_nav_books,
+                        "${IndianDatePolicy.display(transaction.date)} · ${displayName(transaction.mode)}",
+                        subtitle,
+                        IndianNumberPolicy.currencyFromPaise(transaction.amountPaise),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showStockLocations() {
+        if (!PosApi.signedIn) return
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val refresh = SwipeRefreshLayout(context).apply {
+            addView(scroll)
+            setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+        }
+        val canAdd = PosApi.canWriteInventory
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.godown_management_title)
+            .setView(refresh)
+            .setPositiveButton(if (canAdd) R.string.godown_add_action else R.string.close, null)
+            .setNegativeButton(if (canAdd) R.string.close else 0, null)
+            .create()
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
+        var generation = 0L
+        lateinit var loadLocations: () -> Unit
+
+        fun showMessage(message: Int, retry: Boolean = false) {
+            rows.removeAllViews()
+            rows.addView(TextView(context).apply {
+                setText(message)
+                setPadding(dp(4), dp(16), dp(4), dp(16))
+                setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            })
+            if (retry) rows.addView(android.widget.Button(context).apply {
+                setText(R.string.company_users_retry)
+                setOnClickListener { loadLocations.invoke() }
+            })
+        }
+
+        fun renderLocations(locations: List<PosApi.StockLocation>) {
+            rows.removeAllViews()
+            if (locations.isEmpty()) {
+                showMessage(R.string.godown_management_empty)
+                return
+            }
+            locations.forEach { location ->
+                Sections.row(
+                    rows,
+                    R.drawable.ic_nav_stock,
+                    displayName(location.name),
+                    getString(if (location.active) R.string.godown_active else R.string.godown_inactive),
+                )
+            }
+        }
+
+        loadLocations = {
+            val request = ++generation
+            showMessage(R.string.godown_management_loading)
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val locations = withContext(Dispatchers.IO) { PosApi.fetchStockLocations() }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (requestCompanyId != PosApi.currentCompanyId ||
+                        requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn
+                    ) {
+                        showMessage(R.string.godown_management_error, retry = true)
+                    } else if (locations == null) {
+                        showMessage(R.string.godown_management_error, retry = true)
+                    } else {
+                        renderLocations(locations)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isAdded && dialog.isShowing && request == generation) {
+                        showMessage(R.string.godown_management_error, retry = true)
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+
+        refresh.setOnRefreshListener { loadLocations() }
+        dialog.setOnShowListener {
+            if (canAdd) dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val fieldLayout = TextInputLayout(context).apply { hint = getString(R.string.godown_name_hint) }
+                val field = TextInputEditText(context).apply {
+                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                    setSingleLine(true)
+                }
+                field.titleCaseOnBlur()
+                fieldLayout.addView(field)
+                val editor = MaterialAlertDialogBuilder(context)
+                    .setTitle(R.string.godown_add_action)
+                    .setView(fieldLayout)
+                    .setPositiveButton(R.string.save, null)
+                    .setNegativeButton(R.string.cancel, null)
+                    .create()
+                editor.setOnShowListener {
+                    editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val name = displayName(field.text?.toString().orEmpty()).trim()
+                        if (name.isBlank()) {
+                            fieldLayout.error = getString(R.string.godown_name_required)
+                            return@setOnClickListener
+                        }
+                        fieldLayout.error = null
+                        editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            when (val result = withContext(Dispatchers.IO) {
+                                PosApi.createStockLocation(name)
+                            }) {
+                                PosApi.WriteResult.Ok -> {
+                                    editor.dismiss()
+                                    Sections.success(b.root, getString(R.string.godown_added))
+                                    loadLocations()
+                                }
+                                PosApi.WriteResult.NotSignedIn -> {
+                                    editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                    fieldLayout.error = getString(R.string.parties_not_signed_in)
+                                }
+                                PosApi.WriteResult.NetworkError -> {
+                                    editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                    fieldLayout.error = getString(R.string.parties_network_error)
+                                }
+                                is PosApi.WriteResult.Rejected -> {
+                                    editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                                    fieldLayout.error = result.message
+                                }
+                            }
+                        }
+                    }
+                }
+                editor.show()
+            }
+        }
+        dialog.show()
+        loadLocations()
+    }
+
     private fun showFirmSwitcher() {
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val refresh = SwipeRefreshLayout(context).apply {
+            addView(scroll)
+            setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+        }
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.firm_switch_dialog_title)
-            .setMessage(R.string.firm_switch_loading)
-            .setPositiveButton(R.string.firm_link_action, null) // set below to keep open
+            .setView(refresh)
+            .setPositiveButton(R.string.firm_link_action, null)
             .setNegativeButton(R.string.close, null)
             .create()
-        dialog.show()
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-            dialog.dismiss()
-            showLinkCompany()
+        var generation = 0L
+        val requestSessionId = PosApi.customerLookupSessionId
+        lateinit var loadCompanies: () -> Unit
+        fun showMessage(message: Int, retry: Boolean = false) {
+            rows.removeAllViews()
+            rows.addView(TextView(context).apply {
+                setText(message)
+                setPadding(dp(4), dp(16), dp(4), dp(16))
+                setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            })
+            if (retry) rows.addView(android.widget.Button(context).apply {
+                setText(R.string.company_users_retry)
+                setOnClickListener { loadCompanies.invoke() }
+            })
         }
-        viewLifecycleOwner.lifecycleScope.launch {
-            val companies = withContext(Dispatchers.IO) { PosApi.fetchLinkedCompanies() }
-            if (!isAdded || !dialog.isShowing) return@launch
-            if (companies == null) {
-                dialog.setMessage(getString(R.string.firm_switch_load_failed))
-                return@launch
+        fun renderCompanies(companies: List<PosApi.LinkedCompany>) {
+            rows.removeAllViews()
+            if (companies.isEmpty()) {
+                showMessage(R.string.firm_switch_no_companies)
+                return
             }
-            dialog.setMessage(
-                if (companies.isEmpty()) getString(R.string.firm_switch_load_failed)
-                else companies.joinToString("\n\n") { c ->
-                    val tag = if (c.current) " (${getString(R.string.firm_switch_current)})" else ""
-                    "${c.companyName ?: c.companyCode ?: c.companyId}$tag\n${c.companyCode ?: ""} · ${c.username}"
-                },
-            )
-            // A simple picker, consistent with StockFragment.showAdjustPicker: a
-            // row-per-item list rather than a second custom layout for one dialog.
-            val switchable = companies.filterNot { it.current }
-            if (switchable.isNotEmpty()) {
-                dialog.setOnShowListener { } // no-op; button already wired above
+            companies.forEach { company ->
+                val companyLabel = company.companyName?.takeIf(String::isNotBlank)?.let(::displayName)
+                    ?: company.companyCode ?: company.companyId
+                val title = if (company.current) {
+                    "$companyLabel · ${getString(R.string.firm_switch_current)}"
+                } else {
+                    companyLabel
+                }
+                val subtitle = listOfNotNull(
+                    company.companyCode?.takeIf(String::isNotBlank),
+                    company.username.takeIf(String::isNotBlank),
+                ).joinToString(" · ")
+                Sections.row(
+                    rows,
+                    R.drawable.ic_people,
+                    title,
+                    subtitle,
+                    onClick = if (company.current) null else ({
+                        dialog.dismiss()
+                        doSwitchCompany(company)
+                    }),
+                )
+            }
+        }
+        loadCompanies = {
+            val request = ++generation
+            showMessage(R.string.firm_switch_loading)
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val companies = withContext(Dispatchers.IO) { PosApi.fetchLinkedCompanies() }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (requestSessionId != PosApi.customerLookupSessionId) {
+                        showMessage(R.string.firm_switch_load_failed, retry = true)
+                    } else if (companies == null) {
+                        showMessage(R.string.firm_switch_load_failed, retry = true)
+                    } else {
+                        renderCompanies(companies)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (isAdded && dialog.isShowing && request == generation) {
+                        showMessage(R.string.firm_switch_load_failed, retry = true)
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+        refresh.setOnRefreshListener { loadCompanies.invoke() }
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 dialog.dismiss()
-                MaterialAlertDialogBuilder(requireContext())
-                    .setTitle(R.string.firm_switch_dialog_title)
-                    .setItems(
-                        switchable.map { "${it.companyName ?: it.companyCode ?: it.companyId} · ${it.username}" }.toTypedArray(),
-                    ) { _, which -> doSwitchCompany(switchable[which]) }
-                    .setNeutralButton(R.string.firm_link_action) { _, _ -> showLinkCompany() }
-                    .setNegativeButton(R.string.close, null)
-                    .show()
+                showLinkCompany()
             }
         }
+        dialog.show()
+        loadCompanies.invoke()
     }
 
     private fun doSwitchCompany(target: PosApi.LinkedCompany) {
@@ -1587,7 +2375,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             if (!isAdded) return@launch
             progress.dismiss()
             if (session != null) {
-                Toast.makeText(requireContext(), getString(R.string.login_success, session.username), Toast.LENGTH_SHORT).show()
+                Sections.success(b.root, getString(R.string.login_success, session.username))
                 onCompanyChanged(session.companyId)
             } else {
                 MaterialAlertDialogBuilder(requireContext())
@@ -1627,7 +2415,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val result = withContext(Dispatchers.IO) { PosApi.linkCompany(code, username, password) }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Toast.makeText(requireContext(), R.string.firm_link_success, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.firm_link_success))
                             dialog.dismiss()
                         }
                         is PosApi.WriteResult.NotSignedIn ->
@@ -1679,7 +2467,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val result = withContext(Dispatchers.IO) { PosApi.updateInvoiceNumbering(series, serviceSeries) }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Toast.makeText(requireContext(), R.string.invoice_numbering_saved, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.invoice_numbering_saved))
                             dialog.dismiss()
                         }
                         is PosApi.WriteResult.NotSignedIn ->
@@ -1745,7 +2533,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     if (!isAdded || !dialog.isShowing) return@launch
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Toast.makeText(requireContext(), R.string.settings_invoice_print_saved, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.settings_invoice_print_saved))
                             dialog.dismiss()
                         }
                         is PosApi.WriteResult.NotSignedIn -> {
@@ -1784,45 +2572,82 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     // --- F35: recycle bin (deactivated parties) -----------------------------
 
     private fun showRecycleBin() {
-        val dialog = MaterialAlertDialogBuilder(requireContext())
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply { addView(rows) }
+        val refresh = SwipeRefreshLayout(context).apply {
+            addView(scroll)
+            setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.recycle_bin_dialog_title)
-            .setMessage(R.string.recycle_bin_loading)
+            .setView(refresh)
             .setPositiveButton(R.string.close, null)
             .create()
-        dialog.show()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val inactive = withContext(Dispatchers.IO) { PosApi.fetchInactiveParties() }
-            if (!isAdded || !dialog.isShowing) return@launch
-            if (inactive == null) {
-                dialog.setMessage(getString(R.string.recycle_bin_load_failed))
-                return@launch
+
+        fun showMessage(message: Int, retry: Boolean = false, onRetry: (() -> Unit)? = null) {
+            rows.removeAllViews()
+            rows.addView(TextView(context).apply {
+                setText(message)
+                setPadding(dp(4), dp(16), dp(4), dp(16))
+                setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            })
+            if (retry) {
+                rows.addView(android.widget.Button(context).apply {
+                    setText(R.string.company_users_retry)
+                    setOnClickListener { onRetry?.invoke() }
+                })
             }
-            if (inactive.isEmpty()) {
-                dialog.setMessage(getString(R.string.recycle_bin_empty))
-                return@launch
-            }
-            dialog.dismiss()
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.recycle_bin_dialog_title)
-            .setItems(inactive.map { "${displayName(it.name)} · ${it.code}" }.toTypedArray()) { _, which ->
-                    confirmRestoreParty(inactive[which])
-                }
-                .setNegativeButton(R.string.close, null)
-                .show()
         }
+
+        var generation = 0L
+        fun loadInactiveParties() {
+            val request = ++generation
+            showMessage(R.string.recycle_bin_loading)
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val inactive = withContext(Dispatchers.IO) { PosApi.fetchInactiveParties() }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    rows.removeAllViews()
+                    when {
+                        inactive == null -> showMessage(
+                            R.string.recycle_bin_load_failed,
+                            retry = true,
+                            onRetry = { loadInactiveParties() },
+                        )
+                        inactive.isEmpty() -> showMessage(R.string.recycle_bin_empty)
+                        else -> inactive.forEach { party ->
+                            Sections.row(rows, R.drawable.ic_people, displayName(party.name), party.code) {
+                                confirmRestoreParty(party) { loadInactiveParties() }
+                            }
+                        }
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+        refresh.setOnRefreshListener { loadInactiveParties() }
+        dialog.show()
+        loadInactiveParties()
     }
 
     fun openRecycleBin() = showRecycleBin()
 
-    private fun confirmRestoreParty(party: PosApi.Party) {
+    private fun confirmRestoreParty(party: PosApi.Party, onRestored: () -> Unit = {}) {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(displayName(party.name))
             .setPositiveButton(R.string.recycle_bin_restore_action) { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) { PosApi.restoreParty(party.id) }
                     when (result) {
-                        is PosApi.WriteResult.Ok ->
-                            Toast.makeText(requireContext(), R.string.recycle_bin_restored, Toast.LENGTH_SHORT).show()
+                        is PosApi.WriteResult.Ok -> {
+                            Sections.success(b.root, getString(R.string.recycle_bin_restored))
+                            onRestored()
+                        }
                         is PosApi.WriteResult.NotSignedIn ->
                             Toast.makeText(requireContext(), R.string.login_signed_out, Toast.LENGTH_SHORT).show()
                         is PosApi.WriteResult.NetworkError ->

@@ -33,6 +33,7 @@ import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.stock.StockItemExportPolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
@@ -53,6 +54,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private var selectedItemIds: Set<String> = emptySet()
     private var selectedBrowseValue: String? = null
     private var productStockFilter = 0
+    private var selectedLocationId: String? = null
+    private var locationStockCompanyId: String? = null
+    private var locationStockSnapshot: PosApi.ItemLocationStockSnapshot? = null
+    private var stockByLocationAndItem: Map<Pair<String, String>, Long> = emptyMap()
     private var catalogRefreshGeneration = 0L
     private var pendingCreateItemPhoto: Uri? = null
     private var createItemPhotoStatus: TextView? = null
@@ -108,17 +113,24 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         loaded = false
         b.header.headerTitle.setText(R.string.stock_title)
         b.header.headerSubtitle.setText(R.string.stock_subtitle)
+        b.header.catalogueFilter.isVisible = true
+        b.header.headerSettings.isVisible = true
+        b.header.headerMore.isVisible = true
+        b.header.headerSettings.setOnClickListener { shell.navigateTo(ShellDestination.MORE) }
+        b.header.headerMore.setOnClickListener { showStockQuickActions() }
         b.catalogueList.layoutManager = LinearLayoutManager(requireContext())
         b.catalogueList.adapter = adapter
+        configurePullToRefresh(b.catalogueRefresh) { refreshCatalog(showSuccess = false) }
         b.catalogueSearch.doAfterTextChanged { render() }
         b.catalogueSearchLayout.setStartIconOnClickListener { launchStockBarcodeScan() }
+        b.catalogueLocation.setOnClickListener { showLocationPicker() }
         b.filters.setOnCheckedStateChangeListener { _, _ ->
             selectedBrowseValue = null
             productStockFilter = 0
             adapter.clearSelection()
             render()
         }
-        b.catalogueFilter.setOnClickListener {
+        b.header.catalogueFilter.setOnClickListener {
             if (b.filters.checkedChipId == R.id.filter_products || b.filters.checkedChipId == R.id.filter_units) {
                 showProductStockFilter()
             } else {
@@ -176,6 +188,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.viewInactiveItems.isVisible = PosApi.canWriteInventory
         loaded = false
         empty(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
+        if (locationStockCompanyId != PosApi.currentCompanyId) {
+            locationStockCompanyId = PosApi.currentCompanyId
+            locationStockSnapshot = null
+            stockByLocationAndItem = emptyMap()
+            selectedLocationId = null
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val db = PosDb.get(requireContext())
@@ -183,6 +201,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     PosDb.switchCatalogScope(requireContext(), PosApi.currentCompanyId)
                 }
                 catalog = db.dao().products()
+                if (db.dao().pendingCount() > 0) {
+                    selectedLocationId = null
+                    locationStockSnapshot = null
+                    stockByLocationAndItem = emptyMap()
+                }
                 loaded = true
                 render()
                 val loadAction = catalogLoadAction(PosApi.configured, PosApi.signedIn)
@@ -210,6 +233,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     private fun render() {
         if (!loaded) return
+        updateLocationButton()
         val term = b.catalogueSearch.text?.toString().orEmpty().trim()
         val selectedTab = b.filters.checkedChipId
         if (selectedTab == R.id.filter_categories || selectedTab == R.id.filter_units) {
@@ -219,7 +243,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueGroupsScroll.isVisible = false
         b.catalogueGroupBack.isVisible = false
         b.catalogueList.isVisible = true
-        val shown = catalog.filter { item ->
+        val displayItems = catalogForSelectedLocation()
+        val shown = displayItems.filter { item ->
             val matchesKind = when (b.filters.checkedChipId) {
                 R.id.filter_products -> item.kind == "good"
                 R.id.filter_services -> item.kind == "service"
@@ -235,7 +260,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         adapter.submitList(shown)
         updateSelectionActions()
-        b.catalogueStatus.text = getString(R.string.stock_results, shown.size, catalog.size)
+        b.catalogueStatus.text = getString(R.string.stock_results, shown.size, displayItems.size)
         if (shown.isEmpty()) {
             empty(
                 getString(
@@ -258,6 +283,97 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
     }
 
+    private fun catalogForSelectedLocation(): List<ProductEntity> {
+        val locationId = selectedLocationId ?: return catalog
+        return catalog.map { item ->
+            if (item.kind != "good") item
+            else item.copy(stockMilli = stockByLocationAndItem[locationId to item.id] ?: 0L)
+        }
+    }
+
+    private fun updateLocationButton() {
+        b.catalogueLocation.isVisible = true
+        val selected = locationStockSnapshot?.locations?.firstOrNull { it.id == selectedLocationId }
+        b.catalogueLocation.text = selected?.let { displayName(it.name) }
+            ?: getString(R.string.stock_location_all_godowns)
+    }
+
+    private fun showLocationPicker() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val pendingCount = withContext(Dispatchers.IO) {
+                PosDb.get(requireContext()).dao().pendingCount()
+            }
+            if (!isAdded) return@launch
+            if (pendingCount > 0) {
+                Snackbar.make(b.root, R.string.stock_location_pending_sales, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            showLocationPickerForSyncedStock()
+        }
+    }
+
+    private fun showLocationPickerForSyncedStock() {
+        val snapshot = locationStockSnapshot
+        if (snapshot == null || locationStockCompanyId != PosApi.currentCompanyId) {
+            if (!PosApi.configured || !PosApi.signedIn) {
+                Snackbar.make(b.root, R.string.stock_location_unavailable, Snackbar.LENGTH_LONG).show()
+                return
+            }
+            b.catalogueLocation.isEnabled = false
+            b.catalogueLocation.setText(R.string.stock_location_loading)
+            val expectedCompany = PosApi.currentCompanyId
+            viewLifecycleOwner.lifecycleScope.launch {
+                val loadedSnapshot = withContext(Dispatchers.IO) {
+                    runCatching { PosApi.fetchItemLocationStockSnapshot() }.getOrNull()
+                }
+                if (!isAdded) return@launch
+                b.catalogueLocation.isEnabled = true
+                if (expectedCompany != PosApi.currentCompanyId) return@launch
+                val hasPendingSales = withContext(Dispatchers.IO) {
+                    PosDb.get(requireContext()).dao().pendingCount() > 0
+                }
+                if (hasPendingSales) {
+                    updateLocationButton()
+                    Snackbar.make(b.root, R.string.stock_location_pending_sales, Snackbar.LENGTH_LONG).show()
+                    return@launch
+                }
+                if (loadedSnapshot == null) {
+                    updateLocationButton()
+                    Snackbar.make(b.root, R.string.stock_location_unavailable, Snackbar.LENGTH_LONG).show()
+                    return@launch
+                }
+                locationStockCompanyId = expectedCompany
+                locationStockSnapshot = loadedSnapshot
+                stockByLocationAndItem = loadedSnapshot.items.associate { stock ->
+                    (stock.locationId to stock.itemId) to stock.quantityMilli
+                }
+                updateLocationButton()
+                showLocationPickerForSyncedStock()
+            }
+            return
+        }
+
+        val locations = snapshot.locations
+        val labels = buildList {
+            add(getString(R.string.stock_location_all_godowns))
+            locations.forEach { location ->
+                val name = displayName(location.name)
+                add(if (location.active) name else getString(R.string.stock_location_inactive, name))
+            }
+        }.toTypedArray()
+        val selectedIndex = selectedLocationId?.let { id -> locations.indexOfFirst { it.id == id } + 1 } ?: 0
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.stock_location_choose)
+            .setSingleChoiceItems(labels, selectedIndex) { dialog, which ->
+                selectedLocationId = locations.getOrNull(which - 1)?.id
+                adapter.clearSelection()
+                render()
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
     private fun renderBrowseGroups(selectedTab: Int, term: String) {
         adapter.clearSelection()
         b.itemSelectionActions.isVisible = false
@@ -268,7 +384,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             b.catalogueGroupBack.isVisible = true
             b.catalogueGroupBack.setText(if (isCategory) R.string.stock_browse_all_categories else R.string.stock_browse_all_units)
             b.catalogueList.isVisible = true
-            val rows = catalog.filter { item ->
+            val rows = catalogForSelectedLocation().filter { item ->
                 val matchesGroup = if (isCategory) CatalogBrowsePolicy.contains(chosen, item.category)
                     else item.kind == "good" && CatalogBrowsePolicy.contains(chosen, item.unit)
                 val matchesStock = when (productStockFilter) {
@@ -551,6 +667,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun refreshCatalog(showSuccess: Boolean = true) {
         if (!PosApi.configured) {
             Snackbar.make(b.root, R.string.stock_refresh_not_configured, Snackbar.LENGTH_LONG).show()
+            finishPullToRefresh()
             return
         }
 
@@ -560,19 +677,47 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val includeInactive = isShowingInactive
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts(includeInactive = includeInactive) }
+                val (fresh, locationSnapshot) = coroutineScope {
+                    val products = async(Dispatchers.IO) {
+                        PosApi.fetchProducts(includeInactive = includeInactive)
+                    }
+                    val locations = async(Dispatchers.IO) {
+                        if (includeInactive) null
+                        else runCatching { PosApi.fetchItemLocationStockSnapshot() }.getOrNull()
+                    }
+                    products.await() to locations.await()
+                }
                 if (generation == catalogRefreshGeneration && includeInactive == isShowingInactive) {
-                    if (!includeInactive) {
+                    val (displayCatalog, queueHasPendingSales) = if (!includeInactive) {
                         withContext(Dispatchers.IO) {
-                            PosDb.get(requireContext()).dao().replaceCatalog(fresh)
+                            val dao = PosDb.get(requireContext()).dao()
+                            val replaced = dao.replaceCatalogWhenSalesQueueIsClear(fresh)
+                            (if (replaced) fresh else dao.products()) to !replaced
+                        }
+                    } else {
+                        fresh to false
+                    }
+                    if (!includeInactive) {
+                        locationStockCompanyId = PosApi.currentCompanyId
+                        locationStockSnapshot = locationSnapshot
+                        stockByLocationAndItem = locationSnapshot?.items.orEmpty().associate { stock ->
+                            (stock.locationId to stock.itemId) to stock.quantityMilli
+                        }
+                        if (queueHasPendingSales) {
+                            selectedLocationId = null
+                            locationStockSnapshot = null
+                            stockByLocationAndItem = emptyMap()
+                        }
+                        if (selectedLocationId !in locationSnapshot?.locations.orEmpty().map { it.id }) {
+                            selectedLocationId = null
                         }
                     }
                     if (generation == catalogRefreshGeneration) {
-                        catalog = fresh
+                        catalog = displayCatalog
                         loaded = true
                         render()
                         if (showSuccess) {
-                            Snackbar.make(b.root, R.string.stock_refresh_success, Snackbar.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.stock_refresh_success))
                         }
                     }
                 }
@@ -582,11 +727,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 // Keep the last known cache visible. A failed refresh must not
                 // turn a usable offline catalogue into an empty screen.
                 if (generation == catalogRefreshGeneration) {
+                    if (selectedLocationId != null && locationStockSnapshot == null) {
+                        selectedLocationId = null
+                        updateLocationButton()
+                    }
                     render()
                     Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_LONG).show()
                 }
+            } finally {
+                if (generation == catalogRefreshGeneration) {
+                    b.refreshCatalog.isEnabled = true
+                    finishPullToRefresh()
+                }
             }
-            if (generation == catalogRefreshGeneration) b.refreshCatalog.isEnabled = true
         }
     }
 
@@ -601,7 +754,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val quantity = when {
             item.kind == "service" -> getString(R.string.item_non_stock)
             item.stockMilli == null -> getString(R.string.item_stock_unknown)
-            else -> getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), item.unit)
+                else -> getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), displayName(item.unit))
         }
         val details = buildString {
             append(getString(R.string.item_detail_id, item.id)).append("\n\n")
@@ -752,6 +905,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             return
         }
         val content = DialogItemCreateBinding.inflate(layoutInflater)
+        content.itemName.titleCaseOnBlur()
+        content.itemCategory.titleCaseOnBlur()
         pendingCreateItemPhoto = null
         createItemPhotoStatus = content.itemPhotoStatus
         content.itemPhotoChoose.setOnClickListener { itemPhotoPicker.launch("image/*") }
@@ -880,7 +1035,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         PosDb.get(appContext).dao().setProductImageKey(itemId, "items/$itemId")
                     }
                     if (isAdded) {
-                        Snackbar.make(b.root, R.string.item_image_uploaded, Snackbar.LENGTH_LONG).show()
+                        Sections.success(b.root, getString(R.string.item_image_uploaded))
                         refreshCatalog(showSuccess = false)
                     }
                 }
@@ -1195,7 +1350,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun saveTemplate(uri: Uri, csv: String) {
         runCatching { ImportTemplatePolicy.write(requireContext(), uri, csv) }
             .onSuccess {
-                Toast.makeText(requireContext(), R.string.import_template_saved, Toast.LENGTH_LONG).show()
+                Sections.success(b.root, getString(R.string.import_template_saved))
             }
             .onFailure {
                 Toast.makeText(requireContext(), R.string.import_template_save_failed, Toast.LENGTH_LONG).show()

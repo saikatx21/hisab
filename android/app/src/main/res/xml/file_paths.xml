@@ -2,11 +2,12 @@
 <!--
   What the FileProvider is allowed to expose.
 
-  Only the bills/ and verified updates/ subdirectories of the app's own cache. Nothing else is shareable,
+  Only bills, business-card images, and verified updates under the app's own cache are shareable. Nothing else is exposed,
   so a bug elsewhere cannot turn this into a way to hand out the Room database —
   which holds unsynced sales.
 -->
 <paths>
     <cache-path name="bills" path="bills/" />
+    <cache-path name="business_cards" path="business_cards/" />
     <cache-path name="updates" path="updates/" />
 </paths>

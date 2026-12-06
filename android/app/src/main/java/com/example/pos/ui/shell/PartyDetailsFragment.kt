@@ -34,59 +34,68 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             return
         }
 
+        configurePullToRefresh(b.root) { loadPartyLedger() }
+        loadPartyLedger()
+    }
+
+    private var ledgerLoadGeneration = 0L
+
+    private fun loadPartyLedger() {
+        if (!isAdded) return
+        val generation = ++ledgerLoadGeneration
+        b.pageBody.removeAllViews()
         val statement = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
         Sections.empty(statement, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_details_loading))
         val requestSessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
-            val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(partyId) }
-            if (!isAdded) return@launch
-            if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
-                b.pageBody.removeAllViews()
-                val access = Sections.section(b.pageBody, getString(R.string.parties_section_access))
-                Sections.empty(access, R.drawable.ic_lock, getString(R.string.signin_required_title), getString(R.string.parties_requires_admin))
-                return@launch
-            }
-            b.pageBody.removeAllViews()
-            if (ledger == null) {
-                val failed = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
-                Sections.empty(failed, R.drawable.ic_cloud, getString(R.string.parties_details_title), getString(R.string.parties_details_failed))
-                return@launch
-            }
-
-            val profile = Sections.section(b.pageBody, getString(R.string.parties_details_profile))
-            Sections.row(
-                profile,
-                null,
-                displayName(partyName.ifBlank { ledger.party.name }),
-                PartyDetailsPolicy.subtitle(partyType.ifBlank { ledger.party.partyType }, partyGstin, partyPhone),
-            )
-            Sections.row(
-                profile,
-                R.drawable.ic_nav_books,
-                getString(R.string.parties_details_title),
-                getString(
-                    R.string.parties_details_summary,
-                    PartyTransactionPolicy.formatPaise(ledger.outstandingPaise),
-                    ledger.asOf,
-                ),
-            )
-            val aging = Sections.section(b.pageBody, getString(R.string.parties_details_aging))
-            Sections.row(aging, R.drawable.ic_nav_books, PartyDetailsPolicy.agingSummary(ledger.aging))
-
-            val entries = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
-            if (ledger.entries.isEmpty()) {
-                Sections.empty(entries, R.drawable.ic_nav_books, getString(R.string.parties_details_statement), getString(R.string.parties_details_no_entries))
-            } else {
-                ledger.entries.forEach { entry ->
-                    val mode = entry.mode?.let { " · $it" }.orEmpty()
-                    Sections.row(
-                        entries,
-                        R.drawable.ic_nav_books,
-                        "${IndianDatePolicy.display(entry.date)} · ${entry.type}$mode",
-                        entry.narration.ifBlank { null },
-                        PartyTransactionPolicy.formatPaise(entry.amountPaise),
-                    )
+            try {
+                val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(partyId) }
+                if (!isAdded || generation != ledgerLoadGeneration) return@launch
+                if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                    b.pageBody.removeAllViews()
+                    val access = Sections.section(b.pageBody, getString(R.string.parties_section_access))
+                    Sections.empty(access, R.drawable.ic_lock, getString(R.string.signin_required_title), getString(R.string.parties_requires_admin))
+                    return@launch
                 }
+                b.pageBody.removeAllViews()
+                if (ledger == null) {
+                    val failed = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
+                    Sections.empty(failed, R.drawable.ic_cloud, getString(R.string.parties_details_title), getString(R.string.parties_details_failed))
+                    Sections.row(
+                        failed,
+                        R.drawable.ic_cloud,
+                        getString(R.string.company_users_retry),
+                        onClick = { loadPartyLedger() },
+                    )
+                    return@launch
+                }
+                val profile = Sections.section(b.pageBody, getString(R.string.parties_details_profile))
+                Sections.row(profile, null, displayName(partyName.ifBlank { ledger.party.name }), PartyDetailsPolicy.subtitle(partyType.ifBlank { ledger.party.partyType }, partyGstin, partyPhone))
+                Sections.row(
+                    profile,
+                    R.drawable.ic_nav_books,
+                    getString(R.string.parties_details_title),
+                    getString(R.string.parties_details_summary, PartyTransactionPolicy.formatPaise(ledger.outstandingPaise), ledger.asOf),
+                )
+                val aging = Sections.section(b.pageBody, getString(R.string.parties_details_aging))
+                Sections.row(aging, R.drawable.ic_nav_books, PartyDetailsPolicy.agingSummary(ledger.aging))
+                val entries = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
+                if (ledger.entries.isEmpty()) {
+                    Sections.empty(entries, R.drawable.ic_nav_books, getString(R.string.parties_details_statement), getString(R.string.parties_details_no_entries))
+                } else {
+                    ledger.entries.forEach { entry ->
+                        val mode = entry.mode?.let { " · ${displayName(it)}" }.orEmpty()
+                        Sections.row(
+                            entries,
+                            R.drawable.ic_nav_books,
+                            "${IndianDatePolicy.display(entry.date)} · ${displayName(entry.type.replace('_', ' '))}$mode",
+                            entry.narration.ifBlank { null },
+                            PartyTransactionPolicy.formatPaise(entry.amountPaise),
+                        )
+                    }
+                }
+            } finally {
+                if (generation == ledgerLoadGeneration) finishPullToRefresh()
             }
         }
     }

@@ -31,12 +31,17 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
     private var items: List<ProductEntity> = emptyList()
     private var parties: List<PosApi.Party> = emptyList()
     private var partiesAccessible = false
+    private var itemsLoadFailed = false
+    private var partiesLoadFailed = false
+    private var partyDataSessionId: String? = null
+    private var loadGeneration = 0L
     private var loadJob: Job? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         b.header.headerTitle.setText(R.string.search_title)
         b.header.headerSubtitle.setText(R.string.search_subtitle)
+        configurePullToRefresh(b.root) { load() }
 
         val box = ViewGlobalSearchBinding.inflate(layoutInflater, b.pageBody, false)
         b.pageBody.addView(box.root)
@@ -57,22 +62,65 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
     }
 
     private fun load() {
+        loadJob?.cancel()
+        val request = ++loadGeneration
+        val requestSessionId = PosApi.customerLookupSessionId
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 partiesAccessible = PosApi.signedIn && PosApi.isAdmin
-                items = withContext(Dispatchers.IO) { PosDb.get(requireContext()).dao().products() }
-                parties = if (partiesAccessible) {
-                    withContext(Dispatchers.IO) { PosApi.fetchParties() }.orEmpty()
+                if (partyDataSessionId != requestSessionId) {
+                    parties = emptyList()
+                    partiesLoadFailed = false
+                    partyDataSessionId = requestSessionId
+                }
+                try {
+                    items = withContext(Dispatchers.IO) { PosDb.get(requireContext()).dao().products() }
+                    itemsLoadFailed = false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    itemsLoadFailed = true
+                }
+                if (!partiesAccessible) {
+                    parties = emptyList()
+                    partiesLoadFailed = false
                 } else {
-                    emptyList()
+                    try {
+                        val loadedParties = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+                        if (requestSessionId == PosApi.customerLookupSessionId) {
+                            if (loadedParties == null) {
+                                partiesLoadFailed = true
+                            } else {
+                                parties = loadedParties
+                                partiesLoadFailed = false
+                            }
+                        } else {
+                            parties = emptyList()
+                            partiesAccessible = PosApi.signedIn && PosApi.isAdmin
+                            partiesLoadFailed = partiesAccessible
+                            partyDataSessionId = PosApi.customerLookupSessionId
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        if (requestSessionId == PosApi.customerLookupSessionId) {
+                            partiesLoadFailed = true
+                        } else {
+                            parties = emptyList()
+                            partiesAccessible = PosApi.signedIn && PosApi.isAdmin
+                            partiesLoadFailed = partiesAccessible
+                            partyDataSessionId = PosApi.customerLookupSessionId
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                // Leave whatever was already loaded (possibly nothing) visible;
-                // a failed refresh must not crash the search screen.
+            } catch (_: Exception) {
+                itemsLoadFailed = true
+            } finally {
+                if (request == loadGeneration) finishPullToRefresh()
             }
-            if (isAdded) render()
+            if (isAdded && request == loadGeneration) render()
         }
     }
 
@@ -99,7 +147,15 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
         }
 
         val itemsSection = Sections.section(b.pageBody, getString(R.string.search_section_items))
-        if (matchedItems.isEmpty()) {
+        if (itemsLoadFailed) {
+            Sections.row(
+                itemsSection,
+                R.drawable.ic_cloud,
+                getString(R.string.search_load_failed_title),
+                getString(R.string.search_load_failed_body),
+            ) { load() }
+        }
+        if (matchedItems.isEmpty() && !itemsLoadFailed) {
             Sections.empty(
                 itemsSection, R.drawable.ic_nav_stock,
                 getString(R.string.search_no_matches_title), getString(R.string.search_no_matches_body),
@@ -118,6 +174,19 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                 partiesSection, R.drawable.ic_lock,
                 getString(R.string.signin_required_title), getString(R.string.parties_requires_admin),
             )
+            partiesLoadFailed -> {
+                Sections.row(
+                    partiesSection,
+                    R.drawable.ic_cloud,
+                    getString(R.string.search_load_failed_title),
+                    getString(R.string.search_load_failed_body),
+                ) { load() }
+                matchedParties.take(MAX_RESULTS).forEach { party ->
+                    Sections.row(partiesSection, R.drawable.ic_lock, displayName(party.name), party.code) {
+                        shell.openPartyDetails(party)
+                    }
+                }
+            }
             matchedParties.isEmpty() -> Sections.empty(
                 partiesSection, R.drawable.ic_nav_stock,
                 getString(R.string.search_no_matches_title), getString(R.string.search_no_matches_body),

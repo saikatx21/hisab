@@ -227,8 +227,8 @@ class BookReportPresentationTest {
         ))
         val row = report.sections.single().rows.single()
         assertEquals(ReportValue.Text("Tea"), row.title)
-        assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_from && it.value == ReportValue.Text("North shop") })
-        assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_to && it.value == ReportValue.Text("South shop") })
+        assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_from && it.value == ReportValue.Text("North Shop") })
+        assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_to && it.value == ReportValue.Text("South Shop") })
         assertTrue(row.fields.any { it.label == R.string.report_quantity && it.value == ReportValue.Text("2") })
         assertTrue(row.fields.any { it.label == R.string.report_stock_transfer_value && it.value == rupees("6.67") })
     }

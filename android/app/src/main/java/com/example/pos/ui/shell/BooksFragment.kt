@@ -6,9 +6,13 @@ import android.widget.LinearLayout
 import androidx.core.widget.NestedScrollView
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.example.pos.R
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianDatePolicy
+import com.example.pos.ui.IndianNumberPolicy
+import com.example.pos.ui.displayName
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.datepicker.MaterialDatePicker
@@ -28,7 +32,12 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
     private var reportQuery = ""
     private var companyProfile: PosApi.CompanyProfile? = null
 
-    private data class ReportGroup(val title: Int, val entries: List<Triple<Int, Int, BookReportKind>>)
+    private data class ReportShortcut(val title: Int, val hint: Int, val action: () -> Unit)
+    private data class ReportGroup(
+        val title: Int,
+        val entries: List<Triple<Int, Int, BookReportKind>>,
+        val shortcuts: List<ReportShortcut> = emptyList(),
+    )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -74,6 +83,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             ReportGroup(R.string.books_group_transactions, listOf(
                 Triple(R.string.report_sales_register, R.string.report_sales_register_hint, BookReportKind.SALES_REGISTER),
                 Triple(R.string.report_purchase_register, R.string.report_purchase_register_hint, BookReportKind.PURCHASE_REGISTER),
+                Triple(R.string.report_all_transactions, R.string.report_all_transactions_hint, BookReportKind.ALL_TRANSACTIONS),
                 Triple(R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK),
                 Triple(R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS),
                 Triple(R.string.report_balance_sheet, R.string.report_balance_sheet_hint, BookReportKind.BALANCE_SHEET),
@@ -103,6 +113,10 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             ReportGroup(R.string.books_group_loans_assets, listOf(
                 Triple(R.string.report_loan_summary, R.string.report_loan_summary_hint, BookReportKind.LOAN_SUMMARY),
                 Triple(R.string.report_fixed_asset_register, R.string.report_fixed_asset_register_hint, BookReportKind.FIXED_ASSET_REGISTER),
+            ), shortcuts = listOf(
+                ReportShortcut(R.string.report_loan_statement, R.string.report_loan_statement_hint) {
+                    showLoanStatementPicker()
+                },
             )),
         )
         val preferences = requireContext().getSharedPreferences(REPORT_PINS_PREFERENCES, 0)
@@ -115,19 +129,44 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             pinned,
         ) { it.third.name }
 
-        fun addRows(title: Int, entries: List<Triple<Int, Int, BookReportKind>>) {
-            if (entries.isEmpty()) return
+        fun addRows(
+            title: Int,
+            entries: List<Triple<Int, Int, BookReportKind>>,
+            shortcuts: List<ReportShortcut> = emptyList(),
+        ) {
+            if (entries.isEmpty() && shortcuts.isEmpty()) return
             val rows = Sections.section(groups, getString(title))
             entries.forEach { (name, hint, kind) -> reportRow(rows, name, hint, kind, pinned) }
+            shortcuts.forEach { shortcut ->
+                if (query.isBlank() || getString(shortcut.title).contains(query, true) ||
+                    getString(shortcut.hint).contains(query, true)
+                ) {
+                    Sections.row(rows, R.drawable.ic_nav_books, getString(shortcut.title), getString(shortcut.hint)) {
+                        if (!PosApi.signedIn || !PosApi.isAdmin) {
+                            lockedRowDialog(shortcut.title, shortcut.hint)
+                        } else {
+                            shortcut.action()
+                        }
+                    }
+                }
+            }
         }
 
         addRows(R.string.books_pinned_reports, pinnedReports.filter { it.third.name in pinned })
-        fun addGroup(title: Int, entries: List<Triple<Int, Int, BookReportKind>>) {
+        fun addGroup(
+            title: Int,
+            entries: List<Triple<Int, Int, BookReportKind>>,
+            shortcuts: List<ReportShortcut> = emptyList(),
+        ) {
             val visible = entries.filter { (name, hint, kind) ->
                 kind.name !in pinned &&
                     (query.isBlank() || getString(name).contains(query, true) || getString(hint).contains(query, true))
             }
-            addRows(title, visible)
+            val visibleShortcuts = shortcuts.filter { shortcut ->
+                query.isBlank() || getString(shortcut.title).contains(query, true) ||
+                    getString(shortcut.hint).contains(query, true)
+            }
+            addRows(title, visible, visibleShortcuts)
         }
 
         reportGroups.filter { it.title == R.string.books_group_transactions }
@@ -135,8 +174,15 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
 
         if (query.isBlank() || listOf(
                 R.string.books_party_balances, R.string.dashboard_debtors, R.string.dashboard_creditors,
+                R.string.parties_report_all, R.string.report_party_items,
             ).any { getString(it).contains(query, true) }) {
             Sections.section(groups, getString(R.string.books_group_parties)).apply {
+                Sections.row(this, R.drawable.ic_nav_books, getString(R.string.report_party_items), getString(R.string.report_party_items_hint)) {
+                    (activity as? ShellActivity)?.openBookReport(BookReportKind.ITEM_PARTY_ACTIVITY)
+                }
+                Sections.row(this, R.drawable.ic_people, getString(R.string.parties_report_all), getString(R.string.parties_report_all_subtitle)) {
+                    (activity as? ShellActivity)?.openPartyBalanceBreakdown("all")
+                }
                 Sections.row(this, R.drawable.ic_people, getString(R.string.books_party_balances), getString(R.string.books_party_balances_hint)) {
                     (activity as? ShellActivity)?.openPartyBalanceBreakdown("customer")
                 }
@@ -150,10 +196,173 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         }
 
         reportGroups.filter { it.title != R.string.books_group_transactions }
-            .forEach { addGroup(it.title, it.entries) }
+            .forEach { addGroup(it.title, it.entries, it.shortcuts) }
         if (groups.childCount == 0) {
             Sections.empty(groups, R.drawable.ic_nav_books, getString(R.string.books_no_reports_title), getString(R.string.books_no_reports_body))
         }
+    }
+
+    private fun showLoanStatementPicker() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        val scroll = NestedScrollView(context).apply { addView(rows) }
+        val refresh = SwipeRefreshLayout(context).apply { addView(scroll) }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.report_loan_statement)
+            .setView(refresh)
+            .setPositiveButton(R.string.close, null)
+            .create()
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        var generation = 0L
+        lateinit var load: () -> Unit
+
+        fun showMessage(
+            message: Int,
+            retry: Boolean = false,
+            title: Int = R.string.report_loan_statement,
+        ) {
+            rows.removeAllViews()
+            Sections.empty(rows, R.drawable.ic_nav_books, getString(title), getString(message))
+            if (retry) Sections.row(
+                rows,
+                R.drawable.ic_nav_books,
+                getString(R.string.company_users_retry),
+                onClick = { load() },
+            )
+        }
+
+        load = {
+            val request = ++generation
+            showMessage(R.string.report_loan_statement_loading)
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val loans = withContext(Dispatchers.IO) { PosApi.fetchLoanAccounts() }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                        dialog.dismiss()
+                    } else if (loans == null) {
+                        showMessage(R.string.report_loan_statement_error, retry = true)
+                    } else if (loans.isEmpty()) {
+                        showMessage(
+                            R.string.report_loan_statement_empty_body,
+                            title = R.string.report_loan_statement_empty_title,
+                        )
+                    } else {
+                        rows.removeAllViews()
+                        loans.forEach { loan ->
+                            Sections.row(
+                                rows,
+                                R.drawable.ic_nav_books,
+                                displayName(loan.lenderName),
+                                getString(
+                                    R.string.report_loan_statement_outstanding,
+                                    IndianNumberPolicy.currencyFromPaise(loan.outstandingPrincipalPaise),
+                                ),
+                            ) { showLoanPayments(loan) }
+                        }
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+
+        refresh.setOnRefreshListener { load() }
+        dialog.show()
+        load()
+    }
+
+    private fun showLoanPayments(loan: PosApi.LoanAccountRecord) {
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        val scroll = NestedScrollView(context).apply { addView(rows) }
+        val refresh = SwipeRefreshLayout(context).apply { addView(scroll) }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(getString(R.string.report_loan_statement_named, displayName(loan.lenderName)))
+            .setView(refresh)
+            .setPositiveButton(R.string.close, null)
+            .create()
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        var generation = 0L
+        lateinit var load: () -> Unit
+
+        fun showMessage(
+            message: Int,
+            retry: Boolean = false,
+            title: Int = R.string.report_loan_statement,
+        ) {
+            rows.removeAllViews()
+            Sections.empty(rows, R.drawable.ic_nav_books, getString(title), getString(message))
+            if (retry) Sections.row(
+                rows,
+                R.drawable.ic_nav_books,
+                getString(R.string.company_users_retry),
+                onClick = { load() },
+            )
+        }
+
+        load = {
+            val request = ++generation
+            showMessage(R.string.report_loan_statement_loading)
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val payments = withContext(Dispatchers.IO) { PosApi.fetchLoanPayments(loan.id) }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                        dialog.dismiss()
+                    } else if (payments == null) {
+                        showMessage(R.string.report_loan_statement_error, retry = true)
+                    } else if (payments.isEmpty()) {
+                        showMessage(
+                            R.string.report_loan_statement_no_payments_body,
+                            title = R.string.report_loan_statement_no_payments_title,
+                        )
+                    } else {
+                        rows.removeAllViews()
+                        rows.addView(android.widget.TextView(context).apply {
+                            setText(R.string.report_loan_statement_limit_note)
+                            setPadding(dp(12), dp(4), dp(12), dp(12))
+                        })
+                        payments.forEach { payment ->
+                            val split = getString(
+                                R.string.report_loan_payment_split,
+                                IndianNumberPolicy.currencyFromPaise(payment.principalPaise),
+                                IndianNumberPolicy.currencyFromPaise(payment.interestPaise),
+                            )
+                            val subtitle = listOfNotNull(
+                                split,
+                                payment.narration.takeIf(String::isNotBlank)?.let(::displayName),
+                                payment.clientRef.takeIf(String::isNotBlank),
+                            ).joinToString(" · ")
+                            Sections.row(
+                                rows,
+                                R.drawable.ic_nav_books,
+                                "${IndianDatePolicy.display(payment.date)} · ${displayName(payment.mode)}",
+                                subtitle,
+                                IndianNumberPolicy.currencyFromPaise(payment.amountPaise),
+                            )
+                        }
+                    }
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
+            }
+        }
+
+        refresh.setOnRefreshListener { load() }
+        dialog.show()
+        load()
     }
 
     private fun loadCompanyProfile() {
@@ -233,74 +442,82 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             addView(content)
         }
         val scroll = NestedScrollView(context).apply { addView(inner) }
+        val reportRefresh = SwipeRefreshLayout(context).apply { addView(scroll) }
 
         var latest: BookReportPresentation? = null
         var loading = false
+        var activePeriod: ReportPeriod? = null
 
         fun selectedRange(): ReportPeriod.Range = ReportPeriod.thisMonth()
 
         fun load(period: ReportPeriod?) {
-            if (loading) return
+            if (loading) {
+                reportRefresh.isRefreshing = false
+                return
+            }
             loading = true
+            activePeriod = period
             content.removeAllViews()
             content.addView(android.widget.TextView(context).apply {
                 text = context.getString(R.string.loading_title)
                 setPadding(0, 24, 0, 24)
             })
             viewLifecycleOwner.lifecycleScope.launch {
-                val key = kind.path(period, preflight = kind == BookReportKind.GSTR1)
-                val scope = PosApi.customerCacheScope
-                fun display(body: String, cachedAt: Long, savedSnapshot: Boolean) {
-                    content.removeAllViews()
-                    val payload = parseReportJson(body)
-                    val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
-                    latest = report
-                    if (report == null) {
+                try {
+                    val key = kind.path(period, preflight = kind == BookReportKind.GSTR1)
+                    val scope = PosApi.customerCacheScope
+                    fun display(body: String, cachedAt: Long, savedSnapshot: Boolean) {
+                        content.removeAllViews()
+                        val payload = parseReportJson(body)
+                        val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
+                        latest = report
+                        if (report == null) {
+                            content.addView(android.widget.TextView(context).apply {
+                                text = context.getString(R.string.report_load_failed)
+                                setPadding(0, 24, 0, 24)
+                            })
+                            return
+                        }
+                        val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(cachedAt))
+                        content.addView(android.widget.TextView(context).apply {
+                            text = context.getString(if (savedSnapshot) R.string.report_saved_snapshot else R.string.report_updated_from_server, time)
+                            textSize = 12f
+                            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.color_text_secondary))
+                            setPadding(0, 0, 0, 8)
+                        })
+                        content.addView(ReportRenderer.buildView(context, report))
+                    }
+                    val cached = if (scope != null) runCatching {
+                        withContext(Dispatchers.IO) { ReportSnapshotStore.read(context, scope, key) }
+                    }.getOrNull() else null
+                    if (cached != null && isAdded && scope == PosApi.customerCacheScope && PosApi.isAdmin) {
+                        display(cached.payload, cached.cachedAtMillis, savedSnapshot = true)
+                    }
+
+                    val body = withContext(Dispatchers.IO) { PosApi.fetchReport(key) }
+                    if (!isAdded || !PosApi.signedIn || !PosApi.isAdmin || scope != PosApi.customerCacheScope) {
+                        return@launch
+                    }
+                    if (body != null) {
+                        if (scope != null) runCatching {
+                            withContext(Dispatchers.IO) { ReportSnapshotStore.write(context, scope, key, body) }
+                        }
+                        display(body, System.currentTimeMillis(), savedSnapshot = false)
+                    } else if (cached == null) {
+                        content.removeAllViews()
                         content.addView(android.widget.TextView(context).apply {
                             text = context.getString(R.string.report_load_failed)
                             setPadding(0, 24, 0, 24)
                         })
-                        return
                     }
-                    val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
-                        .format(Date(cachedAt))
-                    content.addView(android.widget.TextView(context).apply {
-                        text = context.getString(
-                            if (savedSnapshot) R.string.report_saved_snapshot else R.string.report_updated_from_server,
-                            time,
-                        )
-                        textSize = 12f
-                        setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.color_text_secondary))
-                        setPadding(0, 0, 0, 8)
-                    })
-                    content.addView(ReportRenderer.buildView(context, report))
-                }
-                val cached = if (scope != null) runCatching {
-                    withContext(Dispatchers.IO) { ReportSnapshotStore.read(context, scope, key) }
-                }.getOrNull() else null
-                if (cached != null && isAdded && scope == PosApi.customerCacheScope && PosApi.isAdmin) {
-                    display(cached.payload, cached.cachedAtMillis, savedSnapshot = true)
-                }
-
-                val body = withContext(Dispatchers.IO) { PosApi.fetchReport(key) }
-                loading = false
-                if (!isAdded || !PosApi.signedIn || !PosApi.isAdmin || scope != PosApi.customerCacheScope) {
-                    return@launch
-                }
-                if (body != null) {
-                    if (scope != null) runCatching {
-                        withContext(Dispatchers.IO) { ReportSnapshotStore.write(context, scope, key, body) }
-                    }
-                    display(body, System.currentTimeMillis(), savedSnapshot = false)
-                } else if (cached == null) {
-                    content.removeAllViews()
-                    content.addView(android.widget.TextView(context).apply {
-                        text = context.getString(R.string.report_load_failed)
-                        setPadding(0, 24, 0, 24)
-                    })
+                } finally {
+                    loading = false
+                    reportRefresh.isRefreshing = false
                 }
             }
         }
+
+        reportRefresh.setOnRefreshListener { load(activePeriod) }
 
         fun applyRange(range: ReportPeriod.Range) {
             val period = when (kind) {
@@ -347,7 +564,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
 
         val dialog = MaterialAlertDialogBuilder(context)
             .setTitle(kind.titleRes)
-            .setView(scroll)
+            .setView(reportRefresh)
             .setPositiveButton(R.string.report_share_csv) { _, _ ->
                 latest?.let { ReportRenderer.shareCsv(context, it) }
             }

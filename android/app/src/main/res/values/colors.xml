@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="feedback_success_background">#1F2937</color>
+    <color name="feedback_success_text">#FFFFFF</color>
     <!-- Light palette tokens. Semantic colour names are selectors in res/color/. -->
     <color name="palette_hisab_surface_base">#F8FAFC</color>
     <color name="palette_hisab_surface_container">#FFFFFF</color>

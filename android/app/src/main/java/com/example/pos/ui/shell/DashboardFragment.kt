@@ -41,6 +41,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         super.onViewCreated(view, savedInstanceState)
         b.header.headerTitle.setText(R.string.dashboard_title)
         b.header.headerSubtitle.setText(R.string.dashboard_subtitle)
+        configurePullToRefresh(b.root) { loadDashboard() }
     }
 
     override fun onResume() {
@@ -54,7 +55,10 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
     }
 
     private fun loadDashboard() {
-        if (loading) return
+        if (loading) {
+            finishPullToRefresh()
+            return
+        }
         loading = true
         if (!PosApi.signedIn || !PosApi.isAdmin) {
             loading = false
@@ -65,6 +69,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 getString(R.string.dashboard_login_title),
                 getString(R.string.dashboard_login_body),
             )
+            finishPullToRefresh()
             return
         }
         if (b.pageBody.childCount == 0) {
@@ -77,13 +82,13 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         }
 
         viewLifecycleOwner.lifecycleScope.launch {
+            try {
             val range = monthRange()
             val previousRange = previousMonthToDateRange()
             val asOf = range.second
             val appContext = requireContext().applicationContext
             val scope = PosApi.customerCacheScope
             if (scope.isNullOrBlank()) {
-                loading = false
                 if (isAdded) {
                     b.pageBody.removeAllViews()
                     Sections.empty(
@@ -129,7 +134,6 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     dashboardData(paths, resolved, queue) to fresh.values.all { it != null }
                 }
             }
-            loading = false
             if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
             val refreshedAt = runCatching {
                 withContext(Dispatchers.IO) {
@@ -139,6 +143,10 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 }
             }.getOrNull()
             render(dashboard.first, range, asOf, refreshedAt, fromCache = !dashboard.second)
+            } finally {
+                loading = false
+                finishPullToRefresh()
+            }
         }
     }
 

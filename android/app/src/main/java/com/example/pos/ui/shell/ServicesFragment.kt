@@ -40,6 +40,7 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
         super.onViewCreated(view, savedInstanceState)
         b.header.headerTitle.setText(R.string.services_title)
         b.header.headerSubtitle.setText(R.string.services_subtitle)
+        configurePullToRefresh(b.root) { loadWorkspace() }
     }
 
     override fun onResume() {
@@ -70,31 +71,35 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
 
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
-                cachedServices = withContext(Dispatchers.IO) {
-                    PosDb.get(requireContext()).dao().products().filter { it.kind == "service" }
+                try {
+                    cachedServices = withContext(Dispatchers.IO) {
+                        PosDb.get(requireContext()).dao().products().filter { it.kind == "service" }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    cachedLoadFailed = true
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                cachedLoadFailed = true
-            }
 
-            if (canReadServer) {
-                // Fetch sections independently: a permission or network problem
-                // in one endpoint must not hide data already returned by others.
-                val serviceJob = async(Dispatchers.IO) { PosApi.fetchServiceItems() }
-                val rateCardJob = async(Dispatchers.IO) { PosApi.fetchServiceRateCards() }
-                val projectJob = async(Dispatchers.IO) { PosApi.fetchServiceProjects() }
-                val timesheetJob = async(Dispatchers.IO) { PosApi.fetchServiceTimesheets() }
-                remoteServices = serviceJob.await()
-                rateCards = rateCardJob.await()
-                projects = projectJob.await()
-                timesheets = timesheetJob.await()
-                remoteLoading = false
-            }
+                if (canReadServer) {
+                    // Fetch sections independently: a permission or network problem
+                    // in one endpoint must not hide data already returned by others.
+                    val serviceJob = async(Dispatchers.IO) { PosApi.fetchServiceItems() }
+                    val rateCardJob = async(Dispatchers.IO) { PosApi.fetchServiceRateCards() }
+                    val projectJob = async(Dispatchers.IO) { PosApi.fetchServiceProjects() }
+                    val timesheetJob = async(Dispatchers.IO) { PosApi.fetchServiceTimesheets() }
+                    remoteServices = serviceJob.await()
+                    rateCards = rateCardJob.await()
+                    projects = projectJob.await()
+                    timesheets = timesheetJob.await()
+                    remoteLoading = false
+                }
 
-            if (!isAdded) return@launch
-            render()
+                if (!isAdded) return@launch
+                render()
+            } finally {
+                finishPullToRefresh()
+            }
         }
     }
 
@@ -179,7 +184,8 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
                 getString(R.string.services_server_empty_body),
             )
             else -> remoteServices!!.forEach { item ->
-                val basis = item.billingBasis ?: getString(R.string.services_basis_unassigned)
+                val basis = item.billingBasis?.replace('_', ' ')?.let(::displayName)
+                    ?: getString(R.string.services_basis_unassigned)
                 Sections.row(
                     section,
                     R.drawable.ic_nav_stock,
@@ -198,12 +204,12 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
             Sections.empty(section, R.drawable.ic_nav_stock, getString(R.string.services_rate_cards_empty_title), getString(R.string.services_rate_cards_empty_body))
         } else {
             rateCards!!.forEach { card ->
-                val tier = card.clientTier ?: getString(R.string.services_default_tier)
+                val tier = card.clientTier?.let(::displayName) ?: getString(R.string.services_default_tier)
                 Sections.row(
                     section,
                     R.drawable.ic_cloud,
                     card.productId,
-                    "$tier · ${card.rateUnit} · ${card.effectiveFrom}–${card.effectiveTo ?: "…"}",
+                    "$tier · ${displayName(card.rateUnit.replace('_', ' '))} · ${card.effectiveFrom}–${card.effectiveTo ?: "…"}",
                     trailing = formatServicePaise(card.ratePaise),
                 )
             }
@@ -223,7 +229,7 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
                     section,
                     R.drawable.ic_nav_stock,
                     displayName(project.name),
-                    "${project.code} · ${project.status} · $budget",
+                    "${project.code} · ${displayName(project.status.replace('_', ' '))} · $budget",
                 )
             }
         }

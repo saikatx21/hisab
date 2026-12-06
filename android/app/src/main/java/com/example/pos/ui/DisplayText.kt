@@ -1,11 +1,14 @@
 package com.example.pos.ui
 
 import java.util.Locale
+import android.widget.TextView
 
 private val titleCaseAcronyms = setOf(
-    "API", "CGST", "CSV", "FA", "GST", "GSTIN", "GSTR", "HSN", "ID", "IGST",
-    "ITC", "KGP", "OTP", "PDF", "PnL", "POS", "QR", "SAC", "SGST", "TCS",
-    "TDS", "UPI", "VST", "XLS", "XLSX",
+    "API", "CGST", "CR", "CSV", "DD", "DR", "FA", "FIFO", "GST", "GSTIN",
+    "GSTR", "HTTPS", "HSN", "ID", "IGST", "INV", "ITC", "JSON", "KGP", "MM",
+    "OTP", "PDF", "PIN", "PNL", "POS", "QR", "SAC", "SGST", "TCS", "TDS",
+    "UI", "UPI", "URL", "VPA", "VST", "WIP", "XLS", "XLSX", "FY", "YY", "YYYY",
+    "P&L",
 )
 
 /**
@@ -19,6 +22,17 @@ fun displayName(value: String): String = value
     .split(Regex("\\s+"))
     .filter(String::isNotEmpty)
     .joinToString(" ", transform = ::titleCaseToken)
+
+/** Apply the shared name casing when an editable field loses focus. */
+fun TextView.titleCaseOnBlur() {
+    setOnFocusChangeListener { _, hasFocus ->
+        if (!hasFocus) {
+            val current = text?.toString().orEmpty()
+            val formatted = displayName(current)
+            if (current != formatted) setText(formatted)
+        }
+    }
+}
 
 private fun titleCaseToken(token: String): String {
     if (token.any(Char::isDigit)) return token

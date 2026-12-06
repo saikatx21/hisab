@@ -4,12 +4,17 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.LinearLayout
+import android.widget.ListView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.data.CachedPartyEntity
@@ -21,8 +26,10 @@ import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -62,9 +69,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private var filter = 0
     private var loadGeneration = 0L
     private var resettingSearchForTabChange = false
+    private var partyStatementPickerShowing = false
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        configurePullToRefresh(b.homeRefresh) { loadHomeData() }
         activeTab = savedInstanceState?.getInt(KEY_ACTIVE_TAB)
             ?.takeIf { it == R.id.home_tab_transactions || it == R.id.home_tab_parties }
             ?: R.id.home_tab_transactions
@@ -123,6 +132,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
     override fun onDestroyView() {
         loadGeneration++
+        partyStatementPickerShowing = false
         super.onDestroyView()
     }
 
@@ -281,6 +291,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 balances = balanceSnapshot?.byPartyId.orEmpty()
                 balancesAvailable = balanceSnapshot != null
                 renderContent()
+            } finally {
+                if (request == loadGeneration) finishPullToRefresh()
             }
         }
     }
@@ -348,7 +360,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         b.homeQuickLinks.addView(row)
         val links = if (activeTab == R.id.home_tab_parties) {
             listOf(
-                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { shell.openParties() },
+                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { showPartyStatementPicker() },
                 QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
                 QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.openParties() },
                 QuickLink(R.drawable.ic_nav_more, R.string.home_quick_show_all) { showHomeMoreOptions() },
@@ -402,14 +414,149 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
     }
 
+    private fun showPartyStatementPicker() {
+        if (partyStatementPickerShowing) return
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.home_parties_requires_admin, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        partyStatementPickerShowing = true
+        val expectedSession = PosApi.customerLookupSessionId
+        val expectedScope = PosApi.customerCacheScope
+        val cachedParties = parties.takeIf { homeCacheScope == expectedScope }.orEmpty()
+        viewLifecycleOwner.lifecycleScope.launch {
+            var availableParties = if (cachedParties.isNotEmpty()) cachedParties else withContext(Dispatchers.IO) {
+                PosApi.fetchParties()
+            }
+            if (!isAdded || expectedSession != PosApi.customerLookupSessionId || expectedScope != PosApi.customerCacheScope) {
+                partyStatementPickerShowing = false
+                return@launch
+            }
+            if (availableParties == null) {
+                partyStatementPickerShowing = false
+                Snackbar.make(b.root, R.string.home_party_statement_failed, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            if (availableParties.isEmpty()) {
+                partyStatementPickerShowing = false
+                Snackbar.make(b.root, R.string.home_party_statement_empty, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            parties = availableParties
+
+            var visibleParties = availableParties
+            val adapter = ArrayAdapter(
+                requireContext(),
+                android.R.layout.simple_list_item_1,
+                visibleParties.map { "${displayName(it.name)} · ${it.code}" },
+            )
+            val content = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(8), dp(20), dp(4))
+            }
+            val search = EditText(requireContext()).apply {
+                hint = getString(R.string.home_party_statement_search)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                setSingleLine(true)
+            }
+            content.addView(search, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+            val refreshStatus = TextView(requireContext()).apply {
+                setText(R.string.home_party_statement_failed)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                visibility = View.GONE
+            }
+            content.addView(refreshStatus)
+            val list = ListView(requireContext()).apply {
+                this.adapter = adapter
+                dividerHeight = dp(1)
+            }
+            val noMatches = TextView(requireContext()).apply {
+                text = getString(R.string.home_party_statement_no_matches)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(20), dp(16), dp(20))
+            }
+            list.emptyView = noMatches
+            val listContainer = FrameLayout(requireContext()).apply {
+                addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                addView(noMatches, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            }
+            val listRefresh = SwipeRefreshLayout(requireContext()).apply {
+                addView(listContainer)
+                setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
+                setOnChildScrollUpCallback { _, _ -> list.canScrollVertically(-1) }
+            }
+            content.addView(listRefresh, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(360),
+            ))
+            search.doAfterTextChanged { editable ->
+                val query = editable?.toString().orEmpty().trim()
+                visibleParties = availableParties.filter { party ->
+                    party.name.contains(query, ignoreCase = true) || party.code.contains(query, ignoreCase = true)
+                }
+                adapter.clear()
+                adapter.addAll(visibleParties.map { "${displayName(it.name)} · ${it.code}" })
+            }
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.home_party_statement_choose)
+                .setView(content)
+                .setNegativeButton(R.string.close, null)
+                .create()
+            var refreshGeneration = 0L
+            fun refreshParties() {
+                val request = ++refreshGeneration
+                listRefresh.isRefreshing = true
+                viewLifecycleOwner.lifecycleScope.launch {
+                    try {
+                        val refreshed = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+                        if (!isAdded || !dialog.isShowing || request != refreshGeneration ||
+                            expectedSession != PosApi.customerLookupSessionId || expectedScope != PosApi.customerCacheScope
+                        ) return@launch
+                        if (refreshed == null) {
+                            refreshStatus.visibility = View.VISIBLE
+                            return@launch
+                        }
+                        availableParties = refreshed
+                        parties = refreshed
+                        homeCacheScope = expectedScope
+                        refreshStatus.visibility = View.GONE
+                        val query = search.text?.toString().orEmpty().trim()
+                        visibleParties = refreshed.filter { party ->
+                            party.name.contains(query, ignoreCase = true) || party.code.contains(query, ignoreCase = true)
+                        }
+                        adapter.clear()
+                        adapter.addAll(visibleParties.map { "${displayName(it.name)} · ${it.code}" })
+                        renderContent()
+                    } finally {
+                        if (request == refreshGeneration) listRefresh.isRefreshing = false
+                    }
+                }
+            }
+            listRefresh.setOnRefreshListener { refreshParties() }
+            list.setOnItemClickListener { _, _, position, _ ->
+                val selected = visibleParties.getOrNull(position) ?: return@setOnItemClickListener
+                dialog.dismiss()
+                shell.openPartyDetails(selected)
+            }
+            dialog.setOnDismissListener { partyStatementPickerShowing = false }
+            dialog.show()
+        }
+    }
+
     private fun showHomeMoreOptions() {
         val isParties = activeTab == R.id.home_tab_parties
         val actions = if (isParties) {
             listOf(
-                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { shell.openParties() },
+                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { showPartyStatementPicker() },
                 QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
                 QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.openParties() },
-                QuickLink(R.drawable.ic_people, R.string.home_all_parties) { shell.openParties() },
+                QuickLink(R.drawable.ic_people, R.string.parties_report_all) { shell.openPartyBalanceBreakdown("all") },
+                QuickLink(R.drawable.ic_nav_books, R.string.report_party_items) {
+                    shell.openBookReport(BookReportKind.ITEM_PARTY_ACTIVITY)
+                },
                 QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_debtors) { shell.openPartyBalanceBreakdown("customer") },
                 QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_creditors) { shell.openPartyBalanceBreakdown("supplier") },
             )
@@ -420,6 +567,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     add(QuickLink(R.drawable.ic_nav_books, R.string.bank_accounts_title) { shell.openBankAccounts() })
                 }
                 add(QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.openBookReport(BookReportKind.SALES_REGISTER) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_all_transactions) { shell.openBookReport(BookReportKind.ALL_TRANSACTIONS) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_day_book) { shell.openBookReport(BookReportKind.DAY_BOOK) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_cash_book) { shell.openBookReport(BookReportKind.CASH_BOOK) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_profit_loss) { shell.openBookReport(BookReportKind.PROFIT_LOSS) })
@@ -558,6 +706,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         if (transactionLoadFailed) {
             Sections.empty(b.homeActivity, R.drawable.ic_info, getString(R.string.home_activity_unavailable_title), getString(R.string.home_transactions_unavailable))
+            Sections.row(
+                b.homeActivity,
+                R.drawable.ic_cloud,
+                getString(R.string.company_users_retry),
+                onClick = { loadHomeData() },
+            )
             return
         }
         val filtered = transactions.asReversed().filter { txn ->
@@ -591,7 +745,13 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             return
         }
         if (partyLoadFailed) {
-            Sections.empty(b.homeActivity, R.drawable.ic_info, getString(R.string.home_activity_unavailable_title), getString(R.string.home_transactions_unavailable))
+            Sections.empty(b.homeActivity, R.drawable.ic_info, getString(R.string.home_parties_unavailable_title), getString(R.string.home_parties_unavailable))
+            Sections.row(
+                b.homeActivity,
+                R.drawable.ic_cloud,
+                getString(R.string.company_users_retry),
+                onClick = { loadHomeData() },
+            )
             return
         }
         val filtered = parties.filter { party ->
@@ -640,7 +800,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val kind = text(getString(if (txn.kind == "sale") R.string.home_document_type_sale else R.string.home_document_type_credit_note), R.style.TextAppearance_Hisab_Label)
         middle.addView(kind, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         middle.addView(text(
-            if (txn.mode.isBlank()) "" else getString(R.string.home_payment_mode, txn.mode.replaceFirstChar { it.uppercase() }),
+            if (txn.mode.isBlank()) "" else getString(R.string.home_payment_mode, displayName(txn.mode)),
             R.style.TextAppearance_Hisab_Label,
         ))
         content.addView(middle)

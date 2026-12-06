@@ -5,6 +5,11 @@
     android:layout_height="match_parent"
     android:background="@color/color_surface_base">
 
+    <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+        android:id="@+id/catalogue_refresh"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent">
+
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -121,19 +126,6 @@
             </com.google.android.material.textfield.TextInputLayout>
 
             <com.google.android.material.button.MaterialButton
-                android:id="@+id/catalogue_filter"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="6dp"
-                android:contentDescription="@string/stock_filter_content_description"
-                android:minWidth="48dp"
-                android:padding="0dp"
-                app:icon="@drawable/ic_filter"
-                app:iconGravity="textStart"
-                app:iconSize="20dp" />
-
-            <com.google.android.material.button.MaterialButton
                 android:id="@+id/refresh_catalog"
                 style="?attr/materialButtonOutlinedStyle"
                 android:layout_width="48dp"
@@ -146,6 +138,22 @@
                 app:iconGravity="textStart"
                 app:iconSize="20dp" />
         </LinearLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/catalogue_location"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            android:layout_marginHorizontal="14dp"
+            android:layout_marginTop="4dp"
+            android:contentDescription="@string/stock_location_filter_description"
+            android:gravity="start|center_vertical"
+            android:text="@string/stock_location_all_godowns"
+            android:textAllCaps="false"
+            app:cornerRadius="14dp"
+            app:icon="@drawable/ic_nav_stock"
+            app:iconGravity="textStart"
+            app:iconSize="18dp" />
 
         <HorizontalScrollView
             android:id="@+id/filters_scroll"
@@ -320,6 +328,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
+                android:scrollbars="vertical"
+                android:scrollbarSize="2dp"
+                android:scrollbarStyle="insideOverlay"
+                android:fadeScrollbars="true"
                 android:paddingBottom="240dp" />
 
             <include android:id="@+id/empty" layout="@layout/view_empty_state" />
@@ -383,4 +395,5 @@
             app:icon="@drawable/ic_add"
             app:iconGravity="textStart" />
     </LinearLayout>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 </FrameLayout>

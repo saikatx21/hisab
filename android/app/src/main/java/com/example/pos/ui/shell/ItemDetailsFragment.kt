@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.ArrayAdapter
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
@@ -23,10 +24,12 @@ import com.example.pos.item.ItemActivityReportPolicy
 import com.example.pos.item.ItemPartyReportPolicy
 import com.example.pos.stock.ItemStockReportPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.math.BigDecimal
 import java.math.RoundingMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.example.pos.ui.shell.BookReportKind
@@ -37,6 +40,10 @@ import org.json.JSONObject
 /** Item detail and master-data controls backed by the tenant-scoped catalogue. */
 class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
     private var imageItemId: String? = null
+    private var liveDetailsLoadGeneration = 0L
+    private var stockMovementsLoadGeneration = 0L
+    private var detailRefreshGeneration = 0L
+    private val selectedDetailLocations = mutableMapOf<String, String?>()
     private val imagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val id = imageItemId
         if (uri != null && !id.isNullOrBlank() && isAdded) uploadItemPhoto(id, uri)
@@ -44,6 +51,10 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        var refreshLiveDetails: (() -> Unit)? = null
+        configurePullToRefresh(b.root) {
+            refreshLiveDetails?.invoke() ?: finishPullToRefresh()
+        }
         val args = requireArguments()
         val name = args.getString(ARG_NAME).orEmpty()
         val category = ItemCategoryPolicy.normalize(args.getString(ARG_CATEGORY))
@@ -83,8 +94,27 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         val reorderRow = Sections.row(
             inventory, null, getString(R.string.item_details_reorder_level), getString(R.string.loading_title),
         )
+        var selectedLocationText: TextView? = null
         val locationRow = Sections.row(
-            inventory, null, getString(R.string.item_details_location), getString(R.string.loading_title),
+            inventory,
+            null,
+            getString(R.string.stock_location_filter_title),
+            getString(R.string.stock_location_all_godowns),
+            onClick = if (kind == "service") null else ({
+                selectedLocationText?.let { filterText ->
+                    showItemLocationPicker(
+                        args.getString(ARG_ID).orEmpty(),
+                        unit,
+                        stockRow.rowSubtitle,
+                        stockValueRow.rowSubtitle,
+                        filterText,
+                    )
+                }
+            }),
+        )
+        selectedLocationText = locationRow.rowSubtitle
+        val defaultLocationRow = Sections.row(
+            inventory, null, getString(R.string.item_details_default_location), getString(R.string.loading_title),
         )
         Sections.row(
             inventory,
@@ -92,7 +122,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             getString(R.string.item_details_price_basis),
             priceBasis(args.getString(ARG_PRICE_MODE)),
         )
-        Sections.row(inventory, null, getString(R.string.item_category), category)
+        Sections.row(inventory, null, getString(R.string.item_category), displayName(category.replace('_', ' ')))
         Sections.row(
             inventory,
             R.drawable.ic_nav_books,
@@ -118,16 +148,37 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             getString(R.string.item_details_live_source_note),
         )
 
-        loadLiveInventoryDetails(
-            args.getString(ARG_ID).orEmpty(),
-            kind,
-            unit,
-            stockRow.rowSubtitle,
-            purchasePriceRow.rowSubtitle,
-            stockValueRow.rowSubtitle,
-            reorderRow.rowSubtitle,
-            locationRow.rowSubtitle,
-        )
+        val stockMovements = if (kind != "service" && PosApi.configured && PosApi.signedIn && PosApi.isAdmin) {
+            Sections.section(b.pageBody, getString(R.string.item_details_stock_transactions_all_godowns))
+        } else {
+            null
+        }
+
+        refreshLiveDetails = {
+            val refreshGeneration = ++detailRefreshGeneration
+            var pendingLoads = if (stockMovements == null) 1 else 2
+            val onLoadFinished = {
+                pendingLoads -= 1
+                if (pendingLoads == 0 && refreshGeneration == detailRefreshGeneration) {
+                    finishPullToRefresh()
+                }
+            }
+            loadLiveInventoryDetails(
+                args.getString(ARG_ID).orEmpty(),
+                kind,
+                unit,
+                stockRow.rowSubtitle,
+                purchasePriceRow.rowSubtitle,
+                stockValueRow.rowSubtitle,
+                reorderRow.rowSubtitle,
+                defaultLocationRow.rowSubtitle,
+                onLoadFinished,
+            )
+            stockMovements?.let {
+                loadItemStockMovements(args.getString(ARG_ID).orEmpty(), it, onLoadFinished)
+            }
+        }
+        refreshLiveDetails?.invoke()
 
         if (PosApi.signedIn && PosApi.isAdmin) {
             val reports = Sections.section(b.pageBody, getString(R.string.item_details_reports))
@@ -195,38 +246,223 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         carryingValue: TextView,
         reorderLevel: TextView,
         location: TextView,
+        onFinished: (() -> Unit)? = null,
     ) {
+        val request = ++liveDetailsLoadGeneration
         if (!PosApi.configured || !PosApi.signedIn) {
             listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
                 .forEach { it.setText(R.string.item_details_live_unavailable) }
+            onFinished?.invoke() ?: finishPullToRefresh()
             return
         }
         viewLifecycleOwner.lifecycleScope.launch {
-            val saved = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(itemId) }
+            try {
+                val saved = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(itemId) }
+                if (!isAdded) return@launch
+                if (saved == null) {
+                    listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
+                        .forEach { it.setText(R.string.item_details_live_unavailable) }
+                    return@launch
+                }
+                stockValue.text = ItemDetailsPolicy.liveStockSummary(kind, saved.optString("stock", "0"), displayName(unit))
+                purchasePrice.text = if (saved.isNull("purchase_price_paise")) {
+                    getString(R.string.item_details_not_set)
+                } else {
+                    getString(R.string.item_price, ItemDetailsPolicy.rupees(saved.optLong("purchase_price_paise")))
+                }
+                carryingValue.text = if (kind == "service" || saved.isNull("stock_value_paise")) {
+                    getString(R.string.item_details_not_applicable)
+                } else {
+                    getString(R.string.item_price, ItemDetailsPolicy.rupees(saved.optLong("stock_value_paise")))
+                }
+                reorderLevel.text = if (saved.isNull("minimum_stock_qty")) {
+                    getString(R.string.item_details_not_set)
+                } else {
+                    "${saved.optLong("minimum_stock_qty")} ${displayName(unit)}"
+                }
+                location.text = saved.optString("item_location")
+                    .takeUnless { saved.isNull("item_location") || it.isBlank() }
+                    ?.let(::displayName)
+                    ?: getString(R.string.item_details_not_set)
+            } finally {
+                if (request == liveDetailsLoadGeneration) {
+                    onFinished?.invoke() ?: finishPullToRefresh()
+                }
+            }
+        }
+    }
+
+    private fun loadItemStockMovements(
+        itemId: String,
+        container: LinearLayout,
+        onFinished: (() -> Unit)? = null,
+    ) {
+        val request = ++stockMovementsLoadGeneration
+        val sessionId = PosApi.customerLookupSessionId
+        container.removeAllViews()
+        Sections.empty(
+            container,
+            R.drawable.ic_cloud,
+            getString(R.string.loading_title),
+            getString(R.string.item_details_stock_report_hint),
+        )
+        viewLifecycleOwner.lifecycleScope.launch {
+            val report = try {
+                withContext(Dispatchers.IO) {
+                    try {
+                        val period = ReportPeriod.thisMonth()
+                        readFilteredItemReport(
+                            itemId,
+                            BookReportKind.STOCK_DETAIL,
+                            "/reports/stock?from=${period.from}&to=${period.to}",
+                            ItemStockReportPolicy::forItem,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+            } finally {
+                if (request == stockMovementsLoadGeneration) {
+                    onFinished?.invoke() ?: finishPullToRefresh()
+                }
+            }
+            if (!isAdded || request != stockMovementsLoadGeneration) return@launch
+            if (sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                container.removeAllViews()
+                Sections.empty(
+                    container,
+                    R.drawable.ic_lock,
+                    getString(R.string.signin_required_title),
+                    getString(R.string.parties_requires_admin),
+                )
+            } else if (report == null) {
+                container.removeAllViews()
+                Sections.row(
+                    container,
+                    R.drawable.ic_cloud,
+                    getString(R.string.report_load_failed),
+                    getString(R.string.company_users_retry),
+                ) { loadItemStockMovements(itemId, container) }
+            } else if (report.isEmpty) {
+                container.removeAllViews()
+                Sections.empty(
+                    container,
+                    R.drawable.ic_nav_stock,
+                    getString(R.string.report_empty),
+                    getString(R.string.item_details_stock_transactions_empty),
+                )
+            } else {
+                container.removeAllViews()
+                container.addView(ReportRenderer.buildView(requireContext(), report))
+            }
+        }
+    }
+
+    private fun showItemLocationPicker(
+        itemId: String,
+        unit: String,
+        stockText: TextView,
+        valueText: TextView,
+        locationText: TextView,
+    ) {
+        if (!PosApi.signedIn || !PosApi.configured) {
+            com.google.android.material.snackbar.Snackbar.make(
+                b.pageBody,
+                R.string.stock_location_unavailable,
+                com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+            ).show()
+            return
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val pendingCount = withContext(Dispatchers.IO) {
+                PosDb.get(requireContext()).dao().pendingCount()
+            }
             if (!isAdded) return@launch
-            if (saved == null) {
-                listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
-                    .forEach { it.setText(R.string.item_details_live_unavailable) }
+            if (pendingCount > 0) {
+                com.google.android.material.snackbar.Snackbar.make(
+                    b.pageBody,
+                    R.string.stock_location_pending_sales,
+                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                ).show()
                 return@launch
             }
-            stockValue.text = ItemDetailsPolicy.liveStockSummary(kind, saved.optString("stock", "0"), unit)
-            purchasePrice.text = if (saved.isNull("purchase_price_paise")) {
-                getString(R.string.item_details_not_set)
-            } else {
-                getString(R.string.item_price, ItemDetailsPolicy.rupees(saved.optLong("purchase_price_paise")))
+            val snapshot = withContext(Dispatchers.IO) { PosApi.fetchItemLocationStockSnapshot() }
+            if (!isAdded) return@launch
+            val hasPendingSales = withContext(Dispatchers.IO) {
+                PosDb.get(requireContext()).dao().pendingCount() > 0
             }
-            carryingValue.text = if (kind == "service" || saved.isNull("stock_value_paise")) {
-                getString(R.string.item_details_not_applicable)
-            } else {
-                getString(R.string.item_price, ItemDetailsPolicy.rupees(saved.optLong("stock_value_paise")))
+            if (hasPendingSales) {
+                com.google.android.material.snackbar.Snackbar.make(
+                    b.pageBody,
+                    R.string.stock_location_pending_sales,
+                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                ).show()
+                return@launch
             }
-            reorderLevel.text = if (saved.isNull("minimum_stock_qty")) {
-                getString(R.string.item_details_not_set)
-            } else {
-                "${saved.optLong("minimum_stock_qty")} $unit"
+            if (snapshot == null) {
+                com.google.android.material.snackbar.Snackbar.make(
+                    b.pageBody,
+                    R.string.stock_location_unavailable,
+                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                ).show()
+                return@launch
             }
-            location.text = saved.optString("item_location").takeUnless { saved.isNull("item_location") || it.isBlank() }
-                ?: getString(R.string.item_details_not_set)
+            val labels = buildList {
+                add(getString(R.string.stock_location_all_godowns))
+                snapshot.locations.forEach { location ->
+                    val name = displayName(location.name)
+                    add(if (location.active) name else getString(R.string.stock_location_inactive, name))
+                }
+            }.toTypedArray()
+            val selectedIndex = selectedDetailLocations[itemId]?.let { selectedId ->
+                snapshot.locations.indexOfFirst { it.id == selectedId }.takeIf { it >= 0 }?.plus(1)
+            } ?: 0
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.stock_location_choose)
+                .setSingleChoiceItems(labels, selectedIndex) { dialog, which ->
+                    dialog.dismiss()
+                    viewLifecycleOwner.lifecycleScope.launch selectedLocation@{
+                        if (which == 0) {
+                            val detail = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(itemId) }
+                            if (!isAdded) return@selectedLocation
+                            if (detail == null) {
+                                com.google.android.material.snackbar.Snackbar.make(
+                                    b.pageBody,
+                                    R.string.item_details_live_unavailable,
+                                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                                ).show()
+                                return@selectedLocation
+                            }
+                            selectedDetailLocations[itemId] = null
+                            stockText.text = ItemDetailsPolicy.liveStockSummary(
+                                "good", detail.optString("stock", "0"), displayName(unit),
+                            )
+                            valueText.text = if (detail.isNull("stock_value_paise")) {
+                                getString(R.string.item_details_live_unavailable)
+                            } else getString(
+                                R.string.item_price,
+                                ItemDetailsPolicy.rupees(detail.optLong("stock_value_paise")),
+                            )
+                            locationText.setText(R.string.stock_location_all_godowns)
+                            return@selectedLocation
+                        }
+                        val location = snapshot.locations.getOrNull(which - 1) ?: return@selectedLocation
+                        selectedDetailLocations[itemId] = location.id
+                        val stock = snapshot.items.firstOrNull {
+                            it.itemId == itemId && it.locationId == location.id
+                        }
+                        stockText.text = "${StockQuantityPolicy.decimalText(stock?.quantityMilli ?: 0L)} ${displayName(unit)}"
+                        valueText.text = getString(
+                            R.string.item_price,
+                            ItemDetailsPolicy.rupees(stock?.valuePaise ?: 0L),
+                        )
+                        locationText.text = displayName(location.name)
+                    }
+                }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
         }
     }
 
@@ -294,14 +530,18 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         val body = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            addView(TextView(context).apply {
-                text = getString(R.string.loading_title)
-                setPadding(32, 40, 32, 40)
-            })
+        }
+        val scroll = ScrollView(requireContext()).apply { addView(body) }
+        val refresh = SwipeRefreshLayout(requireContext()).apply {
+            addView(scroll)
+            setColorSchemeColors(com.google.android.material.color.MaterialColors.getColor(
+                this,
+                com.google.android.material.R.attr.colorPrimary,
+            ))
         }
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(title)
-            .setView(ScrollView(requireContext()).apply { addView(body) })
+            .setView(refresh)
             .setPositiveButton(R.string.report_share_csv, null)
             .setNeutralButton(R.string.report_share_pdf, null)
             .setNegativeButton(R.string.close, null)
@@ -313,43 +553,77 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
             reportForDialog?.let { ReportRenderer.sharePdf(requireContext(), it) }
         }
-        viewLifecycleOwner.lifecycleScope.launch {
-            val report = withContext(Dispatchers.IO) {
-                runCatching {
-                    val raw = PosApi.fetchReport(path) ?: return@runCatching null
-                    val source = parseReportJson(JSONObject(raw)) as? Map<String, Any?>
-                        ?: return@runCatching null
-                    var selected = selectItem(source, itemId) ?: return@runCatching null
-                    if (kind == BookReportKind.STOCK_DETAIL) {
-                        val encodedId = java.net.URLEncoder.encode(itemId, Charsets.UTF_8.name())
-                        val rawAdjustments = PosApi.fetchReport("/stock-adjustments?product_id=$encodedId")
-                            ?: return@runCatching null
-                        val adjustments = parseReportJson(org.json.JSONArray(rawAdjustments)) as? List<*>
-                            ?: return@runCatching null
-                        selected = ItemStockReportPolicy.withStockOutAdjustments(selected, itemId, adjustments)
-                            ?: return@runCatching null
-                    }
-                    BookReportPresentation.fromResponse(kind, selected)
-                }.getOrNull()
-            }
-            if (!isAdded || !dialog.isShowing) return@launch
-            reportForDialog = report
+        var generation = 0L
+        lateinit var loadReport: () -> Unit
+        loadReport = {
+            val request = ++generation
+            reportForDialog = null
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = false
+            body.gravity = Gravity.CENTER
             body.removeAllViews()
-            if (report == null) {
-                body.addView(TextView(requireContext()).apply {
-                    text = getString(R.string.report_load_failed)
-                    setPadding(32, 40, 32, 40)
-                })
-            } else if (report.isEmpty) {
-                body.addView(TextView(requireContext()).apply {
-                    text = getString(R.string.report_empty)
-                    setPadding(32, 40, 32, 40)
-                })
-            } else {
-                body.gravity = Gravity.NO_GRAVITY
-                body.addView(ReportRenderer.buildView(requireContext(), report))
+            body.addView(TextView(requireContext()).apply {
+                text = getString(R.string.loading_title)
+                setPadding(32, 40, 32, 40)
+            })
+            refresh.isRefreshing = true
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val report = withContext(Dispatchers.IO) {
+                        runCatching {
+                            readFilteredItemReport(itemId, kind, path, selectItem)
+                        }.getOrNull()
+                    }
+                    if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                    reportForDialog = report
+                    body.removeAllViews()
+                    if (report == null) {
+                        body.gravity = Gravity.CENTER
+                        body.addView(TextView(requireContext()).apply {
+                            text = getString(R.string.report_load_failed)
+                            setPadding(32, 40, 32, 16)
+                        })
+                        body.addView(android.widget.Button(requireContext()).apply {
+                            setText(R.string.company_users_retry)
+                            setOnClickListener { loadReport.invoke() }
+                        })
+                    } else if (report.isEmpty) {
+                        body.gravity = Gravity.CENTER
+                        body.addView(TextView(requireContext()).apply {
+                            text = getString(R.string.report_empty)
+                            setPadding(32, 40, 32, 40)
+                        })
+                    } else {
+                        body.gravity = Gravity.NO_GRAVITY
+                        body.addView(ReportRenderer.buildView(requireContext(), report))
+                    }
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = report != null
+                    dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = report != null
+                } finally {
+                    if (request == generation) refresh.isRefreshing = false
+                }
             }
         }
+        refresh.setOnRefreshListener { loadReport.invoke() }
+        loadReport.invoke()
+    }
+
+    private fun readFilteredItemReport(
+        itemId: String,
+        kind: BookReportKind,
+        path: String,
+        selectItem: (Map<String, Any?>, String) -> Map<String, Any?>?,
+    ): BookReportPresentation? {
+        val raw = PosApi.fetchReport(path) ?: return null
+        val source = parseReportJson(JSONObject(raw)) as? Map<String, Any?> ?: return null
+        var selected = selectItem(source, itemId) ?: return null
+        if (kind == BookReportKind.STOCK_DETAIL) {
+            val encodedId = java.net.URLEncoder.encode(itemId, Charsets.UTF_8.name())
+            val rawAdjustments = PosApi.fetchReport("/stock-adjustments?product_id=$encodedId") ?: return null
+            val adjustments = parseReportJson(org.json.JSONArray(rawAdjustments)) as? List<*> ?: return null
+            selected = ItemStockReportPolicy.withStockOutAdjustments(selected, itemId, adjustments) ?: return null
+        }
+        return BookReportPresentation.fromResponse(kind, selected)
     }
 
     private var reportForDialog: BookReportPresentation? = null
@@ -380,17 +654,21 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         val kind = args.getString(ARG_KIND).orEmpty()
         content.itemId.setText(id)
         content.itemId.isEnabled = false
-        content.itemKind.setText(kind, false)
+        content.itemKind.setText(displayName(kind), false)
         content.itemKind.isEnabled = false
-        content.itemName.setText(args.getString(ARG_NAME).orEmpty())
-        content.itemCategory.setText(ItemCategoryPolicy.normalize(args.getString(ARG_CATEGORY)))
+        content.itemName.setText(displayName(args.getString(ARG_NAME).orEmpty()))
+        content.itemName.titleCaseOnBlur()
+        content.itemCategory.setText(displayName(ItemCategoryPolicy.normalize(args.getString(ARG_CATEGORY))))
         content.itemPrice.setText(BigDecimal.valueOf(args.getInt(ARG_PRICE).toLong(), 2).toPlainString())
         content.itemTaxCode.setText(args.getString(ARG_TAX_CODE).orEmpty())
         content.itemCode.setText(args.getString(ARG_CODE).orEmpty())
         content.itemBarcode.setText(saved.optString("barcode", args.getString(ARG_BARCODE).orEmpty()).takeUnless { saved.isNull("barcode") }.orEmpty())
         content.itemPurchasePrice.setText(saved.optInt("purchase_price_paise", 0).takeIf { !saved.isNull("purchase_price_paise") }?.let { BigDecimal.valueOf(it.toLong(), 2).toPlainString() }.orEmpty())
         content.itemMinimumStockQty.setText(saved.optLong("minimum_stock_qty").takeIf { !saved.isNull("minimum_stock_qty") }?.toString().orEmpty())
-        content.itemLocation.setText(saved.optString("item_location").takeUnless { saved.isNull("item_location") }.orEmpty())
+        content.itemLocation.setText(
+            displayName(saved.optString("item_location").takeUnless { saved.isNull("item_location") }.orEmpty()),
+        )
+        content.itemLocation.titleCaseOnBlur()
         content.itemDiscountType.setText(saved.optString("discount_type").takeUnless { saved.isNull("discount_type") }.orEmpty())
         content.itemSaleDiscount.setText(saved.optString("sale_discount").takeUnless { saved.isNull("sale_discount") }.orEmpty())
         val taxInclusiveOptions = listOf("", "No", "Yes")
@@ -445,7 +723,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     .put("category", ItemCategoryPolicy.normalize(category))
                 purchasePricePaise?.let { fields.put("purchase_price_paise", it) }
                 minimumQty?.let { fields.put("minimum_stock_qty", it) }
-                fields.put("item_location", content.itemLocation.text?.toString().orEmpty().trim())
+                fields.put("item_location", displayName(content.itemLocation.text?.toString().orEmpty()))
                 fields.put("discount_type", content.itemDiscountType.text?.toString().orEmpty().trim())
                 fields.put("sale_discount", content.itemSaleDiscount.text?.toString().orEmpty().trim())
                 when (content.itemTaxInclusive.text?.toString().orEmpty()) {

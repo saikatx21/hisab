@@ -20,6 +20,7 @@ import java.util.TimeZone
 enum class BookReportKind(val titleRes: Int) {
     TRIAL_BALANCE(R.string.report_trial_balance),
     DAY_BOOK(R.string.report_day_book),
+    ALL_TRANSACTIONS(R.string.report_all_transactions),
     CASH_BOOK(R.string.report_cash_book),
     BANK_REGISTER(R.string.report_bank_register),
     EXPENSE_SUMMARY(R.string.report_expense_summary),
@@ -44,6 +45,7 @@ enum class BookReportKind(val titleRes: Int) {
         val base = when (this) {
             TRIAL_BALANCE -> "/reports/trial-balance"
             DAY_BOOK -> "/reports/day-book"
+            ALL_TRANSACTIONS -> "/reports/day-book"
             CASH_BOOK -> "/reports/cash-book"
             BANK_REGISTER -> "/reports/bank-register"
             EXPENSE_SUMMARY -> "/reports/expense-summary"
@@ -216,7 +218,7 @@ data class BookReportPresentation(
         fun fromResponse(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? =
             when (kind) {
                 BookReportKind.TRIAL_BALANCE -> trialBalance(kind, payload)
-                BookReportKind.DAY_BOOK -> dayBook(kind, payload)
+                BookReportKind.DAY_BOOK, BookReportKind.ALL_TRANSACTIONS -> dayBook(kind, payload)
                 BookReportKind.CASH_BOOK -> cashBook(kind, payload)
                 BookReportKind.BANK_REGISTER -> bankRegister(kind, payload)
                 BookReportKind.EXPENSE_SUMMARY -> expenseSummary(kind, payload)
@@ -247,7 +249,7 @@ private fun stockCategorySummary(kind: BookReportKind, payload: Map<String, Any?
         val value = category.paise("value_paise") ?: return null
         val count = category.paise("item_count") ?: return null
         ReportRow(
-            title = textValue(category.text("category") ?: "Uncategorized"),
+            title = textValue(displayName(category.text("category") ?: "Uncategorized")),
             fields = listOf(
                 ReportField(R.string.report_quantity, ReportValue.Text(quantity)),
                 ReportField(R.string.report_item_count, ReportValue.Text(count.toString())),
@@ -273,7 +275,7 @@ private fun itemActivity(kind: BookReportKind, payload: Map<String, Any?>): Book
     val items = payload.rows("items") ?: return null
     val totals = payload.obj("totals")
     val rows = items.map { item ->
-        val title = textValue(item.text("name") ?: return null)
+        val title = textValue(displayName(item.text("name") ?: return null))
         val quantityFields = listOf(
             "sale_qty" to R.string.report_item_sale_qty,
             "sales_return_qty" to R.string.report_item_sales_return_qty,
@@ -300,7 +302,7 @@ private fun itemActivity(kind: BookReportKind, payload: Map<String, Any?>): Book
         }
         ReportRow(
             title = title,
-            metadata = listOfNotNull(item.text("category")?.let(ReportValue::Text)),
+            metadata = listOfNotNull(item.text("category")?.let(::displayName)?.let(ReportValue::Text)),
             fields = quantityFields + moneyFields,
         )
     }
@@ -323,7 +325,7 @@ private fun itemActivity(kind: BookReportKind, payload: Map<String, Any?>): Book
 private fun itemPartyActivity(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
     val items = payload.rows("items") ?: return null
     val rows = items.map { item ->
-        val title = textValue(item.text("item_name") ?: return null)
+        val title = textValue(displayName(item.text("item_name") ?: return null))
         val quantities = listOf(
             "sale_qty" to R.string.report_item_sale_qty,
             "sales_return_qty" to R.string.report_item_sales_return_qty,
@@ -342,7 +344,7 @@ private fun itemPartyActivity(kind: BookReportKind, payload: Map<String, Any?>):
         ).map { (key, label) -> ReportField(label, ReportValue.ofPaise(item.paise(key) ?: return null)) }
         ReportRow(
             title = title,
-            metadata = listOf(ReportValue.Text(item.text("party_name") ?: "Unattributed")),
+            metadata = listOf(ReportValue.Text(displayName(item.text("party_name") ?: "Unattributed"))),
             fields = quantities + amounts,
         )
     }
@@ -395,7 +397,7 @@ private fun itemCategoryActivity(
             val sum = categoryItems.sumOf { it.paise(key) ?: 0L }
             ReportField(label, ReportValue.ofPaise(sum))
         }
-        ReportRow(title = textValue(category), metadata = emptyList(), fields = fields)
+        ReportRow(title = textValue(displayName(category)), metadata = emptyList(), fields = fields)
     }
     return BookReportPresentation(
         kind = kind,
@@ -417,7 +419,7 @@ private fun stockTransfers(kind: BookReportKind, payload: Map<String, Any?>): Bo
     val rows = transfers.map { transfer ->
         val value = transfer.paise("cost_paise") ?: return null
         ReportRow(
-            title = textValue(transfer.text("product_name") ?: transfer.text("product_id").orEmpty()),
+            title = textValue(transfer.text("product_name")?.let(::displayName) ?: transfer.text("product_id").orEmpty()),
             metadata = listOfNotNull(
                 dateValue(transfer.text("txn_date")),
                 transfer.text("client_ref")?.let(ReportValue::Text),
@@ -425,8 +427,8 @@ private fun stockTransfers(kind: BookReportKind, payload: Map<String, Any?>): Bo
             fields = listOf(
                 ReportField(R.string.report_quantity, ReportValue.Text(transfer.quantity("qty") ?: return null)),
                 ReportField(R.string.report_stock_transfer_value, ReportValue.ofPaise(value)),
-                ReportField(R.string.report_stock_transfer_from, textValue(transfer.text("from_location"))),
-                ReportField(R.string.report_stock_transfer_to, textValue(transfer.text("to_location"))),
+                ReportField(R.string.report_stock_transfer_from, textValue(transfer.text("from_location")?.let(::displayName))),
+                ReportField(R.string.report_stock_transfer_to, textValue(transfer.text("to_location")?.let(::displayName))),
                 ReportField(R.string.report_stock_transfer_note, textValue(transfer.text("narration"))),
             ),
         )
@@ -583,7 +585,7 @@ private fun trialBalance(kind: BookReportKind, payload: Map<String, Any?>): Book
         val credit = account.paise("credit_paise") ?: return null
         val balance = account.paise("balance_paise") ?: return null
         ReportRow(
-            title = textValue(account.text("name") ?: account.text("code").orEmpty()),
+            title = textValue(account.text("name")?.let(::displayName) ?: account.text("code").orEmpty()),
             metadata = listOfNotNull(account.text("code")?.let(ReportValue::Text)),
             fields = listOf(
                 ReportField(R.string.report_debit, ReportValue.ofPaise(debit)),
@@ -616,7 +618,7 @@ private fun dayBook(kind: BookReportKind, payload: Map<String, Any?>): BookRepor
     val rows = vouchers.map { voucher ->
         val lines = voucher.rows("lines").orEmpty().map { line ->
             ReportRow(
-                title = textValue(line.text("account_name") ?: line.text("account_code").orEmpty()),
+                title = textValue(line.text("account_name")?.let(::displayName) ?: line.text("account_code").orEmpty()),
                 metadata = listOfNotNull(
                     line.text("account_code")?.let(ReportValue::Text),
                 ),
@@ -627,10 +629,10 @@ private fun dayBook(kind: BookReportKind, payload: Map<String, Any?>): BookRepor
             )
         }
         ReportRow(
-            title = textValue(voucher.text("ref") ?: voucher.text("type").orEmpty()),
+            title = textValue(voucher.text("ref") ?: voucher.text("type")?.replace('_', ' ')?.let(::displayName).orEmpty()),
             metadata = listOfNotNull(
                 dateValue(voucher.text("date")),
-                voucher.text("type")?.let(ReportValue::Text),
+                voucher.text("type")?.replace('_', ' ')?.let(::displayName)?.let(ReportValue::Text),
             ),
             details = lines,
             fields = listOf(
@@ -753,7 +755,7 @@ private fun profitAndLoss(kind: BookReportKind, payload: Map<String, Any?>): Boo
         R.string.report_expenses,
         expenses.map { expense ->
             ReportRow(
-                title = textValue(expense.text("name") ?: expense.text("code").orEmpty()),
+                title = textValue(expense.text("name")?.let(::displayName) ?: expense.text("code").orEmpty()),
                 metadata = listOfNotNull(expense.text("code")?.let(ReportValue::Text)),
                 fields = listOf(
                     ReportField(R.string.report_amount, ReportValue.ofPaise(expense.paise("amount_paise") ?: 0)),
@@ -885,7 +887,7 @@ private fun balanceSheet(kind: BookReportKind, payload: Map<String, Any?>): Book
         for (account in accounts) {
             val closing = account.paise("closing_paise") ?: return null
             rows += ReportRow(
-                title = textValue(account.text("name") ?: account.text("code").orEmpty()),
+                title = textValue(account.text("name")?.let(::displayName) ?: account.text("code").orEmpty()),
                 metadata = listOfNotNull(account.text("code")?.let(ReportValue::Text)),
                 fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(closing))),
             )
@@ -957,7 +959,7 @@ private fun purchaseRegister(kind: BookReportKind, payload: Map<String, Any?>): 
             title = textValue(purchase.text("supplier_inv_no").orEmpty()),
             metadata = listOfNotNull(
                 dateValue(purchase.text("invoice_date")) ?: ReportValue.Text(""),
-                textValue(purchase.text("supplier_name").orEmpty()),
+                textValue(displayName(purchase.text("supplier_name").orEmpty())),
                 statusValue(purchase.text("status") ?: purchase.text("payment_status")),
             ),
             fields = listOf(ReportField(R.string.report_total, ReportValue.ofPaise(total))),
@@ -1098,7 +1100,7 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
                 val movementValue = movement.paise("value_delta_paise") ?: return null
                 ReportRow(
                     title = ReportValue.Text(movement.text("event_type").orEmpty()
-                        .replace('_', ' ').replaceFirstChar(Char::uppercase)),
+                        .replace('_', ' ').let(::displayName)),
                     metadata = listOfNotNull(movement.text("occurred_at")?.let(ReportValue::Text)),
                     fields = listOf(
                         ReportField(R.string.report_movement_quantity, ReportValue.Text(movement.quantity("qty_delta") ?: return null)),
@@ -1123,7 +1125,7 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
                 ReportField(R.string.report_value, ReportValue.ofPaise(value)),
             )
             else -> listOfNotNull(
-                item.text("category")?.let { ReportField(R.string.report_item_category, ReportValue.Text(it)) },
+                item.text("category")?.let { ReportField(R.string.report_item_category, ReportValue.Text(displayName(it))) },
                 item.paise("price")?.let { ReportField(R.string.report_sale_price, ReportValue.ofPaise(it)) },
                 item.paise("purchase_price_paise")?.let { ReportField(R.string.report_purchase_price, ReportValue.ofPaise(it)) },
                 ReportField(R.string.report_quantity, ReportValue.Text(quantity)),
@@ -1131,7 +1133,7 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
             )
         }
         ReportRow(
-            title = textValue(item.text("name") ?: item.text("item_name").orEmpty()),
+            title = textValue(displayName(item.text("name") ?: item.text("item_name").orEmpty())),
             metadata = listOfNotNull(
                 item.text("code")?.let(ReportValue::Text),
                 if (low) ReportValue.Status(R.string.report_low_stock, StatusTone.WARNING) else null,

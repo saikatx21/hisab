@@ -54,5 +54,38 @@
                 android:layout_marginTop="4dp"
                 android:textAppearance="@style/TextAppearance.Hisab.Label" />
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/header_settings"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="2dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/settings_item_description"
+            android:src="@drawable/ic_settings"
+            android:visibility="gone"
+            app:tint="@color/color_text_primary" />
+
+        <ImageButton
+            android:id="@+id/catalogue_filter"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="2dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/stock_filter_content_description"
+            android:src="@drawable/ic_filter"
+            android:visibility="gone"
+            app:tint="@color/color_text_primary" />
+
+        <ImageButton
+            android:id="@+id/header_more"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="2dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/stock_quick_actions"
+            android:src="@drawable/ic_nav_more"
+            android:visibility="gone"
+            app:tint="@color/color_text_primary" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>
