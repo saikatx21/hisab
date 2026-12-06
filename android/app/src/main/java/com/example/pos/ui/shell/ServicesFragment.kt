@@ -171,12 +171,20 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
             return
         }
         when {
-            remoteServices == null -> Sections.empty(
-                section,
-                R.drawable.ic_cloud,
-                getString(R.string.services_load_failed_title),
-                getString(R.string.services_load_failed_body),
-            )
+            remoteServices == null -> {
+                Sections.empty(
+                    section,
+                    R.drawable.ic_cloud,
+                    getString(R.string.services_load_failed_title),
+                    getString(R.string.services_load_failed_body),
+                )
+                Sections.row(
+                    section,
+                    R.drawable.ic_cloud,
+                    getString(R.string.company_users_retry),
+                    onClick = ::loadWorkspace,
+                )
+            }
             remoteServices!!.isEmpty() -> Sections.empty(
                 section,
                 R.drawable.ic_nav_stock,
@@ -266,6 +274,12 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
         }
         if (values == null) {
             Sections.empty(container, R.drawable.ic_cloud, getString(R.string.services_load_failed_title), getString(R.string.services_load_failed_body))
+            Sections.row(
+                container,
+                R.drawable.ic_cloud,
+                getString(R.string.company_users_retry),
+                onClick = ::loadWorkspace,
+            )
             return true
         }
         return false

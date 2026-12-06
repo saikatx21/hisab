@@ -11,6 +11,8 @@ Audit and implement the features and shortcuts from `designs/final/AI_IMPLEMENTA
 ## Progress
 
 - Reclassified Other Income reports from Missing to Partial after verifying the app’s admin-only transaction register and the Worker’s stored fields. The transaction list exists, but category/item reporting, report filters/exports, and a complete reporting contract do not. Snapshot: 26 Exists, 34 Partial, 6 Missing.
+- Stable release `v1.1.42` is published. Commit `45807ae` passed signed Android tests/build/lint and APK validation; tag workflow published the APK to GitHub Releases and OTA. APK: https://github.com/saikatx21/hisab/releases/download/v1.1.42/hisab-v1.1.42-release.apk. Overall objective remains active.
+- Services error panels now include a Retry action that reruns the existing workspace read for service items, rate cards, projects and timesheets. F-97 remains Partial; static diff check passed and CI verification is pending.
 - Books now has a searchable Loan Statement shortcut. Admins select a company loan and view the Worker-recorded payment rows, including its authoritative principal/interest split. Refresh/retry and session/company guards are included. The current API returns only the 500 newest payments and offers no range filter or pagination, so F-79 remains Partial. Counts remain 26 Exists, 34 Partial, 6 Missing.
 
 - Party Groups now render in a refreshable dialog with loading, empty, fetch-error/retry states and existing session/admin guards. This closes one F-07 list gap; F-07 remains Partial pending other dynamic detail/report lists. No Worker/API/domain changes.
