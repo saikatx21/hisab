@@ -1,6 +1,19 @@
 # POS Hybrid — Development Progress Tracker
 
-## Current resume card — Android + Worker stable build checkpoint — 2026-12-06
+## Current resume card — Android cache-first Parties/Home and offline flow — 2026-12-06
+
+- Added Room v7→v8 company-scoped party rows and v8→v9 bounded report snapshots. Parties/Home show cached party rows while requests refresh them; dashboard and Books reports show cached responses with a saved-time label and refresh from the server on screen open. Report cache keys include company, endpoint and report range; it keeps at most 40 response keys/company and skips responses over 1,000,000 characters. Scoped party/report caches are cleared on sign-out/company purge. No dashboard balances are recalculated locally.
+- Offline sales already persist in Room and drain through the connectivity-constrained WorkManager `SyncWorker`; this change preserves that queue. Report refreshes run off the UI thread when screens open; there is no periodic report-fetch worker. Offline item/party/stock writes are not queued here because each needs safe idempotency/conflict and, for stock, ledger posting behavior.
+- Updated `docs/ARCHITECTURE_MAP.md`. Scoped `git diff --check` passes. Android compilation is unavailable in this checkout (no Java, Gradle executable, or Gradle wrapper). No Worker, web, ledger, or tax behavior changed. User requested push and stable APK; version bumped to 1.1.39. Push the scoped app changes, wait for branch verification, then publish tag v1.1.39 through the release workflow. Keep unrelated workspace files out of the commit.
+
+## Previous resume card — Android Home and Stock UI follow-up — 2026-12-06
+
+- Implemented the requested Android-only Home and Items/Stock UI adjustments on `feat/p6-secure-onboarding`: removed the swipe hint sentence, moved horizontal swipe handling to the full Home screen container, retained the direction-aware transition and selected Transactions/Parties tab highlight, and normalized mixed-case display names such as `SAIKAT DAS` to title case without changing saved values.
+- Removed the catalogue share button. Items & Stock Show All now uses grouped tiles; its insights group directly offers Stock Movement, Stock Summary by Item, and Sales / Purchase by Item. The Show All report picker includes these first, followed by the related existing reports. No ledger, Worker, or web behavior was changed.
+- Updated `docs/ARCHITECTURE_MAP.md` for the new swipe container and report menu. The existing stock shortcut assertion was updated for the three report tiles.
+- Verification: `git diff --check` passes and stale-reference search found no removed Home/Stock view bindings. Local Android compile was unavailable: this workspace has no `java`, Gradle executable, or Android Gradle wrapper. No push or production release was requested. Unrelated user files remain untouched.
+
+## Previous resume card — Android + Worker stable build checkpoint — 2026-12-06
 
 - User clarified the delivery scope: include the native Android app and Worker; leave `web/` untouched. The overall AI implementation goal is paused during this release checkpoint and should remain paused after the stable build until the user resumes it.
 - This delivery is on `feat/p6-secure-onboarding`; never push `main`. It includes the current Android feature batch, the matching Worker/API changes and tests, and this progress/architecture handoff. No website, credentials, logs, uploaded sheets, or APK outputs are included.

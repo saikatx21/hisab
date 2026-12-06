@@ -4,15 +4,15 @@ import android.content.Context
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.ViewConfiguration
-import androidx.core.widget.NestedScrollView
+import android.widget.FrameLayout
 import kotlin.math.abs
 
-/** Lets Home switch its content tabs with a deliberate horizontal swipe. */
-class HomeSwipeScrollView @JvmOverloads constructor(
+/** Captures deliberate horizontal swipes anywhere on the Home surface. */
+class HomeSwipeFrameLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
     defStyleAttr: Int = 0,
-) : NestedScrollView(context, attrs, defStyleAttr) {
+) : FrameLayout(context, attrs, defStyleAttr) {
 
     var onHorizontalSwipe: ((towardParties: Boolean) -> Unit)? = null
 
@@ -21,6 +21,12 @@ class HomeSwipeScrollView @JvmOverloads constructor(
     private var downX = 0f
     private var downY = 0f
     private var horizontalSwipe = false
+
+    // Scrollable children request disallow-intercept while dragging. Keep the
+    // Home surface observing touches so horizontal gestures work over rows too.
+    override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+        if (!disallowIntercept) super.requestDisallowInterceptTouchEvent(false)
+    }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -34,7 +40,6 @@ class HomeSwipeScrollView @JvmOverloads constructor(
                 val dy = event.y - downY
                 if (abs(dx) > touchSlop && abs(dx) > abs(dy) * 1.25f) {
                     horizontalSwipe = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
                 }
             }
         }

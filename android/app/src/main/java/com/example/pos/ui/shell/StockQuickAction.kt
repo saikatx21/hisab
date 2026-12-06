@@ -11,8 +11,10 @@ enum class StockQuickAction(@StringRes val label: Int) {
     IMPORT_ITEMS(R.string.item_import),
     RECONCILE_STOCK(R.string.stock_import),
     SCAN_ITEM(R.string.scan_barcode_action),
-    STOCK_REPORTS(R.string.report_stock_summary),
-    ITEM_ACTIVITY_REPORT(R.string.report_item_wise_pnl),
+    STOCK_MOVEMENT_REPORT(R.string.stock_report_movement),
+    STOCK_SUMMARY_REPORT(R.string.stock_report_summary_item),
+    ITEM_ACTIVITY_REPORT(R.string.stock_report_item_activity),
+    STOCK_REPORTS(R.string.stock_reports_heading),
     LOW_STOCK_REPORT(R.string.report_low_stock),
     EXPORT_ITEMS(R.string.item_export_stock),
 }

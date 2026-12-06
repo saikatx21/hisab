@@ -1,6 +1,5 @@
 package com.example.pos.ui.shell
 
-import android.content.Intent
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.core.view.isVisible
@@ -63,23 +62,6 @@ class CatalogAdapter(
         }
         b.selection.isVisible = selectionEnabled
         b.selection.isChecked = item.id in selectedIds
-        b.shareItem.isVisible = !selectionEnabled
-        b.shareItem.contentDescription = ctx.getString(R.string.item_share_content_description, displayName(item.name))
-        b.shareItem.setOnClickListener {
-            val itemCode = CatalogSharePolicy.identifier(item.code, item.id)
-            val shareText = ctx.getString(
-                R.string.item_share_message,
-                displayName(item.name),
-                itemCode,
-                ctx.getString(R.string.item_price, cachedPrice(item)),
-            )
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, shareText)
-            }
-            runCatching { ctx.startActivity(Intent.createChooser(intent, ctx.getString(R.string.item_share_title))) }
-                .onFailure { android.widget.Toast.makeText(ctx, R.string.item_share_unavailable, android.widget.Toast.LENGTH_SHORT).show() }
-        }
         b.chevron.isVisible = !selectionEnabled
         b.root.setOnClickListener {
             if (selectionEnabled) toggleSelection(item.id) else onClick(item)

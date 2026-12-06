@@ -10,7 +10,8 @@ class StockQuickActionPolicyTest {
         assertEquals(
             listOf(
                 "CREATE_ITEM", "SEARCH_ITEMS", "ADJUST_STOCK", "IMPORT_ITEMS", "RECONCILE_STOCK",
-                "SCAN_ITEM", "STOCK_REPORTS", "ITEM_ACTIVITY_REPORT", "LOW_STOCK_REPORT", "EXPORT_ITEMS",
+                "SCAN_ITEM", "STOCK_MOVEMENT_REPORT", "STOCK_SUMMARY_REPORT", "ITEM_ACTIVITY_REPORT",
+                "STOCK_REPORTS", "LOW_STOCK_REPORT", "EXPORT_ITEMS",
             ),
             StockQuickAction.entries.map { it.name },
         )

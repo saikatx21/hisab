@@ -10,8 +10,9 @@ private val titleCaseAcronyms = setOf(
 
 /**
  * Formats names for presentation without changing the value saved or sent to
- * the server. Words are presented in title case, while mixed-case branding,
- * known acronyms, and identifiers containing digits retain their spelling.
+ * the server. Ordinary words are presented in title case; known acronyms,
+ * lower-case-leading mixed-case brands, and identifiers containing digits
+ * retain their spelling.
  */
 fun displayName(value: String): String = value
     .trim()
@@ -29,7 +30,7 @@ private fun titleCaseToken(token: String): String {
     val normalized = word.uppercase(Locale.ROOT)
     val formatted = when {
         normalized in titleCaseAcronyms -> normalized
-        word.any(Char::isLowerCase) && word.any(Char::isUpperCase) -> word
+        word.first().isLowerCase() && word.any(Char::isUpperCase) -> word
         else -> word.lowercase(Locale.ROOT).replaceFirstChar { it.titlecase(Locale.ROOT) }
     }
     return token.replaceRange(firstLetter, lastLetter + 1, formatted)

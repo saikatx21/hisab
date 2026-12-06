@@ -111,6 +111,32 @@ data class CustomerEntity(
     val name: String,
 )
 
+/** Full, company-scoped party list cache for the Parties and Home screens. */
+@Entity(
+    tableName = "company_parties",
+    primaryKeys = ["scope", "id"],
+)
+data class CachedPartyEntity(
+    val scope: String,
+    val id: Int,
+    val code: String,
+    val name: String,
+    @ColumnInfo(name = "party_type") val partyType: String,
+    val gstin: String?,
+    val phone: String?,
+    @ColumnInfo(name = "group_id") val groupId: Int?,
+    @ColumnInfo(name = "last_transaction_date") val lastTransactionDate: String?,
+)
+
+/** Company-scoped, read-only response snapshot for dashboard and report screens. */
+@Entity(tableName = "report_snapshots", primaryKeys = ["scope", "cache_key"])
+data class ReportSnapshotEntity(
+    val scope: String,
+    @ColumnInfo(name = "cache_key") val cacheKey: String,
+    val payload: String,
+    @ColumnInfo(name = "cached_at_millis") val cachedAtMillis: Long,
+)
+
 @Dao
 interface PosDao {
 
@@ -127,6 +153,33 @@ interface PosDao {
 
     @Query("DELETE FROM customers WHERE scope = :scope")
     suspend fun clearCustomers(scope: String)
+
+    @Query("SELECT * FROM company_parties WHERE scope = :scope ORDER BY name, id")
+    suspend fun companyParties(scope: String): List<CachedPartyEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertCompanyParties(parties: List<CachedPartyEntity>)
+
+    @Query("DELETE FROM company_parties WHERE scope = :scope")
+    suspend fun clearCompanyParties(scope: String)
+
+    @Query("SELECT * FROM report_snapshots WHERE scope = :scope AND cache_key = :cacheKey LIMIT 1")
+    suspend fun reportSnapshot(scope: String, cacheKey: String): ReportSnapshotEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertReportSnapshot(snapshot: ReportSnapshotEntity)
+
+    @Query("DELETE FROM report_snapshots WHERE scope = :scope AND cache_key NOT IN (SELECT cache_key FROM report_snapshots WHERE scope = :scope ORDER BY cached_at_millis DESC LIMIT 40)")
+    suspend fun trimReportSnapshots(scope: String)
+
+    @Query("DELETE FROM report_snapshots WHERE scope = :scope")
+    suspend fun clearReportSnapshots(scope: String)
+
+    @androidx.room.Transaction
+    suspend fun replaceCompanyParties(scope: String, parties: List<CachedPartyEntity>) {
+        clearCompanyParties(scope)
+        upsertCompanyParties(parties)
+    }
 
     /** Replace one entity's minimal customer projection atomically. */
     @androidx.room.Transaction
@@ -338,7 +391,42 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, SaleEntity::class], version = 7)
+/** Schema version 8 adds a tenant-scoped party-list cache; it contains no balances. */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE company_parties (
+                 scope TEXT NOT NULL,
+                 id INTEGER NOT NULL,
+                 code TEXT NOT NULL,
+                 name TEXT NOT NULL,
+                 party_type TEXT NOT NULL,
+                 gstin TEXT,
+                 phone TEXT,
+                 group_id INTEGER,
+                 last_transaction_date TEXT,
+                 PRIMARY KEY (scope, id)
+               )"""
+        )
+    }
+}
+
+/** Schema version 9 adds a bounded company-scoped cache for read-only reports. */
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE report_snapshots (
+                 scope TEXT NOT NULL,
+                 cache_key TEXT NOT NULL,
+                 payload TEXT NOT NULL,
+                 cached_at_millis INTEGER NOT NULL,
+                 PRIMARY KEY (scope, cache_key)
+               )"""
+        )
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class], version = 9)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -352,7 +440,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                 .build().also { instance = it }
         }
 
@@ -375,9 +463,13 @@ abstract class PosDb : RoomDatabase() {
             }.apply()
         }
 
-        /** Remove the private lookup cache for a company after its server purge. */
+        /** Remove tenant-private lookup and report snapshots on sign-out or company purge. */
         suspend fun clearCompanyCache(context: Context, companyId: String) {
-            get(context.applicationContext).dao().clearCustomers(companyId)
+            get(context.applicationContext).dao().apply {
+                clearCustomers(companyId)
+                clearCompanyParties(companyId)
+                clearReportSnapshots(companyId)
+            }
         }
     }
 }

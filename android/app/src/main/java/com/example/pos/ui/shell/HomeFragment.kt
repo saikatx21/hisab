@@ -12,6 +12,7 @@ import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
 import com.example.pos.R
+import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianDatePolicy
@@ -66,8 +67,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             ?.takeIf { it == R.id.home_tab_transactions || it == R.id.home_tab_parties }
             ?: R.id.home_tab_transactions
         b.homeTabs.check(activeTab)
-        updateSectionIndicator()
-        b.homeScroll.onHorizontalSwipe = { towardParties ->
+        updateSectionControls()
+        b.root.onHorizontalSwipe = { towardParties ->
             b.homeTabs.check(if (towardParties) R.id.home_tab_parties else R.id.home_tab_transactions)
         }
         b.homeFab.setOnClickListener {
@@ -94,7 +95,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             resettingSearchForTabChange = true
             b.homeSearch.setText("")
             resettingSearchForTabChange = false
-            updateSectionIndicator()
+            updateSectionControls()
             renderContent(animateTabTransition = true)
         }
         b.homeActivity.removeAllViews()
@@ -135,6 +136,20 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val context = requireContext().applicationContext
+                val cacheScope = PosApi.customerCacheScope
+                if (cacheScope != null && PosApi.signedIn && PosApi.isAdmin) {
+                    val cachedParties = runCatching {
+                        withContext(Dispatchers.IO) {
+                            PosDb.get(context).dao().companyParties(cacheScope).map(::partyFromCache)
+                        }
+                    }.getOrDefault(emptyList())
+                    if (cachedParties.isNotEmpty() && isAdded && request == loadGeneration) {
+                        parties = cachedParties
+                        partyLoadFailed = false
+                        balancesAvailable = false // Balances stay server-authoritative.
+                        renderContent()
+                    }
+                }
                 val result = withContext(Dispatchers.IO) {
                     coroutineScope {
                         val profile = async { if (PosApi.signedIn) PosApi.fetchCompanyProfile() else null }
@@ -161,10 +176,22 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         }.getOrNull()
                         val customers = customerBalances.await()
                         val suppliers = supplierBalances.await()
+                        val partyRows = partiesRequest.await()
+                        val salesRows = sales.await()
+                        if (partyRows != null && cacheScope != null &&
+                            PosApi.customerCacheScope == cacheScope
+                        ) {
+                            runCatching {
+                                PosDb.get(context).dao().replaceCompanyParties(
+                                    cacheScope,
+                                    partyRows.map { it.toCache(cacheScope) },
+                                )
+                            }
+                        }
                         HomeData(
                             profile = profile.await(),
-                            salesJson = sales.await(),
-                            parties = partiesRequest.await(),
+                            salesJson = salesRows,
+                            parties = partyRows,
                             balances = customers.orEmpty() + suppliers.orEmpty(),
                             balancesAvailable = customers != null && suppliers != null,
                             queue = queue,
@@ -179,10 +206,10 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 )
                 transactions = parseTransactions(result.salesJson)
                 transactionLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.salesJson == null
-                parties = result.parties.orEmpty()
+                parties = result.parties ?: parties
                 balances = result.balances.associate { it.party.id to it.outstandingPaise }
                 balancesAvailable = result.balancesAvailable
-                partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.parties == null
+                partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.parties == null && parties.isEmpty()
                 b.homeSyncStatus.contentDescription = result.queue?.let { (pending, failed) ->
                     getString(
                         when {
@@ -212,6 +239,29 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val balances: List<PosApi.PartyBalance>,
         val balancesAvailable: Boolean,
         val queue: Pair<Int, Int>?,
+    )
+
+    private fun partyFromCache(row: CachedPartyEntity) = PosApi.Party(
+        id = row.id,
+        code = row.code,
+        name = row.name,
+        partyType = row.partyType,
+        gstin = row.gstin,
+        phone = row.phone,
+        groupId = row.groupId,
+        lastTransactionDate = row.lastTransactionDate,
+    )
+
+    private fun PosApi.Party.toCache(scope: String) = CachedPartyEntity(
+        scope = scope,
+        id = id,
+        code = code,
+        name = name,
+        partyType = partyType,
+        gstin = gstin,
+        phone = phone,
+        groupId = groupId,
+        lastTransactionDate = lastTransactionDate,
     )
 
     private fun renderQuickLinks() {
@@ -390,7 +440,13 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
     private fun animateTabContents() {
         val enteringFrom = if (activeTab == R.id.home_tab_parties) dp(24).toFloat() else -dp(24).toFloat()
-        listOf(b.homeQuickLinks, b.homeActivity).forEach { content ->
+        listOf(
+            b.homeQuickLinks,
+            b.homeSearchLayout,
+            b.homeFilter,
+            b.homeActivity,
+            b.homeSecondaryLinks,
+        ).forEach { content ->
             content.animate().cancel()
             content.translationX = enteringFrom
             content.alpha = 0.45f
@@ -402,15 +458,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
     }
 
-    private fun updateSectionIndicator() {
+    private fun updateSectionControls() {
         val isParties = activeTab == R.id.home_tab_parties
         b.homeSearchLayout.hint = getString(
             if (isParties) R.string.home_party_search else R.string.home_transaction_search,
         )
         b.homeFab.setText(if (isParties) R.string.home_add_party else R.string.home_start_sale)
-        b.homeSectionIndicator.setText(
-            if (isParties) R.string.home_viewing_parties else R.string.home_viewing_transactions,
-        )
     }
 
     private fun renderTransactions(term: String) {

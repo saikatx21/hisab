@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.example.pos.ui.shell.HomeSwipeFrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/color_surface_base">
 
-    <com.example.pos.ui.shell.HomeSwipeScrollView
+    <androidx.core.widget.NestedScrollView
         android:id="@+id/home_scroll"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -121,20 +121,6 @@
                     android:textAllCaps="false" />
             </com.google.android.material.button.MaterialButtonToggleGroup>
 
-            <TextView
-                android:id="@+id/home_section_indicator"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:accessibilityLiveRegion="polite"
-                android:background="@drawable/icon_bubble"
-                android:paddingHorizontal="12dp"
-                android:paddingVertical="7dp"
-                android:text="@string/home_viewing_transactions"
-                android:textAppearance="@style/TextAppearance.Hisab.Label"
-                android:textColor="?attr/colorPrimary"
-                android:textStyle="bold" />
-
             <LinearLayout
                 android:id="@+id/home_quick_links"
                 android:layout_width="match_parent"
@@ -199,7 +185,7 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
         </LinearLayout>
-    </com.example.pos.ui.shell.HomeSwipeScrollView>
+    </androidx.core.widget.NestedScrollView>
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/home_fab"
@@ -214,4 +200,4 @@
         app:cornerRadius="26dp"
         app:icon="@drawable/ic_add"
         app:iconGravity="textStart" />
-</FrameLayout>
+</com.example.pos.ui.shell.HomeSwipeFrameLayout>

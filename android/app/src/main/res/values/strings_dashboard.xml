@@ -26,6 +26,8 @@
     <string name="home_stock_info_out_of_stock">Out of stock</string>
     <string name="home_stock_info_content_description">Saved catalogue: %1$d items, %2$d in stock, %3$d out of stock. Open Stock.</string>
     <string name="dashboard_title">Business Dashboard</string>
+    <string name="dashboard_saved_snapshot">Saved Report Snapshot · %1$s</string>
+    <string name="dashboard_data_refreshed">Report Data Refreshed · %1$s</string>
     <string name="dashboard_subtitle">A quick, company-wide view</string>
     <string name="dashboard_login_title">Sign in to view your dashboard</string>
     <string name="dashboard_login_body">Business reports are available only to authorized company users.</string>

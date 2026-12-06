@@ -133,17 +133,6 @@
                 android:textAppearance="@style/TextAppearance.Hisab.Label" />
         </LinearLayout>
 
-        <ImageButton
-            android:id="@+id/share_item"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="4dp"
-            android:background="?attr/selectableItemBackgroundBorderless"
-            android:contentDescription="@string/item_share_content_description"
-            android:padding="10dp"
-            android:src="@android:drawable/ic_menu_share"
-            app:tint="?attr/colorOnSurfaceVariant" />
-
         <ImageView
             android:id="@+id/chevron"
             android:layout_width="18dp"

@@ -2,15 +2,20 @@ package com.example.pos.ui.shell
 
 import android.os.Bundle
 import android.net.Uri
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
+import android.widget.GridLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import com.google.zxing.integration.android.IntentIntegrator
 import androidx.core.widget.doAfterTextChanged
@@ -28,6 +33,7 @@ import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.stock.StockItemExportPolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.ui.displayName
+import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import java.util.UUID
@@ -126,21 +132,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
         b.stockQuickActions.setOnClickListener { showStockQuickActions() }
-        b.stockReportsShortcut.setOnClickListener { (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS) }
+        b.stockReportsShortcut.setOnClickListener { showItemReports() }
         b.stockLinkSummary.setOnClickListener {
             (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
         }
         b.stockLinkItemTools.setOnClickListener { showItemReports() }
         b.stockLinkImport.setOnClickListener { b.importItems.performClick() }
-        b.stockReportMovement.setOnClickListener {
-            (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_DETAIL)
-        }
-        b.stockReportSummary.setOnClickListener {
-            (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
-        }
-        b.stockReportItemActivity.setOnClickListener {
-            (activity as? ShellActivity)?.openBookReport(BookReportKind.ITEM_ACTIVITY)
-        }
         b.viewInactiveItems.setOnClickListener { showInactiveItems() }
         b.viewInactiveItems.setText(R.string.item_view_inactive)
         b.selectionActive.setOnClickListener { applySelectedAvailability(isShowingInactive) }
@@ -355,6 +352,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     private fun showStockQuickActions() {
         val context = requireContext()
+        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
         val groups = listOf(
             R.string.stock_tools_inventory to listOf(
                 StockQuickAction.CREATE_ITEM,
@@ -368,9 +366,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 StockQuickAction.EXPORT_ITEMS,
             ),
             R.string.stock_tools_insights to listOf(
-                StockQuickAction.STOCK_REPORTS,
+                StockQuickAction.STOCK_MOVEMENT_REPORT,
+                StockQuickAction.STOCK_SUMMARY_REPORT,
                 StockQuickAction.ITEM_ACTIVITY_REPORT,
-                StockQuickAction.LOW_STOCK_REPORT,
+                StockQuickAction.STOCK_REPORTS,
             ),
         )
         val content = LinearLayout(context).apply {
@@ -384,22 +383,22 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 setPadding(4, 14, 4, 4)
                 setTextAppearance(R.style.TextAppearance_Hisab_Section)
             })
+            val grid = GridLayout(context).apply {
+                columnCount = 3
+                setPadding(0, dp(2), 0, 0)
+            }
             actions.forEach { action ->
-                content.addView(com.google.android.material.button.MaterialButton(context).apply {
-                    text = getString(action.label)
-                    isAllCaps = false
-                    minHeight = (48 * resources.displayMetrics.density).toInt()
-                    cornerRadius = (12 * resources.displayMetrics.density).toInt()
-                    iconPadding = (12 * resources.displayMetrics.density).toInt()
-                    iconSize = (20 * resources.displayMetrics.density).toInt()
-                    setIconResource(when (action) {
-                        StockQuickAction.STOCK_REPORTS,
-                        StockQuickAction.ITEM_ACTIVITY_REPORT,
-                        StockQuickAction.LOW_STOCK_REPORT -> R.drawable.ic_nav_books
-                        StockQuickAction.EXPORT_ITEMS -> R.drawable.ic_cloud
-                        else -> R.drawable.ic_nav_stock
-                    })
-                    iconGravity = com.google.android.material.button.MaterialButton.ICON_GRAVITY_TEXT_START
+                val tile = MaterialCardView(context).apply {
+                    radius = dp(14).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+                    setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+                    isClickable = true
+                    isFocusable = true
+                    foreground = context.obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground)).let {
+                        try { it.getDrawable(0) } finally { it.recycle() }
+                    }
                     setOnClickListener {
                         dialog.dismiss()
                         when (action) {
@@ -409,14 +408,54 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             StockQuickAction.IMPORT_ITEMS -> b.importItems.performClick()
                             StockQuickAction.RECONCILE_STOCK -> b.importStock.performClick()
                             StockQuickAction.SCAN_ITEM -> launchStockBarcodeScan()
-                            StockQuickAction.STOCK_REPORTS -> (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
+                            StockQuickAction.STOCK_MOVEMENT_REPORT -> (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_DETAIL)
+                            StockQuickAction.STOCK_SUMMARY_REPORT -> (activity as? ShellActivity)?.openBookReport(BookReportKind.STOCK_SUMMARY)
+                            StockQuickAction.STOCK_REPORTS -> showItemReports()
                             StockQuickAction.ITEM_ACTIVITY_REPORT -> (activity as? ShellActivity)?.openBookReport(BookReportKind.ITEM_ACTIVITY)
                             StockQuickAction.LOW_STOCK_REPORT -> (activity as? ShellActivity)?.openBookReport(BookReportKind.LOW_STOCK)
                             StockQuickAction.EXPORT_ITEMS -> exportStockItems()
                         }
                     }
+                }
+                val tileContent = LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(4), dp(8), dp(4), dp(8))
+                    minimumHeight = dp(88)
+                }
+                val icon = ImageView(context).apply {
+                    setImageResource(when (action) {
+                        StockQuickAction.STOCK_REPORTS,
+                        StockQuickAction.STOCK_MOVEMENT_REPORT,
+                        StockQuickAction.STOCK_SUMMARY_REPORT,
+                        StockQuickAction.ITEM_ACTIVITY_REPORT,
+                        StockQuickAction.LOW_STOCK_REPORT -> R.drawable.ic_nav_books
+                        StockQuickAction.EXPORT_ITEMS -> R.drawable.ic_cloud
+                        else -> R.drawable.ic_nav_stock
+                    })
+                    imageTintList = android.content.res.ColorStateList.valueOf(
+                        ContextCompat.getColor(context, R.color.color_brand_navy),
+                    )
+                    layoutParams = LinearLayout.LayoutParams(dp(23), dp(23))
+                }
+                tileContent.addView(icon)
+                tileContent.addView(TextView(context).apply {
+                    text = getString(action.label)
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                    setPadding(0, dp(5), 0, 0)
+                })
+                tile.addView(tileContent)
+                grid.addView(tile, GridLayout.LayoutParams().apply {
+                    rowSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    width = 0
+                    height = dp(96)
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
                 })
             }
+            content.addView(grid, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
         dialog = MaterialAlertDialogBuilder(context)
             .setTitle(R.string.stock_quick_actions)

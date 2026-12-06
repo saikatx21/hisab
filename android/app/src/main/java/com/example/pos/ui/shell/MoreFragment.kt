@@ -1117,9 +1117,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             ))
             .setPositiveButton(R.string.login_signout_action) { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
+                    val appContext = requireContext().applicationContext
+                    val companyId = PosApi.currentCompanyId
                     withContext(Dispatchers.IO) { PosApi.logout() }
                     withContext(Dispatchers.IO) {
-                        PosDb.switchCatalogScope(requireContext(), null)
+                        companyId?.let { PosDb.clearCompanyCache(appContext, it) }
+                        PosDb.switchCatalogScope(appContext, null)
                     }
                     companyProfile = null
                     Toast.makeText(requireContext(), R.string.login_signed_out_toast, Toast.LENGTH_SHORT).show()

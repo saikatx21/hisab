@@ -7,6 +7,7 @@ import androidx.core.widget.NestedScrollView
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
+import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.net.PosApi
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
@@ -247,22 +248,56 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 setPadding(0, 24, 0, 24)
             })
             viewLifecycleOwner.lifecycleScope.launch {
-                val body = withContext(Dispatchers.IO) {
-                    PosApi.fetchReport(kind.path(period, preflight = kind == BookReportKind.GSTR1))
+                val key = kind.path(period, preflight = kind == BookReportKind.GSTR1)
+                val scope = PosApi.customerCacheScope
+                fun display(body: String, cachedAt: Long, savedSnapshot: Boolean) {
+                    content.removeAllViews()
+                    val payload = parseReportJson(body)
+                    val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
+                    latest = report
+                    if (report == null) {
+                        content.addView(android.widget.TextView(context).apply {
+                            text = context.getString(R.string.report_load_failed)
+                            setPadding(0, 24, 0, 24)
+                        })
+                        return
+                    }
+                    val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+                        .format(Date(cachedAt))
+                    content.addView(android.widget.TextView(context).apply {
+                        text = context.getString(
+                            if (savedSnapshot) R.string.report_saved_snapshot else R.string.report_updated_from_server,
+                            time,
+                        )
+                        textSize = 12f
+                        setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.color_text_secondary))
+                        setPadding(0, 0, 0, 8)
+                    })
+                    content.addView(ReportRenderer.buildView(context, report))
                 }
+                val cached = if (scope != null) runCatching {
+                    withContext(Dispatchers.IO) { ReportSnapshotStore.read(context, scope, key) }
+                }.getOrNull() else null
+                if (cached != null && isAdded && scope == PosApi.customerCacheScope && PosApi.isAdmin) {
+                    display(cached.payload, cached.cachedAtMillis, savedSnapshot = true)
+                }
+
+                val body = withContext(Dispatchers.IO) { PosApi.fetchReport(key) }
                 loading = false
-                if (!isAdded) return@launch
-                content.removeAllViews()
-                val payload = body?.let { parseReportJson(it) }
-                val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
-                latest = report
-                if (report == null) {
+                if (!isAdded || !PosApi.signedIn || !PosApi.isAdmin || scope != PosApi.customerCacheScope) {
+                    return@launch
+                }
+                if (body != null) {
+                    if (scope != null) runCatching {
+                        withContext(Dispatchers.IO) { ReportSnapshotStore.write(context, scope, key, body) }
+                    }
+                    display(body, System.currentTimeMillis(), savedSnapshot = false)
+                } else if (cached == null) {
+                    content.removeAllViews()
                     content.addView(android.widget.TextView(context).apply {
                         text = context.getString(R.string.report_load_failed)
                         setPadding(0, 24, 0, 24)
                     })
-                } else {
-                    content.addView(ReportRenderer.buildView(context, report))
                 }
             }
         }

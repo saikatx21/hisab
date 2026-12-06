@@ -144,8 +144,6 @@
     <string name="home_workspace_title">Business at a glance</string>
     <string name="home_tab_transactions">Transactions</string>
     <string name="home_tab_parties">Parties</string>
-    <string name="home_viewing_transactions">Viewing Transactions · swipe left for Parties</string>
-    <string name="home_viewing_parties">Viewing Parties · swipe right for Transactions</string>
     <string name="home_transaction_search">Search transactions</string>
     <string name="home_party_search">Search any party</string>
     <string name="home_filter_content_description">Filter transactions or parties</string>
@@ -215,7 +213,7 @@
     <string name="item_import_short">Item Import</string>
     <string name="stock_reports_shortcut">See All →</string>
     <string name="stock_reports_heading">Stock Reports</string>
-    <string name="stock_reports_see_all">See All →</string>
+    <string name="stock_reports_see_all">Show All →</string>
     <string name="stock_catalogue_heading">Item Catalogue</string>
     <string name="stock_report_movement">Stock Movement</string>
     <string name="stock_report_summary_item">Stock Summary by Item</string>
@@ -483,6 +481,8 @@
     <string name="signin_required_title">Secure sign-in required</string>
     <string name="signin_required_body">Books and reports will be available when server-side sign-in and permissions are connected. This app does not yet provide accountant sign-in.</string>
     <string name="report_load_failed">The server did not return this report. Check the connection and permissions.</string>
+    <string name="report_saved_snapshot">Saved Report Snapshot · %1$s</string>
+    <string name="report_updated_from_server">Updated From Server · %1$s</string>
     <string name="books_section_boundary">Current access boundary</string>
     <string name="books_boundary_sell">Counter sales</string>
     <string name="books_boundary_sell_hint">Sell uses the till connection when online and saves the checkout locally first.</string>

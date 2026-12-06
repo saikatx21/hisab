@@ -11,6 +11,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.data.PosDb
+import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianNumberPolicy
@@ -55,13 +56,6 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
     private fun loadDashboard() {
         if (loading) return
         loading = true
-        b.pageBody.removeAllViews()
-        Sections.empty(
-            b.pageBody,
-            R.drawable.ic_cloud,
-            getString(R.string.loading_title),
-            getString(R.string.dashboard_loading),
-        )
         if (!PosApi.signedIn || !PosApi.isAdmin) {
             loading = false
             b.pageBody.removeAllViews()
@@ -73,56 +67,140 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             )
             return
         }
+        if (b.pageBody.childCount == 0) {
+            Sections.empty(
+                b.pageBody,
+                R.drawable.ic_cloud,
+                getString(R.string.loading_title),
+                getString(R.string.dashboard_loading),
+            )
+        }
 
         viewLifecycleOwner.lifecycleScope.launch {
             val range = monthRange()
             val previousRange = previousMonthToDateRange()
             val asOf = range.second
             val appContext = requireContext().applicationContext
+            val scope = PosApi.customerCacheScope
+            if (scope.isNullOrBlank()) {
+                loading = false
+                if (isAdded) {
+                    b.pageBody.removeAllViews()
+                    Sections.empty(
+                        b.pageBody,
+                        R.drawable.ic_info,
+                        getString(R.string.dashboard_unavailable),
+                        getString(R.string.dashboard_login_body),
+                    )
+                }
+                return@launch
+            }
+            val paths = dashboardPaths(range, previousRange)
+            val cached = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dao = PosDb.get(appContext).dao()
+                    val rows = paths.associateWith { dao.reportSnapshot(scope, it) }
+                    val queue = runCatching { dao.pendingCount() to dao.failedCount() }.getOrNull()
+                    rows to queue
+                }
+            }.getOrNull()
+            val cachedRows = cached?.first.orEmpty()
+            val cachedPayloads = cachedRows.mapValues { (_, row) -> row?.payload?.toObject() }
+            if (cachedPayloads.values.any { it != null } && isAdded && scope == PosApi.customerCacheScope) {
+                render(
+                    dashboardData(paths, cachedPayloads, cached?.second),
+                    range,
+                    asOf,
+                    cachedRows.values.mapNotNull { it?.cachedAtMillis }.maxOrNull(),
+                    fromCache = true,
+                )
+            }
             val dashboard = withContext(Dispatchers.IO) {
                 coroutineScope {
-                    val trend = async { fetchObject("/reports/sales-trend?from=${range.first}&to=${range.second}") }
-                    val previousTrend = async {
-                        fetchObject("/reports/sales-trend?from=${previousRange.first}&to=${previousRange.second}")
+                    val requests = paths.associateWith { path ->
+                        async { fetchObject(path, appContext, scope) }
                     }
-                    val balance = async { fetchObject("/reports/balance-sheet?as_of=$asOf") }
-                    val profit = async { fetchObject("/reports/profit-loss?from=${range.first}&to=${range.second}") }
-                    val purchases = async { fetchObject("/reports/purchase-register?from=${range.first}&to=${range.second}") }
-                    val expenses = async { fetchObject("/reports/expense-summary?from=${range.first}&to=${range.second}") }
-                    val loans = async { fetchObject("/reports/loan-summary") }
-                    val bankRegister = async { fetchObject("/reports/bank-register?from=${range.first}&to=${range.second}") }
-                    val stock = async { fetchObject("/reports/stock") }
-                    val lowStock = async { fetchObject("/reports/stock?filter=low_stock") }
                     val queue = runCatching {
                         val db = PosDb.get(appContext)
                         db.withTransaction { db.dao().pendingCount() to db.dao().failedCount() }
                     }.getOrNull()
-                    DashboardData(
-                        trend = trend.await(),
-                        previousTrend = previousTrend.await(),
-                        balance = balance.await(),
-                        profit = profit.await(),
-                        purchases = purchases.await(),
-                        expenses = expenses.await(),
-                        loans = loans.await(),
-                        bankRegister = bankRegister.await(),
-                        stock = stock.await(),
-                        lowStockCount = lowStock.await()?.optJSONArray("items")?.length(),
-                        pendingSales = queue?.first,
-                        rejectedSales = queue?.second,
-                    )
+                    val fresh = requests.mapValues { (_, request) -> request.await() }
+                    val resolved = paths.associateWith { path -> fresh[path] ?: cachedPayloads[path] }
+                    dashboardData(paths, resolved, queue) to fresh.values.all { it != null }
                 }
             }
             loading = false
-            if (!isAdded) return@launch
-            render(dashboard, range, asOf)
+            if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
+            val refreshedAt = runCatching {
+                withContext(Dispatchers.IO) {
+                    paths.mapNotNull { path ->
+                        PosDb.get(appContext).dao().reportSnapshot(scope, path)?.cachedAtMillis
+                    }.maxOrNull()
+                }
+            }.getOrNull()
+            render(dashboard.first, range, asOf, refreshedAt, fromCache = !dashboard.second)
         }
     }
 
-    private fun fetchObject(path: String): JSONObject? =
-        PosApi.fetchReport(path)?.let { runCatching { JSONObject(it) }.getOrNull() }
+    private fun dashboardPaths(
+        range: Pair<String, String>,
+        previousRange: Pair<String, String>,
+    ): List<String> = listOf(
+        "/reports/sales-trend?from=${range.first}&to=${range.second}",
+        "/reports/sales-trend?from=${previousRange.first}&to=${previousRange.second}",
+        "/reports/balance-sheet?as_of=${range.second}",
+        "/reports/profit-loss?from=${range.first}&to=${range.second}",
+        "/reports/purchase-register?from=${range.first}&to=${range.second}",
+        "/reports/expense-summary?from=${range.first}&to=${range.second}",
+        "/reports/loan-summary",
+        "/reports/bank-register?from=${range.first}&to=${range.second}",
+        "/reports/stock",
+        "/reports/stock?filter=low_stock",
+    )
 
-    private fun render(data: DashboardData, range: Pair<String, String>, asOf: String) {
+    private suspend fun fetchObject(path: String, context: android.content.Context, scope: String): JSONObject? {
+        if (scope != PosApi.customerCacheScope || !PosApi.signedIn || !PosApi.isAdmin) return null
+        val body = PosApi.fetchReport(path) ?: return null
+        if (scope != PosApi.customerCacheScope) return null
+        runCatching { ReportSnapshotStore.write(context, scope, path, body) }
+        return body.toObject()
+    }
+
+    private fun dashboardData(
+        paths: List<String>,
+        payloads: Map<String, JSONObject?>,
+        queue: Pair<Int, Int>?,
+    ): DashboardData = DashboardData(
+        trend = payloads[paths[0]],
+        previousTrend = payloads[paths[1]],
+        balance = payloads[paths[2]],
+        profit = payloads[paths[3]],
+        purchases = payloads[paths[4]],
+        expenses = payloads[paths[5]],
+        loans = payloads[paths[6]],
+        bankRegister = payloads[paths[7]],
+        stock = payloads[paths[8]],
+        lowStockCount = payloads[paths[9]]?.optJSONArray("items")?.length(),
+        pendingSales = queue?.first,
+        rejectedSales = queue?.second,
+    )
+
+    private fun String.toObject(): JSONObject? = runCatching { JSONObject(this) }.getOrNull()
+
+    private fun render(
+        data: DashboardData,
+        range: Pair<String, String>,
+        asOf: String,
+        updatedAtMillis: Long?,
+        fromCache: Boolean,
+    ) {
+        if (updatedAtMillis != null) {
+            val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(updatedAtMillis))
+            b.header.headerSubtitle.text = getString(
+                if (fromCache) R.string.dashboard_saved_snapshot else R.string.dashboard_data_refreshed,
+                time,
+            )
+        }
         b.pageBody.removeAllViews()
 
         val sales = data.trend

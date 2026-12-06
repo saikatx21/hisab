@@ -10,6 +10,7 @@ import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
+import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.CustomerEntity
 import com.example.pos.data.PosDb
 import com.example.pos.databinding.DialogPartyCreateBinding
@@ -272,46 +273,78 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             filters.partyFilters.check(R.id.party_filter_all)
         }
         filters.refreshParties.setOnClickListener { render() }
+        val appContext = requireContext().applicationContext
         filters.partyResults.setText(R.string.parties_loading)
         Sections.empty(list, R.drawable.ic_cloud, getString(R.string.loading_title), getString(R.string.parties_loading))
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
-            val loadAction = catalogLoadAction(PosApi.configured, PosApi.signedIn)
-            val loaded = when (loadAction) {
-                CatalogLoadAction.REFRESH_ONLINE_ONLY -> {
-                    withContext(Dispatchers.IO) { PosApi.fetchParties() }
-                }
-                else -> {
-                    // First show what is already cached on the device (if any),
-                    // then refresh in the background if the device is online.
-                    val cached = withContext(Dispatchers.IO) { PosApi.fetchParties() }
-                    if (loadAction == CatalogLoadAction.CACHE_THEN_REFRESH) {
-                        // Best-effort background refresh; it must not disturb the
-                        // list the user can already see.
-                        launch {
-                            try {
-                                withContext(Dispatchers.IO) { PosApi.fetchParties() }
-                            } catch (_: Exception) {}
-                        }
+            val scope = PosApi.customerCacheScope
+            val cached = if (scope != null) {
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        PosDb.get(appContext).dao().companyParties(scope).map(::partyFromCache)
                     }
-                    cached
-                }
+                }.getOrDefault(emptyList())
+            } else emptyList()
+            if (!isAdded) return@launch
+            if (cached.isNotEmpty() && requestSessionId == PosApi.customerLookupSessionId && PosApi.isAdmin) {
+                parties = cached
+                showFilteredParties()
             }
+
+            // SQLite gives an immediate first frame; the authoritative server
+            // list replaces it only after a successful, same-company response.
+            val loaded = withContext(Dispatchers.IO) { PosApi.fetchParties() }
             if (!isAdded) return@launch
             if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
                 render()
                 return@launch
             }
             if (loaded == null) {
-                list.removeAllViews()
-                filters.partyResults.setText(R.string.parties_load_failed_title)
-                Sections.empty(list, R.drawable.ic_cloud,
-                    getString(R.string.parties_load_failed_title), getString(R.string.parties_load_failed_body))
+                if (cached.isEmpty()) {
+                    list.removeAllViews()
+                    filters.partyResults.setText(R.string.parties_load_failed_title)
+                    Sections.empty(list, R.drawable.ic_cloud,
+                        getString(R.string.parties_load_failed_title), getString(R.string.parties_load_failed_body))
+                }
             } else {
+                if (scope != null && scope == PosApi.customerCacheScope) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            PosDb.get(appContext).dao().replaceCompanyParties(
+                                scope,
+                                loaded.map { it.toCache(scope) },
+                            )
+                        }
+                    }
+                }
                 parties = loaded
                 showFilteredParties()
             }
         }
     }
+
+    private fun partyFromCache(row: CachedPartyEntity) = PosApi.Party(
+        id = row.id,
+        code = row.code,
+        name = row.name,
+        partyType = row.partyType,
+        gstin = row.gstin,
+        phone = row.phone,
+        groupId = row.groupId,
+        lastTransactionDate = row.lastTransactionDate,
+    )
+
+    private fun PosApi.Party.toCache(scope: String) = CachedPartyEntity(
+        scope = scope,
+        id = id,
+        code = code,
+        name = name,
+        partyType = partyType,
+        gstin = gstin,
+        phone = phone,
+        groupId = groupId,
+        lastTransactionDate = lastTransactionDate,
+    )
 
     private fun showGroups() {
         viewLifecycleOwner.lifecycleScope.launch {
