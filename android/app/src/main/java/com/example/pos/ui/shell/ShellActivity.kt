@@ -23,6 +23,7 @@ import com.example.pos.update.ClientUpdate
 import com.example.pos.data.PosDb
 import com.example.pos.update.UpdateNoticePolicy
 import com.example.pos.update.UpdateNoticeStore
+import com.example.pos.sync.ReportRefreshWorker
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
@@ -146,6 +147,7 @@ class ShellActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (PosApi.signedIn && PosApi.isAdmin) ReportRefreshWorker.schedule(this)
         openingTill = false
         inactivityLock.onResume()
         cleanupInstalledUpdateApk()
@@ -221,6 +223,18 @@ class ShellActivity : AppCompatActivity() {
         navigateTo(ShellDestination.MORE)
         (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
             ?.openTransactionSettings()
+    }
+
+    fun openRecycleBin() {
+        navigateTo(ShellDestination.MORE)
+        (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
+            ?.openRecycleBin()
+    }
+
+    fun openBillFormatSettings() {
+        navigateTo(ShellDestination.MORE)
+        (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
+            ?.openBillFormatSettings()
     }
 
     private fun openBooks() {

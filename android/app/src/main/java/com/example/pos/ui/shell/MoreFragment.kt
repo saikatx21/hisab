@@ -1771,6 +1771,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         dialog.show()
     }
 
+    fun openBillFormatSettings() = showBillFormatSettings()
+
     // --- F35: recycle bin (deactivated parties) -----------------------------
 
     private fun showRecycleBin() {
@@ -1801,6 +1803,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 .show()
         }
     }
+
+    fun openRecycleBin() = showRecycleBin()
 
     private fun confirmRestoreParty(party: PosApi.Party) {
         MaterialAlertDialogBuilder(requireContext())

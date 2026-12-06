@@ -1787,7 +1787,7 @@ async function listProducts(env) {
 async function listItems(env, { includeInactive = false } = {}) {
   const companyId = companyIdFor(env);
   const { results } = await env.DB.prepare(
-    `SELECT p.id, p.name, p.price AS price_paise, p.kind, p.tax_code,
+    `SELECT p.id, p.name, p.price AS price_paise, p.purchase_price_paise, p.kind, p.tax_code,
             p.gst_rate_bps, p.unit, p.price_mode, p.barcode, p.code,
             p.billing_basis,
             p.image_key, p.category, p.is_active,

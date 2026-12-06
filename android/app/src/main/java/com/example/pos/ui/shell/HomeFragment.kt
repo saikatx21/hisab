@@ -14,6 +14,7 @@ import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.PosDb
+import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
@@ -56,6 +57,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private var transactionLoadFailed = false
     private var partyLoadFailed = false
     private var balancesAvailable = false
+    private var homeCacheScope: String? = null
     private var activeTab = R.id.home_tab_transactions
     private var filter = 0
     private var loadGeneration = 0L
@@ -126,6 +128,17 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
     private fun loadHomeData() {
         val request = ++loadGeneration
+        val cacheScope = PosApi.customerCacheScope
+        if (homeCacheScope != cacheScope) {
+            homeCacheScope = cacheScope
+            transactions = emptyList()
+            parties = emptyList()
+            balances = emptyMap()
+            balancesAvailable = false
+            transactionLoadFailed = false
+            partyLoadFailed = false
+            renderContent()
+        }
         b.companyIdentity.text = getString(
             if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
         )
@@ -133,20 +146,45 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             set(Calendar.DAY_OF_MONTH, 1)
         }.let(::dateKey)
         val today = dateKey(Calendar.getInstance())
+        val salesPath = "/reports/sales-register?from=$firstDay&to=$today"
+        val customerBalancePath = "/reports/party-balances?party_type=customer"
+        val supplierBalancePath = "/reports/party-balances?party_type=supplier"
         viewLifecycleOwner.lifecycleScope.launch {
+            var cachedSalesJson: String? = null
+            var cachedCustomerBalances: Map<Int, Long>? = null
+            var cachedSupplierBalances: Map<Int, Long>? = null
             try {
                 val context = requireContext().applicationContext
-                val cacheScope = PosApi.customerCacheScope
                 if (cacheScope != null && PosApi.signedIn && PosApi.isAdmin) {
-                    val cachedParties = runCatching {
+                    val cached = runCatching {
                         withContext(Dispatchers.IO) {
-                            PosDb.get(context).dao().companyParties(cacheScope).map(::partyFromCache)
+                            val dao = PosDb.get(context).dao()
+                            CachedHomeData(
+                                parties = dao.companyParties(cacheScope).map(::partyFromCache),
+                                sales = dao.reportSnapshot(cacheScope, salesPath)?.payload,
+                                customers = dao.reportSnapshot(cacheScope, customerBalancePath)?.payload,
+                                suppliers = dao.reportSnapshot(cacheScope, supplierBalancePath)?.payload,
+                            )
                         }
-                    }.getOrDefault(emptyList())
-                    if (cachedParties.isNotEmpty() && isAdded && request == loadGeneration) {
-                        parties = cachedParties
+                    }.getOrNull()
+                    cachedSalesJson = cached?.sales
+                    cachedCustomerBalances = parsePartyBalances(cached?.customers)
+                    cachedSupplierBalances = parsePartyBalances(cached?.suppliers)
+                    if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
+                        if (cached.parties.isNotEmpty()) parties = cached.parties
+                        cachedSalesJson?.let { transactions = parseTransactions(it) }
+                        val cachedBalanceSnapshot = HomePartyBalanceCachePolicy.select(
+                            freshCustomers = null,
+                            freshSuppliers = null,
+                            cachedCustomers = cachedCustomerBalances,
+                            cachedSuppliers = cachedSupplierBalances,
+                        )
+                        cachedBalanceSnapshot?.let {
+                            balances = it.byPartyId
+                            balancesAvailable = true
+                        }
+                        transactionLoadFailed = false
                         partyLoadFailed = false
-                        balancesAvailable = false // Balances stay server-authoritative.
                         renderContent()
                     }
                 }
@@ -155,7 +193,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         val profile = async { if (PosApi.signedIn) PosApi.fetchCompanyProfile() else null }
                         val sales = async {
                             if (!PosApi.signedIn || !PosApi.isAdmin) null
-                            else PosApi.fetchReport("/reports/sales-register?from=$firstDay&to=$today")
+                            else PosApi.fetchReport(salesPath)
                         }
                         val partiesRequest = async {
                             if (!PosApi.signedIn || !PosApi.isAdmin) null
@@ -163,11 +201,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         }
                         val customerBalances = async {
                             if (!PosApi.signedIn || !PosApi.isAdmin) null
-                            else PosApi.fetchPartyBalances("customer")
+                            else PosApi.fetchReport(customerBalancePath)
                         }
                         val supplierBalances = async {
                             if (!PosApi.signedIn || !PosApi.isAdmin) null
-                            else PosApi.fetchPartyBalances("supplier")
+                            else PosApi.fetchReport(supplierBalancePath)
                         }
                         val queue = runCatching {
                             PosDb.switchCatalogScope(context, PosApi.currentCompanyId)
@@ -178,37 +216,44 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         val suppliers = supplierBalances.await()
                         val partyRows = partiesRequest.await()
                         val salesRows = sales.await()
-                        if (partyRows != null && cacheScope != null &&
-                            PosApi.customerCacheScope == cacheScope
-                        ) {
+                        if (cacheScope != null && PosApi.customerCacheScope == cacheScope) {
                             runCatching {
-                                PosDb.get(context).dao().replaceCompanyParties(
-                                    cacheScope,
-                                    partyRows.map { it.toCache(cacheScope) },
-                                )
+                                val db = PosDb.get(context)
+                                partyRows?.let { rows ->
+                                    db.dao().replaceCompanyParties(cacheScope, rows.map { it.toCache(cacheScope) })
+                                }
+                                salesRows?.let { ReportSnapshotStore.write(context, cacheScope, salesPath, it) }
+                                customers?.let { ReportSnapshotStore.write(context, cacheScope, customerBalancePath, it) }
+                                suppliers?.let { ReportSnapshotStore.write(context, cacheScope, supplierBalancePath, it) }
                             }
                         }
                         HomeData(
                             profile = profile.await(),
                             salesJson = salesRows,
                             parties = partyRows,
-                            balances = customers.orEmpty() + suppliers.orEmpty(),
-                            balancesAvailable = customers != null && suppliers != null,
+                            customerBalances = parsePartyBalances(customers),
+                            supplierBalances = parsePartyBalances(suppliers),
                             queue = queue,
                         )
                     }
                 }
-                if (!isAdded || request != loadGeneration) return@launch
+                if (!isAdded || request != loadGeneration || cacheScope != PosApi.customerCacheScope) return@launch
                 b.companyIdentity.text = result.profile?.let {
                     displayName(it.legalName.ifBlank { getString(R.string.company_title) })
                 } ?: getString(
                     if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
                 )
-                transactions = parseTransactions(result.salesJson)
-                transactionLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.salesJson == null
+                transactions = parseTransactions(result.salesJson ?: cachedSalesJson)
+                transactionLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.salesJson == null && cachedSalesJson == null
                 parties = result.parties ?: parties
-                balances = result.balances.associate { it.party.id to it.outstandingPaise }
-                balancesAvailable = result.balancesAvailable
+                val balanceSnapshot = HomePartyBalanceCachePolicy.select(
+                    freshCustomers = result.customerBalances,
+                    freshSuppliers = result.supplierBalances,
+                    cachedCustomers = cachedCustomerBalances,
+                    cachedSuppliers = cachedSupplierBalances,
+                )
+                balances = balanceSnapshot?.byPartyId.orEmpty()
+                balancesAvailable = balanceSnapshot != null
                 partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.parties == null && parties.isEmpty()
                 b.homeSyncStatus.contentDescription = result.queue?.let { (pending, failed) ->
                     getString(
@@ -224,9 +269,17 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                if (!isAdded || request != loadGeneration) return@launch
-                transactionLoadFailed = true
-                partyLoadFailed = true
+                if (!isAdded || request != loadGeneration || cacheScope != PosApi.customerCacheScope) return@launch
+                transactionLoadFailed = cachedSalesJson == null
+                partyLoadFailed = parties.isEmpty()
+                val balanceSnapshot = HomePartyBalanceCachePolicy.select(
+                    freshCustomers = null,
+                    freshSuppliers = null,
+                    cachedCustomers = cachedCustomerBalances,
+                    cachedSuppliers = cachedSupplierBalances,
+                )
+                balances = balanceSnapshot?.byPartyId.orEmpty()
+                balancesAvailable = balanceSnapshot != null
                 renderContent()
             }
         }
@@ -236,10 +289,31 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val profile: PosApi.CompanyProfile?,
         val salesJson: String?,
         val parties: List<PosApi.Party>?,
-        val balances: List<PosApi.PartyBalance>,
-        val balancesAvailable: Boolean,
+        val customerBalances: Map<Int, Long>?,
+        val supplierBalances: Map<Int, Long>?,
         val queue: Pair<Int, Int>?,
     )
+
+    private data class CachedHomeData(
+        val parties: List<PosApi.Party>,
+        val sales: String?,
+        val customers: String?,
+        val suppliers: String?,
+    )
+
+    private fun parsePartyBalances(raw: String?): Map<Int, Long>? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val rows = JSONObject(raw).optJSONArray("parties") ?: return@runCatching null
+            buildMap {
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    val id = row.optInt("id")
+                    if (id > 0) put(id, row.optLong("outstanding_paise"))
+                }
+            }
+        }.getOrNull()
+    }
 
     private fun partyFromCache(row: CachedPartyEntity) = PosApi.Party(
         id = row.id,
@@ -350,6 +424,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 QuickLink(R.drawable.ic_nav_books, R.string.report_profit_loss) { shell.openBookReport(BookReportKind.PROFIT_LOSS) },
                 QuickLink(R.drawable.ic_nav_books, R.string.report_balance_sheet) { shell.openBookReport(BookReportKind.BALANCE_SHEET) },
                 QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.openTransactionSettings() },
+                QuickLink(R.drawable.ic_nav_more, R.string.recycle_bin_title) { shell.openRecycleBin() },
+                QuickLink(R.drawable.ic_nav_more, R.string.settings_invoice_print) { shell.openBillFormatSettings() },
                 QuickLink(R.drawable.ic_nav_more, R.string.more_reports_title) { shell.navigateTo(ShellDestination.BOOKS) },
             )
         }

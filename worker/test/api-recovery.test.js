@@ -200,8 +200,10 @@ test('catalog remains available without optional image storage and image routes 
 
 test('item edit detail loads saved master fields without expanding the catalog response', async t => {
   const f = fixture(t);
+  f.sqlite.prepare('UPDATE products SET purchase_price_paise = ? WHERE id = ?').run(7350, 'espresso');
   const catalog = await (await f.call('/items')).json();
   assert.equal(catalog.some(item => Object.hasOwn(item, 'discount_type')), false);
+  assert.equal(catalog.find(item => item.id === 'espresso').purchase_price_paise, 7350);
   const response = await f.call('/items/espresso', { token: ADMIN });
   assert.equal(response.status, 200);
   const item = await response.json();
@@ -355,22 +357,24 @@ test('report queries remain bound to the supplied per-shop database', async t =>
 test('catalogue and sale lookup are isolated by the server company boundary', async t => {
   const f = fixture(t);
   f.sqlite.prepare(`
-    INSERT INTO products (id, company_id, name, price, stock, category, kind)
-    VALUES ('shop-a-only', 'shop-a', 'Shop A only', 100, 0, 'test', 'good')
+    INSERT INTO products (id, company_id, name, price, purchase_price_paise, stock, category, kind)
+    VALUES ('shop-a-only', 'shop-a', 'Shop A only', 100, 150, 0, 'test', 'good')
   `).run();
   f.sqlite.prepare(`
-    INSERT INTO products (id, company_id, name, price, stock, category, kind)
-    VALUES ('shop-b-only', 'shop-b', 'Shop B only', 100, 0, 'test', 'good')
+    INSERT INTO products (id, company_id, name, price, purchase_price_paise, stock, category, kind)
+    VALUES ('shop-b-only', 'shop-b', 'Shop B only', 100, 300, 0, 'test', 'good')
   `).run();
 
   f.env.COMPANY_ID = 'shop-a';
   const aItems = await (await f.call('/items', { token: ADMIN })).json();
   assert.ok(aItems.some(item => item.id === 'shop-a-only'));
+  assert.equal(aItems.find(item => item.id === 'shop-a-only').purchase_price_paise, 150);
   assert.ok(!aItems.some(item => item.id === 'shop-b-only'));
 
   f.env.COMPANY_ID = 'shop-b';
   const bItems = await (await f.call('/items', { token: ADMIN })).json();
   assert.ok(bItems.some(item => item.id === 'shop-b-only'));
+  assert.equal(bItems.find(item => item.id === 'shop-b-only').purchase_price_paise, 300);
   assert.ok(!bItems.some(item => item.id === 'shop-a-only'));
 
   const sale = await f.call('/sales', {

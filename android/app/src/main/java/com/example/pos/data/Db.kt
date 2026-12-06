@@ -166,6 +166,9 @@ interface PosDao {
     @Query("SELECT * FROM report_snapshots WHERE scope = :scope AND cache_key = :cacheKey LIMIT 1")
     suspend fun reportSnapshot(scope: String, cacheKey: String): ReportSnapshotEntity?
 
+    @Query("SELECT * FROM report_snapshots WHERE scope = :scope AND cache_key LIKE '/reports/%' ORDER BY cached_at_millis DESC LIMIT 12")
+    suspend fun recentReportSnapshots(scope: String): List<ReportSnapshotEntity>
+
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertReportSnapshot(snapshot: ReportSnapshotEntity)
 
@@ -213,6 +216,14 @@ interface PosDao {
     suspend fun replaceCatalog(products: List<ProductEntity>) {
         clearProducts()
         upsertProducts(products)
+    }
+
+    /** A server snapshot must not overwrite stock decrements for queued offline sales. */
+    @androidx.room.Transaction
+    suspend fun replaceCatalogWhenSalesQueueIsClear(products: List<ProductEntity>): Boolean {
+        if (pendingCount() > 0) return false
+        replaceCatalog(products)
+        return true
     }
 
     /**

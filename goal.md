@@ -1,6 +1,6 @@
 # Current Goal — Hisab AI Implementation Prompt
 
-**Status:** Paused while the authorized Android + Worker stable build is completed; resume only when the user asks. Do not treat as complete.
+**Status:** Active — re-audit and implement the AI prompt features in the Android app. Do not treat as complete.
 **Updated:** 2026-12-06
 **Branch:** `feat/p6-secure-onboarding` (never push to main/production).
 
@@ -11,10 +11,15 @@ Audit and implement the features and shortcuts from `designs/final/AI_IMPLEMENTA
 ## Progress
 
 - The prompt contains 66 feature IDs (F-01 through F-97; gaps in numbering are intentional).
-- Last consolidated working inventory: **7 Exists, 35 Partial, 24 Missing**. This is provisional; historical totals in older Progress entries conflict and need one fresh 66-row audit before final counts are reported.
+- Fresh 66-ID audit recorded in `docs/AI_IMPLEMENTATION_AUDIT.md`: **21 Exists, 36 Partial, 9 Missing**. These are current snapshot counts; the final completion audit must revisit each status after implementation and include shortcut destinations.
 - Implemented locally across Home, Dashboard, Items, Reports/Books, and Menu: Home segmented/swipe views and party activity; actionable transaction rows; supported report-backed dashboard summaries and charts; searchable/pinnable reports; item browsing tabs, details and report shortcuts; menu/settings search and user management; PDF table/layout improvements; and touch/launcher shortcuts. See dated entries in `PROGRESS.md` for evidence and limitations for each slice.
-- Current F-42 follow-up: Android item cards show the cached unit as a theme-aware pill, saved sale price, cached purchase price, stock availability and a share action. Reserved/Available Qty remains unavailable because no reservation data exists. A Room 6→7 additive migration caches nullable purchase price; existing rows remain NULL until catalogue refresh. This is not yet Android-build verified.
-- Approval is pending to add the already-stored, company-scoped `purchase_price_paise` field to `GET /items`. Until it is implemented, the item list cannot supply purchase price for offline caching.
+- Current F-42 follow-up: `GET /items` now returns the already-stored, company-scoped `purchase_price_paise`; Android's existing parser and Room cache can consume it. Worker regression tests cover field inclusion and tenant scope. The user's later request removed the item-share button, so it must stay removed. Reserved/Available Qty remains unavailable because no reservation data exists. Android build verification is not available locally.
+- Local Room/background sync: the app already had a Room catalogue, party and report cache plus offline sale queue. Added a periodic, network-constrained refresh for active catalogue, parties and up to 12 recently viewed `/reports/` routes; it uses the encrypted saved session, rechecks admin/company scope, and updates snapshots in place. A transaction prevents catalogue refresh from restoring stock while offline sales are queued. No schema migration, ledger posting, or local balance math was added. The new Android code is uncompiled and unpushed pending CI verification.
+- Home batch groundwork: Home reads its sales register and paired debtor/creditor balances from company-scoped Room snapshots first, then refreshes from the existing server endpoints. Balance amounts are never calculated on-device. Added a policy test for server-vs-cache selection; Android compilation and test execution remain pending CI.
+- Home shortcuts now include direct routes from transaction Show All to the existing Recycle Bin restore flow and Invoice Print Settings. Batch 1 (A–C) remains in progress; no batch is complete yet, and the single-push/stable-release gate stays closed.
+- The prompt audit is written in `docs/AI_IMPLEMENTATION_AUDIT.md`; it records all 66 feature IDs and existing shortcuts. Shortcut destinations and statuses still need verification as each partial feature is implemented; some missing gaps require server/domain support rather than UI-only placeholders.
+- The user has now explicitly requested a push and stable update release for the work completed so far, before the three planned feature batches are complete. Ship the current reviewed changes as v1.1.40 from `feat/p6-secure-onboarding` after CI verification; this release does not mark the overall AI prompt implementation complete or count any incomplete feature batch as complete.
+- Batch counter: **0/3 feature batches complete**. The Room/background refresh work is foundation work, not counted as a feature batch. The v1.1.40 delivery requested by the user ships the current reviewed snapshot only; the broader implementation goal remains active.
 - Requirements that need unsupported data remain Partial/Missing: do not fabricate reserved/available quantity, godown filtering, invoice balances, sales orders, unsupported reports, or routes/data not present in the app.
 
 ## Existing Shortcuts / Entry Points (Current Local Evidence)
@@ -32,17 +37,17 @@ Audit and implement the features and shortcuts from `designs/final/AI_IMPLEMENTA
 - Work is on `feat/p6-secure-onboarding`, tracking origin. Do not push to `main`, `master`, or `production`.
 - Current release checkpoint includes Android and Worker changes; the legacy website is explicitly excluded.
 - The worktree has many unrelated and sensitive untracked files. Stage only reviewed task-specific paths. Never stage `.env`, `otpserver.env`, logs, APKs, customer data, or unrelated design assets.
-- No commit or push has been made for this local batch. No stable APK was built for this batch.
+- F-42 API/test/map changes are local and uncommitted. Stable release `v1.1.39` predates this active feature goal.
 - Android Gradle wrapper/installation is unavailable here, so Android unit tests and compilation are unverified. Worker tests and static checks are available through Node.
-- Worker baseline correction in this continuation: updated the field-encryption fixture to apply migration `0052_item_party_attribution.sql`, which the company-scoped party activity query now needs. Updated the bank-account test to verify the real sensitive-data contract (no account number in create response; authorized detail GET returns decrypted value). The focused suite passes 16/16 and full Worker `test:unit` passes 693/693.
+- Earlier Worker baseline correction: updated the field-encryption fixture to apply migration `0052_item_party_attribution.sql`, which the company-scoped party activity query needs, and corrected the bank-account test to ensure create responses do not leak account numbers. The previous full Worker `test:unit` run passed 693/693. Current F-42 `node --check src/index.js` and `node --test test/api-recovery.test.js` pass; 17/17.
 
 ## Next Steps
 
-1. Complete F-42 with the additive catalogue API field only after explicit approval; add a company-scoped Worker regression test.
-2. Verify the Room 6→7 migration and item/share implementation; run available Worker and static checks.
-3. Update `docs/ARCHITECTURE_MAP.md` and `PROGRESS.md` with exact files, evidence, and limitations.
-4. Re-audit all 66 prompt IDs in one table and reconcile stale totals.
-5. Report that Android build verification needs CI/device. Do not claim the overall implementation complete or publish a release while scope/verification remains open.
+1. Complete the row-by-row audit for all 66 IDs against current Android screens, Worker data and shortcut destinations; replace stale counts with evidence.
+2. Implement each supported Partial/Missing feature in its intended screen, grouped A–J, preserving later user changes and existing accounting behavior.
+3. Add regression checks for each implementation slice and run available Worker/static verification. Android build verification requires CI because this checkout has no Java or Gradle wrapper.
+4. Update `docs/ARCHITECTURE_MAP.md`, `PROGRESS.md` and this goal card after each slice.
+5. Re-audit all IDs before marking the goal complete; keep unsupported or ambiguous behavior explicitly open rather than claiming it exists.
 
 ## Files / Sources Used So Far
 
@@ -63,12 +68,12 @@ Audit and implement the features and shortcuts from `designs/final/AI_IMPLEMENTA
 - `android/app/src/main/java/com/example/pos/ui/shell/CatalogSharePolicy.kt` — share identifier fallback.
 - `android/app/src/main/res/layout/item_catalog_row.xml` and `android/app/src/main/res/values/strings.xml` — tile controls and copy.
 - `android/app/src/test/java/com/example/pos/CatalogSharePolicyTest.kt` — share identifier regression test.
-- `worker/src/index.js` — `GET /items` currently omits purchase price, while item detail includes it; the list-response change is awaiting approval.
-- `worker/test/api-recovery.test.js` — existing item-list/detail and tenant-separation fixtures; planned regression test for the list field.
+- `worker/src/index.js` — `GET /items` now includes stored purchase price.
+- `worker/test/api-recovery.test.js` — regression assertions cover the list field and differing company-scoped values.
 
 ### Earlier slices documented in progress
 
-- Home and shell: `HomeFragment.kt`, `ShellActivity.kt`, `ShellDestination.kt`, related layouts and destination tests.
+- Home and shell: `HomeFragment.kt`, `HomePartyBalanceCachePolicy.kt`, `HomePartyBalanceCachePolicyTest.kt`, `ShellActivity.kt`, `ShellDestination.kt`, `MoreFragment.kt`, related layouts and destination tests.
 - Dashboard: `DashboardFragment.kt`, dashboard policies, existing report endpoints and tests.
 - Items/stock: `StockFragment.kt`, `StockQuickAction.kt`, `StockQuickActionPolicyTest.kt`, catalogue and item-detail policies/tests.
 - Reports/PDF: `BooksFragment.kt`, `BookReportPresentation.kt`, `ReportRenderer.kt`, `ReportPdfLayoutPolicy.kt` and related tests.

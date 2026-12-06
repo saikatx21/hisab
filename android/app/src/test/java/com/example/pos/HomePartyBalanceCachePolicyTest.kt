@@ -1,0 +1,47 @@
+package com.example.pos
+
+import com.example.pos.ui.shell.HomePartyBalanceCachePolicy
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class HomePartyBalanceCachePolicyTest {
+    @Test fun `fresh server balances replace cached party values`() {
+        val selected = HomePartyBalanceCachePolicy.select(
+            freshCustomers = mapOf(1 to 250L),
+            freshSuppliers = mapOf(2 to 400L),
+            cachedCustomers = mapOf(1 to 100L),
+            cachedSuppliers = mapOf(2 to 200L),
+        )
+
+        assertEquals(mapOf(1 to 250L, 2 to 400L), selected?.byPartyId)
+    }
+
+    @Test fun `missing fresh side falls back to the saved company snapshot`() {
+        val selected = HomePartyBalanceCachePolicy.select(
+            freshCustomers = mapOf(1 to 250L),
+            freshSuppliers = null,
+            cachedCustomers = mapOf(1 to 100L),
+            cachedSuppliers = mapOf(2 to 200L),
+        )
+
+        assertEquals(mapOf(1 to 100L, 2 to 200L), selected?.byPartyId)
+    }
+
+    @Test fun `empty server result is a valid balance snapshot`() {
+        val selected = HomePartyBalanceCachePolicy.select(
+            freshCustomers = emptyMap(),
+            freshSuppliers = emptyMap(),
+            cachedCustomers = mapOf(1 to 100L),
+            cachedSuppliers = mapOf(2 to 200L),
+        )
+
+        assertNotNull(selected)
+        assertEquals(emptyMap<Int, Long>(), selected?.byPartyId)
+    }
+
+    @Test fun `no server or cached result stays unavailable`() {
+        assertNull(HomePartyBalanceCachePolicy.select(null, null, null, null))
+    }
+}
