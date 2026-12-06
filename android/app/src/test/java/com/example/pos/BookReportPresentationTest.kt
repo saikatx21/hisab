@@ -46,24 +46,26 @@ class BookReportPresentationTest {
         val shortcuts = StockReportShortcutPolicy.entries()
         assertEquals(
             listOf(
-                BookReportKind.STOCK_SUMMARY,
-                BookReportKind.LOW_STOCK,
                 BookReportKind.STOCK_DETAIL,
-                BookReportKind.STOCK_CATEGORY_SUMMARY,
+                BookReportKind.STOCK_SUMMARY,
                 BookReportKind.ITEM_ACTIVITY,
+                BookReportKind.LOW_STOCK,
+                BookReportKind.STOCK_CATEGORY_SUMMARY,
                 BookReportKind.ITEM_PARTY_ACTIVITY,
                 BookReportKind.STOCK_TRANSFERS,
             ),
             shortcuts.map { it.report },
         )
-        assertEquals(R.string.report_item_wise_pnl, shortcuts[4].title)
+        assertEquals(R.string.stock_report_movement, shortcuts[0].title)
+        assertEquals(R.string.stock_report_summary_item, shortcuts[1].title)
+        assertEquals(R.string.stock_report_item_activity, shortcuts[2].title)
         assertEquals(
             listOf(
                 "/reports/stock",
-                "/reports/stock?filter=low_stock",
                 "/reports/stock",
-                "/reports/stock?view=categories",
                 "/reports/item-activity",
+                "/reports/stock?filter=low_stock",
+                "/reports/stock?view=categories",
                 "/reports/item-party-activity",
                 "/reports/stock-transfers",
             ),
