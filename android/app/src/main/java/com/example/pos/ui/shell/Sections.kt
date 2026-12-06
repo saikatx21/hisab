@@ -11,12 +11,18 @@ import com.example.pos.R
 import com.example.pos.databinding.ItemListRowBinding
 import com.example.pos.databinding.ViewEmptyStateBinding
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.snackbar.Snackbar
 
 /**
  * Small builders for the shared section / row / empty-state components, so
  * every tab composes the same pieces instead of re-declaring them in XML.
  */
 object Sections {
+
+    /** Short, in-app success feedback that stays visible long enough to read. */
+    fun success(anchor: View, message: CharSequence) {
+        Snackbar.make(anchor, message, 2500).show()
+    }
 
     /** Adds a readable section heading and a quiet working surface. */
     fun section(parent: LinearLayout, heading: String): LinearLayout {

@@ -412,7 +412,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Toast.makeText(requireContext(), R.string.party_group_created, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.party_group_created))
                             dialog.dismiss()
                             showGroups()
                         }
@@ -467,7 +467,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Toast.makeText(requireContext(), R.string.parties_created, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.parties_created))
                             dialog.dismiss()
                             render() // reload the list
                         }
@@ -632,7 +632,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Toast.makeText(requireContext(), R.string.parties_updated, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.parties_updated))
                             dialog.dismiss()
                             onPartyUpdated(
                                 party.copy(
@@ -666,7 +666,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             when (result) {
                                 is PosApi.WriteResult.Ok -> {
                                     dialog.dismiss()
-                                    Toast.makeText(requireContext(), R.string.party_deactivated, Toast.LENGTH_LONG).show()
+                                    Sections.success(b.root, getString(R.string.party_deactivated))
                                     render()
                                 }
                                 is PosApi.WriteResult.NotSignedIn ->
@@ -734,7 +734,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
-                            Toast.makeText(requireContext(), R.string.parties_transaction_posted, Toast.LENGTH_SHORT).show()
+                            Sections.success(b.root, getString(R.string.parties_transaction_posted))
                             dialog.dismiss()
                             showLedger(party)
                         }
