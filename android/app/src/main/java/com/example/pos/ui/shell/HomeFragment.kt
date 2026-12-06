@@ -414,18 +414,21 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_creditors) { shell.openPartyBalanceBreakdown("supplier") },
             )
         } else {
-            listOf(
-                QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { shell.navigateTo(ShellDestination.SELL) },
-                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.openBookReport(BookReportKind.SALES_REGISTER) },
-                QuickLink(R.drawable.ic_nav_books, R.string.report_day_book) { shell.openBookReport(BookReportKind.DAY_BOOK) },
-                QuickLink(R.drawable.ic_nav_books, R.string.report_cash_book) { shell.openBookReport(BookReportKind.CASH_BOOK) },
-                QuickLink(R.drawable.ic_nav_books, R.string.report_profit_loss) { shell.openBookReport(BookReportKind.PROFIT_LOSS) },
-                QuickLink(R.drawable.ic_nav_books, R.string.report_balance_sheet) { shell.openBookReport(BookReportKind.BALANCE_SHEET) },
-                QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.openTransactionSettings() },
-                QuickLink(R.drawable.ic_nav_more, R.string.recycle_bin_title) { shell.openRecycleBin() },
-                QuickLink(R.drawable.ic_nav_more, R.string.settings_invoice_print) { shell.openBillFormatSettings() },
-                QuickLink(R.drawable.ic_nav_more, R.string.more_reports_title) { shell.navigateTo(ShellDestination.BOOKS) },
-            )
+            buildList {
+                add(QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { shell.navigateTo(ShellDestination.SELL) })
+                if (PosApi.signedIn && PosApi.isAdmin) {
+                    add(QuickLink(R.drawable.ic_nav_books, R.string.bank_accounts_title) { shell.openBankAccounts() })
+                }
+                add(QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.openBookReport(BookReportKind.SALES_REGISTER) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_day_book) { shell.openBookReport(BookReportKind.DAY_BOOK) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_cash_book) { shell.openBookReport(BookReportKind.CASH_BOOK) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_profit_loss) { shell.openBookReport(BookReportKind.PROFIT_LOSS) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_balance_sheet) { shell.openBookReport(BookReportKind.BALANCE_SHEET) })
+                add(QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.openTransactionSettings() })
+                add(QuickLink(R.drawable.ic_nav_more, R.string.recycle_bin_title) { shell.openRecycleBin() })
+                add(QuickLink(R.drawable.ic_nav_more, R.string.settings_invoice_print) { shell.openBillFormatSettings() })
+                add(QuickLink(R.drawable.ic_nav_more, R.string.more_reports_title) { shell.navigateTo(ShellDestination.BOOKS) })
+            }
         }
 
         val dialog = BottomSheetDialog(requireContext())

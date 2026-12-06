@@ -159,6 +159,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.report_bank_register),
             getString(R.string.report_bank_register_hint),
         ) { shell.openBookReport(BookReportKind.BANK_REGISTER) }
+        if (PosApi.signedIn && PosApi.isAdmin) {
+            Sections.row(
+                cash,
+                R.drawable.ic_nav_books,
+                getString(R.string.bank_accounts_title),
+                getString(R.string.bank_accounts_subtitle),
+            ) { shell.openBankAccounts() }
+        }
         Sections.row(
             cash,
             R.drawable.ic_nav_books,

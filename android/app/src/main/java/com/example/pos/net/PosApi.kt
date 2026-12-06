@@ -1704,6 +1704,39 @@ object PosApi {
         val description: String?,
     )
 
+    data class BankAccount(
+        val id: String,
+        val accountName: String,
+        val bankName: String?,
+        val accountNumber: String?,
+        val active: Boolean,
+    )
+
+    /** Company-scoped bank account list; account numbers are masked by the UI. */
+    fun fetchBankAccounts(): List<BankAccount>? {
+        if (!signedIn || !isAdmin) return null
+        val token = sessionToken ?: return null
+        val request = Request.Builder().url("$BASE/bank-accounts")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rows = JSONArray(response.body?.string().orEmpty())
+                List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    BankAccount(
+                        id = row.optString("id"),
+                        accountName = row.optString("account_name"),
+                        bankName = row.optString("bank_name").takeUnless { it == "null" || it.isBlank() },
+                        accountNumber = row.optString("account_number").takeUnless { it == "null" || it.isBlank() },
+                        active = row.optInt("is_active", 1) == 1,
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
     /** List parties (admin.all). Returns null on failure/not-signed-in. */
     fun fetchParties(): List<Party>? {
         val t = sessionToken ?: return null

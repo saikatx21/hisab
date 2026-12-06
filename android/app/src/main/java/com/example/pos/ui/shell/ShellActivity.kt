@@ -197,6 +197,22 @@ class ShellActivity : AppCompatActivity() {
             ?.openReportFromShortcut(kind)
     }
 
+    fun openBankAccounts() {
+        val existing = supportFragmentManager.findFragmentByTag(TAG_BANK_ACCOUNTS) as? BankAccountsFragment
+        if (existing != null) {
+            if (!existing.isVisible) supportFragmentManager.popBackStackImmediate(TAG_BANK_ACCOUNTS, 0)
+            updateNavigationVisibility()
+            return
+        }
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .replace(R.id.shell_content, BankAccountsFragment(), TAG_BANK_ACCOUNTS)
+            .addToBackStack(TAG_BANK_ACCOUNTS)
+            .commit()
+        supportFragmentManager.executePendingTransactions()
+        updateNavigationVisibility()
+    }
+
     /** Prints or shares an already-synced sale using the Worker-rendered bill. */
     fun printOrShareSaleBill(clientRef: String, share: Boolean) {
         lifecycleScope.launch {
@@ -571,6 +587,7 @@ class ShellActivity : AppCompatActivity() {
         const val TAG_PARTY_LEDGER_DRILLDOWN = "party_ledger_drilldown"
         const val TAG_SEARCH = "global_search"
         const val TAG_BOOKS = "books_reports"
+        private const val TAG_BANK_ACCOUNTS = "bank_accounts"
         const val TAG_PARTY_DETAILS = "party_details_workspace"
         const val TAG_ITEM_DETAILS = "item_details_workspace"
     }

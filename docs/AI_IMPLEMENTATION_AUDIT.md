@@ -24,7 +24,7 @@ Source: `designs/final/AI_IMPLEMENTATION_PROMPT.md`. Scope: native Android app o
 | F-13 | Transaction card details/status/amount/actions | Partial | `HomeFragment.kt`, `HomeTransactionActionPolicy.kt` | Party/invoice/date/type/total and print/share/menu actions exist; paid/unpaid status chip and invoice-level balance are not tracked/allocated, and several transaction kinds are unsupported. |
 | F-14 | Paid/unpaid, payout/payin, sale-order status meanings | Partial | `HomeFragment.kt`, `HomeTransactionActionPolicy.kt`, Worker sale-register API | Home shows sale/document type and payment mode, but not the reference paid/unpaid status chips; payout/payin and sale orders are not fully modeled. |
 | F-15 | Add New Sale FAB | Exists | `HomeFragment.kt`, `ShellActivity.kt` | Opens the current POS sale flow. |
-| F-16 | Transaction Show All grid and listed destinations | Partial | `HomeFragment.kt` (`showHomeMoreOptions`), `ShellActivity.kt`, `MoreFragment.kt` | Home grid now routes sale, reports, day book, cash book, P&L, balance sheet, transaction settings, print settings and Recycle Bin. Bank-account direct shortcut and bill-wise P&L/SMS settings remain absent or unsupported. |
+| F-16 | Transaction Show All grid and listed destinations | Partial | `HomeFragment.kt` (`showHomeMoreOptions`), `ShellActivity.kt`, `BankAccountsFragment.kt`, `MoreFragment.kt` | Home grid now routes Bank Accounts, Sale Register, Day Book, Cash Book, P&L, Balance Sheet, transaction settings, print settings and Recycle Bin. An All Transactions report, Bill-wise P&L and transaction SMS settings have no supported destination. |
 
 ## C. Home — Parties
 
@@ -69,7 +69,7 @@ Source: `designs/final/AI_IMPLEMENTATION_PROMPT.md`. Scope: native Android app o
 | ID | Feature | Status | Where in app | Gap to close |
 |---|---|---|---|---|
 | F-50 | My Business entries | Partial | `MoreFragment.kt` | Sale/purchase/expenses/reports are present; godown, online store, loyalty and some income destinations are missing. |
-| F-51 | Bank, cash, cheques, loans, fixed assets | Partial | `MoreFragment.kt`, `BooksFragment.kt` | Bank/cash/loan/fixed asset entries exist; cheque feature/API is not implemented. |
+| F-51 | Bank, cash, cheques, loans, fixed assets | Partial | `MoreFragment.kt`, `BankAccountsFragment.kt`, `BooksFragment.kt` | Bank account directory and register, cash, loan and fixed-asset entries exist; cheque feature/API is not implemented. |
 | F-52 | Sync/share, company management, backup/restore, utilities | Partial | `MoreFragment.kt`, `SyncWorker.kt`, `CompanyBackupPdf.kt` | Company, export/backup and utilities exist; sync/share reference controls are incomplete. |
 | F-53 | Plans, desktop, products, growth, settings, help, rating | Partial | `MoreFragment.kt` | Settings/help/app information exist; plans/desktop/other products/growth destinations are incomplete. |
 | F-54 | Version/privacy/brand footer | Exists | `MoreFragment.kt` | App version and policy/brand footer are present. |
@@ -121,7 +121,7 @@ Source: `designs/final/AI_IMPLEMENTATION_PROMPT.md`. Scope: native Android app o
 ## Existing Shortcuts and Entry Points
 
 - Root tabs: Home, Stock, Dashboard, Books and More; pushed details/reports hide root navigation, and visited root tabs preserve state.
-- Home: Transactions/Parties segmented switch and full-screen swipe, context quick links, Show All sheets (including direct Recycle Bin entry), add-sale/add-party FAB, transaction print/share/overflow, party statement/details.
+- Home: Transactions/Parties segmented switch and full-screen swipe, context quick links, Show All sheets (including direct Bank Accounts and Recycle Bin destinations), add-sale/add-party FAB, transaction print/share/overflow, party statement/details.
 - Dashboard: debtor/creditor breakdown, sales chart and report links, bank/cash, stock, expenses, loans and queue status open existing report-backed destinations.
 - Items/Stock: Products/Services/Categories/Units; search/filter; add-item FAB; long-press multi-select; edit/delete/active state; import/export/reconcile/adjust/scan; item details and stock report shortcuts; Android launcher shortcuts for supported actions.
 - Books/Reports: report search, pin/unpin, period filters, tables, PDF preview and CSV/PDF sharing.

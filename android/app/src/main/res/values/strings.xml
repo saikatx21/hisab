@@ -131,6 +131,16 @@
     <string name="dashboard_no_bank_activity_body">Bank Accounts Will Appear Here When Added.</string>
     <string name="report_bank_register">Bank Register</string>
     <string name="report_bank_register_hint">Net Movement By Bank Account</string>
+    <string name="bank_accounts_title">Bank Accounts</string>
+    <string name="bank_accounts_subtitle">Accounts Linked To This Company</string>
+    <string name="bank_accounts_subtitle_with_number">%1$s · %2$s</string>
+    <string name="bank_accounts_loading_title">Loading Bank Accounts</string>
+    <string name="bank_accounts_loading">Fetching Account Details</string>
+    <string name="bank_accounts_number_unavailable">Account Number Not Provided</string>
+    <string name="bank_accounts_active">Active</string>
+    <string name="bank_accounts_inactive">Inactive</string>
+    <string name="bank_accounts_load_failed_title">Could Not Load Bank Accounts</string>
+    <string name="bank_accounts_load_failed_body">Check Your Connection And Try Again</string>
     <string name="report_net_movement">Net Movement</string>
     <string name="report_transaction_count">Transactions</string>
     <string name="books_group_bank">Bank</string>
