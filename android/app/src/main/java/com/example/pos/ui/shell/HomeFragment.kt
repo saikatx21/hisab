@@ -443,6 +443,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 return@launch
             }
             parties = availableParties
+            val partiesForSearch = availableParties
 
             var visibleParties = availableParties
             val adapter = ArrayAdapter(
@@ -494,11 +495,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             ))
             search.doAfterTextChanged { editable ->
                 val query = editable?.toString().orEmpty().trim()
-                visibleParties = availableParties.filter { party ->
+                val filteredParties = partiesForSearch.filter { party ->
                     party.name.contains(query, ignoreCase = true) || party.code.contains(query, ignoreCase = true)
                 }
+                visibleParties = filteredParties
                 adapter.clear()
-                adapter.addAll(visibleParties.map { "${displayName(it.name)} · ${it.code}" })
+                adapter.addAll(filteredParties.map { "${displayName(it.name)} · ${it.code}" })
             }
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.home_party_statement_choose)

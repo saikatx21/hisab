@@ -23,6 +23,7 @@ import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.item.ItemActivityReportPolicy
 import com.example.pos.item.ItemPartyReportPolicy
 import com.example.pos.stock.ItemStockReportPolicy
+import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.ui.displayName
 import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
