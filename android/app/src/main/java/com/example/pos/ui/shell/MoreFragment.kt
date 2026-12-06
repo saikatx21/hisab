@@ -1325,13 +1325,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val request = ++requestGeneration
                 retryAvailable = false
                 dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setText(R.string.close)
-                dialog.setMessage(R.string.company_loading)
+                dialog.setMessage(getString(R.string.company_loading))
                 viewLifecycleOwner.lifecycleScope.launch {
                     val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
                     if (!isAdded || !dialog.isShowing || request != requestGeneration) return@launch
                     val currentSession = expectedSession == PosApi.customerLookupSessionId
                     if (profile == null || !currentSession) {
-                        dialog.setMessage(R.string.company_unavailable)
+                        dialog.setMessage(getString(R.string.company_unavailable))
                         retryAvailable = currentSession
                         dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setText(
                             if (retryAvailable) R.string.company_users_retry else R.string.close,
