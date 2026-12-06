@@ -10,16 +10,16 @@ object ItemDetailsPolicy {
     fun kindLabel(kind: String): String = if (kind == "service") "Service" else "Goods"
 
     fun stockSummary(kind: String, stockMilli: Long?, unit: String): String = when {
-        kind == "service" -> "Non-Stock Item"
-        stockMilli == null -> "Quantity Unknown"
-        else -> "${StockQuantityPolicy.decimalText(stockMilli)} ${displayName(unit)} Cached"
+        kind == "service" -> "Non-stock item"
+        stockMilli == null -> "Quantity unknown"
+        else -> "${StockQuantityPolicy.decimalText(stockMilli)} ${displayName(unit)} cached"
     }
 
     fun gstRateLabel(rateBps: Int): String =
         "${BigDecimal.valueOf(rateBps.toLong(), 2).stripTrailingZeros().toPlainString()}%"
 
     fun liveStockSummary(kind: String, stock: String, unit: String): String = when {
-        kind == "service" -> "Non-Stock Item"
+        kind == "service" -> "Non-stock item"
         else -> "${StockQuantityPolicy.decimalText(StockQuantityPolicy.parseMilli(stock))} ${displayName(unit)}"
     }
 

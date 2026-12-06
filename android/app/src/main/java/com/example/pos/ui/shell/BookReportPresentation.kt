@@ -397,7 +397,7 @@ private fun itemCategoryActivity(
             val sum = categoryItems.sumOf { it.paise(key) ?: 0L }
             ReportField(label, ReportValue.ofPaise(sum))
         }
-        ReportRow(title = textValue(displayName(category)), metadata = emptyList(), fields = fields)
+        ReportRow(title = textValue(category), metadata = emptyList(), fields = fields)
     }
     return BookReportPresentation(
         kind = kind,
@@ -755,7 +755,7 @@ private fun profitAndLoss(kind: BookReportKind, payload: Map<String, Any?>): Boo
         R.string.report_expenses,
         expenses.map { expense ->
             ReportRow(
-                title = textValue(expense.text("name")?.let(::displayName) ?: expense.text("code").orEmpty()),
+                title = textValue(expense.text("name") ?: expense.text("code").orEmpty()),
                 metadata = listOfNotNull(expense.text("code")?.let(ReportValue::Text)),
                 fields = listOf(
                     ReportField(R.string.report_amount, ReportValue.ofPaise(expense.paise("amount_paise") ?: 0)),
@@ -1100,7 +1100,7 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
                 val movementValue = movement.paise("value_delta_paise") ?: return null
                 ReportRow(
                     title = ReportValue.Text(movement.text("event_type").orEmpty()
-                        .replace('_', ' ').let(::displayName)),
+                        .replace('_', ' ').replaceFirstChar { it.uppercase() }),
                     metadata = listOfNotNull(movement.text("occurred_at")?.let(ReportValue::Text)),
                     fields = listOf(
                         ReportField(R.string.report_movement_quantity, ReportValue.Text(movement.quantity("qty_delta") ?: return null)),
