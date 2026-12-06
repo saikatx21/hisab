@@ -933,10 +933,22 @@ export async function reportBankRegister(db, options = {}) {
          FROM bank_transactions
         WHERE bank_account_id = ? AND txn_date >= ? AND txn_date < ?${company}`
     ).bind(...movementBinds).first();
+    const saleMovementBinds = options.companyId == null
+      ? [account.id, period.from_utc, period.to_exclusive_utc]
+      : [account.id, period.from_utc, period.to_exclusive_utc, options.companyId];
+    const saleMovement = await db.prepare(
+      `SELECT COALESCE(SUM(sp.amount_paise), 0) AS net_paise, COUNT(*) AS txn_count
+         FROM sale_payments sp
+         JOIN sales s ON s.client_ref = sp.sale_ref AND s.company_id = sp.company_id
+        WHERE sp.bank_account_id = ?
+          AND COALESCE(s.business_date, s.sold_at) >= ?
+          AND COALESCE(s.business_date, s.sold_at) < ?${company.replaceAll('company_id', 's.company_id')}`
+    ).bind(...saleMovementBinds).first();
     rows.push({
       bank_account_id: account.id, account_name: account.account_name,
       bank_name: account.bank_name, is_active: account.is_active === 1,
-      net_movement_paise: money(movement?.net_paise), transaction_count: movement?.txn_count ?? 0,
+      net_movement_paise: money((movement?.net_paise ?? 0) + (saleMovement?.net_paise ?? 0)),
+      transaction_count: (movement?.txn_count ?? 0) + (saleMovement?.txn_count ?? 0),
     });
   }
   return { ...reportMeta(period), accounts: rows,

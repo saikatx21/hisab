@@ -31,6 +31,7 @@ const migrations = [
   '0039_new_ledger_accounts.sql',
   '0040_locations.sql',
   '0041_bank_accounts.sql',
+  '0054_sale_payment_bank_account.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -59,7 +60,7 @@ function fixture(t) {
       } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
     },
   };
-  const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN, ENVIRONMENT: 'test' };
   const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set('Content-Type', 'application/json');

@@ -22,10 +22,12 @@ const migrations = [
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0040_locations.sql',
+  '0041_bank_accounts.sql',
   '0049_import_template_fields.sql',
   '0050_quantity_milliunits.sql',
   '0051_stock_adjustment_quantity_milli.sql',
   '0052_item_party_attribution.sql',
+  '0054_sale_payment_bank_account.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -158,6 +160,57 @@ test('till can create and reprint a sale by reference without sales-history acce
     ['1000', 300, 0], ['2100', 0, 19], ['2110', 0, 19], ['4000', 0, 212], ['5900', 0, 50],
   ]);
   assert.equal((await f.call('/sales')).status, 401);
+});
+
+test('UPI sale snapshots its linked company bank account and appears once in the bank register', async t => {
+  const f = fixture(t);
+  const bankId = 'bank_default_upi';
+  f.sqlite.prepare(`INSERT INTO bank_accounts (id, company_id, account_name)
+    VALUES (?, 'default', 'UPI Settlements')`).run(bankId);
+  f.sqlite.prepare(`INSERT INTO bank_accounts (id, company_id, account_name)
+    VALUES ('bank_other_upi', 'other-company', 'Other Tenant')`).run();
+  const crossTenantLink = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { upi_bank_account_id: 'bank_other_upi' },
+  });
+  assert.equal(crossTenantLink.status, 400, 'a mapping cannot point into another company');
+  const linked = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { upi_bank_account_id: ` ${bankId} ` },
+  });
+  assert.equal(linked.status, 200, await linked.text());
+
+  const client_ref = crypto.randomUUID();
+  const sale = await f.call('/sales', {
+    method: 'POST', body: {
+      client_ref, total: 250, payment_mode: 'upi', items: [{ id: 'espresso', qty: 1 }],
+    },
+  });
+  assert.equal(sale.status, 201, await sale.text());
+  const saved = f.sqlite.prepare(`SELECT payment_mode, amount_paise, bank_account_id
+    FROM sale_payments WHERE sale_ref = ?`).get(client_ref);
+  assert.equal(saved.payment_mode, 'upi');
+  assert.equal(saved.amount_paise, 300);
+  assert.equal(saved.bank_account_id, bankId);
+  assert.equal(f.sqlite.prepare(`SELECT COUNT(*) AS n FROM vouchers WHERE type = 'sale' AND ref = ?`)
+    .get(client_ref).n, 1, 'the sale posts one balanced voucher');
+  assert.equal(f.sqlite.prepare(`SELECT COUNT(*) AS n FROM vouchers WHERE type = 'bank_transaction' AND ref = ?`)
+    .get(client_ref).n, 0, 'bank attribution must not post a second deposit voucher');
+  const totals = f.sqlite.prepare(`SELECT COALESCE(SUM(debit_paise), 0) AS debits,
+    COALESCE(SUM(credit_paise), 0) AS credits FROM voucher_lines`).get();
+  assert.equal(totals.debits, totals.credits, 'all ledger postings remain balanced');
+
+  const transactions = await f.call(`/bank-accounts/${bankId}/transactions`, { token: ADMIN });
+  const rows = await transactions.json();
+  assert.equal(transactions.status, 200);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].payment_mode, 'upi');
+  assert.equal(rows[0].source, 'sale');
+  const otherTenantTransactions = await f.call('/bank-accounts/bank_other_upi/transactions', { token: ADMIN });
+  assert.equal(otherTenantTransactions.status, 404);
+
+  const report = await f.call('/reports/bank-register?from=2026-04-01&to=2027-03-31', { token: ADMIN });
+  const reportBody = await report.json();
+  assert.equal(report.status, 200, JSON.stringify(reportBody));
+  assert.equal(reportBody.accounts.find(account => account.bank_account_id === bankId).net_movement_paise, 300);
 });
 
 test('image query credential is restricted to the public till token and image routes', async t => {

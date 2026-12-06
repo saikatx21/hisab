@@ -1569,6 +1569,9 @@ const WRITABLE_SETTINGS = new Set([
   // name shown in the payer's app, used to build a UPI QR for counter
   // collection. Storing them never confirms or captures a payment.
   'merchant_upi_vpa', 'merchant_upi_name',
+  // Optional company-scoped settlement destinations. These are snapshotted
+  // onto each sale payment so changing a default never rewrites history.
+  'upi_bank_account_id', 'card_bank_account_id',
 ]);
 
 /**
@@ -1585,6 +1588,7 @@ const settingValue = (key, v) => {
   // Store the VPA in its canonical lower-case form (UPI is case-insensitive);
   // putSettings has already validated the shape.
   if (key === 'merchant_upi_vpa') return String(v).trim().toLowerCase();
+  if (key === 'upi_bank_account_id' || key === 'card_bank_account_id') return String(v).trim();
   return String(v);
 };
 
@@ -1630,6 +1634,17 @@ async function putSettings(request, env) {
   }
   if (body.merchant_upi_name !== undefined && String(body.merchant_upi_name).length > 100) {
     return json({ error: 'merchant_upi_name must be at most 100 chars' }, 400);
+  }
+
+  for (const key of ['upi_bank_account_id', 'card_bank_account_id']) {
+    if (body[key] === undefined || String(body[key]).trim() === '') continue;
+    const bankAccountId = String(body[key]).trim();
+    if (bankAccountId.length > 200) return json({ error: `${key} is invalid` }, 400);
+    const account = await env.DB.prepare(
+      'SELECT id, is_active FROM bank_accounts WHERE id = ? AND company_id = ?'
+    ).bind(bankAccountId, companyIdFor(env)).first();
+    if (!account) return json({ error: `${key} must reference a bank account in this company` }, 400);
+    if (account.is_active !== 1) return json({ error: `${key} must reference an active bank account` }, 409);
   }
 
   // fy_start is parsed by fyLabel with split('-').map(Number), so "2026-04-01"
@@ -3660,7 +3675,7 @@ async function listBankTransactions(id, url, env) {
   if (!account) return json({ error: 'unknown bank account' }, 404);
 
   const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 500);
-  const { results } = await env.DB.prepare(
+  const { results: manualRows } = await env.DB.prepare(
     `SELECT id, kind, counterparty, counter_bank_account_id, amount_paise, txn_date,
             narration, client_ref
        FROM bank_transactions
@@ -3668,7 +3683,22 @@ async function listBankTransactions(id, url, env) {
       ORDER BY txn_date DESC, id DESC
       LIMIT ?`
   ).bind(companyId, id, limit).all();
-  return json(results);
+  const { results: saleRows } = await env.DB.prepare(
+    `SELECT 'sale:' || sp.sale_ref || ':' || sp.payment_mode AS id,
+            'deposit' AS kind, 'sale' AS counterparty, NULL AS counter_bank_account_id,
+            sp.amount_paise, COALESCE(s.business_date, s.sold_at) AS txn_date,
+            'Sale ' || COALESCE(s.invoice_no, sp.sale_ref) || ' · ' || UPPER(sp.payment_mode) AS narration,
+            'sale:' || sp.sale_ref || ':' || sp.payment_mode AS client_ref,
+            sp.payment_mode, sp.sale_ref, 'sale' AS source
+       FROM sale_payments sp
+       JOIN sales s ON s.client_ref = sp.sale_ref AND s.company_id = sp.company_id
+      WHERE sp.company_id = ? AND sp.bank_account_id = ?
+      ORDER BY txn_date DESC, sp.id DESC LIMIT ?`
+  ).bind(companyId, id, limit).all();
+  const rows = [...manualRows.map(row => ({ ...row, source: 'bank_transaction', payment_mode: null, sale_ref: null })), ...saleRows]
+    .sort((a, b) => String(b.txn_date).localeCompare(String(a.txn_date)) || String(b.id).localeCompare(String(a.id)))
+    .slice(0, limit);
+  return json(rows);
 }
 
 /**
@@ -7155,6 +7185,24 @@ async function recordSale(request, env) {
     }
   }
 
+  // UPI/card accounts are configuration defaults, but the selected destination
+  // is copied to the immutable sale payment row. If the account was removed or
+  // deactivated since setup, reject instead of silently sending the money to a
+  // different register. The sale voucher below remains the only ledger post.
+  const settlementBankAccountIds = new Map();
+  const paymentModesUsed = new Set(payments?.map(payment => payment.paymentMode) ?? [paymentMode]);
+  for (const mode of ['upi', 'card']) {
+    if (!paymentModesUsed.has(mode)) continue;
+    const accountId = String(settings[`${mode}_bank_account_id`] ?? '').trim();
+    if (!accountId) continue;
+    const account = await env.DB.prepare(
+      'SELECT id, is_active FROM bank_accounts WHERE id = ? AND company_id = ?'
+    ).bind(accountId, companyId).first();
+    if (!account) return json({ error: `configured ${mode.toUpperCase()} bank account is unavailable` }, 409);
+    if (account.is_active !== 1) return json({ error: `configured ${mode.toUpperCase()} bank account is inactive` }, 409);
+    settlementBankAccountIds.set(mode, account.id);
+  }
+
   // --- FIFO ----------------------------------------------------------------
   // Planned, not applied: the UPDATEs join the same batch as the sale below.
   let cogsTotal = 0;
@@ -7283,10 +7331,17 @@ async function recordSale(request, env) {
        VALUES (?, ?, ?, ?, ?)`
     ).bind(companyIdFor(env), partyId, client_ref, totals.total, invoiceDate)] : []),
 
-    ...(payments ?? []).map(payment => env.DB.prepare(
-      `INSERT INTO sale_payments (company_id, sale_ref, payment_mode, amount_paise)
-       VALUES (?, ?, ?, ?)`
-    ).bind(companyId, client_ref, payment.paymentMode, payment.amountPaise)),
+    ...(payments ?? (
+      totals.total > 0 && settlementBankAccountIds.has(paymentMode)
+        ? [{ paymentMode, amountPaise: totals.total }]
+        : []
+    )).map(payment => env.DB.prepare(
+      `INSERT INTO sale_payments (company_id, sale_ref, payment_mode, amount_paise, bank_account_id)
+        VALUES (?, ?, ?, ?, ?)`
+    ).bind(
+      companyId, client_ref, payment.paymentMode, payment.amountPaise,
+      settlementBankAccountIds.get(payment.paymentMode) ?? null,
+    )),
 
     ...lines.map(l => env.DB.prepare(
        `INSERT INTO sale_lines

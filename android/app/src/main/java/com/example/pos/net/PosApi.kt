@@ -1549,6 +1549,27 @@ object PosApi {
         }.getOrDefault(WriteResult.NetworkError)
     }
 
+    private fun sessionPut(path: String, body: String): WriteResult {
+        val t = sessionToken ?: return WriteResult.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val msg = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, msg.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
     private fun sessionPatch(path: String, body: String): WriteResult {
         val t = sessionToken ?: return WriteResult.NotSignedIn
         val req = Request.Builder()
@@ -2050,6 +2071,18 @@ object PosApi {
         val active: Boolean,
     )
 
+    data class BankPaymentLinks(val upiAccountId: String?, val cardAccountId: String?)
+
+    data class BankAccountTransaction(
+        val id: String,
+        val kind: String,
+        val amountPaise: Long,
+        val date: String,
+        val narration: String,
+        val paymentMode: String?,
+        val source: String,
+    )
+
     /** Company-scoped bank account list; account numbers are masked by the UI. */
     fun fetchBankAccounts(): List<BankAccount>? {
         if (!signedIn || !isAdmin) return null
@@ -2074,6 +2107,98 @@ object PosApi {
             }
         }.getOrNull()
     }
+
+    fun createBankAccount(name: String, bankName: String, accountNumber: String, ifsc: String): WriteResult {
+        val body = JSONObject()
+            .put("account_name", name.trim())
+            .put("bank_name", bankName.trim())
+            .put("account_number", accountNumber.trim())
+            .put("ifsc", ifsc.trim().uppercase())
+            .toString()
+        return sessionPost("/bank-accounts", body)
+    }
+
+    fun fetchBankPaymentLinks(): BankPaymentLinks? {
+        if (!signedIn || !isAdmin) return null
+        val token = sessionToken ?: return null
+        val request = Request.Builder().url("$BASE/settings")
+            .header("Authorization", "Bearer $token").build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val settings = JSONObject(response.body?.string().orEmpty())
+                BankPaymentLinks(
+                    settings.optString("upi_bank_account_id").takeUnless { it.isBlank() || it == "null" },
+                    settings.optString("card_bank_account_id").takeUnless { it.isBlank() || it == "null" },
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun updateBankPaymentLinks(upiAccountId: String?, cardAccountId: String?): WriteResult = sessionPut(
+        "/settings",
+        JSONObject()
+            .put("upi_bank_account_id", upiAccountId.orEmpty())
+            .put("card_bank_account_id", cardAccountId.orEmpty())
+            .toString(),
+    )
+
+    fun fetchBankAccountTransactions(accountId: String): List<BankAccountTransaction>? {
+        if (!signedIn || !isAdmin || accountId.isBlank()) return null
+        val token = sessionToken ?: return null
+        val request = Request.Builder().url("$BASE/bank-accounts/${java.net.URLEncoder.encode(accountId, "UTF-8")}/transactions")
+            .header("Authorization", "Bearer $token").build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rows = JSONArray(response.body?.string().orEmpty())
+                List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    BankAccountTransaction(
+                        id = row.optString("id"),
+                        kind = row.optString("kind"),
+                        amountPaise = row.optLong("amount_paise", -1),
+                        date = row.optString("txn_date"),
+                        narration = row.optString("narration"),
+                        paymentMode = row.optString("payment_mode").takeUnless { it.isBlank() || it == "null" },
+                        source = row.optString("source", "bank_transaction"),
+                    )
+                }.takeIf { list -> list.all { it.amountPaise > 0 && it.id.isNotBlank() } }
+            }
+        }.getOrNull()
+    }
+
+    fun createLoanAccount(
+        lenderName: String, principalPaise: Long, annualRateBps: Int, tenureMonths: Int,
+        date: String, mode: String, clientRef: String,
+    ): WriteResult = sessionPost(
+        "/loan-accounts",
+        JSONObject()
+            .put("lender_name", lenderName.trim())
+            .put("principal_paise", principalPaise)
+            .put("annual_rate_bps", annualRateBps)
+            .put("tenure_months", tenureMonths)
+            .put("started_on", date)
+            .put("mode", mode)
+            .put("client_ref", clientRef)
+            .toString(),
+    )
+
+    fun createFixedAsset(
+        name: String, category: String, costPaise: Long, usefulLifeYears: Int,
+        date: String, mode: String, clientRef: String,
+    ): WriteResult = sessionPost(
+        "/fixed-assets",
+        JSONObject()
+            .put("asset_name", name.trim())
+            .put("category", category.trim())
+            .put("cost_paise", costPaise)
+            .put("useful_life_years", usefulLifeYears)
+            .put("purchased_on", date)
+            .put("mode", mode)
+            .put("client_ref", clientRef)
+            .toString(),
+    )
 
     /** List parties (admin.all). Returns null on failure/not-signed-in. */
     fun fetchParties(): List<Party>? {

@@ -3,11 +3,17 @@ package com.example.pos.ui.shell
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.TextView
+import android.text.InputType
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.net.PosApi
 import com.example.pos.ui.displayName
+import com.example.pos.ui.IndianNumberPolicy
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -18,6 +24,8 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
     com.example.pos.databinding.FragmentPageBinding::inflate,
 ) {
     private var loadGeneration = 0
+    private var upiBankAccountId: String? = null
+    private var cardBankAccountId: String? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -38,18 +46,28 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         )
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val accounts = withContext(Dispatchers.IO) { PosApi.fetchBankAccounts() }
+                val (accounts, links) = withContext(Dispatchers.IO) {
+                    PosApi.fetchBankAccounts() to PosApi.fetchBankPaymentLinks()
+                }
                 if (!isAdded || request != loadGeneration) return@launch
                 b.pageBody.removeAllViews()
-                when {
-                    accounts == null -> showLoadError()
-                    accounts.isEmpty() -> Sections.empty(
-                        b.pageBody,
-                        R.drawable.ic_nav_books,
-                        getString(R.string.dashboard_no_bank_activity_title),
-                        getString(R.string.dashboard_no_bank_activity_body),
-                    )
-                    else -> {
+                if (accounts == null) {
+                    showLoadError()
+                } else {
+                    upiBankAccountId = links?.upiAccountId
+                    cardBankAccountId = links?.cardAccountId
+                    b.pageBody.addView(MaterialButton(requireContext()).apply {
+                        setText(R.string.bank_accounts_add)
+                        setOnClickListener { showCreateAccountDialog() }
+                    }, buttonLayout())
+                    if (accounts.isEmpty()) {
+                        Sections.empty(
+                            b.pageBody,
+                            R.drawable.ic_nav_books,
+                            getString(R.string.dashboard_no_bank_activity_title),
+                            getString(R.string.dashboard_no_bank_activity_body),
+                        )
+                    } else {
                         val rows = Sections.section(b.pageBody, getString(R.string.bank_accounts_title))
                         accounts.forEach { account ->
                             val bankName = account.bankName?.let(::displayName)
@@ -70,16 +88,36 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                                 displayName(account.accountName),
                                 subtitle,
                                 getString(if (account.active) R.string.bank_accounts_active else R.string.bank_accounts_inactive),
+                                onClick = { showTransactions(account) },
                             )
                         }
-                        b.pageBody.addView(MaterialButton(requireContext()).apply {
-                            setText(R.string.report_bank_register)
-                            setOnClickListener { shell.openBookReport(BookReportKind.BANK_REGISTER) }
-                        }, LinearLayout.LayoutParams(
-                            LinearLayout.LayoutParams.MATCH_PARENT,
-                            LinearLayout.LayoutParams.WRAP_CONTENT,
-                        ).apply { setMargins(dp(14), dp(8), dp(14), dp(12)) })
                     }
+                    val linksRows = Sections.section(b.pageBody, getString(R.string.bank_accounts_payment_links_title))
+                    if (links == null) {
+                        Sections.row(
+                            linksRows, R.drawable.ic_cloud,
+                            getString(R.string.bank_accounts_payment_links_title),
+                            getString(R.string.bank_accounts_link_error),
+                        )
+                    } else {
+                        listOf("upi", "card").forEach { mode ->
+                            val id = if (mode == "upi") upiBankAccountId else cardBankAccountId
+                            val label = accounts.firstOrNull { it.id == id }?.accountName
+                                ?.let(::displayName) ?: getString(R.string.bank_accounts_not_linked)
+                            Sections.row(
+                                linksRows,
+                                R.drawable.ic_nav_books,
+                                getString(if (mode == "upi") R.string.bank_accounts_link_upi else R.string.bank_accounts_link_card),
+                                getString(R.string.bank_accounts_link_hint),
+                                label,
+                                onClick = { showPaymentLinkPicker(mode, accounts) },
+                            )
+                        }
+                    }
+                    b.pageBody.addView(MaterialButton(requireContext()).apply {
+                        setText(R.string.report_bank_register)
+                        setOnClickListener { shell.openBookReport(BookReportKind.BANK_REGISTER) }
+                    }, buttonLayout())
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -93,6 +131,147 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             }
         }
     }
+
+    private fun showCreateAccountDialog() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val form = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+        }
+        val name = input(form, getString(R.string.bank_accounts_field_name), InputType.TYPE_CLASS_TEXT)
+        val bank = input(form, getString(R.string.bank_accounts_field_bank), InputType.TYPE_CLASS_TEXT)
+        val number = input(form, getString(R.string.bank_accounts_field_number), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+        val ifsc = input(form, getString(R.string.bank_accounts_field_ifsc), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS)
+        val error = TextView(context).apply { setTextColor(android.graphics.Color.RED) }
+        form.addView(error)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.bank_accounts_add)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.bank_accounts_save, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                error.text = ""
+                if (name.text.isNullOrBlank()) {
+                    name.error = getString(R.string.bank_accounts_name_required)
+                    return@setOnClickListener
+                }
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createBankAccount(
+                            name.text.toString(), bank.text?.toString().orEmpty(),
+                            number.text?.toString().orEmpty(), ifsc.text?.toString().orEmpty(),
+                        )
+                    }
+                    if (!isAdded) return@launch
+                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.bank_accounts_created))
+                            loadAccounts()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> error.setText(R.string.finance_session_required)
+                        PosApi.WriteResult.NetworkError -> error.setText(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showPaymentLinkPicker(mode: String, accounts: List<PosApi.BankAccount>) {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val active = accounts.filter { it.active }
+        val items = listOf(getString(R.string.bank_accounts_not_linked)) + active.map { displayName(it.accountName) }
+        val current = if (mode == "upi") upiBankAccountId else cardBankAccountId
+        val selectedIndex = active.indexOfFirst { it.id == current } + 1
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(if (mode == "upi") R.string.bank_accounts_link_upi else R.string.bank_accounts_link_card)
+            .setSingleChoiceItems(items.toTypedArray(), selectedIndex) { dialog, which ->
+                val chosenId = active.getOrNull(which - 1)?.id
+                val newUpi = if (mode == "upi") chosenId else upiBankAccountId
+                val newCard = if (mode == "card") chosenId else cardBankAccountId
+                dialog.dismiss()
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { PosApi.updateBankPaymentLinks(newUpi, newCard) }
+                    if (!isAdded) return@launch
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            upiBankAccountId = newUpi
+                            cardBankAccountId = newCard
+                            Sections.success(b.pageBody, getString(R.string.bank_accounts_link_saved))
+                            loadAccounts()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> showWriteError(getString(R.string.finance_session_required))
+                        PosApi.WriteResult.NetworkError -> showWriteError(getString(R.string.parties_network_error))
+                        is PosApi.WriteResult.Rejected -> showWriteError(result.message)
+                    }
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showTransactions(account: PosApi.BankAccount) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val transactions = withContext(Dispatchers.IO) { PosApi.fetchBankAccountTransactions(account.id) }
+            if (!isAdded) return@launch
+            val content = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+            }
+            if (transactions == null) {
+                Sections.empty(content, R.drawable.ic_cloud, getString(R.string.bank_accounts_transactions_error), getString(R.string.parties_network_error))
+            } else if (transactions.isEmpty()) {
+                Sections.empty(content, R.drawable.ic_nav_books, getString(R.string.bank_accounts_transactions_empty), getString(R.string.bank_accounts_transactions_empty_body))
+            } else {
+                transactions.forEach { txn ->
+                    val mode = txn.paymentMode?.let { " · ${it.uppercase()}" }.orEmpty()
+                    Sections.row(
+                        content, R.drawable.ic_nav_books,
+                        txn.narration.ifBlank { getString(R.string.bank_accounts_transaction) },
+                        "${txn.date.take(10)}$mode",
+                        IndianNumberPolicy.currencyFromPaise(txn.amountPaise),
+                    )
+                }
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(displayName(account.accountName))
+                .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(content) })
+                .setPositiveButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun input(parent: LinearLayout, hint: String, type: Int): TextInputEditText {
+        val layout = TextInputLayout(requireContext()).apply {
+            this.hint = hint
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+        }
+        val edit = TextInputEditText(requireContext()).apply { inputType = type }
+        layout.addView(edit)
+        parent.addView(layout, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+        return edit
+    }
+
+    private fun showWriteError(message: String) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(message)
+            .setPositiveButton(R.string.close, null)
+            .show()
+    }
+
+    private fun buttonLayout() = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        LinearLayout.LayoutParams.WRAP_CONTENT,
+    ).apply { setMargins(dp(14), dp(8), dp(14), dp(12)) }
 
     private fun showLoadError() {
         Sections.empty(

@@ -11,6 +11,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.widget.Toast
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
@@ -203,31 +205,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 getString(R.string.report_loan_accounts),
                 getString(R.string.business_loan_accounts_subtitle),
             ) {
-                showAdminReadOnlyList(
-                    titleRes = R.string.report_loan_accounts,
-                    loadingRes = R.string.business_loans_loading,
-                    errorRes = R.string.business_loans_error,
-                    emptyTitleRes = R.string.business_loans_empty_title,
-                    emptyBodyRes = R.string.business_loans_empty_body,
-                    fetch = { PosApi.fetchLoanAccounts() },
-                ) { parent, loan ->
-                    val rate = java.math.BigDecimal.valueOf(loan.annualRateBps.toLong(), 2)
-                        .stripTrailingZeros().toPlainString() + "%"
-                    val facts = listOfNotNull(
-                        getString(R.string.business_loan_principal, IndianNumberPolicy.currencyFromPaise(loan.principalPaise)),
-                        getString(R.string.business_loan_emi, IndianNumberPolicy.currencyFromPaise(loan.emiPaise)),
-                        getString(R.string.business_loan_terms, rate, loan.tenureMonths),
-                        loan.startedOn.takeIf(String::isNotBlank)?.let { IndianDatePolicy.display(it) },
-                        getString(if (loan.active) R.string.company_users_active else R.string.company_users_inactive),
-                    ).joinToString(" · ")
-                    Sections.row(
-                        parent,
-                        R.drawable.ic_nav_books,
-                        displayName(loan.lenderName),
-                        facts,
-                        IndianNumberPolicy.currencyFromPaise(loan.outstandingPrincipalPaise),
-                    )
-                }
+                showLoanAccounts()
             }
             Sections.row(
                 cash,
@@ -235,32 +213,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 getString(R.string.report_fixed_assets),
                 getString(R.string.business_fixed_assets_subtitle),
             ) {
-                showAdminReadOnlyList(
-                    titleRes = R.string.report_fixed_assets,
-                    loadingRes = R.string.business_assets_loading,
-                    errorRes = R.string.business_assets_error,
-                    emptyTitleRes = R.string.business_assets_empty_title,
-                    emptyBodyRes = R.string.business_assets_empty_body,
-                    fetch = { PosApi.fetchFixedAssets() },
-                ) { parent, asset ->
-                    val facts = listOfNotNull(
-                        displayName(asset.category),
-                        asset.purchasedOn.takeIf(String::isNotBlank)?.let { IndianDatePolicy.display(it) },
-                        getString(R.string.business_asset_life, asset.usefulLifeYears),
-                        getString(
-                            R.string.business_asset_accumulated_depreciation,
-                            IndianNumberPolicy.currencyFromPaise(asset.accumulatedDepreciationPaise),
-                        ),
-                        getString(if (asset.active) R.string.company_users_active else R.string.company_users_inactive),
-                    ).joinToString(" · ")
-                    Sections.row(
-                        parent,
-                        R.drawable.ic_nav_books,
-                        displayName(asset.assetName),
-                        facts,
-                        IndianNumberPolicy.currencyFromPaise(asset.costPaise),
-                    )
-                }
+                showFixedAssets()
             }
         }
         Sections.row(
@@ -1925,6 +1878,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         emptyTitleRes: Int,
         emptyBodyRes: Int,
         fetch: () -> List<T>?,
+        addActionRes: Int? = null,
+        onAddAction: (() -> Unit)? = null,
         renderRow: (LinearLayout, T) -> Unit,
     ) {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
@@ -1938,11 +1893,17 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             addView(scroll)
             setColorSchemeColors(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
         }
-        val dialog = MaterialAlertDialogBuilder(context)
+        val dialogBuilder = MaterialAlertDialogBuilder(context)
             .setTitle(titleRes)
             .setView(refresh)
-            .setPositiveButton(R.string.close, null)
-            .create()
+        if (addActionRes == null) {
+            dialogBuilder.setPositiveButton(R.string.close, null)
+        } else {
+            dialogBuilder
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(addActionRes) { _, _ -> onAddAction?.invoke() }
+        }
+        val dialog = dialogBuilder.create()
         val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
         var generation = 0L
@@ -1997,6 +1958,216 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         dialog.show()
         load()
     }
+
+    private fun showLoanAccounts() {
+        showAdminReadOnlyList(
+            titleRes = R.string.report_loan_accounts,
+            loadingRes = R.string.business_loans_loading,
+            errorRes = R.string.business_loans_error,
+            emptyTitleRes = R.string.business_loans_empty_title,
+            emptyBodyRes = R.string.business_loans_empty_body,
+            fetch = { PosApi.fetchLoanAccounts() },
+            addActionRes = R.string.business_loan_add,
+            onAddAction = { showCreateLoanDialog() },
+        ) { parent, loan ->
+            val rate = java.math.BigDecimal.valueOf(loan.annualRateBps.toLong(), 2)
+                .stripTrailingZeros().toPlainString() + "%"
+            val facts = listOfNotNull(
+                getString(R.string.business_loan_principal, IndianNumberPolicy.currencyFromPaise(loan.principalPaise)),
+                getString(R.string.business_loan_emi, IndianNumberPolicy.currencyFromPaise(loan.emiPaise)),
+                getString(R.string.business_loan_terms, rate, loan.tenureMonths),
+                loan.startedOn.takeIf(String::isNotBlank)?.let { IndianDatePolicy.display(it) },
+                getString(if (loan.active) R.string.company_users_active else R.string.company_users_inactive),
+            ).joinToString(" · ")
+            Sections.row(
+                parent,
+                R.drawable.ic_nav_books,
+                displayName(loan.lenderName),
+                facts,
+                IndianNumberPolicy.currencyFromPaise(loan.outstandingPrincipalPaise),
+            )
+        }
+    }
+
+    private fun showFixedAssets() {
+        showAdminReadOnlyList(
+            titleRes = R.string.report_fixed_assets,
+            loadingRes = R.string.business_assets_loading,
+            errorRes = R.string.business_assets_error,
+            emptyTitleRes = R.string.business_assets_empty_title,
+            emptyBodyRes = R.string.business_assets_empty_body,
+            fetch = { PosApi.fetchFixedAssets() },
+            addActionRes = R.string.business_asset_add,
+            onAddAction = { showCreateFixedAssetDialog() },
+        ) { parent, asset ->
+            val facts = listOfNotNull(
+                displayName(asset.category),
+                asset.purchasedOn.takeIf(String::isNotBlank)?.let { IndianDatePolicy.display(it) },
+                getString(R.string.business_asset_life, asset.usefulLifeYears),
+                getString(
+                    R.string.business_asset_accumulated_depreciation,
+                    IndianNumberPolicy.currencyFromPaise(asset.accumulatedDepreciationPaise),
+                ),
+                getString(if (asset.active) R.string.company_users_active else R.string.company_users_inactive),
+            ).joinToString(" · ")
+            Sections.row(
+                parent,
+                R.drawable.ic_nav_books,
+                displayName(asset.assetName),
+                facts,
+                IndianNumberPolicy.currencyFromPaise(asset.costPaise),
+            )
+        }
+    }
+
+    private fun showCreateLoanDialog() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val form = financeForm()
+        val lender = financeInput(form, getString(R.string.business_loan_field_lender), InputType.TYPE_CLASS_TEXT)
+        val principal = financeInput(form, getString(R.string.business_loan_field_principal), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val rate = financeInput(form, getString(R.string.business_loan_field_rate), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val tenure = financeInput(form, getString(R.string.business_loan_field_tenure), InputType.TYPE_CLASS_NUMBER)
+        val date = financeInput(form, getString(R.string.business_loan_field_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
+            .apply { setText(java.time.LocalDate.now().toString()) }
+        val mode = financeModeSpinner(form)
+        val error = financeError(form)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.business_loan_add)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.finance_create_transaction, null)
+            .create()
+        val clientRef = java.util.UUID.randomUUID().toString()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val paise = parseFinancePaise(principal.text?.toString().orEmpty())
+                val rateBps = runCatching {
+                    java.math.BigDecimal(rate.text?.toString().orEmpty()).movePointRight(2).intValueExact()
+                }.getOrNull()
+                val months = tenure.text?.toString()?.toIntOrNull()
+                val issue = when {
+                    lender.text.isNullOrBlank() -> getString(R.string.finance_error_lender)
+                    paise == null -> getString(R.string.finance_error_amount)
+                    rateBps == null || rateBps < 0 -> getString(R.string.finance_error_rate)
+                    months == null || months <= 0 -> getString(R.string.finance_error_tenure)
+                    !isIsoDate(date.text?.toString().orEmpty()) -> getString(R.string.finance_error_date)
+                    else -> null
+                }
+                if (issue != null) { error.text = issue; return@setOnClickListener }
+                val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+                button.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createLoanAccount(lender.text.toString(), paise!!, rateBps!!, months!!, date.text.toString(), mode.selectedItem.toString().lowercase(), clientRef)
+                    }
+                    if (!isAdded) return@launch
+                    button.isEnabled = true
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.business_loan_created))
+                            showLoanAccounts()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showCreateFixedAssetDialog() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val form = financeForm()
+        val name = financeInput(form, getString(R.string.business_asset_field_name), InputType.TYPE_CLASS_TEXT)
+        val category = financeInput(form, getString(R.string.business_asset_field_category), InputType.TYPE_CLASS_TEXT)
+        val cost = financeInput(form, getString(R.string.business_asset_field_cost), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val life = financeInput(form, getString(R.string.business_asset_field_life), InputType.TYPE_CLASS_NUMBER)
+        val date = financeInput(form, getString(R.string.business_asset_field_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
+            .apply { setText(java.time.LocalDate.now().toString()) }
+        val mode = financeModeSpinner(form)
+        val error = financeError(form)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.business_asset_add)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.finance_create_transaction, null)
+            .create()
+        val clientRef = java.util.UUID.randomUUID().toString()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val paise = parseFinancePaise(cost.text?.toString().orEmpty())
+                val lifeYears = life.text?.toString()?.toIntOrNull()
+                val issue = when {
+                    name.text.isNullOrBlank() -> getString(R.string.finance_error_asset_name)
+                    category.text.isNullOrBlank() -> getString(R.string.finance_error_category)
+                    paise == null -> getString(R.string.finance_error_amount)
+                    lifeYears == null || lifeYears !in 1..100 -> getString(R.string.finance_error_asset_life)
+                    !isIsoDate(date.text?.toString().orEmpty()) -> getString(R.string.finance_error_date)
+                    else -> null
+                }
+                if (issue != null) { error.text = issue; return@setOnClickListener }
+                val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+                button.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.createFixedAsset(name.text.toString(), category.text.toString(), paise!!, lifeYears!!, date.text.toString(), mode.selectedItem.toString().lowercase(), clientRef)
+                    }
+                    if (!isAdded) return@launch
+                    button.isEnabled = true
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.business_asset_created))
+                            showFixedAssets()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun financeForm() = LinearLayout(requireContext()).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(8), dp(20), 0)
+    }
+
+    private fun financeInput(parent: LinearLayout, hint: String, inputType: Int): TextInputEditText {
+        val layout = TextInputLayout(requireContext()).apply {
+            this.hint = hint
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+        }
+        val edit = TextInputEditText(requireContext()).apply { this.inputType = inputType }
+        layout.addView(edit)
+        parent.addView(layout, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(8)
+        })
+        return edit
+    }
+
+    private fun financeModeSpinner(parent: LinearLayout): Spinner = Spinner(requireContext()).apply {
+        adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_dropdown_item, listOf("Bank", "Cash"))
+        parent.addView(this, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
+    }
+
+    private fun financeError(parent: LinearLayout) = TextView(requireContext()).also { parent.addView(it) }
+
+    private fun parseFinancePaise(text: String): Long? = runCatching {
+        java.math.BigDecimal(text.trim()).movePointRight(2)
+            .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
+    }.getOrNull()?.takeIf { it > 0 }
+
+    private fun isIsoDate(text: String): Boolean = runCatching {
+        java.time.LocalDate.parse(text).toString() == text
+    }.getOrDefault(false)
 
     private fun showOtherIncomeTransactions() {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
