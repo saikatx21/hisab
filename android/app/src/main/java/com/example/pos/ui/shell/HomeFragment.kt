@@ -303,16 +303,14 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
     private fun parsePartyBalances(raw: String?): Map<Int, Long>? {
         if (raw.isNullOrBlank()) return null
-        return runCatching {
-            val rows = JSONObject(raw).optJSONArray("parties") ?: return@runCatching null
-            buildMap {
-                for (index in 0 until rows.length()) {
-                    val row = rows.optJSONObject(index) ?: continue
-                    val id = row.optInt("id")
-                    if (id > 0) put(id, row.optLong("outstanding_paise"))
-                }
+        val rows = runCatching { JSONObject(raw).optJSONArray("parties") }.getOrNull() ?: return null
+        return buildMap<Int, Long> {
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                val id = row.optInt("id")
+                if (id > 0) put(id, row.optLong("outstanding_paise"))
             }
-        }.getOrNull()
+        }
     }
 
     private fun partyFromCache(row: CachedPartyEntity) = PosApi.Party(
