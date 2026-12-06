@@ -350,7 +350,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             listOf(
                 QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { shell.openParties() },
                 QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
-                QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.navigateTo(ShellDestination.MORE) },
+                QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.openParties() },
                 QuickLink(R.drawable.ic_nav_more, R.string.home_quick_show_all) { showHomeMoreOptions() },
             )
         } else {
@@ -408,7 +408,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             listOf(
                 QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { shell.openParties() },
                 QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
-                QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.navigateTo(ShellDestination.MORE) },
+                QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.openParties() },
                 QuickLink(R.drawable.ic_people, R.string.home_all_parties) { shell.openParties() },
                 QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_debtors) { shell.openPartyBalanceBreakdown("customer") },
                 QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_creditors) { shell.openPartyBalanceBreakdown("supplier") },

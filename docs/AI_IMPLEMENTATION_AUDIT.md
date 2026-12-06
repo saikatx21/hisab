@@ -30,7 +30,7 @@ Source: `designs/final/AI_IMPLEMENTATION_PROMPT.md`. Scope: native Android app o
 
 | ID | Feature | Status | Where in app | Gap to close |
 |---|---|---|---|---|
-| F-20 | Network, statement, party settings, Show All links | Partial | `HomeFragment.kt`, `PartyDetailsFragment.kt` | Statement/import/settings routes exist; network-linked party service is absent. |
+| F-20 | Network, statement, party settings, Show All links | Partial | `HomeFragment.kt`, `ShellActivity.kt`, `PartiesFragment.kt`, `PartyDetailsFragment.kt` | Party Settings now opens the existing party-management screen directly from both Home entry points; statement/import routes exist, but network-linked party service is absent. |
 | F-21 | Party search/filter/overflow | Exists | `HomeFragment.kt`, `PartiesFragment.kt` | Search, filters and row actions are available. |
 | F-22 | Party last activity and Get/Give amount | Exists | `HomeFragment.kt` (`partyCard`), `HomePartyBalanceCachePolicy.kt`, server-backed party-balance reports | Amount is right-aligned and the row shows Get/Give, settled ₹0, and last transaction date; server-calculated values are cached as a paired company-scoped snapshot for offline display. |
 | F-23 | Network-linked marker | Missing | No Android party-network model/API found | No network relationship field or endpoint exists. |
