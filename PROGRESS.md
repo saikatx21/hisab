@@ -2,6 +2,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-07
 
+- Release checkpoint: f47c717 and tag v1.1.43 are on GitHub. GitHub verification run 47704019818, release run 47704184233, and Codemagic build 6b15d3abdbe73ff72bf40c66 all failed during Gradle test/assemble. Logs are not available without GitHub admin/Codemagic session; no APK, GitHub Release, or OTA upload was produced. Need the current build log before fixing; next release version should not reuse v1.1.43.
+
 - F-97 background refresh recovery: ReportRefreshWorker now propagates coroutine cancellation and returns WorkManager retry after thrown product, party or report fetch failures; successful cached snapshots and tenant scoping are unchanged. git diff --check passes; build/tests not run.
 
 - F-97 offline queue recovery: SyncWorker now propagates coroutine cancellation both during queued-sale drain and catalog refresh after a permanent rejection; actual network/API failures retain their existing retry/log behavior. No posting or ledger semantics changed. git diff --check passes; build/tests not run.

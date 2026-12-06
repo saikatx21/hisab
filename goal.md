@@ -21,6 +21,11 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 - docs/AI_IMPLEMENTATION_AUDIT.md and PROGRESS.md record these F-97 changes.
 - git diff --check passed after these edits. No Gradle build or tests have been run for them.
 
+## Latest release attempt
+
+- Commit f47c717 was pushed to feat/p6-secure-onboarding and tag v1.1.43 was pushed. GitHub Android verification run 47704019818 and release run 47704184233 both failed in their Gradle test/assemble step. Codemagic also started for the tag and failed at “Android tests and signed Hisab APK” (build 6b15d3abdbe73ff72bf40c66).
+- GitHub Actions logs require repository admin credentials; Codemagic logs require the account session. Available APIs expose only exit code 1, not the Kotlin/Gradle error. No v1.1.43 GitHub Release exists and OTA publication was skipped. Do not claim an APK was built or uploaded. Obtain the current failing Gradle log before changing code. The pushed v1.1.43 tag is immutable for this workflow; after fixing, use the correct next version/tag or rerun via the authorized GitHub UI.
+
 ## Worktree and handoff cautions
 
 - The worktree is heavily modified and includes unrelated/prior user work plus untracked design/log/sample files. Inspect git status --short --branch and every staged diff before committing. Never use git add -A; stage explicit, reviewed paths only. Never stage otpserver.env, logs, archives, user data, or secrets. Do not discard any existing changes.
