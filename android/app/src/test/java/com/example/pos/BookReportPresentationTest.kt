@@ -197,7 +197,7 @@ class BookReportPresentationTest {
         val detail = detailReport.sections.single().rows.single()
         assertTrue(detail.fields.any { it.label == R.string.report_stock_in && it.value == ReportValue.Text("4.25") })
         assertTrue(detail.fields.any { it.label == R.string.report_stock_out && it.value == ReportValue.Text("3.875") })
-        assertEquals(ReportValue.Text("Return to stock"), detail.details.single().title)
+        assertEquals(ReportValue.Text("Return To Stock"), detail.details.single().title)
         assertEquals(ReportValue.Text("1.125"), detail.details.single().fields.first().value)
         assertEquals(rupees("2.00"), detail.details.single().fields.last().value)
     }
