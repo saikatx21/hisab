@@ -100,7 +100,6 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 Triple(R.string.report_stock_detail, R.string.report_stock_detail_hint, BookReportKind.STOCK_DETAIL),
                 Triple(R.string.report_stock_transfers, R.string.report_stock_transfers_hint, BookReportKind.STOCK_TRANSFERS),
                 Triple(R.string.report_item_activity, R.string.report_item_activity_hint, BookReportKind.ITEM_ACTIVITY),
-                Triple(R.string.report_item_party_activity, R.string.report_item_party_activity_hint, BookReportKind.ITEM_PARTY_ACTIVITY),
                 Triple(R.string.report_item_category_activity, R.string.report_item_category_activity_hint, BookReportKind.ITEM_CATEGORY_ACTIVITY),
             )),
             ReportGroup(R.string.books_group_gst_other, listOf(
