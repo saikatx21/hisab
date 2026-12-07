@@ -49,6 +49,10 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.snackbar.Snackbar
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -2613,7 +2617,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val rate = financeInput(form, getString(R.string.business_loan_field_rate), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val tenure = financeInput(form, getString(R.string.business_loan_field_tenure), InputType.TYPE_CLASS_NUMBER)
         val date = financeInput(form, getString(R.string.business_loan_field_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
-            .apply { setText(java.time.LocalDate.now().toString()) }
+            .apply { setText(currentIsoDate()) }
         val mode = financeModeSpinner(form)
         val error = financeError(form)
         val dialog = MaterialAlertDialogBuilder(context)
@@ -2674,7 +2678,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val cost = financeInput(form, getString(R.string.business_asset_field_cost), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val life = financeInput(form, getString(R.string.business_asset_field_life), InputType.TYPE_CLASS_NUMBER)
         val date = financeInput(form, getString(R.string.business_asset_field_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
-            .apply { setText(java.time.LocalDate.now().toString()) }
+            .apply { setText(currentIsoDate()) }
         val mode = financeModeSpinner(form)
         val error = financeError(form)
         val dialog = MaterialAlertDialogBuilder(context)
@@ -2751,9 +2755,15 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
     }.getOrNull()?.takeIf { it > 0 }
 
-    private fun isIsoDate(text: String): Boolean = runCatching {
-        java.time.LocalDate.parse(text).toString() == text
-    }.getOrDefault(false)
+    private fun currentIsoDate(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    private fun isIsoDate(text: String): Boolean {
+        if (!Regex("\\d{4}-\\d{2}-\\d{2}").matches(text)) return false
+        val format = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        val position = ParsePosition(0)
+        val parsed = format.parse(text, position)
+        return parsed != null && position.index == text.length && format.format(parsed) == text
+    }
 
     private fun showOtherIncomeTransactions() {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
