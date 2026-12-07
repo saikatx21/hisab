@@ -21,12 +21,14 @@ const migrations = [
   '0001_initial.sql',
   '0002_foundation.sql',
   '0003_items_images.sql',
-  '0025_core_catalog_company_scope.sql',
   '0004_refunds.sql',
   '0005_actor_identity.sql',
   '0007_sale_payments.sql',
   '0008_supplier_returns.sql',
   '0009_service_rate_cards.sql',
+  '0019_parties.sql', '0020_party_transactions.sql', '0021_party_invoices.sql',
+  '0022_stock_adjustments.sql', '0023_party_groups.sql', '0024_companies.sql',
+  '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0039_new_ledger_accounts.sql',
   '0040_locations.sql',
@@ -34,7 +36,12 @@ const migrations = [
   '0042_loan_accounts.sql',
   '0043_expenses.sql',
   '0044_fixed_assets.sql',
+  '0049_import_template_fields.sql', '0050_quantity_milliunits.sql',
+  '0051_stock_adjustment_quantity_milli.sql', '0052_item_party_attribution.sql',
   '0054_sale_payment_bank_account.sql',
+  '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
+  '0059_cheque_expense_income_modes.sql', '0060_cheque_loan_modes.sql',
+  '0062_fixed_asset_cheque_mode.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -72,6 +79,80 @@ function fixture(t) {
   };
   return { sqlite, env, call };
 }
+
+test('party trade summary nets returns and excludes every other company', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'company-a';
+  f.sqlite.exec(`
+    INSERT OR IGNORE INTO companies (id, code, legal_name) VALUES
+      ('company-a', 'company-a', 'Company A'), ('company-b', 'company-b', 'Company B');
+  `);
+  const groupId = f.sqlite.prepare("INSERT INTO party_groups (company_id, name) VALUES ('company-a', 'Customers') RETURNING id").get().id;
+  f.sqlite.prepare('INSERT INTO parties (id, company_id, code, name, party_type, group_id) VALUES (?, ?, ?, ?, ?, ?)').run(1, 'company-a', 'C1', 'Customer Alpha', 'customer', groupId);
+  f.sqlite.prepare('INSERT INTO parties (id, company_id, code, name, party_type) VALUES (?, ?, ?, ?, ?)').run(2, 'company-a', 'S1', 'Supplier Beta', 'supplier');
+  f.sqlite.prepare('INSERT INTO parties (id, company_id, code, name, party_type) VALUES (?, ?, ?, ?, ?)').run(3, 'company-b', 'O1', 'Other Tenant', 'customer');
+  const sale = f.sqlite.prepare(`
+    INSERT INTO sales (client_ref, company_id, party_id, total, items, sold_at, total_paise)
+    VALUES (?, ?, ?, ?, '[]', ?, ?)
+  `);
+  sale.run('sale-a', 'company-a', 1, 100, '2026-04-15 12:00:00', 10000);
+  sale.run('sale-unlinked', 'company-a', null, 20, '2026-04-16 12:00:00', 2000);
+  sale.run('sale-other', 'company-b', 3, 500, '2026-04-15 12:00:00', 50000);
+  f.sqlite.prepare(`
+    INSERT INTO credit_notes
+      (client_ref, company_id, sale_ref, original_invoice_date, registration, stock_return_mode, note_date, total_paise)
+    VALUES (?, ?, ?, ?, 'regular', 'none', ?, ?)
+  `).run('cn-a', 'company-a', 'sale-a', '2026-04-15', '2026-04-20 12:00:00', 1000);
+  const purchase = f.sqlite.prepare(`
+    INSERT INTO purchases (id, company_id, party_id, invoice_date, total_paise)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  purchase.run(1, 'company-a', 2, '2026-04-16 12:00:00', 8000);
+  purchase.run(2, 'company-a', null, '2026-04-17 12:00:00', 3000);
+  purchase.run(3, 'company-b', 3, '2026-04-16 12:00:00', 70000);
+  f.sqlite.prepare(`
+    INSERT INTO purchase_debit_notes
+      (client_ref, company_id, note_no, purchase_id, original_invoice_date, reason, registration,
+       input_tax_creditable, request_fingerprint, note_date, total_paise)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run('dn-a', 'company-a', 'DN-1', 1, '2026-04-16', 'return', 'regular', 1, 'fingerprint', '2026-04-25 12:00:00', 500);
+
+  const response = await f.call('/reports/party-trade-summary?from=2026-04-01&to=2026-04-30');
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.sales.parties.map(row => [row.party_name, row.net_paise]), [
+    ['Customer Alpha', 9000], [null, 2000],
+  ]);
+  assert.deepEqual(body.purchases.parties.map(row => [row.party_name, row.net_paise]), [
+    ['Supplier Beta', 7500], [null, 3000],
+  ]);
+  assert.deepEqual(body.sales.groups.map(row => [row.party_group_name, row.net_paise]), [['Customers', 9000], [null, 2000]]);
+  assert.deepEqual(body.purchases.groups.map(row => [row.party_group_name, row.net_paise]), [[null, 10500]]);
+  assert.equal(body.sales.totals.net_paise, 11000);
+  assert.equal(body.purchases.totals.net_paise, 10500);
+  assert.doesNotMatch(JSON.stringify(body), /Other Tenant|Private Group|50000|70000/);
+
+  const till = await f.call('/reports/party-trade-summary?from=2026-04-01&to=2026-04-30', { token: TOKEN });
+  assert.equal(till.status, 401);
+});
+
+test('item-party report validates party_id and runs the company-scoped filtered route', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'company-a';
+  f.sqlite.exec("INSERT OR IGNORE INTO companies (id, code, legal_name) VALUES ('company-a', 'company-a', 'Company A');");
+  for (const value of ['0', '-1', '1.5', '1e2', '9007199254740992']) {
+    const invalid = await f.call('/reports/item-party-activity?party_id=' + encodeURIComponent(value));
+    assert.equal(invalid.status, 400, value);
+    assert.equal((await invalid.json()).error, 'invalid_party_id');
+  }
+  const response = await f.call('/reports/item-party-activity?from=2026-04-01&to=2026-04-30&party_id=17');
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.items, []);
+  assert.equal(body.count, 0);
+  const till = await f.call('/reports/item-party-activity?party_id=17', { token: TOKEN });
+  assert.equal(till.status, 401);
+});
 
 test('bank register sums net movement per account from bank_transactions', async t => {
   const f = fixture(t);
@@ -141,6 +222,49 @@ test('expense summary totals per category and other income for the period', asyn
   assert.equal(body.other_income_paise, 15000);
 });
 
+test('expense transaction register is company-scoped, date-filtered and paginated', async t => {
+  const f = fixture(t);
+  await f.call('/expense-categories', { method: 'POST', body: { name: 'Rent' } });
+  const categoryId = f.sqlite.prepare('SELECT id FROM expense_categories').get().id;
+  for (const [client_ref, txn_date, amount_paise] of [
+    ['rent-1', '2026-04-10', 10000],
+    ['rent-2', '2026-04-11', 20000],
+    ['rent-3', '2026-04-12', 30000],
+    ['rent-outside-period', '2026-05-01', 40000],
+  ]) {
+    await f.call(`/expense-categories/${categoryId}/transactions`, {
+      method: 'POST',
+      body: { amount_paise, mode: 'cash', client_ref, txn_date },
+    });
+  }
+
+  const first = await f.call('/reports/expense-transactions?from=2026-04-01&to=2026-04-30&limit=2');
+  const firstBody = await first.json();
+  assert.equal(first.status, 200, JSON.stringify(firstBody));
+  assert.deepEqual(firstBody.transactions.map(row => row.client_ref), ['rent-3', 'rent-2']);
+  assert.equal(firstBody.transactions[0].category_name, 'Rent');
+  assert.equal(firstBody.transactions[0].amount_paise, 30000);
+  assert.equal(firstBody.has_more, true);
+
+  const last = await f.call('/reports/expense-transactions?from=2026-04-01&to=2026-04-30&limit=2&offset=2');
+  const lastBody = await last.json();
+  assert.deepEqual(lastBody.transactions.map(row => row.client_ref), ['rent-1']);
+  assert.equal(lastBody.has_more, false);
+
+  f.env.COMPANY_ID = 'another-company';
+  const otherTenant = await f.call('/reports/expense-transactions?from=2026-04-01&to=2026-04-30');
+  const otherTenantBody = await otherTenant.json();
+  assert.deepEqual(otherTenantBody.transactions, []);
+});
+
+test('expense transaction register validates pagination parameters', async t => {
+  const f = fixture(t);
+  for (const query of ['limit=0', 'limit=501', 'limit=1.5', 'offset=-1', 'offset=1.2']) {
+    const r = await f.call(`/reports/expense-transactions?${query}`);
+    assert.equal(r.status, 400, query);
+  }
+});
+
 test('fixed-asset register reports net book value (cost minus accumulated depreciation)', async t => {
   const f = fixture(t);
   await f.call('/fixed-assets', {
@@ -170,7 +294,7 @@ test('the till token is denied on every new report route', async t => {
   const f = fixture(t);
   for (const path of [
     '/reports/bank-register', '/reports/loan-summary',
-    '/reports/expense-summary', '/reports/fixed-asset-register',
+    '/reports/expense-summary', '/reports/expense-transactions', '/reports/fixed-asset-register',
   ]) {
     const r = await f.call(path, { token: TOKEN });
     assert.equal(r.status, 401, path);

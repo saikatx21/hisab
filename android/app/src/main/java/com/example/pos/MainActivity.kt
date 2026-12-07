@@ -35,6 +35,7 @@ import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerCachePolicy
 import com.example.pos.party.CustomerLookupPolicy
+import com.example.pos.payment.ChequePayloadCipher
 import com.example.pos.payment.PaymentAllocation
 import com.example.pos.payment.UpiQrDisplayPolicy
 import com.example.pos.payment.CreditSalePolicy
@@ -62,6 +63,7 @@ import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.availableOf
 import com.example.pos.ui.findItem
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import com.example.pos.ui.formatMoney
 import com.example.pos.ui.parseEntry
 import com.example.pos.ui.subtotalPaise
@@ -73,6 +75,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Offline-first POS till with fast entry.
@@ -154,6 +159,7 @@ class MainActivity : AppCompatActivity() {
     private val payModes = SINGLE_PAYMENT_MODES + "split"
     private val formats = listOf("58mm", "80mm", "a4")
     private var splitPayments: List<PaymentAllocation> = emptyList()
+    private var pendingChequeDetails: JSONObject? = null
     private var selectedCustomerId: Int? = null
     private var selectedCustomerName: String? = null
     private var selectedCustomerSessionId: String? = null
@@ -365,7 +371,7 @@ class MainActivity : AppCompatActivity() {
             addView(input)
         }
         val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(displayName(product.name))
+            .setTitle(masterRecordName(product.name))
             .setView(content)
             .setPositiveButton(R.string.pos_add_quantity, null)
             .setNegativeButton(R.string.pos_back_to_items, null)
@@ -671,7 +677,7 @@ class MainActivity : AppCompatActivity() {
         // finds out now, with the customer in front of them.
         if (want > limit) {
             showSaleFeedback(
-                getString(R.string.pos_stock_limit, limit.toString(), displayName(p.name)),
+                getString(R.string.pos_stock_limit, limit.toString(), masterRecordName(p.name)),
                 isError = true,
             )
             if (line.qty == 0) cart.remove(p.id) else line.qty = limit
@@ -703,7 +709,7 @@ class MainActivity : AppCompatActivity() {
                     getString(
                         R.string.pos_stock_limit,
                         availableOf(line.product).toString(),
-                        displayName(line.product.name),
+                        masterRecordName(line.product.name),
                     ),
                     isError = true,
                 )
@@ -799,21 +805,39 @@ class MainActivity : AppCompatActivity() {
             showUpiPaymentQr(upiAmountPaise, selectedMode)
             return
         }
-        val paymentsJson = if (selectedMode == "split") {
-            if (!validSplitPayments(splitPayments, total)) {
+        val chequeAmountPaise = if (selectedMode == "split") {
+            splitPayments.filter { it.paymentMode == "cheque" }.sumOf { it.amountPaise }
+        } else if (selectedMode == "cheque") total else 0
+        if (chequeAmountPaise > 0 && pendingChequeDetails == null) {
+            showChequeDetailsDialog()
+            return
+        }
+        val paymentAllocations = if (selectedMode == "split") splitPayments else if (selectedMode == "cheque") {
+            listOf(PaymentAllocation("cheque", total))
+        } else emptyList()
+        val paymentsJson = if (selectedMode == "split" || selectedMode == "cheque") {
+            if (selectedMode == "split" && !validSplitPayments(splitPayments, total)) {
                 showSaleFeedback("Set split payments equal to ${formatMoney(total)}", isError = true)
                 return
             }
             JSONArray().apply {
-                splitPayments.forEach { payment ->
-                    put(
-                        JSONObject()
-                            .put("payment_mode", payment.paymentMode)
-                            .put("amount_paise", payment.amountPaise)
-                    )
+                paymentAllocations.forEach { payment ->
+                    val allocation = JSONObject()
+                        .put("payment_mode", payment.paymentMode)
+                        .put("amount_paise", payment.amountPaise)
+                    if (payment.paymentMode == "cheque") allocation.put("cheque", pendingChequeDetails)
+                    put(allocation)
                 }
             }.toString()
         } else null
+        val storedPaymentsJson = try {
+            if (chequeAmountPaise > 0) {
+                ChequePayloadCipher.encrypt(paymentsJson ?: error("Cheque allocation missing"))
+            } else paymentsJson
+        } catch (_: Exception) {
+            showSaleFeedback(getString(R.string.pos_cheque_secure_failure), isError = true)
+            return
+        }
 
         // Only ids and quantities matter to the server, which recomputes price
         // and tax from its own catalog. The rest is sent for the record.
@@ -842,7 +866,7 @@ class MainActivity : AppCompatActivity() {
             itemsJson = items,
             soldAtMillis = System.currentTimeMillis(),
             paymentMode = selectedMode,
-            paymentsJson = paymentsJson,
+            paymentsJson = storedPaymentsJson,
             partyId = customerId,
         )
 
@@ -860,6 +884,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                pendingChequeDetails = null
             } catch (e: Exception) {
                 b.charge.isEnabled = true
                 b.charge.setText(R.string.pos_charge_sale)
@@ -1132,7 +1157,7 @@ class MainActivity : AppCompatActivity() {
             clearCreditCustomer()
             updatePaymentControls()
         }
-        val labels = customers.map { "${displayName(it.name)} · ${it.code}" }.toTypedArray()
+        val labels = customers.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
         val selected = customers.indexOfFirst { it.id == selectedCustomerId }
         MaterialAlertDialogBuilder(this@MainActivity)
             .setTitle(R.string.credit_customer_title)
@@ -1147,7 +1172,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val party = customers[which]
                 selectedCustomerId = party.id
-                selectedCustomerName = displayName(party.name)
+                selectedCustomerName = masterRecordName(party.name)
                 selectedCustomerSessionId = loaded.sessionId
                 updatePaymentControls()
             }
@@ -1155,12 +1180,67 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showChequeDetailsDialog() {
+        val number = EditText(this).apply {
+            hint = getString(R.string.pos_cheque_number)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+        }
+        val bank = EditText(this).apply { hint = getString(R.string.pos_cheque_bank); setSingleLine(true) }
+        val date = EditText(this).apply {
+            hint = getString(R.string.pos_cheque_date)
+            setSingleLine(true)
+            setText(SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()))
+        }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 8, 48, 0)
+            addView(number)
+            addView(bank)
+            addView(date)
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.pos_cheque_dialog_title)
+            .setMessage(R.string.pos_cheque_secure_hint)
+            .setView(form)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val instrumentNumber = number.text?.toString()?.trim().orEmpty()
+                val bankName = bank.text?.toString()?.trim().orEmpty()
+                val chequeDate = date.text?.toString()?.trim().orEmpty()
+                if (!instrumentNumber.matches(Regex("[0-9]{1,20}"))) {
+                    number.error = getString(R.string.pos_cheque_error_number)
+                    return@setOnClickListener
+                }
+                if (bankName.isBlank() || bankName.length > 100 || bankName.any { it.code < 32 || it.code == 127 }) {
+                    bank.error = getString(R.string.pos_cheque_error_bank)
+                    return@setOnClickListener
+                }
+                val parsed = runCatching {
+                    val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+                    parser.parse(chequeDate)?.let { parser.format(it) == chequeDate } == true
+                }.getOrDefault(false)
+                if (!parsed) { date.error = getString(R.string.pos_cheque_error_date); return@setOnClickListener }
+                pendingChequeDetails = JSONObject()
+                    .put("instrument_number", instrumentNumber)
+                    .put("bank_name", bankName)
+                    .put("instrument_date", chequeDate)
+                dialog.dismiss()
+                charge()
+            }
+        }
+        dialog.show()
+    }
+
     private fun configureSplitPayment() {
         if (cart.isEmpty()) return
         val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
         val fields = SINGLE_PAYMENT_MODES.associateWith { mode ->
             EditText(this).apply {
-                hint = "${displayName(mode)} Amount In ₹"
+                hint = getString(R.string.pos_payment_mode_amount_hint, displayName(mode))
                 inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                 gravity = Gravity.CENTER_VERTICAL
                 setSingleLine(true)
@@ -1258,7 +1338,7 @@ class MainActivity : AppCompatActivity() {
      * inventing one locally would break the gapless series the law requires.
      */
     private fun bill(share: Boolean) {
-        val ref = lastRef ?: return toast("No sale to print")
+        val ref = lastRef ?: return toast(getString(R.string.home_no_sale_to_print))
         val format = formats[b.format.selectedItemPosition]
 
         lifecycleScope.launch {

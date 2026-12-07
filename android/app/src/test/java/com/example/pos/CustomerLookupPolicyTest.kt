@@ -27,4 +27,20 @@ class CustomerLookupPolicyTest {
         assertFalse(CustomerLookupPolicy.isCurrentSession(null, null))
         assertFalse(CustomerLookupPolicy.isCurrentSession("", ""))
     }
+
+    @Test fun localSnapshotMustStayInTheCapturedCompanyAndLoginScope() {
+        assertTrue(CustomerLookupPolicy.isUnchangedScope("company-a", "login-a", "company-a", "login-a"))
+        assertTrue(CustomerLookupPolicy.isUnchangedScope(null, null, null, null))
+        assertFalse(CustomerLookupPolicy.isUnchangedScope("company-a", "login-a", "company-b", "login-a"))
+        assertFalse(CustomerLookupPolicy.isUnchangedScope("company-a", "login-a", "company-a", "login-b"))
+        assertFalse(CustomerLookupPolicy.isUnchangedScope(null, null, "company-a", "login-a"))
+    }
+
+    @Test fun ledgerResultsRequireTheSameCompanyAndLogin() {
+        assertTrue(CustomerLookupPolicy.isCurrentScope("company-a", "login-a", "company-a", "login-a"))
+        assertFalse(CustomerLookupPolicy.isCurrentScope("company-a", "login-a", "company-b", "login-a"))
+        assertFalse(CustomerLookupPolicy.isCurrentScope("company-a", "login-a", "company-a", "login-b"))
+        assertFalse(CustomerLookupPolicy.isCurrentScope("company-a", "login-a", null, "login-a"))
+        assertFalse(CustomerLookupPolicy.isCurrentScope("company-a", "login-a", "company-a", null))
+    }
 }

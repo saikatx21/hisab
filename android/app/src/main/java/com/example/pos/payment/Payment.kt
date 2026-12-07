@@ -17,7 +17,7 @@ data class SplitPaymentEvaluation(
     val isExact: Boolean get() = invalidMode == null && remainingPaise == 0L
 }
 
-val SINGLE_PAYMENT_MODES = listOf("cash", "upi", "card", "bank", "credit")
+val SINGLE_PAYMENT_MODES = listOf("cash", "upi", "card", "bank", "credit", "cheque")
 
 /** Parse operator-entered rupees without using binary floating point. */
 fun parseAmountPaise(value: String): Int? = runCatching {

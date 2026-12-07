@@ -17,6 +17,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
+import androidx.core.view.isGone
 import com.google.zxing.integration.android.IntentIntegrator
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
@@ -33,6 +34,7 @@ import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.stock.StockItemExportPolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -111,13 +113,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         selectedItemIds = emptySet()
         adapter.clearSelection()
         loaded = false
-        b.header.headerTitle.setText(R.string.stock_title)
-        b.header.headerSubtitle.setText(R.string.stock_subtitle)
+        b.header.headerTitle.isGone = true
+        b.header.headerSubtitle.isGone = true
+        b.header.headerContent.isGone = true
+        b.header.headerMarker.isGone = true
         b.header.catalogueFilter.isVisible = true
         b.header.headerSettings.isVisible = true
-        b.header.headerMore.isVisible = true
+        b.header.headerMore.isGone = true
         b.header.headerSettings.setOnClickListener { shell.navigateTo(ShellDestination.MORE) }
-        b.header.headerMore.setOnClickListener { showStockQuickActions() }
         b.catalogueList.layoutManager = LinearLayoutManager(requireContext())
         b.catalogueList.adapter = adapter
         configurePullToRefresh(b.catalogueRefresh) { refreshCatalog(showSuccess = false) }
@@ -141,7 +144,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             selectedBrowseValue = null
             render()
         }
-        b.refreshCatalog.setOnClickListener { refreshCatalog() }
         b.createItem.setOnClickListener { showCreateItem() }
         b.stockQuickActions.setOnClickListener { showStockQuickActions() }
         b.stockReportsShortcut.setOnClickListener { showItemReports() }
@@ -698,7 +700,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             return
         }
 
-        b.refreshCatalog.isEnabled = false
         b.catalogueStatus.setText(R.string.stock_refreshing)
         val generation = ++catalogRefreshGeneration
         val includeInactive = isShowingInactive
@@ -771,7 +772,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 }
             } finally {
                 if (generation == catalogRefreshGeneration) {
-                    b.refreshCatalog.isEnabled = true
                     finishPullToRefresh()
                 }
             }
@@ -816,7 +816,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             append("\n").append(getString(R.string.stock_cache_scope))
         }
         val builder = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(displayName(item.name))
+            .setTitle(masterRecordName(item.name))
             .setMessage(details)
             .setPositiveButton(R.string.item_view_details) { _, _ ->
                 (activity as? ShellActivity)?.openItemDetails(item)
@@ -857,7 +857,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             if (!isAdded) return@launch
             b.viewInactiveItems.isEnabled = true
             if (generation != catalogRefreshGeneration) return@launch
-            b.refreshCatalog.isEnabled = true
             if (items == null) {
                 Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_INDEFINITE)
                     .setAction(R.string.company_users_retry) { showInactiveItems() }
@@ -956,7 +955,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             return
         }
         val content = DialogItemCreateBinding.inflate(layoutInflater)
-        content.itemName.titleCaseOnBlur()
         content.itemCategory.titleCaseOnBlur()
         pendingCreateItemPhoto = null
         createItemPhotoStatus = content.itemPhotoStatus
@@ -984,7 +982,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val id = content.itemId.text?.toString().orEmpty().trim()
-                val name = displayName(content.itemName.text?.toString().orEmpty()).trim()
+                val name = masterRecordName(content.itemName.text?.toString().orEmpty()).trim()
                 val category = content.itemCategory.text?.toString().orEmpty()
                 val pricePaise = rupeesToPaise(content.itemPrice.text?.toString())
                 val kind = content.itemKind.text?.toString().orEmpty()
@@ -1372,7 +1370,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.stock_adjust_pick_item)
-            .setItems(goods.map { displayName(it.name) }.toTypedArray()) { _, which -> showAdjust(goods[which]) }
+            .setItems(goods.map { masterRecordName(it.name) }.toTypedArray()) { _, which -> showAdjust(goods[which]) }
             .setNegativeButton(R.string.close, null)
             .show()
     }
@@ -1416,7 +1414,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */
     private fun showAdjust(item: ProductEntity) {
         val content = DialogStockAdjustBinding.inflate(layoutInflater)
-        content.adjustItemName.text = displayName(item.name)
+        content.adjustItemName.text = masterRecordName(item.name)
 
         var direction = StockAdjustPolicy.Direction.IN
         content.adjustIn.isChecked = true

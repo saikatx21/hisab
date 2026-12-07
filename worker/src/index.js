@@ -41,6 +41,7 @@ import {
   serviceOverTimeMilestoneInvoiceVoucherLines,
   partyOpeningBalanceVoucherLines,
   partyReceiptPaymentVoucherLines,
+  chequeClearanceVoucherLines,
   bankTransactionVoucherLines,
   loanDisbursementVoucherLines,
   loanPaymentVoucherLines,
@@ -81,8 +82,9 @@ import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
   reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
-  reportBankRegister, reportLoanSummary, reportExpenseSummary, reportFixedAssetRegister,
-  reportPartyBalances,
+  reportBankRegister, reportLoanSummary, reportExpenseSummary, reportExpenseTransactionRegister,
+  reportFixedAssetRegister,
+  reportPartyBalances, reportPartyTradeSummary, reportPartyProfitability,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
@@ -97,6 +99,8 @@ import { clientUpdateManifestFromBucket, clientUpdateApk, publishClientUpdate } 
 import { buildCompanyExport, encodeCompanyExportXls } from './company-export.js';
 import { purgeCompanyData } from './company-purge.js';
 import { encryptField, decryptField, isEncryptedField, FieldCryptoError } from './crypto.js';
+import { validateChequeDetails, chequeInstrumentInsert } from './cheques.js';
+import { InvalidOrder, normalizeOrderDraft } from './orders.js';
 import { sendEmail, otpEmailBody, EmailError } from './email.js';
 import {
   requestOtp, verifyOtp, createLoginChallenge, issueSignupToken,
@@ -225,15 +229,29 @@ export default {
         route('/reports/sales-register', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesRegister)) ??
         route('/reports/sales-trend', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesTrend)) ??
         route('/reports/purchase-register', 'GET', 'reports.view', () => reportResponse(url, env, reportPurchaseRegister)) ??
+         route('/reports/party-trade-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportPartyTradeSummary)) ??
+        route('/reports/party-profitability', 'GET', 'reports.view', () => reportResponse(url, env, reportPartyProfitability)) ??
         route('/reports/item-activity', 'GET', 'reports.view', () => reportResponse(url, env, reportItemActivity)) ??
-        route('/reports/item-party-activity', 'GET', 'reports.view', () => reportResponse(url, env,
-          (db, options) => reportItemPartyActivity(db, { ...options, productId: url.searchParams.get('product_id') }))) ??
+        route('/reports/item-party-activity', 'GET', 'reports.view', () => {
+          const rawPartyId = url.searchParams.get('party_id');
+          const partyId = rawPartyId == null ? null : Number(rawPartyId);
+          if (rawPartyId != null && (!/^[1-9][0-9]*$/.test(rawPartyId) || !Number.isSafeInteger(partyId))) {
+            return json({ error: 'invalid_party_id' }, 400);
+          }
+          return reportResponse(url, env,
+            (db, options) => reportItemPartyActivity(db, {
+              ...options, productId: url.searchParams.get('product_id'), partyId,
+            }));
+        }) ??
         route('/reports/stock-transfers', 'GET', 'reports.view', () => reportResponse(url, env, reportStockTransfers)) ??
         route('/reports/cash-book', 'GET', 'reports.view', () => reportResponse(url, env, reportCashBook)) ??
         route('/reports/day-book', 'GET', 'reports.view', () => reportResponse(url, env, reportDayBook)) ??
         route('/reports/bank-register', 'GET', 'reports.view', () => reportResponse(url, env, reportBankRegister)) ??
         route('/reports/loan-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportLoanSummary)) ??
         route('/reports/expense-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportExpenseSummary)) ??
+        route('/reports/expense-transactions', 'GET', 'reports.view', () => reportExpenseTransactionsResponse(url, env)) ??
+        route('/reports/order-transactions', 'GET', 'reports.view', () => reportOrders(url, env, 'transactions')) ??
+        route('/reports/order-items', 'GET', 'reports.view', () => reportOrders(url, env, 'items')) ??
         route('/reports/fixed-asset-register', 'GET', 'reports.view', () => reportResponse(url, env, reportFixedAssetRegister)) ??
         route('/reports/integrity/stock', 'GET', 'reports.view', () => reportResponse(url, env, reportStockIntegrity)) ??
         route('/credit-notes', 'POST', 'sales.refund', () => recordCreditNoteAtomic(request, env)) ??
@@ -284,12 +302,20 @@ export default {
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
         route('/customers', 'GET', null, () => listCustomers(env, auth)) ??
         route('/parties', 'GET', 'admin.all', () => listParties(url, env)) ??
+        route('/party-network', 'GET', 'admin.all', () => listPartyNetwork(env)) ??
+        route('/party-reminder-settings', 'GET', 'admin.all', () => getPartyReminderSettings(env)) ??
+        route('/party-reminder-settings', 'POST', 'admin.all', () => savePartyReminderSettings(request, env, auth)) ??
+        route('/party-network/invitations', 'POST', 'admin.all', () => createPartyNetworkInvitation(request, env, auth)) ??
+        route('/party-network/accept', 'POST', 'admin.all', () => acceptPartyNetworkInvitation(request, env, auth)) ??
+        routeId('/party-network/invitations/:id/revoke', 'POST', 'admin.all', p => revokePartyNetworkInvitation(p.id, env, auth)) ??
         route('/party-groups', 'GET', 'admin.all', () => listPartyGroups(env)) ??
         route('/party-groups', 'POST', 'admin.all', () => createPartyGroup(request, env)) ??
         route('/locations', 'GET', 'inventory.read', () => locationsList(env)) ??
         route('/locations', 'POST', 'inventory.write', () => locationsCreate(request, env)) ??
         route('/stock-transfers', 'GET', 'inventory.read', () => listStockTransfers(url, env)) ??
         route('/stock-transfers', 'POST', 'inventory.write', () => recordStockTransfer(request, env)) ??
+        route('/cheques', 'GET', 'admin.all', () => listCheques(url, env)) ??
+        routeId('/cheques/:id/clear', 'POST', 'admin.all', p => clearCheque(p.id, request, env, auth)) ??
         route('/bank-accounts', 'GET', 'admin.all', () => listBankAccounts(env)) ??
         route('/bank-accounts', 'POST', 'admin.all', () => createBankAccount(request, env)) ??
         routeId('/bank-accounts/:id', 'GET', 'admin.all', p => getBankAccount(p.id, env)) ??
@@ -306,6 +332,10 @@ export default {
         routeId('/expense-categories/:id/transactions', 'POST', 'admin.all', p => recordExpenseTransaction(p.id, request, env)) ??
         route('/other-income', 'GET', 'admin.all', () => listOtherIncome(url, env)) ??
         route('/other-income', 'POST', 'admin.all', () => recordOtherIncome(request, env)) ??
+        route('/orders', 'GET', 'admin.all', () => listBusinessOrders(url, env)) ??
+        route('/orders', 'POST', 'admin.all', () => createBusinessOrder(request, env, auth)) ??
+        routeId('/orders/:id/cancel', 'POST', 'admin.all', p => cancelBusinessOrder(p.id, request, env, auth)) ??
+        routeId('/orders/:id', 'GET', 'admin.all', p => getBusinessOrder(p.id, env)) ??
         route('/fixed-assets', 'GET', 'admin.all', () => listFixedAssets(env)) ??
         route('/fixed-assets', 'POST', 'admin.all', () => createFixedAsset(request, env)) ??
         routeId('/fixed-assets/:id', 'GET', 'admin.all', p => getFixedAsset(p.id, env)) ??
@@ -1772,19 +1802,24 @@ const MAX_LINE_QTY = 100000;
  * caller needs more than one settlement account for the same sale.
  */
 function parseSalePayments(body) {
+  const validateModeCheque = (mode, value) => {
+    if (mode !== 'cheque') return value === undefined ? { cheque: null } : { error: 'cheque details are only valid for cheque payments' };
+    const cheque = validateChequeDetails(value);
+    return cheque ? { cheque } : { error: 'cheque payments require a numeric instrument number and valid YYYY-MM-DD instrument date' };
+  };
+  const supportedModes = PAYMENT_MODES.join(', ');
+
   if (body.payments === undefined) {
     const paymentMode = body.payment_mode ?? 'cash';
-    return PAYMENT_MODES.includes(paymentMode)
-      ? { payments: null, paymentMode }
-      : { error: `payment_mode must be one of: ${PAYMENT_MODES.join(', ')}` };
+    if (!PAYMENT_MODES.includes(paymentMode)) return { error: 'payment_mode must be one of: ' + supportedModes };
+    const details = validateModeCheque(paymentMode, body.cheque);
+    return details.error ? details : { payments: null, paymentMode, cheque: details.cheque };
   }
 
-  if (body.payment_mode !== undefined) {
-    return { error: 'payment_mode cannot be combined with payments' };
-  }
-  if (!Array.isArray(body.payments) || body.payments.length === 0 ||
-      body.payments.length > PAYMENT_MODES.length) {
-    return { error: `payments must contain 1-${PAYMENT_MODES.length} entries` };
+  if (body.payment_mode !== undefined) return { error: 'payment_mode cannot be combined with payments' };
+  if (body.cheque !== undefined) return { error: 'cheque details must be attached to the cheque payment allocation' };
+  if (!Array.isArray(body.payments) || body.payments.length === 0 || body.payments.length > PAYMENT_MODES.length) {
+    return { error: 'payments must contain 1-' + PAYMENT_MODES.length + ' entries' };
   }
 
   const seen = new Set();
@@ -1793,29 +1828,19 @@ function parseSalePayments(body) {
   for (const payment of body.payments) {
     const paymentMode = payment?.payment_mode;
     const amountPaise = payment?.amount_paise;
-    if (!PAYMENT_MODES.includes(paymentMode)) {
-      return { error: `payment_mode must be one of: ${PAYMENT_MODES.join(', ')}` };
-    }
-    if (seen.has(paymentMode)) {
-      return { error: `payment_mode may appear only once: ${paymentMode}` };
-    }
-    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
-      return { error: `amount_paise must be a positive safe integer for ${paymentMode}` };
-    }
-    if (total > Number.MAX_SAFE_INTEGER - amountPaise) {
-      return { error: 'payments total is too large' };
-    }
+    if (!PAYMENT_MODES.includes(paymentMode)) return { error: 'payment_mode must be one of: ' + supportedModes };
+    if (seen.has(paymentMode)) return { error: 'payment_mode may appear only once: ' + paymentMode };
+    if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return { error: 'amount_paise must be a positive safe integer for ' + paymentMode };
+    if (total > Number.MAX_SAFE_INTEGER - amountPaise) return { error: 'payments total is too large' };
+    const details = validateModeCheque(paymentMode, payment?.cheque);
+    if (details.error) return details;
     seen.add(paymentMode);
     total += amountPaise;
-    payments.push({ paymentMode, amountPaise });
+    payments.push({ paymentMode, amountPaise, ...(details.cheque ? { cheque: details.cheque } : {}) });
   }
 
-  return {
-    payments,
-    paymentMode: payments.length === 1 ? payments[0].paymentMode : 'split',
-  };
+  return { payments, paymentMode: payments.length === 1 ? payments[0].paymentMode : 'split' };
 }
-
 /**
  * IST is UTC+5:30. A Worker's clock is UTC, and the business is in India, so
  * anything that depends on which calendar day it is — the financial year, and
@@ -2065,7 +2090,10 @@ async function importItems(request, env) {
   const errors = [...plan.errors];
   const warnings = [...plan.warnings];
   const processedItems = new Set();
+  const processedNames = new Set();
   const actions = [];
+  const existingByName = await loadItemImportMatches(env.DB, companyId, plan.valid.map(row => row.item.name));
+  const importLocationIds = new Map();
 
   for (const planned of plan.valid) {
     const { item, billing_basis: billingBasisRaw, line, purchase_price_paise, discount_type, sale_discount,
@@ -2082,19 +2110,15 @@ async function importItems(request, env) {
       errors.push({ line, id: item.id, error: 'billing_basis applies only to a service item' });
       continue;
     }
+    const nameKey = importNameKey(item.name);
+    if (processedNames.has(nameKey)) {
+      errors.push({ line, id: item.id, error: 'duplicate item in file' });
+      continue;
+    }
+    processedNames.add(nameKey);
 
     try {
-      const matches = await env.DB.prepare(
-        `SELECT p.id, p.name, p.code, p.kind, p.price, p.purchase_price_paise, p.category,
-                COALESCE(SUM(l.qty_remaining), 0) AS current_qty,
-                COALESCE(SUM(l.cost_remaining_paise), 0) AS current_value_paise
-           FROM products p
-           LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
-          WHERE p.company_id = ? AND lower(trim(p.name)) = lower(trim(?))
-          GROUP BY p.id, p.name, p.code, p.kind
-          LIMIT 5`
-      ).bind(companyId, item.name).all();
-      const candidates = matches.results ?? [];
+      const candidates = existingByName.get(nameKey) ?? [];
       if (candidates.length > 1) throw new InvalidItem('multiple existing items match this name; resolve duplicates before importing');
       const existing = candidates[0] ?? null;
 
@@ -2182,9 +2206,14 @@ async function importItems(request, env) {
 
       actions.push({ line, id: item.id, name: item.name, action: 'new' });
       if (preview) continue;
-      const locationId = item_location
-        ? await getOrCreateLocation(env.DB, companyId, item_location)
-        : await getOrCreateMainLocation(env.DB, companyId);
+      const locationKey = importNameKey(item_location ?? '');
+      let locationId = importLocationIds.get(locationKey);
+      if (locationId === undefined) {
+        locationId = item_location
+          ? await getOrCreateLocation(env.DB, companyId, item_location)
+          : await getOrCreateMainLocation(env.DB, companyId);
+        importLocationIds.set(locationKey, locationId);
+      }
       const statements = [env.DB.prepare(
         `INSERT INTO products
            (id, company_id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit,
@@ -2213,6 +2242,10 @@ async function importItems(request, env) {
       await env.DB.batch(statements);
       created.push(item.id);
       processedItems.add(item.id);
+      existingByName.set(nameKey, [{
+        id: item.id, name: item.name, code: item.code, kind: item.kind,
+        current_qty: opening_stock_qty, current_value_paise: opening_stock_cost_paise,
+      }]);
     } catch (err) {
       const conflict = uniqueConflict(err);
       if (conflict) errors.push({ line, id: item.id, error: conflict });
@@ -2836,11 +2869,14 @@ async function recordExpenseTransaction(id, request, env) {
   }
 
   const { amount_paise, mode, client_ref, narration = '', actor_id = null, business_date = null } = body ?? {};
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
   if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 128) {
     return json({ error: 'client_ref must be a string (1-128 chars)' }, 400);
   }
-  if (mode !== 'cash' && mode !== 'bank') {
-    return json({ error: "mode must be 'cash' or 'bank'" }, 400);
+  if (mode !== 'cash' && mode !== 'bank' && mode !== 'cheque') {
+    return json({ error: "mode must be 'cash', 'bank', or 'cheque'" }, 400);
   }
   if (!Number.isInteger(amount_paise) || amount_paise <= 0) {
     return json({ error: 'amount_paise must be a positive integer' }, 400);
@@ -2854,10 +2890,10 @@ async function recordExpenseTransaction(id, request, env) {
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, expense_category_id, amount_paise FROM expense_transactions WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, expense_category_id, amount_paise, mode FROM expense_transactions WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.expense_category_id !== numeric || prior.amount_paise !== amount_paise) {
+    if (prior.expense_category_id !== numeric || prior.amount_paise !== amount_paise || prior.mode !== mode) {
       return json({ error: 'client_ref already used for a different transaction' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -2888,13 +2924,22 @@ async function recordExpenseTransaction(id, request, env) {
       companyId, numeric, amount_paise, mode, txnDbDate, narration,
       client_ref, client_ref, actor_id, business_date,
     ),
+  ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'issued', sourceType: 'expense', sourceRef: client_ref,
+      amountPaise: amount_paise, cheque, actorId: actor_id,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(
     ...voucherStatements(
       env.DB,
       { type: 'expense', ref: client_ref, narration: narration || `Expense ${category.account_code}`, date: txnDbDate },
       voucher.lines,
       companyId,
     ),
-  ];
+  );
 
   try {
     await env.DB.batch(statements);
@@ -2907,16 +2952,285 @@ async function recordExpenseTransaction(id, request, env) {
   return json({ ok: true, expense_category_id: id, amount_paise, client_ref, txn_date: txnDbDate }, 201);
 }
 
+function businessOrderFilters(url, maxLimit = 500) {
+  const type = url.searchParams.get('type');
+  const status = url.searchParams.get('status');
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const limit = rawLimit === null ? 100 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  const validDate = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  if (type !== null && type !== 'sale' && type !== 'purchase') return { error: 'type must be sale or purchase' };
+  if (status !== null && status !== 'open' && status !== 'cancelled') return { error: 'status must be open or cancelled' };
+  if ((from !== null && !validDate(from)) || (to !== null && !validDate(to))) {
+    return { error: 'from and to must be valid ISO calendar dates (YYYY-MM-DD)' };
+  }
+  if (from && to && from > to) return { error: 'from must be on or before to' };
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxLimit) {
+    return { error: `limit must be an integer from 1 to ${maxLimit}` };
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) {
+    return { error: 'offset must be a non-negative integer no greater than 1000000' };
+  }
+  return { type, status, from, to, limit, offset };
+}
+
+function orderWhere(filters, companyId, alias = 'o') {
+  const clauses = [`${alias}.company_id = ?`];
+  const params = [companyId];
+  if (filters.type) { clauses.push(`${alias}.order_type = ?`); params.push(filters.type); }
+  if (filters.status) { clauses.push(`${alias}.status = ?`); params.push(filters.status); }
+  if (filters.from) { clauses.push(`${alias}.order_date >= ?`); params.push(filters.from); }
+  if (filters.to) { clauses.push(`${alias}.order_date <= ?`); params.push(filters.to); }
+  return { sql: clauses.join(' AND '), params };
+}
+
+async function listBusinessOrders(url, env) {
+  const filters = businessOrderFilters(url);
+  if (filters.error) return json({ error: filters.error }, 400);
+  const companyId = companyIdFor(env);
+  const where = orderWhere(filters, companyId);
+  const rows = await env.DB.prepare(`
+    SELECT o.id, o.order_type, o.party_id, p.name AS party_name, o.order_date,
+           o.delivery_date, o.status, o.subtotal_paise, o.client_ref, o.created_at
+      FROM business_orders o
+      JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
+     WHERE ${where.sql}
+     ORDER BY o.order_date DESC, o.id DESC
+     LIMIT ? OFFSET ?
+  `).bind(...where.params, filters.limit, filters.offset).all();
+  return json(rows.results ?? []);
+}
+
+async function getBusinessOrder(id, env) {
+  if (typeof id !== 'string' || id.length < 1 || id.length > 128) return json({ error: 'invalid order id' }, 400);
+  const companyId = companyIdFor(env);
+  const order = await env.DB.prepare(`
+    SELECT o.*, p.name AS party_name, p.party_type
+      FROM business_orders o
+      JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
+     WHERE o.company_id = ? AND o.id = ?
+  `).bind(companyId, id).first();
+  if (!order) return json({ error: 'order not found' }, 404);
+  const lines = await env.DB.prepare(`
+    SELECT line_no, product_id, product_name, unit, quantity_milli,
+           unit_price_paise, line_subtotal_paise
+      FROM business_order_lines
+     WHERE company_id = ? AND order_id = ?
+     ORDER BY line_no
+  `).bind(companyId, id).all();
+  const events = await env.DB.prepare(`
+    SELECT event_type, actor_user_id, detail, created_at
+      FROM business_order_events
+     WHERE company_id = ? AND order_id = ?
+     ORDER BY created_at, id
+  `).bind(companyId, id).all();
+  return json({
+    ...order,
+    lines: (lines.results ?? []).map(line => ({
+      ...line, quantity: line.quantity_milli / 1000,
+    })),
+    events: events.results ?? [],
+  });
+}
+
+async function createBusinessOrder(request, env, auth) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'malformed json' }, 400); }
+  let order;
+  try { order = normalizeOrderDraft(body); }
+  catch (error) {
+    if (error instanceof InvalidOrder) return json({ error: error.message }, 400);
+    throw error;
+  }
+
+  const companyId = companyIdFor(env);
+  const fingerprint = JSON.stringify(order);
+  const prior = await env.DB.prepare(`
+    SELECT id, status, subtotal_paise, request_fingerprint
+      FROM business_orders WHERE company_id = ? AND client_ref = ?
+  `).bind(companyId, order.clientRef).first();
+  if (prior) {
+    if (prior.request_fingerprint !== fingerprint) {
+      return json({ error: 'client_ref already used for a different order' }, 409);
+    }
+    return json({ ok: true, duplicate: true, id: prior.id, status: prior.status, subtotal_paise: prior.subtotal_paise }, 200);
+  }
+
+  const expectedPartyType = order.orderType === 'sale' ? 'customer' : 'supplier';
+  const party = await env.DB.prepare(`
+    SELECT id FROM parties
+     WHERE id = ? AND company_id = ? AND party_type = ? AND is_active = 1
+  `).bind(order.partyId, companyId, expectedPartyType).first();
+  if (!party) return json({ error: `active ${expectedPartyType} party not found in this company` }, 404);
+
+  const snapshots = [];
+  for (const line of order.lines) {
+    const product = await env.DB.prepare(`
+      SELECT id, name, unit, kind, is_active FROM products
+       WHERE id = ? AND company_id = ?
+    `).bind(line.productId, companyId).first();
+    if (!product || product.is_active !== 1 || product.kind !== 'good') {
+      return json({ error: `active goods item not found in this company: ${line.productId}` }, 404);
+    }
+    snapshots.push({ ...line, productName: product.name, unit: product.unit ?? 'NA' });
+  }
+
+  const id = crypto.randomUUID();
+  const actorUserId = auth?.authType === 'legacy_admin' ? null : (auth?.userId ?? null);
+  const statements = [env.DB.prepare(`
+    INSERT INTO business_orders
+      (id, company_id, order_type, party_id, order_date, delivery_date, status,
+       subtotal_paise, client_ref, request_fingerprint, actor_user_id)
+    VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)
+  `).bind(id, companyId, order.orderType, order.partyId, order.orderDate,
+    order.deliveryDate, order.totalPaise, order.clientRef, fingerprint, actorUserId)];
+  for (const line of snapshots) {
+    statements.push(env.DB.prepare(`
+      INSERT INTO business_order_lines
+        (company_id, order_id, line_no, product_id, product_name, unit,
+         quantity_milli, unit_price_paise, line_subtotal_paise)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(companyId, id, line.lineNo, line.productId, line.productName, line.unit,
+      line.quantityMilli, line.unitPricePaise, line.lineTotalPaise));
+  }
+  statements.push(
+    env.DB.prepare(`
+      INSERT INTO business_order_events (id, company_id, order_id, event_type, actor_user_id, detail)
+      VALUES (?, ?, ?, 'created', ?, ?)
+    `).bind(crypto.randomUUID(), companyId, id, actorUserId, `type=${order.orderType}; subtotal_paise=${order.totalPaise}`),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId, action: 'order.create', entityType: 'business_order', entityId: id,
+      detail: `type=${order.orderType}; party_id=${order.partyId}; subtotal_paise=${order.totalPaise}`,
+    }),
+  );
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(error.message ?? '')) {
+      return json({ error: 'order idempotency conflict; retry' }, 409);
+    }
+    throw error;
+  }
+  return json({ ok: true, id, status: 'open', subtotal_paise: order.totalPaise, client_ref: order.clientRef }, 201);
+}
+
+async function cancelBusinessOrder(id, request, env, auth) {
+  let body = {};
+  try { body = await request.json(); } catch { return json({ error: 'malformed json' }, 400); }
+  const reason = body?.reason ?? '';
+  if (typeof reason !== 'string' || reason.length > 500) return json({ error: 'reason must be a string of at most 500 characters' }, 400);
+  const companyId = companyIdFor(env);
+  const order = await env.DB.prepare(`
+    SELECT id, status FROM business_orders WHERE company_id = ? AND id = ?
+  `).bind(companyId, id).first();
+  if (!order) return json({ error: 'order not found' }, 404);
+  if (order.status === 'cancelled') return json({ ok: true, duplicate: true, id, status: 'cancelled' }, 200);
+  const actorUserId = auth?.authType === 'legacy_admin' ? null : (auth?.userId ?? null);
+  await env.DB.batch([
+    env.DB.prepare(`UPDATE business_orders SET status = 'cancelled', cancelled_at = CURRENT_TIMESTAMP
+      WHERE company_id = ? AND id = ? AND status = 'open'`).bind(companyId, id),
+    env.DB.prepare(`INSERT OR IGNORE INTO business_order_events
+      (id, company_id, order_id, event_type, actor_user_id, detail)
+      VALUES (?, ?, ?, 'cancelled', ?, ?)`).bind(crypto.randomUUID(), companyId, id, actorUserId, reason.trim()),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId, action: 'order.cancel', entityType: 'business_order', entityId: id,
+      detail: reason.trim(),
+    }),
+  ]);
+  return json({ ok: true, id, status: 'cancelled' });
+}
+
+async function reportOrders(url, env, reportKind) {
+  const filters = businessOrderFilters(url, 500);
+  if (filters.error) return json({ error: filters.error }, 400);
+  const companyId = companyIdFor(env);
+  const where = orderWhere(filters, companyId);
+  if (reportKind === 'transactions') {
+    const rows = await env.DB.prepare(`
+      SELECT o.id, o.order_type, o.order_date, o.delivery_date, o.status, o.subtotal_paise,
+             o.client_ref, o.party_id, p.name AS party_name, p.party_type
+        FROM business_orders o
+        JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
+       WHERE ${where.sql}
+       ORDER BY o.order_date DESC, o.id DESC LIMIT ? OFFSET ?
+    `).bind(...where.params, filters.limit + 1, filters.offset).all();
+    const orders = rows.results ?? [];
+    const hasMore = orders.length > filters.limit;
+    if (hasMore) orders.pop();
+    return json({ orders, has_more: hasMore });
+  }
+  const rows = await env.DB.prepare(`
+    SELECT o.id AS order_id, o.client_ref AS order_ref, o.order_type, o.order_date, o.status, o.party_id,
+           p.name AS party_name, l.line_no, l.product_id, l.product_name,
+           l.unit, l.quantity_milli, l.unit_price_paise, l.line_subtotal_paise
+      FROM business_order_lines l
+      JOIN business_orders o ON o.id = l.order_id AND o.company_id = l.company_id
+      JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
+     WHERE ${where.sql}
+     ORDER BY o.order_date DESC, o.id DESC, l.line_no
+     LIMIT ? OFFSET ?
+  `).bind(...where.params, filters.limit + 1, filters.offset).all();
+  const items = rows.results ?? [];
+  const hasMore = items.length > filters.limit;
+  if (hasMore) items.pop();
+  return json({ items: items.map(row => ({ ...row, quantity: row.quantity_milli / 1000 })), has_more: hasMore });
+}
+
 async function listOtherIncome(url, env) {
   const companyId = companyIdFor(env);
-  const limit = Math.min(Number(url.searchParams.get('limit')) || 100, 500);
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const limit = rawLimit === null ? 100 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  const validDate = value => {
+    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  };
+  const nextDate = value => {
+    if (value === '9999-12-31') return '10000-01-01';
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    parsed.setUTCDate(parsed.getUTCDate() + 1);
+    return parsed.toISOString().slice(0, 10);
+  };
+  if ((from !== null && !validDate(from)) || (to !== null && !validDate(to))) {
+    return json({ error: 'from and to must be valid ISO calendar dates (YYYY-MM-DD)' }, 400);
+  }
+  if (from && to && from > to) {
+    return json({ error: 'from must be on or before to' }, 400);
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    return json({ error: 'limit must be an integer from 1 to 500' }, 400);
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return json({ error: 'offset must be a non-negative safe integer' }, 400);
+  }
+  const filters = ['company_id = ?'];
+  const binds = [companyId];
+  if (from) {
+    filters.push('txn_date >= ?');
+    binds.push(from);
+  }
+  if (to) {
+    filters.push('txn_date < ?');
+    binds.push(nextDate(to));
+  }
   const { results } = await env.DB.prepare(
     `SELECT id, amount_paise, mode, txn_date, narration, client_ref
        FROM other_income_transactions
-      WHERE company_id = ?
+      WHERE ${filters.join(' AND ')}
       ORDER BY txn_date DESC, id DESC
-      LIMIT ?`
-  ).bind(companyId, limit).all();
+      LIMIT ? OFFSET ?`
+  ).bind(...binds, limit, offset).all();
   return json(results);
 }
 
@@ -2929,11 +3243,14 @@ async function recordOtherIncome(request, env) {
   }
 
   const { amount_paise, mode, client_ref, narration = '', actor_id = null, business_date = null } = body ?? {};
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
   if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 128) {
     return json({ error: 'client_ref must be a string (1-128 chars)' }, 400);
   }
-  if (mode !== 'cash' && mode !== 'bank') {
-    return json({ error: "mode must be 'cash' or 'bank'" }, 400);
+  if (mode !== 'cash' && mode !== 'bank' && mode !== 'cheque') {
+    return json({ error: "mode must be 'cash', 'bank', or 'cheque'" }, 400);
   }
   if (!Number.isInteger(amount_paise) || amount_paise <= 0) {
     return json({ error: 'amount_paise must be a positive integer' }, 400);
@@ -2947,10 +3264,10 @@ async function recordOtherIncome(request, env) {
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, amount_paise FROM other_income_transactions WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, amount_paise, mode FROM other_income_transactions WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.amount_paise !== amount_paise) {
+    if (prior.amount_paise !== amount_paise || prior.mode !== mode) {
       return json({ error: 'client_ref already used for a different transaction' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -2973,13 +3290,22 @@ async function recordOtherIncome(request, env) {
     ).bind(
       companyId, amount_paise, mode, txnDbDate, narration, client_ref, client_ref, actor_id, business_date,
     ),
+  ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'received', sourceType: 'other_income', sourceRef: client_ref,
+      amountPaise: amount_paise, cheque, actorId: actor_id,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(
     ...voucherStatements(
       env.DB,
       { type: 'other_income', ref: client_ref, narration: narration || 'Other income', date: txnDbDate },
       voucher.lines,
       companyId,
     ),
-  ];
+  );
 
   try {
     await env.DB.batch(statements);
@@ -3184,6 +3510,9 @@ async function createFixedAsset(request, env) {
     asset_name, category, cost_paise, useful_life_years,
     mode = 'bank', client_ref, purchased_on = null,
   } = body ?? {};
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
 
   const name = typeof asset_name === 'string' ? asset_name.trim() : '';
   if (!name || name.length > 120) {
@@ -3208,10 +3537,10 @@ async function createFixedAsset(request, env) {
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, cost_paise FROM fixed_assets WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, cost_paise, purchase_mode FROM fixed_assets WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.cost_paise !== cost_paise) {
+    if (prior.cost_paise !== cost_paise || (prior.purchase_mode !== 'legacy' && prior.purchase_mode !== mode)) {
       return json({ error: 'client_ref already used for a different asset' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -3231,16 +3560,25 @@ async function createFixedAsset(request, env) {
     env.DB.prepare(
       `INSERT INTO fixed_assets
          (id, company_id, asset_name, category, cost_paise, useful_life_years,
-          purchased_on, client_ref, voucher_ref)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(id, companyId, name, cat, cost_paise, useful_life_years, purchasedOnDb, client_ref, client_ref),
+          purchased_on, client_ref, voucher_ref, purchase_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(id, companyId, name, cat, cost_paise, useful_life_years, purchasedOnDb, client_ref, client_ref, mode),
+  ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'issued', sourceType: 'fixed_asset', sourceRef: client_ref,
+      amountPaise: cost_paise, cheque,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(
     ...voucherStatements(
       env.DB,
       { type: 'fixed_asset_purchase', ref: client_ref, narration: `Purchase ${name}`, date: purchasedOnDb },
       voucher.lines,
       companyId,
     ),
-  ];
+  );
 
   try {
     await env.DB.batch(statements);
@@ -3410,6 +3748,9 @@ async function createLoanAccount(request, env) {
     lender_name, principal_paise, annual_rate_bps, tenure_months,
     mode = 'bank', client_ref, started_on = null,
   } = body ?? {};
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
 
   const name = typeof lender_name === 'string' ? lender_name.trim() : '';
   if (!name || name.length > 120) {
@@ -3430,10 +3771,10 @@ async function createLoanAccount(request, env) {
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, principal_paise FROM loan_accounts WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, principal_paise, disbursement_mode FROM loan_accounts WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.principal_paise !== principal_paise) {
+    if (prior.principal_paise !== principal_paise || prior.disbursement_mode !== mode) {
       return json({ error: 'client_ref already used for a different loan' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -3453,19 +3794,28 @@ async function createLoanAccount(request, env) {
     env.DB.prepare(
       `INSERT INTO loan_accounts
          (id, company_id, lender_name, principal_paise, annual_rate_bps, tenure_months,
-          started_on, outstanding_principal_paise, client_ref, voucher_ref)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          started_on, outstanding_principal_paise, client_ref, voucher_ref, disbursement_mode)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       id, companyId, name, principal_paise, annual_rate_bps, tenure_months,
-      startedOnDb, principal_paise, client_ref, client_ref,
+      startedOnDb, principal_paise, client_ref, client_ref, mode,
     ),
+  ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'received', sourceType: 'loan_disbursement', sourceRef: client_ref,
+      amountPaise: principal_paise, cheque, actorId: body.actor_id ?? null,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(
     ...voucherStatements(
       env.DB,
       { type: 'loan_disbursement', ref: client_ref, narration: `Loan from ${name}`, date: startedOnDb },
       voucher.lines,
       companyId,
     ),
-  ];
+  );
 
   try {
     await env.DB.batch(statements);
@@ -3526,11 +3876,14 @@ async function recordLoanPayment(id, request, env) {
   }
 
   const { amount_paise, mode, client_ref, narration = '', actor_id = null, business_date = null } = body ?? {};
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
   if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 128) {
     return json({ error: 'client_ref must be a string (1-128 chars)' }, 400);
   }
-  if (mode !== 'cash' && mode !== 'bank') {
-    return json({ error: "mode must be 'cash' or 'bank'" }, 400);
+  if (mode !== 'cash' && mode !== 'bank' && mode !== 'cheque') {
+    return json({ error: "mode must be 'cash', 'bank', or 'cheque'" }, 400);
   }
   if (!Number.isInteger(amount_paise) || amount_paise <= 0) {
     return json({ error: 'amount_paise must be a positive integer' }, 400);
@@ -3544,10 +3897,10 @@ async function recordLoanPayment(id, request, env) {
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, loan_account_id, amount_paise FROM loan_transactions WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, loan_account_id, amount_paise, mode FROM loan_transactions WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.loan_account_id !== id || prior.amount_paise !== amount_paise) {
+    if (prior.loan_account_id !== id || prior.amount_paise !== amount_paise || prior.mode !== mode) {
       return json({ error: 'client_ref already used for a different payment' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -3607,6 +3960,15 @@ async function recordLoanPayment(id, request, env) {
       companyId, id, amount_paise, split.principalPaise, split.interestPaise, mode,
       txnDbDate, narration, client_ref, client_ref, actor_id, business_date,
     ),
+  ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'issued', sourceType: 'loan_payment', sourceRef: client_ref,
+      amountPaise: amount_paise, cheque, actorId: actor_id,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(
     env.DB.prepare(
       `UPDATE loan_accounts SET outstanding_principal_paise = ?,
               is_active = CASE WHEN ? = 0 THEN 0 ELSE is_active END
@@ -3618,7 +3980,7 @@ async function recordLoanPayment(id, request, env) {
       voucher.lines,
       companyId,
     ),
-  ];
+  );
 
   try {
     await env.DB.batch(statements);
@@ -3677,6 +4039,59 @@ async function decryptAccountNumber(row, env) {
     ...row,
     account_number: await decryptStoredField(row.account_number, env, context),
   };
+}
+
+async function listCheques(url, env) {
+  const companyId = companyIdFor(env);
+  const status = url.searchParams.get('status');
+  const direction = url.searchParams.get('direction');
+  if (status != null && !['pending', 'cleared'].includes(status)) return json({ error: 'invalid cheque status' }, 400);
+  if (direction != null && !['received', 'issued'].includes(direction)) return json({ error: 'invalid cheque direction' }, 400);
+  const where = ['company_id = ?']; const binds = [companyId];
+  if (status) { where.push('status = ?'); binds.push(status); }
+  if (direction) { where.push('direction = ?'); binds.push(direction); }
+  const { results } = await env.DB.prepare(
+    'SELECT id, direction, source_type, source_ref, party_id, amount_paise, instrument_last4, bank_name, instrument_date, status, cleared_on, bank_account_id, created_at FROM cheque_instruments WHERE ' + where.join(' AND ') + ' ORDER BY instrument_date DESC, created_at DESC, id DESC LIMIT 500'
+  ).bind(...binds).all();
+  return json(results);
+}
+
+async function clearCheque(id, request, env, auth) {
+  let body;
+  try { body = await request.json(); } catch { return json({ error: 'malformed json' }, 400); }
+  const bankAccountId = typeof body?.bank_account_id === 'string' ? body.bank_account_id.trim() : '';
+  const clearedOn = typeof body?.cleared_on === 'string' ? body.cleared_on.trim() : '';
+  if (!bankAccountId || bankAccountId.length > 128) return json({ error: 'bank_account_id is required' }, 400);
+  if (!validateChequeDetails({ instrument_number: '1', instrument_date: clearedOn })) return json({ error: 'cleared_on must be a valid YYYY-MM-DD date' }, 400);
+  const companyId = companyIdFor(env);
+  const instrument = await env.DB.prepare('SELECT id, direction, source_type, source_ref, amount_paise, instrument_date, status, cleared_on, bank_account_id, instrument_last4 FROM cheque_instruments WHERE company_id = ? AND id = ?').bind(companyId, id).first();
+  if (!instrument) return json({ error: 'unknown cheque' }, 404);
+  if (instrument.status === 'cleared') {
+    if (instrument.cleared_on === clearedOn && instrument.bank_account_id === bankAccountId) return json({ ok: true, duplicate: true, id }, 200);
+    return json({ error: 'cheque is already cleared with different details' }, 409);
+  }
+  if (clearedOn < instrument.instrument_date) return json({ error: 'clearance date cannot precede the instrument date' }, 400);
+  const account = await env.DB.prepare('SELECT id, is_active FROM bank_accounts WHERE id = ? AND company_id = ?').bind(bankAccountId, companyId).first();
+  if (!account) return json({ error: 'unknown bank account' }, 404);
+  if (account.is_active !== 1) return json({ error: 'bank account is inactive' }, 409);
+  const voucher = chequeClearanceVoucherLines({ direction: instrument.direction, amountPaise: instrument.amount_paise });
+  const ref = 'cheque-clearance:' + id;
+  const statements = [
+    env.DB.prepare('UPDATE cheque_instruments SET status = ?, cleared_on = ?, bank_account_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND company_id = ? AND status = ?').bind('cleared', clearedOn, bankAccountId, id, companyId, 'pending'),
+    ...voucherStatements(env.DB, { type: 'cheque_clearance', ref, narration: 'Cheque cleared: ' + instrument.instrument_last4, date: clearedOn }, voucher.lines, companyId),
+    auditLogStatement(env.DB, companyId, { actorUserId: auth?.userId ?? null, action: 'cheque.clear', entityType: 'cheque_instrument', entityId: id, detail: 'direction=' + instrument.direction + '; amount_paise=' + instrument.amount_paise + '; bank_account_id=' + bankAccountId + '; cleared_on=' + clearedOn }),
+  ];
+  try {
+    await env.DB.batch(statements);
+  } catch (err) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err?.message ?? '')) {
+      const current = await env.DB.prepare('SELECT status, cleared_on, bank_account_id FROM cheque_instruments WHERE company_id = ? AND id = ?').bind(companyId, id).first();
+      if (current?.status === 'cleared' && current.cleared_on === clearedOn && current.bank_account_id === bankAccountId) return json({ ok: true, duplicate: true, id }, 200);
+      return json({ error: 'cheque clearance conflict' }, 409);
+    }
+    throw err;
+  }
+  return json({ ok: true, id, direction: instrument.direction, amount_paise: instrument.amount_paise, cleared_on: clearedOn, bank_account_id: bankAccountId }, 201);
 }
 
 async function listBankAccounts(env) {
@@ -3756,7 +4171,16 @@ async function listBankTransactions(id, url, env) {
       WHERE sp.company_id = ? AND sp.bank_account_id = ?
       ORDER BY txn_date DESC, sp.id DESC LIMIT ?`
   ).bind(companyId, id, limit).all();
-  const rows = [...manualRows.map(row => ({ ...row, source: 'bank_transaction', payment_mode: null, sale_ref: null })), ...saleRows]
+  const { results: chequeSourceRows } = await env.DB.prepare(
+    'SELECT id, direction, source_ref, amount_paise, instrument_last4, cleared_on FROM cheque_instruments WHERE company_id = ? AND bank_account_id = ? AND status = ? ORDER BY cleared_on DESC, id DESC LIMIT ?'
+  ).bind(companyId, id, 'cleared', limit).all();
+  const chequeRows = chequeSourceRows.map(row => ({
+    id: 'cheque:' + row.id, kind: row.direction === 'received' ? 'deposit' : 'withdrawal',
+    counterparty: 'cheque', counter_bank_account_id: null, amount_paise: row.amount_paise,
+    txn_date: row.cleared_on, narration: 'Cheque ' + row.direction + ' cleared · ' + row.instrument_last4,
+    client_ref: 'cheque:' + row.id, payment_mode: 'cheque', sale_ref: row.source_ref, source: 'cheque',
+  }));
+  const rows = [...manualRows.map(row => ({ ...row, source: 'bank_transaction', payment_mode: null, sale_ref: null })), ...saleRows, ...chequeRows]
     .sort((a, b) => String(b.txn_date).localeCompare(String(a.txn_date)) || String(b.id).localeCompare(String(a.id)))
     .slice(0, limit);
   return json(rows);
@@ -3978,7 +4402,15 @@ async function listParties(url, env) {
   if (group !== null && /^\d+$/.test(group)) { where.push('group_id = ?'); binds.push(Number(group)); }
 
   const { results } = await env.DB.prepare(
-    `SELECT ${PARTY_COLUMNS}, activity.last_transaction_date FROM parties
+    `SELECT ${PARTY_COLUMNS}, activity.last_transaction_date,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM party_network_invites n
+               WHERE n.status = 'accepted' AND (
+                 (n.inviter_company_id = parties.company_id AND n.inviter_party_id = parties.id)
+                 OR (n.accepting_company_id = parties.company_id AND n.accepting_party_id = parties.id)
+               )
+            ) THEN 1 ELSE 0 END AS network_linked
+       FROM parties
       LEFT JOIN (
         SELECT party_id, MAX(activity_date) AS last_transaction_date
           FROM (
@@ -4000,6 +4432,139 @@ async function listParties(url, env) {
       ORDER BY created_at DESC, id DESC`
   ).bind(companyId, companyId, companyId, companyId, ...binds).all();
   return json(await Promise.all(results.map(row => decryptPartyGstin(row, env))));
+}
+
+async function listPartyNetwork(env) {
+  const companyId = companyIdFor(env);
+  const now = new Date().toISOString();
+  const { results } = await env.DB.prepare(
+    `SELECT i.id AS invitation_id, i.status, i.expires_at, i.created_at,
+            CASE WHEN i.inviter_company_id = ? THEN i.inviter_party_id ELSE i.accepting_party_id END AS party_id,
+            CASE WHEN i.inviter_company_id = ? THEN 'sent' ELSE 'received' END AS direction,
+            p.code, p.name, p.party_type
+       FROM party_network_invites i
+       JOIN parties p ON p.id = CASE
+         WHEN i.inviter_company_id = ? THEN i.inviter_party_id
+         ELSE i.accepting_party_id
+       END
+      WHERE (i.inviter_company_id = ? OR i.accepting_company_id = ?)
+        AND (i.status = 'accepted' OR
+             (i.status = 'pending' AND i.inviter_company_id = ? AND i.expires_at > ?))
+      ORDER BY i.created_at DESC, i.id DESC`
+  ).bind(companyId, companyId, companyId, companyId, companyId, companyId, now).all();
+  return json(results);
+}
+
+async function getPartyReminderSettings(env) {
+  const companyId = companyIdFor(env);
+  const row = await env.DB.prepare('SELECT enabled, first_after_days, repeat_every_days FROM party_reminder_settings WHERE company_id = ?').bind(companyId).first();
+  return json({ enabled: row?.enabled === 1, first_after_days: row?.first_after_days ?? null, repeat_every_days: row?.repeat_every_days ?? null });
+}
+
+async function savePartyReminderSettings(request, env, auth) {
+  let body; try { body = await request.json(); } catch { return json({ error: 'malformed json' }, 400); }
+  const { enabled, first_after_days: firstAfterDays, repeat_every_days: repeatEveryDays } = body ?? {};
+  const validDays = value => value === null || (Number.isSafeInteger(value) && value >= 1 && value <= 365);
+  if (typeof enabled !== 'boolean' || !validDays(firstAfterDays) || !validDays(repeatEveryDays)) return json({ error: 'enabled must be boolean and intervals must be null or whole days from 1 to 365' }, 400);
+  if (enabled && (!Number.isSafeInteger(firstAfterDays) || !Number.isSafeInteger(repeatEveryDays))) return json({ error: 'enabled schedules require both reminder intervals' }, 400);
+  const companyId = companyIdFor(env);
+  const previous = await env.DB.prepare('SELECT enabled, first_after_days, repeat_every_days FROM party_reminder_settings WHERE company_id = ?').bind(companyId).first();
+  const before = { enabled: previous?.enabled === 1, first_after_days: previous?.first_after_days ?? null, repeat_every_days: previous?.repeat_every_days ?? null };
+  const after = { enabled, first_after_days: firstAfterDays, repeat_every_days: repeatEveryDays };
+  const actorUserId = auth?.authType === 'session' && Number.isSafeInteger(auth.userId) ? auth.userId : null;
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO party_reminder_settings (company_id, enabled, first_after_days, repeat_every_days, updated_by_user_id) VALUES (?, ?, ?, ?, ?) ON CONFLICT(company_id) DO UPDATE SET enabled = excluded.enabled, first_after_days = excluded.first_after_days, repeat_every_days = excluded.repeat_every_days, updated_by_user_id = excluded.updated_by_user_id, updated_at = CURRENT_TIMESTAMP').bind(companyId, enabled ? 1 : 0, firstAfterDays, repeatEveryDays, actorUserId),
+    auditLogStatement(env.DB, companyId, { actorUserId, action: 'party.reminder_settings.update', entityType: 'party_reminder_settings', entityId: companyId, detail: JSON.stringify({ before, after }) }),
+  ]);
+  return json(after);
+}
+async function createPartyNetworkInvitation(request, env, auth) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const partyId = body?.party_id;
+  if (!Number.isSafeInteger(partyId) || partyId <= 0) {
+    return json({ error: 'party_id must be a positive integer' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const party = await env.DB.prepare(
+    'SELECT id FROM parties WHERE id = ? AND company_id = ? AND is_active = 1'
+  ).bind(partyId, companyId).first();
+  if (!party) return json({ error: 'active party not found in this company' }, 404);
+
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const code = Array.from(raw, byte => byte.toString(16).padStart(2, '0')).join('');
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+  const codeHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  const id = crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const actorUserId = auth?.authType === 'session' && Number.isSafeInteger(auth.userId) ? auth.userId : null;
+  await env.DB.prepare(
+    `INSERT INTO party_network_invites
+       (id, inviter_company_id, inviter_party_id, invite_code_hash, expires_at,
+        created_by_user_id, last_action_company_id, last_actor_user_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(id, companyId, partyId, codeHash, expiresAt, actorUserId, companyId, actorUserId).run();
+  return json({ invitation_id: id, invite_code: code, expires_at: expiresAt }, 201);
+}
+
+async function acceptPartyNetworkInvitation(request, env, auth) {
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const code = typeof body?.invite_code === 'string' ? body.invite_code.trim().toLowerCase() : '';
+  const partyId = body?.party_id;
+  if (!/^[0-9a-f]{64}$/.test(code)) return json({ error: 'invite_code must be a 64-character invite code' }, 400);
+  if (!Number.isSafeInteger(partyId) || partyId <= 0) {
+    return json({ error: 'party_id must be a positive integer' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+  const codeHash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  const now = new Date().toISOString();
+  const actorUserId = auth?.authType === 'session' && Number.isSafeInteger(auth.userId) ? auth.userId : null;
+  const updated = await env.DB.prepare(
+    `UPDATE party_network_invites
+        SET status = 'accepted', accepting_company_id = ?, accepting_party_id = ?, accepted_at = ?,
+            last_action_company_id = ?, last_actor_user_id = ?
+      WHERE invite_code_hash = ? AND status = 'pending' AND expires_at > ?
+        AND inviter_company_id <> ?
+        AND EXISTS (
+          SELECT 1 FROM parties p
+           WHERE p.id = party_network_invites.inviter_party_id
+             AND p.company_id = party_network_invites.inviter_company_id
+             AND p.is_active = 1
+        )
+        AND EXISTS (SELECT 1 FROM parties WHERE id = ? AND company_id = ? AND is_active = 1)`
+  ).bind(companyId, partyId, now, companyId, actorUserId, codeHash, now, companyId, partyId, companyId).run();
+  if ((updated?.meta?.changes ?? updated?.changes ?? 0) !== 1) {
+    return json({ error: 'invite is invalid, expired, already used, or the selected party is unavailable' }, 409);
+  }
+  return json({ ok: true }, 200);
+}
+
+async function revokePartyNetworkInvitation(id, env, auth) {
+  if (!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)) {
+    return json({ error: 'invitation id must be a UUID' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const actorUserId = auth?.authType === 'session' && Number.isSafeInteger(auth.userId) ? auth.userId : null;
+  const updated = await env.DB.prepare(
+    `UPDATE party_network_invites
+        SET status = 'revoked', last_action_company_id = ?, last_actor_user_id = ?
+      WHERE id = ? AND status IN ('pending', 'accepted')
+        AND (inviter_company_id = ? OR accepting_company_id = ?)`
+  ).bind(companyId, actorUserId, id, companyId, companyId).run();
+  if ((updated?.meta?.changes ?? updated?.changes ?? 0) !== 1) {
+    return json({ error: 'active invitation or network link not found in this company' }, 404);
+  }
+  return json({ ok: true }, 200);
 }
 
 /** Read one party by id, scoped to this company. */
@@ -4116,6 +4681,60 @@ async function createParty(request, env) {
  * balance post the balanced opening-balance voucher through the ledger, exactly
  * like a single create. Returns a per-row report.
  */
+function importNameKey(value) {
+  // Match SQLite lower(trim(...)) for the ASCII case folding used by the
+  // existing importer, without changing the stored spelling.
+  return String(value ?? '').trim().replace(/[A-Z]/g, letter => letter.toLowerCase());
+}
+
+async function loadPartyImportMatches(db, companyId, names) {
+  const matches = new Map();
+  const uniqueNames = [...new Set(names.map(importNameKey).filter(Boolean))];
+  for (let offset = 0; offset < uniqueNames.length; offset += 300) {
+    const batch = uniqueNames.slice(offset, offset + 300);
+    const placeholders = batch.map(() => '?').join(',');
+    const rows = await db.prepare(
+      `SELECT id, code, name, party_type, opening_balance_paise,
+              opening_balance_dir, opening_balance_as_on
+         FROM parties WHERE company_id = ? AND lower(trim(name)) IN (${placeholders})
+         ORDER BY id`
+    ).bind(companyId, ...batch).all();
+    for (const row of rows.results ?? []) {
+      const key = importNameKey(row.name);
+      const current = matches.get(key) ?? [];
+      current.push(row);
+      matches.set(key, current);
+    }
+  }
+  return matches;
+}
+
+async function loadItemImportMatches(db, companyId, names) {
+  const matches = new Map();
+  const uniqueNames = [...new Set(names.map(importNameKey).filter(Boolean))];
+  for (let offset = 0; offset < uniqueNames.length; offset += 300) {
+    const batch = uniqueNames.slice(offset, offset + 300);
+    const placeholders = batch.map(() => '?').join(',');
+    const rows = await db.prepare(
+      `SELECT p.id, p.name, p.code, p.kind, p.price, p.purchase_price_paise, p.category,
+              COALESCE(SUM(l.qty_remaining), 0) AS current_qty,
+              COALESCE(SUM(l.cost_remaining_paise), 0) AS current_value_paise
+         FROM products p
+         LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
+        WHERE p.company_id = ? AND lower(trim(p.name)) IN (${placeholders})
+        GROUP BY p.id, p.name, p.code, p.kind
+        ORDER BY p.id`
+    ).bind(companyId, ...batch).all();
+    for (const row of rows.results ?? []) {
+      const key = importNameKey(row.name);
+      const current = matches.get(key) ?? [];
+      current.push(row);
+      matches.set(key, current);
+    }
+  }
+  return matches;
+}
+
 async function importParties(request, env) {
   const csv = await readCsvBody(request);
   if (csv.error) return json({ error: csv.error }, 400);
@@ -4137,19 +4756,21 @@ async function importParties(request, env) {
   const errors = [...plan.errors];
   const warnings = [];
   const actions = [];
+  const existingByName = await loadPartyImportMatches(env.DB, companyId, plan.valid.map(party => party.name));
+  const importedNames = new Set();
 
   for (const party of plan.valid) {
     const metadata = party._import;
     const line = metadata?.line ?? null;
+    const nameKey = importNameKey(party.name);
+    if (importedNames.has(nameKey)) {
+      errors.push({ line, name: party.name, error: 'duplicate party in file' });
+      actions.push({ line, name: party.name, action: 'error' });
+      continue;
+    }
+    importedNames.add(nameKey);
     try {
-      const matches = await env.DB.prepare(
-        `SELECT id, code, name, party_type, opening_balance_paise,
-                opening_balance_dir, opening_balance_as_on
-           FROM parties
-          WHERE company_id = ? AND lower(trim(name)) = lower(trim(?))
-          ORDER BY id LIMIT 2`
-      ).bind(companyId, party.name).all();
-      const existing = matches.results ?? [];
+      const existing = existingByName.get(nameKey) ?? [];
       if (existing.length > 1) {
         errors.push({ line, name: party.name, error: 'multiple existing parties match this name; resolve duplicates before importing' });
         actions.push({ line, name: party.name, action: 'error' });
@@ -4208,7 +4829,10 @@ async function importParties(request, env) {
         errors.push({ line, code: party.code, error: body.error ?? 'party creation failed' });
         continue;
       }
+      const createdBody = await result.json();
       created.push(party.code);
+      const createdParty = createdBody?.party ?? { id: createdBody?.id, ...party };
+      existingByName.set(nameKey, [createdParty]);
     } catch (err) {
       if (/UNIQUE constraint failed|PRIMARY KEY/i.test(err.message ?? ''))
         errors.push({ line, code: party.code, error: 'a party with that code already exists' });
@@ -4344,6 +4968,9 @@ async function recordPartyTransaction(id, request, env, kind) {
   // full payable; tds_paise (resolved here, never trusted from the client)
   // reduces what actually leaves the bank.
   const { mode, amount_paise, client_ref, narration = '', actor_id = null, business_date = null, tds_section_code = null } = body ?? {};
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
   if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 128) {
     return json({ error: 'client_ref must be a string (1-128 chars)' }, 400);
   }
@@ -4363,10 +4990,10 @@ async function recordPartyTransaction(id, request, env, kind) {
 
   // Idempotency: a prior transaction with this client_ref short-circuits.
   const prior = await env.DB.prepare(
-    'SELECT id, kind, party_id, amount_paise FROM party_transactions WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, kind, party_id, amount_paise, mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.party_id !== numeric || prior.kind !== kind || prior.amount_paise !== amount_paise) {
+    if (prior.party_id !== numeric || prior.kind !== kind || prior.amount_paise !== amount_paise || prior.mode !== mode) {
       return json({ error: 'client_ref already used for a different transaction' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -4423,13 +5050,23 @@ async function recordPartyTransaction(id, request, env, kind) {
       companyId, numeric, kind, mode, amount_paise, txnDbDate, narration,
       client_ref, client_ref, actor_id, business_date,
     ),
+  ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: kind === 'receipt' ? 'received' : 'issued',
+      sourceType: kind === 'receipt' ? 'party_receipt' : 'party_payment', sourceRef: client_ref,
+      partyId: numeric, amountPaise: kind === 'receipt' ? amount_paise : netPaise, cheque, actorId: actor_id,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(
     ...voucherStatements(
       env.DB,
       { type: voucherType, ref: client_ref, narration: narration || `Party ${kind} ${numeric}`, date: txnDbDate },
       voucher.lines,
       companyIdFor(env),
     ),
-  ];
+  );
   if (tds_section_code) {
     statements.push(
       env.DB.prepare(
@@ -5918,8 +6555,13 @@ async function recordServiceReceipt(request, env) {
     return json({ error: 'received_paise must be a positive integer' }, 400);
   if (!Number.isInteger(gst_rate_bps) || gst_rate_bps < 0)
     return json({ error: 'gst_rate_bps must be a non-negative integer' }, 400);
-  if (receipt_mode !== 'cash' && receipt_mode !== 'bank')
-    return json({ error: 'receipt_mode must be cash or bank' }, 400);
+  const cheque = receipt_mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (receipt_mode === 'cheque' && !cheque)
+    return json({ error: 'valid cheque details are required for cheque receipt mode' }, 400);
+  if (receipt_mode !== 'cheque' && body?.cheque != null)
+    return json({ error: 'cheque details require cheque receipt mode' }, 400);
+  if (receipt_mode !== 'cash' && receipt_mode !== 'bank' && receipt_mode !== 'cheque')
+    return json({ error: 'receipt_mode must be cash, bank, or cheque' }, 400);
   if (advance_tax_basis !== 'INCLUSIVE' && advance_tax_basis !== 'EXCLUSIVE')
     return json({ error: 'advance_tax_basis must be INCLUSIVE or EXCLUSIVE' }, 400);
   if (source !== 'web' && source !== 'android')
@@ -6006,13 +6648,20 @@ async function recordServiceReceipt(request, env) {
        taxSplit.sgst, taxSplit.igst, receivedActual, receivedActual,
        narration, actor_id, business_date,
     ),
-    ...voucherStatements(
-      env.DB,
-      { type: 'service_receipt', ref: client_ref, narration: narration || 'Service advance receipt', date: receiptDate },
-      voucher.lines,
-      companyIdFor(env),
-    ),
   ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'received', sourceType: 'service_receipt', sourceRef: client_ref,
+      amountPaise: receivedActual, cheque, actorId: actor_id,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(...voucherStatements(
+    env.DB,
+    { type: 'service_receipt', ref: client_ref, narration: narration || 'Service advance receipt', date: receiptDate },
+    voucher.lines,
+    companyIdFor(env),
+  ));
 
   try {
     await env.DB.batch(statements);
@@ -6094,8 +6743,13 @@ async function recordTdsReceipt(body, env) {
       received_paise + tds_deducted_paise !== gross_settled_paise) {
     return json({ error: 'gross_settled_paise must equal received_paise plus tds_deducted_paise' }, 400);
   }
-  if (receipt_mode !== 'bank')
-    return json({ error: 'TDS-adjusted receipts must use bank mode' }, 400);
+  const cheque = receipt_mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (receipt_mode === 'cheque' && !cheque)
+    return json({ error: 'valid cheque details are required for cheque receipt mode' }, 400);
+  if (receipt_mode !== 'cheque' && body?.cheque != null)
+    return json({ error: 'cheque details require cheque receipt mode' }, 400);
+  if (receipt_mode !== 'bank' && receipt_mode !== 'cheque')
+    return json({ error: 'TDS-adjusted receipts must use bank or cheque mode' }, 400);
   if (!Array.isArray(tds_allocations) || tds_allocations.length > 200)
     return json({ error: 'tds_allocations must be an array (max 200)' }, 400);
   if (source !== 'web' && source !== 'android')
@@ -6268,6 +6922,7 @@ async function recordTdsReceipt(body, env) {
       receivedPaise: received_paise,
       tdsPaise: tds_deducted_paise,
       grossPaise: gross_settled_paise,
+      mode: receipt_mode,
     });
   } catch (error) {
     if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
@@ -6294,12 +6949,12 @@ async function recordTdsReceipt(body, env) {
          sgst_paise, igst_paise, received_paise, invoice_ref, gross_settled_paise,
          tds_deducted_paise, deductor_ref, tds_event_date,
          tds_reconciliation_status, request_fingerprint, narration, actor_id, business_date)
-      SELECT ?, ?, ?, ${receiptNo}, ?, 0, 'bank', 'INCLUSIVE', 0,
+      SELECT ?, ?, ?, ${receiptNo}, ?, 0, ?, 'INCLUSIVE', 0,
              engagement_type_code, '', NULL, place_of_supply, 0, 0, 0, 0,
              ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         FROM service_invoices WHERE client_ref = ? AND company_id = ?
     `).bind(
-      client_ref, companyId, source, series, fy, companyId, series, fy, receiptDate,
+      client_ref, companyId, source, series, fy, companyId, series, fy, receiptDate, receipt_mode,
       received_paise, invoice_ref, gross_settled_paise, tds_deducted_paise,
       deductor_ref?.trim() ?? null, tds_deducted_paise > 0 ? tdsEventDate : null,
       tds_deducted_paise > 0 ? 'PENDING' : 'NOT_APPLICABLE', fingerprint,
@@ -6318,13 +6973,20 @@ async function recordTdsReceipt(body, env) {
       row.certificate_no, row.tds_event_date, row.tds_base_paise,
       row.tds_deducted_paise, row.gross_allocated_paise, row.deduction_basis,
     )),
-    ...voucherStatements(
-      env.DB,
-      { type: 'service_receipt', ref: client_ref, narration: narration || 'TDS-adjusted service receipt', date: receiptDate },
-      voucher.lines,
-      companyIdFor(env),
-    ),
   ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'received', sourceType: 'service_receipt', sourceRef: client_ref,
+      amountPaise: received_paise, cheque, actorId: actor_id,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(...voucherStatements(
+    env.DB,
+    { type: 'service_receipt', ref: client_ref, narration: narration || 'TDS-adjusted service receipt', date: receiptDate },
+    voucher.lines,
+    companyIdFor(env),
+  ));
 
   try {
     await env.DB.batch(statements);
@@ -7360,6 +8022,24 @@ async function recordSale(request, env) {
   }
   const invoiceDate = dbDate(refundDate(body.business_date ?? undefined) ?? new Date());
   const attributeInvoice = partyId !== null && paymentMode === 'credit';
+  const salePaymentRows = payments ?? (
+    totals.total > 0 && (settlementBankAccountIds.has(paymentMode) || paymentMode === 'cheque')
+      ? [{ paymentMode, amountPaise: totals.total, cheque: paymentInput.cheque }]
+      : []
+  );
+  const chequeStatements = [];
+  for (const payment of salePaymentRows) {
+    if (payment.paymentMode !== 'cheque') continue;
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'received', sourceType: 'sale', sourceRef: client_ref,
+      partyId, amountPaise: payment.amountPaise, cheque: payment.cheque,
+      actorId: body.actor_id ?? null,
+    });
+    chequeStatements.push(instrument.statement, auditLogStatement(env.DB, companyId, {
+      action: 'cheque.record', entityType: 'cheque_instrument', entityId: instrument.id,
+      detail: 'direction=received; amount_paise=' + payment.amountPaise + '; last4=' + payment.cheque.instrumentLast4,
+    }));
+  }
 
   const statements = [
     // Bump the series first so the sale row can read the new number. Rolled
@@ -7392,17 +8072,15 @@ async function recordSale(request, env) {
        VALUES (?, ?, ?, ?, ?)`
     ).bind(companyIdFor(env), partyId, client_ref, totals.total, invoiceDate)] : []),
 
-    ...(payments ?? (
-      totals.total > 0 && settlementBankAccountIds.has(paymentMode)
-        ? [{ paymentMode, amountPaise: totals.total }]
-        : []
-    )).map(payment => env.DB.prepare(
+    ...salePaymentRows.map(payment => env.DB.prepare(
       `INSERT INTO sale_payments (company_id, sale_ref, payment_mode, amount_paise, bank_account_id)
         VALUES (?, ?, ?, ?, ?)`
     ).bind(
       companyId, client_ref, payment.paymentMode, payment.amountPaise,
       settlementBankAccountIds.get(payment.paymentMode) ?? null,
     )),
+
+    ...chequeStatements,
 
     ...lines.map(l => env.DB.prepare(
        `INSERT INTO sale_lines
@@ -7531,6 +8209,9 @@ async function recordPurchase(request, env) {
 
   const { supplier_name, supplier_gstin, supplier_inv_no, lines, payment_mode, actor_id, business_date, party_id } = body ?? {};
   const companyId = companyIdFor(env);
+  const cheque = payment_mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (payment_mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque payment' }, 400);
+  if (payment_mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque payment mode' }, 400);
 
   let partyId = null;
   if (party_id !== undefined && party_id !== null) {
@@ -7671,7 +8352,7 @@ async function recordPurchase(request, env) {
     throw err;
   }
 
-  await env.DB.batch([
+  const statements = [
     env.DB.prepare(
       `INSERT INTO purchases
          (company_id, supplier_name, supplier_gstin, supplier_inv_no, supplier_state,
@@ -7685,6 +8366,16 @@ async function recordPurchase(request, env) {
       taxable, cgst, sgst, igst, total, payment_mode ?? 'cash',
       actor_id ?? null, business_date ?? null, partyId,
     ),
+  ];
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'issued', sourceType: 'purchase', sourceRef: null,
+      latestPurchaseRef: true, partyId, amountPaise: total, cheque,
+      actorId: actor_id ?? null,
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(
     ...lots.flatMap(l => [
       // taxable_paise here is the supplier's taxable value, matching the
       // purchase header. The lot's cost may exceed it when the tax is not
@@ -7719,7 +8410,8 @@ async function recordPurchase(request, env) {
       voucher.lines,
       companyIdFor(env),
     ),
-  ]);
+  );
+  await env.DB.batch(statements);
 
   return json({ ok: true, taxable_paise: taxable, total_paise: total, lots: lots.length }, 201);
 }
@@ -8420,6 +9112,7 @@ async function recordCreditNoteAtomic(request, env) {
     business_date,
     source = 'web',
   } = body ?? {};
+  const cheque = refund_mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
   const companyId = companyIdFor(env);
 
   if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)
@@ -8430,6 +9123,10 @@ async function recordCreditNoteAtomic(request, env) {
     return json({ error: 'lines must be a non-empty array (max 200)' }, 400);
   if (!PAYMENT_MODES.includes(refund_mode))
     return json({ error: `refund_mode must be one of ${PAYMENT_MODES.join(', ')}` }, 400);
+  if (refund_mode === 'cheque' && !cheque)
+    return json({ error: 'valid cheque details are required for cheque refund mode' }, 400);
+  if (refund_mode !== 'cheque' && body?.cheque != null)
+    return json({ error: 'cheque details require cheque refund mode' }, 400);
   if (stock_return_mode !== undefined && !STOCK_RETURN_MODES.has(stock_return_mode))
     return json({ error: 'stock_return_mode must be original_lot, new_lot, or none' }, 400);
   if (tax_adjusted !== 0)
@@ -8580,6 +9277,8 @@ async function recordCreditNoteAtomic(request, env) {
   }
   if (!Number.isSafeInteger(totalPaise) || totalPaise < 0 || !Number.isSafeInteger(roundOffPaise))
     return json({ error: 'credit-note total is outside the safe integer range' }, 400);
+  if (cheque && totalPaise <= 0)
+    return json({ error: 'a cheque refund requires a positive refund amount' }, 400);
 
   const registration = settings.gst_registration ?? 'regular';
   const gstr1Table = creditNoteBucket(sale, registration, tax_adjusted, settings);
@@ -8672,6 +9371,14 @@ async function recordCreditNoteAtomic(request, env) {
       igst_paise: line.igst_paise,
     }, companyId)),
   ];
+
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'issued', sourceType: 'credit_note', sourceRef: client_ref,
+      amountPaise: totalPaise, cheque, actorId: actor_id,
+    });
+    statements.push(instrument.statement);
+  }
 
   for (const line of plannedLines) {
     for (const allocation of line.plan.allocations) {
@@ -8794,6 +9501,26 @@ async function exportCompanyData(url, env) {
 
 async function reportResponse(url, env, builder) {
   return json(await builder(env.DB, { ...reportOptions(url), companyId: companyIdFor(env) }));
+}
+
+async function reportExpenseTransactionsResponse(url, env) {
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const limit = rawLimit === null ? 100 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    return json({ error: 'limit must be an integer from 1 to 500' }, 400);
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return json({ error: 'offset must be a non-negative safe integer' }, 400);
+  }
+  const result = await reportExpenseTransactionRegister(env.DB, {
+    ...reportOptions(url),
+    companyId: companyIdFor(env),
+    limit,
+    offset,
+  });
+  return json(result);
 }
 
 async function reportStock(url, env) {

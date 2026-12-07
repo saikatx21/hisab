@@ -28,11 +28,13 @@
             app:tint="@color/color_text_primary" />
 
         <View
+            android:id="@+id/header_marker"
             android:layout_width="4dp"
             android:layout_height="42dp"
             android:background="?attr/colorPrimary" />
 
         <LinearLayout
+            android:id="@+id/header_content"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="14dp"

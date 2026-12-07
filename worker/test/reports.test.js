@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 
 import {
   periodBounds, istStart, reportTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportStockRegister, reportStockIntegrity,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportPartyTradeSummary, reportPartyProfitability, reportItemPartyActivity, reportStockRegister, reportStockIntegrity,
   reportCashBook, reportDayBook, InvalidReportPeriod,
 } from '../src/reports.js';
 
@@ -303,6 +303,132 @@ test('purchase register returns seeded purchases', async () => {
   assert.equal(pr.purchases.length, 1);
   assert.equal(pr.totals.taxable_paise, 10000);
   assert.equal(pr.totals.stock_added_paise, 10000);
+});
+
+test('item by party report filters every document type by party and company', async t => {
+  const sqlite = new DatabaseSync(':memory:');
+  t.after(() => sqlite.close());
+  sqlite.exec(`
+    CREATE TABLE parties (id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, name TEXT NOT NULL);
+    CREATE TABLE sales (client_ref TEXT PRIMARY KEY, company_id TEXT NOT NULL, party_id INTEGER, sold_at TEXT NOT NULL);
+    CREATE TABLE sale_lines (id INTEGER PRIMARY KEY, sale_ref TEXT NOT NULL, company_id TEXT NOT NULL, product_id TEXT NOT NULL, name TEXT NOT NULL, qty INTEGER NOT NULL, taxable_paise INTEGER NOT NULL);
+    CREATE TABLE credit_notes (client_ref TEXT PRIMARY KEY, company_id TEXT NOT NULL, sale_ref TEXT NOT NULL, note_date TEXT NOT NULL);
+    CREATE TABLE credit_note_lines (note_ref TEXT NOT NULL, sale_line_id INTEGER NOT NULL, qty INTEGER NOT NULL, taxable_paise INTEGER NOT NULL);
+    CREATE TABLE purchases (id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, party_id INTEGER, invoice_date TEXT NOT NULL);
+    CREATE TABLE products (id TEXT NOT NULL, company_id TEXT NOT NULL, name TEXT NOT NULL);
+    CREATE TABLE purchase_lines (id INTEGER PRIMARY KEY, purchase_id INTEGER NOT NULL, product_id TEXT NOT NULL, qty INTEGER NOT NULL, taxable_paise INTEGER NOT NULL);
+    CREATE TABLE purchase_debit_notes (client_ref TEXT PRIMARY KEY, company_id TEXT NOT NULL, note_date TEXT NOT NULL);
+    CREATE TABLE purchase_debit_note_lines (note_ref TEXT NOT NULL, purchase_line_id INTEGER NOT NULL, product_id TEXT NOT NULL, name TEXT NOT NULL, qty INTEGER NOT NULL, taxable_paise INTEGER NOT NULL);
+`);
+  sqlite.prepare('INSERT INTO parties VALUES (?, ?, ?)').run(1, 'company-a', 'Alpha');
+  sqlite.prepare('INSERT INTO parties VALUES (?, ?, ?)').run(2, 'company-b', 'Private Tenant');
+  const sale = sqlite.prepare('INSERT INTO sales VALUES (?, ?, ?, ?)');
+  sale.run('sale-a', 'company-a', 1, istStart('2026-04-10'));
+  sale.run('sale-a-unlinked', 'company-a', null, istStart('2026-04-11'));
+  sale.run('sale-b', 'company-b', 2, istStart('2026-04-10'));
+  const saleLine = sqlite.prepare('INSERT INTO sale_lines VALUES (?, ?, ?, ?, ?, ?, ?)');
+  saleLine.run(1, 'sale-a', 'company-a', 'item-a', 'Tea', 2, 1000);
+  saleLine.run(2, 'sale-a-unlinked', 'company-a', 'item-a', 'Tea', 7, 7000);
+  saleLine.run(3, 'sale-b', 'company-b', 'item-b', 'Private Tea', 90, 90000);
+  sqlite.prepare('INSERT INTO credit_notes VALUES (?, ?, ?, ?)').run('cn-a', 'company-a', 'sale-a', istStart('2026-04-12'));
+  sqlite.prepare('INSERT INTO credit_note_lines VALUES (?, ?, ?, ?)').run('cn-a', 1, 1, 200);
+  sqlite.prepare('INSERT INTO products VALUES (?, ?, ?)').run('item-a', 'company-a', 'Tea');
+  sqlite.prepare('INSERT INTO products VALUES (?, ?, ?)').run('item-b', 'company-b', 'Private Tea');
+  const purchase = sqlite.prepare('INSERT INTO purchases VALUES (?, ?, ?, ?)');
+  purchase.run(1, 'company-a', 1, '2026-04-10');
+  purchase.run(2, 'company-b', 2, '2026-04-10');
+  sqlite.prepare('INSERT INTO purchase_lines VALUES (?, ?, ?, ?, ?)').run(1, 1, 'item-a', 4, 2000);
+  sqlite.prepare('INSERT INTO purchase_lines VALUES (?, ?, ?, ?, ?)').run(2, 2, 'item-b', 40, 80000);
+  sqlite.prepare('INSERT INTO purchase_debit_notes VALUES (?, ?, ?)').run('dn-a', 'company-a', '2026-04-13');
+  sqlite.prepare('INSERT INTO purchase_debit_note_lines VALUES (?, ?, ?, ?, ?, ?)').run('dn-a', 1, 'item-a', 'Tea', 1, 300);
+  const dbAdapter = {
+    prepare(sql) {
+      return { bind: (...values) => ({ all: async () => ({ results: sqlite.prepare(sql).all(...values) }) }) };
+    },
+  };
+  const report = await reportItemPartyActivity(dbAdapter, { companyId: 'company-a', from: '2026-04-01', to: '2026-04-30', partyId: 1 });
+  assert.equal(report.count, 1);
+  assert.deepEqual(
+    report.items.map(row => [
+      row.party_id, row.party_name, row.sale_qty, row.sales_return_qty, row.net_sales_qty,
+      row.net_sales_paise, row.purchase_qty, row.purchase_return_qty, row.net_purchase_paise,
+    ]),
+    [[1, 'Alpha', 2, 1, 1, 800, 4, 1, 1700]],
+  );
+  assert.doesNotMatch(JSON.stringify(report), /Private Tenant|Private Tea|sale-a-unlinked/);
+});
+test('party trade report nets returns, preserves unlinked documents, and isolates company', async t => {
+  const trade = new DatabaseSync(':memory:');
+  t.after(() => trade.close());
+  trade.exec(`
+    CREATE TABLE parties (id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, name TEXT NOT NULL, group_id INTEGER);
+    CREATE TABLE party_groups (id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, name TEXT NOT NULL);
+    CREATE TABLE sales (
+      client_ref TEXT PRIMARY KEY, company_id TEXT NOT NULL, party_id INTEGER,
+      sold_at TEXT NOT NULL, total_paise INTEGER NOT NULL
+    );
+    CREATE TABLE credit_notes (
+      client_ref TEXT PRIMARY KEY, company_id TEXT NOT NULL, sale_ref TEXT NOT NULL,
+      note_date TEXT NOT NULL, total_paise INTEGER NOT NULL
+    );
+    CREATE TABLE sale_lines (id INTEGER PRIMARY KEY, sale_ref TEXT NOT NULL, company_id TEXT NOT NULL, taxable_paise INTEGER NOT NULL);
+    CREATE TABLE cogs_allocations (sale_line_id INTEGER NOT NULL, cost_paise INTEGER NOT NULL);
+    CREATE TABLE credit_note_lines (note_ref TEXT NOT NULL, taxable_paise INTEGER NOT NULL, cogs_reversed_paise INTEGER NOT NULL);
+    CREATE TABLE purchases (
+      id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, party_id INTEGER,
+      invoice_date TEXT NOT NULL, total_paise INTEGER NOT NULL
+    );
+    CREATE TABLE purchase_debit_notes (
+      client_ref TEXT PRIMARY KEY, company_id TEXT NOT NULL, purchase_id INTEGER NOT NULL,
+      note_date TEXT NOT NULL, total_paise INTEGER NOT NULL
+    );
+  `);
+  trade.prepare('INSERT INTO party_groups VALUES (?, ?, ?)').run(1, 'company-a', 'Customers');
+  trade.prepare('INSERT INTO party_groups VALUES (?, ?, ?)').run(2, 'company-b', 'Private Group');
+  trade.prepare('INSERT INTO parties VALUES (?, ?, ?, ?)').run(1, 'company-a', 'Customer Alpha', 1);
+  trade.prepare('INSERT INTO parties VALUES (?, ?, ?, ?)').run(2, 'company-a', 'Supplier Beta', null);
+  trade.prepare('INSERT INTO parties VALUES (?, ?, ?, ?)').run(3, 'company-b', 'Other Tenant', 2);
+  const sale = trade.prepare('INSERT INTO sales VALUES (?, ?, ?, ?, ?)');
+  sale.run('sale-a', 'company-a', 1, istStart('2026-04-15'), 10000);
+  sale.run('sale-unlinked', 'company-a', null, istStart('2026-04-16'), 2000);
+  sale.run('sale-other', 'company-b', 3, istStart('2026-04-15'), 50000);
+  trade.prepare('INSERT INTO credit_notes VALUES (?, ?, ?, ?, ?)')
+    .run('cn-a', 'company-a', 'sale-a', istStart('2026-04-20'), 1000);
+  trade.prepare('INSERT INTO sale_lines VALUES (?, ?, ?, ?)').run(1, 'sale-a', 'company-a', 10000);
+  trade.prepare('INSERT INTO sale_lines VALUES (?, ?, ?, ?)').run(2, 'sale-unlinked', 'company-a', 2000);
+  trade.prepare('INSERT INTO cogs_allocations VALUES (?, ?)').run(1, 3000);
+  trade.prepare('INSERT INTO cogs_allocations VALUES (?, ?)').run(1, 2000);
+  trade.prepare('INSERT INTO credit_note_lines VALUES (?, ?, ?)').run('cn-a', 1000, 500);
+  const purchase = trade.prepare('INSERT INTO purchases VALUES (?, ?, ?, ?, ?)');
+  purchase.run(1, 'company-a', 2, istStart('2026-04-16'), 8000);
+  purchase.run(2, 'company-a', null, istStart('2026-04-17'), 3000);
+  purchase.run(3, 'company-b', 3, istStart('2026-04-16'), 70000);
+  trade.prepare('INSERT INTO purchase_debit_notes VALUES (?, ?, ?, ?, ?)')
+    .run('dn-a', 'company-a', 1, istStart('2026-04-25'), 500);
+
+  const report = await reportPartyTradeSummary(wrap(trade), {
+    companyId: 'company-a', from: '2026-04-01', to: '2026-04-30',
+  });
+  assert.deepEqual(report.sales.parties.map(row => [row.party_id, row.party_name, row.gross_paise, row.returns_paise, row.net_paise]), [
+    [1, 'Customer Alpha', 10000, 1000, 9000],
+    [null, null, 2000, 0, 2000],
+  ]);
+  assert.deepEqual(report.purchases.parties.map(row => [row.party_id, row.party_name, row.gross_paise, row.returns_paise, row.net_paise]), [
+    [2, 'Supplier Beta', 8000, 500, 7500],
+    [null, null, 3000, 0, 3000],
+  ]);
+  assert.deepEqual(report.sales.groups.map(row => [row.party_group_name, row.net_paise]), [['Customers', 9000], [null, 2000]]);
+  assert.deepEqual(report.purchases.groups.map(row => [row.party_group_name, row.net_paise]), [[null, 10500]]);
+  const profitability = await reportPartyProfitability(wrap(trade), {
+    companyId: 'company-a', from: '2026-04-01', to: '2026-04-30',
+  });
+  assert.deepEqual(profitability.sales.parties.map(row => [row.party_name, row.revenue_paise, row.cogs_paise, row.returned_revenue_paise, row.cogs_reversed_paise, row.gross_profit_paise]), [
+    ['Customer Alpha', 10000, 5000, 1000, 500, 4500],
+    [null, 2000, 0, 0, 0, 2000],
+  ]);
+  assert.equal(profitability.purchases.totals.net_paise, 10500);
+  assert.equal(report.sales.totals.net_paise, 11000);
+  assert.equal(report.purchases.totals.net_paise, 10500);
 });
 
 test('stock register and Stock in Hand reconcile exactly', async () => {

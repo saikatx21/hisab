@@ -86,6 +86,8 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             ReportGroup(R.string.books_group_transactions, listOf(
                 Triple(R.string.report_sales_register, R.string.report_sales_register_hint, BookReportKind.SALES_REGISTER),
                 Triple(R.string.report_purchase_register, R.string.report_purchase_register_hint, BookReportKind.PURCHASE_REGISTER),
+                Triple(R.string.report_order_transactions, R.string.report_order_transactions_hint, BookReportKind.ORDER_TRANSACTIONS),
+                Triple(R.string.report_order_items, R.string.report_order_items_hint, BookReportKind.ORDER_ITEMS),
                 Triple(R.string.report_all_transactions, R.string.report_all_transactions_hint, BookReportKind.ALL_TRANSACTIONS),
                 Triple(R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK),
                 Triple(R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS),
@@ -102,12 +104,17 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 Triple(R.string.report_item_activity, R.string.report_item_activity_hint, BookReportKind.ITEM_ACTIVITY),
                 Triple(R.string.report_item_category_activity, R.string.report_item_category_activity_hint, BookReportKind.ITEM_CATEGORY_ACTIVITY),
             )),
+            ReportGroup(R.string.books_group_parties, listOf(
+                Triple(R.string.report_party_trade_summary, R.string.report_party_trade_summary_hint, BookReportKind.PARTY_TRADE_SUMMARY),
+                Triple(R.string.report_party_profitability, R.string.report_party_profitability_hint, BookReportKind.PARTY_PROFITABILITY),
+            )),
             ReportGroup(R.string.books_group_gst_other, listOf(
                 Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
                 Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
             )),
             ReportGroup(R.string.books_group_expenses, listOf(
                 Triple(R.string.report_expense_summary, R.string.report_expense_summary_hint, BookReportKind.EXPENSE_SUMMARY),
+                Triple(R.string.report_expense_transactions, R.string.report_expense_transactions_hint, BookReportKind.EXPENSE_TRANSACTIONS),
             )),
             ReportGroup(R.string.books_group_bank, listOf(
                 Triple(R.string.report_bank_register, R.string.report_bank_register_hint, BookReportKind.BANK_REGISTER),
@@ -473,6 +480,15 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     fun openReportFromShortcut(kind: BookReportKind) {
+        openReport(kind, partyId = null)
+    }
+
+    fun openPartyItemReport(partyId: Int) {
+        if (partyId <= 0) return
+        openReport(BookReportKind.ITEM_PARTY_ACTIVITY, partyId)
+    }
+
+    private fun openReport(kind: BookReportKind, partyId: Int?) {
         if (!isAdded) return
         if (!PosApi.signedIn || !PosApi.isAdmin) {
             MaterialAlertDialogBuilder(requireContext())
@@ -482,14 +498,14 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 .show()
             return
         }
-        showReport(kind)
+        showReport(kind, partyId)
     }
 
     /**
      * One native report screen: period chips, metric cards, tabular sections,
      * status chips, and CSV/PDF sharing. Reports are read-only server reads.
      */
-    private fun showReport(kind: BookReportKind) {
+    private fun showReport(kind: BookReportKind, partyId: Int? = null) {
         val context = requireContext()
         val chips = ChipGroup(context).apply {
             isSingleSelection = true
@@ -520,6 +536,14 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         var activePeriod: ReportPeriod? = null
         var onlyItemsWithStock = false
         var retryReport: (() -> Unit)? = null
+        var loadOlder: (() -> Unit)? = null
+        var loadingOlder = false
+        var loadOlderError = false
+        var reportLoadedAt = 0L
+        var reportSavedSnapshot = false
+        var activeScope: String? = null
+        var reportGeneration = 0L
+        var dismissReport: (() -> Unit)? = null
 
         fun selectedRange(): ReportPeriod.Range = ReportPeriod.thisMonth()
 
@@ -552,13 +576,60 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             }, 2.coerceAtMost(content.childCount))
         }
 
+        fun renderReport(report: BookReportPresentation, cachedAt: Long, savedSnapshot: Boolean) {
+            latest = report
+            reportLoadedAt = cachedAt
+            reportSavedSnapshot = savedSnapshot
+            content.removeAllViews()
+            val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(cachedAt))
+            content.addView(android.widget.TextView(context).apply {
+                text = context.getString(if (savedSnapshot) R.string.report_saved_snapshot else R.string.report_updated_from_server, time)
+                textSize = 12f
+                setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.color_text_secondary))
+                setPadding(0, 0, 0, 8)
+            })
+            content.addView(ReportRenderer.buildView(context, report))
+            if (kind in setOf(
+                    BookReportKind.EXPENSE_TRANSACTIONS,
+                    BookReportKind.ORDER_TRANSACTIONS,
+                    BookReportKind.ORDER_ITEMS,
+                ) && report.hasMore
+            ) {
+                content.addView(MaterialButton(context).apply {
+                    setText(when {
+                        kind == BookReportKind.EXPENSE_TRANSACTIONS && loadingOlder -> R.string.report_expense_transactions_loading_older
+                        kind == BookReportKind.EXPENSE_TRANSACTIONS -> R.string.report_expense_transactions_load_older
+                        loadingOlder -> R.string.report_load_older_loading
+                        else -> R.string.report_load_older
+                    })
+                    isEnabled = !loadingOlder
+                    setOnClickListener { loadOlder?.invoke() }
+                })
+                if (loadOlderError) {
+                    Sections.row(
+                        content,
+                        R.drawable.ic_nav_books,
+                        getString(if (kind == BookReportKind.EXPENSE_TRANSACTIONS)
+                            R.string.report_expense_transactions_load_failed else R.string.report_load_older_failed),
+                        onClick = { loadOlder?.invoke() },
+                    )
+                }
+            }
+        }
+
         fun load(period: ReportPeriod?) {
             if (loading) {
                 reportRefresh.isRefreshing = false
                 return
             }
             loading = true
+            val request = ++reportGeneration
             activePeriod = period
+            latest = null
+            activeScope = null
+            loadingOlder = false
+            loadOlderError = false
+            loadOlder = null
             content.removeAllViews()
             Sections.loading(
                 content,
@@ -571,25 +642,18 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                         period,
                         preflight = kind == BookReportKind.GSTR1,
                         itemsWithStockOnly = onlyItemsWithStock,
+                        partyId = partyId,
                     )
                     val scope = PosApi.customerCacheScope
+                    activeScope = scope
                     fun display(body: String, cachedAt: Long, savedSnapshot: Boolean) {
-                        content.removeAllViews()
                         val payload = parseReportJson(body)
                         val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
-                        latest = report
                         if (report == null) {
                             showLoadError()
                             return
                         }
-                        val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(cachedAt))
-                        content.addView(android.widget.TextView(context).apply {
-                            text = context.getString(if (savedSnapshot) R.string.report_saved_snapshot else R.string.report_updated_from_server, time)
-                            textSize = 12f
-                            setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.color_text_secondary))
-                            setPadding(0, 0, 0, 8)
-                        })
-                        content.addView(ReportRenderer.buildView(context, report))
+                        renderReport(report, cachedAt, savedSnapshot)
                     }
                     val cached = if (scope != null) runCatching {
                         withContext(Dispatchers.IO) { ReportSnapshotStore.read(context, scope, key) }
@@ -599,7 +663,10 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                     }
 
                     val body = withContext(Dispatchers.IO) { PosApi.fetchReport(key) }
-                    if (!isAdded || !PosApi.signedIn || !PosApi.isAdmin || scope != PosApi.customerCacheScope) {
+                    if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                        scope != PosApi.customerCacheScope
+                    ) {
+                        dismissReport?.invoke()
                         return@launch
                     }
                     if (body != null) {
@@ -615,6 +682,64 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 } finally {
                     loading = false
                     reportRefresh.isRefreshing = false
+                }
+            }
+        }
+
+        loadOlder = loadOlderAction@{
+            val current = latest
+            val scope = activeScope
+            if (kind !in setOf(
+                    BookReportKind.EXPENSE_TRANSACTIONS,
+                    BookReportKind.ORDER_TRANSACTIONS,
+                    BookReportKind.ORDER_ITEMS,
+                ) || current?.hasMore != true ||
+                loading || loadingOlder || scope == null
+            ) return@loadOlderAction
+            val request = reportGeneration
+            val offset = current.sections.sumOf { it.rows.size }
+            val base = kind.path(activePeriod)
+            val pageKey = "$base&offset=$offset"
+            loadingOlder = true
+            loadOlderError = false
+            renderReport(current, reportLoadedAt, reportSavedSnapshot)
+            viewLifecycleOwner.lifecycleScope.launch {
+                var shouldRender = true
+                try {
+                    val body = withContext(Dispatchers.IO) { PosApi.fetchReport(pageKey) }
+                    if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                        scope != PosApi.customerCacheScope
+                    ) {
+                        shouldRender = false
+                        dismissReport?.invoke()
+                        return@launch
+                    }
+                    val page = body?.let(::parseReportJson)
+                        ?.let { BookReportPresentation.fromResponse(kind, it) }
+                    if (page == null) {
+                        loadOlderError = true
+                    } else {
+                        val mergedSections = current.sections.mapIndexed { index, section ->
+                            section.copy(rows = section.rows + page.sections.getOrNull(index)?.rows.orEmpty())
+                        }
+                        val merged = current.copy(
+                            notice = page.notice,
+                            sections = mergedSections,
+                            isEmpty = current.isEmpty && page.isEmpty,
+                            hasMore = page.hasMore,
+                        )
+                        loadOlderError = false
+                        latest = merged
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    loadOlderError = true
+                } finally {
+                    loadingOlder = false
+                    if (shouldRender && isAdded && request == reportGeneration && scope == PosApi.customerCacheScope) {
+                        latest?.let { renderReport(it, reportLoadedAt, reportSavedSnapshot) }
+                    }
                 }
             }
         }
@@ -681,6 +806,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             }
             .setNegativeButton(R.string.close, null)
             .create()
+        dismissReport = { dialog.dismiss() }
         dialog.show()
         if (kind == BookReportKind.LOAN_SUMMARY || kind == BookReportKind.FIXED_ASSET_REGISTER) {
             chips.visibility = View.GONE

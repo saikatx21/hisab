@@ -238,14 +238,68 @@ object ReportRenderer {
         share(context, file, "text/csv", context.getString(R.string.report_share_csv))
     }
 
+    fun shareCsvContent(context: Context, fileName: String, title: String, content: String) {
+        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "report.csv" }
+        val file = File(exportDir(context), "$safeName-${System.currentTimeMillis()}.csv")
+        file.writeText(content)
+        share(context, file, "text/csv", title)
+    }
+
+    fun shareOtherIncomePdf(
+        context: Context,
+        transactions: List<com.example.pos.net.PosApi.OtherIncomeTransaction>,
+        period: ReportPeriod?,
+        companyName: String?,
+    ) {
+        val rows = transactions.map { transaction ->
+            ReportRow(
+                title = ReportValue.Date(transaction.date),
+                metadata = listOf(ReportValue.Text(displayName(transaction.mode))),
+                fields = listOf(
+                    ReportField(R.string.business_other_income_narration, ReportValue.Text(transaction.narration)),
+                    ReportField(R.string.business_other_income_client_reference, ReportValue.Text(transaction.clientRef)),
+                    ReportField(
+                        R.string.report_amount,
+                        ReportValue.Rupees(BigDecimal.valueOf(transaction.amountPaise, 2)),
+                    ),
+                ),
+            )
+        }
+        sharePdf(
+            context,
+            BookReportPresentation(
+                kind = BookReportKind.ALL_TRANSACTIONS,
+                period = period,
+                notice = null,
+                metrics = emptyList(),
+                sections = listOf(ReportSection(R.string.report_other_income, rows)),
+                validationIssues = emptyList(),
+                isEmpty = rows.isEmpty(),
+            ),
+            companyName,
+            context.getString(R.string.report_other_income),
+            "other-income",
+        )
+    }
+
     fun shareStockItemsCsv(context: Context, csv: String) {
         val file = File(exportDir(context), "hisab-stock-items-${System.currentTimeMillis()}.csv")
         file.writeText(csv)
         share(context, file, "text/csv", context.getString(R.string.item_export_stock))
     }
 
-    fun sharePdf(context: Context, report: BookReportPresentation, companyName: String? = null) {
-        val file = File(exportDir(context), "report-${report.kind.name.lowercase()}-${System.currentTimeMillis()}.pdf")
+    fun sharePdf(
+        context: Context,
+        report: BookReportPresentation,
+        companyName: String? = null,
+        titleOverride: String? = null,
+        fileNameOverride: String? = null,
+    ) {
+        val fileName = fileNameOverride
+            ?.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            ?.takeUnless { it.isBlank() }
+            ?: "report-${report.kind.name.lowercase()}"
+        val file = File(exportDir(context), "$fileName-${System.currentTimeMillis()}.pdf")
         val document = PdfDocument()
         val pageWidth = ReportPdfLayoutPolicy.PAGE_WIDTH
         val pageHeight = ReportPdfLayoutPolicy.PAGE_HEIGHT
@@ -320,7 +374,7 @@ object ReportRenderer {
 
         val company = companyName?.trim().takeUnless { it.isNullOrEmpty() }
             ?.let(::displayName) ?: "Hisab"
-        val reportTitle = context.getString(report.kind.titleRes)
+        val reportTitle = titleOverride ?: context.getString(report.kind.titleRes)
         val reportPeriod = periodLabel(report.period)
         val generatedOn = IndianDatePolicy.display(Date())
         val companyLines = wrapped(company, companyPaint, contentWidth)
@@ -566,7 +620,10 @@ object ReportRenderer {
             val headers = listOf(
                 when (report.kind) {
                     BookReportKind.TRIAL_BALANCE -> context.getString(R.string.report_accounts)
-                    BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER -> context.getString(R.string.report_documents)
+                    BookReportKind.ALL_TRANSACTIONS, BookReportKind.SALES_REGISTER,
+                    BookReportKind.EXPENSE_TRANSACTIONS,
+                    BookReportKind.PURCHASE_REGISTER, BookReportKind.ORDER_TRANSACTIONS,
+                    BookReportKind.ORDER_ITEMS -> context.getString(R.string.report_documents)
                     BookReportKind.STOCK_SUMMARY, BookReportKind.STOCK_CATEGORY_SUMMARY,
                     BookReportKind.LOW_STOCK -> context.getString(R.string.report_stock_items)
                     BookReportKind.LOAN_SUMMARY -> context.getString(R.string.report_loan_accounts)
@@ -670,7 +727,7 @@ object ReportRenderer {
         val shareTitle = context.getString(R.string.report_share_pdf)
         MaterialAlertDialogBuilder(context)
             .setTitle(R.string.report_pdf_ready)
-            .setMessage(context.getString(report.kind.titleRes))
+            .setMessage(reportTitle)
             .setPositiveButton(R.string.report_view_pdf) { _, _ ->
                 ReportPdfPreviewDialog.show(context, file) {
                     share(context, file, "application/pdf", shareTitle)

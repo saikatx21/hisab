@@ -99,7 +99,7 @@ class PaymentDraftTest {
     @Test fun `split restoration rejects duplicate and unsupported allocation modes`() {
         for (modes in listOf(
             listOf("cash", "cash"),
-            listOf("cash", "cheque"),
+            listOf("cash", "crypto"),
             listOf("cash", "split"),
         )) {
             assertInvalidSplitDraft(modes, listOf(2_001, 3_002), 5_003)
@@ -201,4 +201,21 @@ class PaymentDraftTest {
         assertTrue(context, restored.payments.isEmpty())
         assertFalse(context, validSplitPayments(restored.payments, totalPaise))
     }
+    @Test fun chequeSplitAllocationSurvivesRotationSnapshot() {
+        val payments = listOf(
+            PaymentAllocation("cash", 2_001),
+            PaymentAllocation("cheque", 3_002),
+        )
+        val snapshot = paymentDraftSnapshot("split", payments)
+        val restored = restorePaymentDraft(
+            snapshot.selectedMode,
+            snapshot.paymentModes,
+            snapshot.amountsPaise,
+            5_003,
+        )
+
+        assertEquals(PaymentDraft("split", payments), restored)
+        assertTrue(validSplitPayments(restored.payments, 5_003))
+    }
+
 }

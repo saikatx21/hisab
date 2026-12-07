@@ -34,7 +34,8 @@ class PaymentTest {
     }
 
     @Test fun `split payments reject unsupported or non-positive entries`() {
-        assertFalse(validSplitPayments(listOf(PaymentAllocation("cheque", 5_000)), 5_000))
+        assertFalse(validSplitPayments(listOf(PaymentAllocation("crypto", 5_000)), 5_000))
+        assertTrue(validSplitPayments(listOf(PaymentAllocation("cheque", 5_000)), 5_000))
         assertFalse(validSplitPayments(listOf(PaymentAllocation("cash", 0)), 0))
     }
 
@@ -74,4 +75,17 @@ class PaymentTest {
         assertEquals(-2L, result.remainingPaise)
         assertFalse(result.isExact)
     }
+    @Test fun chequeSplitAllocationUsesExactPaise() {
+        val result = evaluateSplitPaymentAmounts(
+            listOf("cash" to "12.34", "cheque" to "7.66"),
+            totalPaise = 2_000,
+        )
+
+        assertTrue(result.isExact)
+        assertEquals(
+            listOf(PaymentAllocation("cash", 1_234), PaymentAllocation("cheque", 766)),
+            result.payments,
+        )
+    }
+
 }

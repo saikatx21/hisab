@@ -16,7 +16,9 @@ internal object ReportPdfLayoutPolicy {
 
     fun family(kind: BookReportKind): Family = when (kind) {
         BookReportKind.TRIAL_BALANCE, BookReportKind.PROFIT_LOSS, BookReportKind.BALANCE_SHEET -> Family.STATEMENT
-        BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER,
+        BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER, BookReportKind.ORDER_TRANSACTIONS,
+        BookReportKind.ORDER_ITEMS, BookReportKind.PARTY_TRADE_SUMMARY, BookReportKind.PARTY_PROFITABILITY,
+        BookReportKind.EXPENSE_TRANSACTIONS,
         BookReportKind.FIXED_ASSET_REGISTER -> Family.REGISTER
         BookReportKind.GSTR1, BookReportKind.GSTR3B -> Family.TAX
         BookReportKind.STOCK_SUMMARY, BookReportKind.STOCK_CATEGORY_SUMMARY,
@@ -29,10 +31,14 @@ internal object ReportPdfLayoutPolicy {
     fun usesTable(kind: BookReportKind): Boolean = kind in setOf(
         BookReportKind.TRIAL_BALANCE,
         BookReportKind.ALL_TRANSACTIONS, BookReportKind.CASH_BOOK, BookReportKind.BANK_REGISTER,
-        BookReportKind.EXPENSE_SUMMARY,
+        BookReportKind.EXPENSE_SUMMARY, BookReportKind.EXPENSE_TRANSACTIONS,
         BookReportKind.LOAN_SUMMARY, BookReportKind.FIXED_ASSET_REGISTER,
         BookReportKind.SALES_REGISTER,
         BookReportKind.PURCHASE_REGISTER,
+        BookReportKind.ORDER_TRANSACTIONS,
+        BookReportKind.ORDER_ITEMS,
+        BookReportKind.PARTY_TRADE_SUMMARY,
+        BookReportKind.PARTY_PROFITABILITY,
         BookReportKind.STOCK_SUMMARY,
         BookReportKind.STOCK_CATEGORY_SUMMARY,
         BookReportKind.LOW_STOCK,

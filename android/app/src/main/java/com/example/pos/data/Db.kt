@@ -77,7 +77,7 @@ data class SaleEntity(
      */
     val failed: Boolean = false,
     /**
-     * cash | upi | card | bank | credit. Decides which account the sale settles
+     * cash | upi | card | bank | credit | cheque. Decides which account the sale settles
      * against server-side — credit posts to Sundry Debtors rather than Cash.
      *
      * @ColumnInfo(defaultValue) is required, not decorative: a Kotlin default is
@@ -87,7 +87,7 @@ data class SaleEntity(
      * disagree and the app would crash on upgrade.
      */
     @ColumnInfo(defaultValue = "cash") val paymentMode: String = "cash",
-    /** JSON array of payment allocations for a split sale; null for legacy modes. */
+    /** JSON payment allocations; cheque allocations are Android Keystore encrypted at rest in the offline queue. */
     val paymentsJson: String? = null,
     /** Customer party attribution for a credit sale; captured before offline queueing. */
     val partyId: Int? = null,

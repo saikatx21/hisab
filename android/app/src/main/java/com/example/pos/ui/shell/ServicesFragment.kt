@@ -13,6 +13,7 @@ import com.example.pos.net.ServiceProject
 import com.example.pos.net.ServiceRateCard
 import com.example.pos.net.ServiceTimesheet
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -161,7 +162,7 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
                 Sections.row(
                     section,
                     R.drawable.ic_nav_stock,
-                    displayName(item.name),
+                    masterRecordName(item.name),
                     getString(
                         R.string.services_cache_item_subtitle,
                         item.taxCode.ifBlank { "SAC not set" },
@@ -205,7 +206,7 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
                 Sections.row(
                     section,
                     R.drawable.ic_nav_stock,
-                    displayName(item.name),
+                    masterRecordName(item.name),
                     "${item.id} · $basis · ${formatServiceGstRate(item.gstRateBps)} GST",
                     trailing = formatServicePaise(item.pricePaise),
                 )

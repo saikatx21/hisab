@@ -32,7 +32,9 @@ const migrations = [
   '0013_service_invoices.sql',
   '0014_service_receipts.sql',
   '0015_tds_receipts_26as.sql',
+  '0024_companies.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0057_cheque_accounts.sql', '0058_cheque_instruments.sql', '0063_service_receipt_cheque_mode.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -60,7 +62,7 @@ function fixture(t) {
       } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
     },
   };
-  const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const env = { DB, COMPANY_ID: 'default', POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN, ENVIRONMENT: 'test' };
   const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set('Content-Type', 'application/json');
@@ -148,6 +150,21 @@ test('a cash advance lands in Cash in Hand', async t => {
       .map(l => [l.account_code, l.debit_paise])
   );
   assert.equal(by['1000'], 118000, 'Dr Cash in Hand');
+});
+
+test('a cheque advance is listed as received and posts to Cheques in Hand', async t => {
+  const f = fixture(t);
+  await confirmFramework(f);
+  const r = await receipt(f, {
+    receipt_mode: 'cheque',
+    cheque: { instrument_number: '992244', instrument_date: '2026-05-15', bank_name: 'Advance Bank' },
+  });
+  assert.equal(r.status, 201, await r.text());
+  const vid = f.sqlite.prepare("SELECT id FROM vouchers WHERE type='service_receipt' AND ref='rv-1'").get().id;
+  const debit = f.sqlite.prepare('SELECT debit_paise FROM voucher_lines WHERE voucher_id = ? AND account_code = ?').get(vid, '1020');
+  assert.equal(debit.debit_paise, 118000);
+  const instrument = f.sqlite.prepare("SELECT direction, amount_paise, instrument_last4 FROM cheque_instruments WHERE source_ref = 'rv-1'").get();
+  assert.deepEqual({ ...instrument }, { direction: 'received', amount_paise: 118000, instrument_last4: '2244' });
 });
 
 test('an exclusive advance adds GST on top of the amount', async t => {

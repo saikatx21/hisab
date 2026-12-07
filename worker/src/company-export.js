@@ -38,6 +38,35 @@ function companyQuery(db, table, companyId) {
       WHERE p.company_id = ? ORDER BY pl.id
     `).bind(companyId);
   }
+  if (table === 'purchase_debit_note_lines') {
+    return db.prepare(`
+      SELECT l.* FROM purchase_debit_note_lines l
+      JOIN purchase_debit_notes n ON n.client_ref = l.note_ref
+      WHERE n.company_id = ? ORDER BY l.id
+    `).bind(companyId);
+  }
+  if (table === 'purchase_return_allocations') {
+    return db.prepare(`
+      SELECT a.* FROM purchase_return_allocations a
+      JOIN purchase_debit_note_lines l ON l.id = a.debit_note_line_id
+      JOIN purchase_debit_notes n ON n.client_ref = l.note_ref
+      WHERE n.company_id = ? ORDER BY a.id
+    `).bind(companyId);
+  }
+  if (table === 'service_invoice_lines') {
+    return db.prepare(`
+      SELECT l.* FROM service_invoice_lines l
+      JOIN service_invoices i ON i.client_ref = l.invoice_ref
+      WHERE i.company_id = ? ORDER BY l.id
+    `).bind(companyId);
+  }
+  if (table === 'tds_reconciliation_event_lines') {
+    return db.prepare(`
+      SELECT tel.* FROM tds_reconciliation_event_lines tel
+      JOIN tds_reconciliation_events e ON e.reconciliation_ref = tel.event_ref
+      WHERE e.company_id = ? ORDER BY tel.event_ref, tel.allocation_id
+    `).bind(companyId);
+  }
   return db.prepare(`SELECT * FROM ${table} WHERE company_id = ?`).bind(companyId);
 }
 

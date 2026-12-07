@@ -1,5 +1,6 @@
 package com.example.pos.ui.shell
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -12,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import androidx.core.view.isGone
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -21,9 +23,11 @@ import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.net.PosApi
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -73,6 +77,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        b.homePageTitle.isGone = true
         configurePullToRefresh(b.homeRefresh) { loadHomeData() }
         activeTab = savedInstanceState?.getInt(KEY_ACTIVE_TAB)
             ?.takeIf { it == R.id.home_tab_transactions || it == R.id.home_tab_parties }
@@ -359,8 +364,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         b.homeQuickLinks.addView(row)
         val links = if (activeTab == R.id.home_tab_parties) {
             listOf(
+                QuickLink(R.drawable.ic_people, R.string.home_quick_party_network) { showPartyNetworkDialog() },
                 QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { showPartyStatementPicker() },
-                QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
                 QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.openParties() },
                 QuickLink(R.drawable.ic_nav_more, R.string.home_quick_show_all) { showHomeMoreOptions() },
             )
@@ -450,7 +455,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val adapter = ArrayAdapter(
                 requireContext(),
                 android.R.layout.simple_list_item_1,
-                visibleParties.map { "${displayName(it.name)} · ${it.code}" },
+                visibleParties.map { "${masterRecordName(it.name)} · ${it.code}" },
             )
             val content = LinearLayout(requireContext()).apply {
                 orientation = LinearLayout.VERTICAL
@@ -502,7 +507,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 }
                 visibleParties = filteredParties
                 adapter.clear()
-                adapter.addAll(filteredParties.map { "${displayName(it.name)} · ${it.code}" })
+                adapter.addAll(filteredParties.map { "${masterRecordName(it.name)} · ${it.code}" })
             }
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.home_party_statement_choose)
@@ -532,7 +537,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             party.name.contains(query, ignoreCase = true) || party.code.contains(query, ignoreCase = true)
                         }
                         adapter.clear()
-                        adapter.addAll(visibleParties.map { "${displayName(it.name)} · ${it.code}" })
+                        adapter.addAll(visibleParties.map { "${masterRecordName(it.name)} · ${it.code}" })
                         renderContent()
                     } finally {
                         if (request == refreshGeneration) listRefresh.isRefreshing = false
@@ -550,16 +555,384 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
     }
 
+    private fun showPartyReminderSettingsDialog() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        viewLifecycleOwner.lifecycleScope.launch {
+            val settings = withContext(Dispatchers.IO) { PosApi.fetchPartyReminderSettings() }
+            if (!isAdded || !CustomerLookupPolicy.isCurrentScope(companyId, sessionId, PosApi.currentCompanyId, PosApi.customerLookupSessionId)) return@launch
+            if (settings == null) {
+                Snackbar.make(b.root, getString(R.string.party_reminder_load_failed), Snackbar.LENGTH_LONG)
+                    .setAction(R.string.company_users_retry) { showPartyReminderSettingsDialog() }.show()
+                return@launch
+            }
+            val enabled = com.google.android.material.switchmaterial.SwitchMaterial(requireContext()).apply {
+                text = getString(R.string.party_reminder_enabled)
+                isChecked = settings.enabled
+                minHeight = dp(48)
+            }
+            fun daysInput(value: Int?): EditText = EditText(requireContext()).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                setSingleLine(true)
+                hint = getString(R.string.party_reminder_days_hint)
+                value?.let { setText(it.toString()) }
+            }
+            val firstAfter = daysInput(settings.firstAfterDays)
+            val repeatEvery = daysInput(settings.repeatEveryDays)
+            val note = text(getString(R.string.party_reminder_delivery_disabled), R.style.TextAppearance_Hisab_Label)
+            val fields = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(8), dp(20), dp(8))
+                addView(enabled)
+                addView(text(getString(R.string.party_reminder_first_after), R.style.TextAppearance_Hisab_Label))
+                addView(firstAfter)
+                addView(text(getString(R.string.party_reminder_repeat_every), R.style.TextAppearance_Hisab_Label))
+                addView(repeatEvery)
+                addView(note)
+            }
+            fun updateFields() {
+                firstAfter.isEnabled = enabled.isChecked
+                repeatEvery.isEnabled = enabled.isChecked
+            }
+            enabled.setOnCheckedChangeListener { _, _ -> updateFields() }
+            updateFields()
+            val editor = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.party_reminder_settings_title)
+                .setView(fields)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.party_reminder_save, null)
+                .create()
+            editor.setOnShowListener {
+                editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val first = firstAfter.text?.toString()?.toIntOrNull()
+                    val repeat = repeatEvery.text?.toString()?.toIntOrNull()
+                    if (!com.example.pos.party.PartyReminderSettingsPolicy.isValid(enabled.isChecked, first, repeat)) {
+                        firstAfter.error = if (first == null || first !in 1..365) getString(R.string.party_reminder_invalid_days) else null
+                        repeatEvery.error = if (repeat == null || repeat !in 1..365) getString(R.string.party_reminder_invalid_days) else null
+                        return@setOnClickListener
+                    }
+                    val saveButton = editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                    saveButton.isEnabled = false
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            PosApi.savePartyReminderSettings(PosApi.PartyReminderSettings(enabled.isChecked, first, repeat))
+                        }
+                        if (!isAdded || !editor.isShowing || !CustomerLookupPolicy.isCurrentScope(companyId, sessionId, PosApi.currentCompanyId, PosApi.customerLookupSessionId)) {
+                            editor.dismiss()
+                            return@launch
+                        }
+                        if (result == PosApi.WriteResult.Ok) {
+                            editor.dismiss()
+                            Sections.success(b.root, getString(R.string.party_reminder_saved))
+                        } else {
+                            saveButton.isEnabled = true
+                            Snackbar.make(b.root, getString(R.string.party_reminder_save_failed), Snackbar.LENGTH_LONG).show()
+                        }
+                    }
+                }
+            }
+            editor.show()
+        }
+    }
+    private fun showPartyNetworkDialog() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
+        val dialog = BottomSheetDialog(requireContext())
+        val content = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        content.addView(text(getString(R.string.party_network_title), R.style.TextAppearance_Hisab_SectionTitle))
+        val actions = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun action(label: Int, onClick: () -> Unit) {
+            actions.addView(MaterialButton(requireContext()).apply {
+                text = getString(label)
+                isAllCaps = false
+                minHeight = dp(48)
+                setOnClickListener { onClick() }
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(6)
+            })
+        }
+        content.addView(actions)
+        val status = text(getString(R.string.party_network_loading), R.style.TextAppearance_Hisab_Label)
+        status.setPadding(0, dp(8), 0, dp(8))
+        content.addView(status)
+        val retry = MaterialButton(requireContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            text = getString(R.string.company_users_retry)
+            isAllCaps = false
+            visibility = View.GONE
+        }
+        content.addView(retry)
+        val rows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = android.widget.ScrollView(requireContext()).apply {
+            isFillViewport = true
+            addView(rows)
+        }
+        content.addView(scroll, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(360),
+        ))
+        dialog.setContentView(content)
+
+        var generation = 0L
+        lateinit var load: () -> Unit
+        fun revoke(entry: PosApi.PartyNetworkEntry, refresh: () -> Unit) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.party_network_revoke_title)
+                .setMessage(R.string.party_network_revoke_body)
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.party_network_remove_action) { _, _ ->
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            PosApi.revokePartyNetworkInvitation(entry.invitationId)
+                        }
+                        if (!isAdded || !dialog.isShowing) return@launch
+                        if (!CustomerLookupPolicy.isCurrentScope(
+                                requestCompanyId, requestSessionId,
+                                PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+                            )
+                        ) {
+                            dialog.dismiss()
+                            return@launch
+                        }
+                        if (result == PosApi.WriteResult.Ok) {
+                            Sections.success(b.root, getString(R.string.party_network_revoke_done))
+                            refresh()
+                        } else {
+                            Snackbar.make(b.root, getString(R.string.party_network_revoke_failed), Snackbar.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                .show()
+        }
+        load = {
+            val request = ++generation
+            status.visibility = View.VISIBLE
+            status.setText(R.string.party_network_loading)
+            retry.visibility = View.GONE
+            rows.removeAllViews()
+            viewLifecycleOwner.lifecycleScope.launch {
+                val entries = try {
+                    withContext(Dispatchers.IO) { PosApi.fetchPartyNetwork() }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }
+                if (!isAdded || !dialog.isShowing || request != generation) return@launch
+                if (!CustomerLookupPolicy.isCurrentScope(
+                        requestCompanyId, requestSessionId,
+                        PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+                    )
+                ) {
+                    dialog.dismiss()
+                    return@launch
+                }
+                if (entries == null) {
+                    status.setText(R.string.party_network_load_failed)
+                    retry.visibility = View.VISIBLE
+                    return@launch
+                }
+                status.visibility = View.GONE
+                if (entries.isEmpty()) {
+                    Sections.empty(
+                        rows,
+                        R.drawable.ic_people,
+                        getString(R.string.party_network_empty_title),
+                        getString(R.string.party_network_empty_body),
+                    )
+                } else {
+                    entries.forEach { entry ->
+                        val subtitle = if (entry.status == "accepted") {
+                            getString(R.string.party_network_linked)
+                        } else {
+                            getString(R.string.party_network_pending, entry.expiresAt)
+                        }
+                        Sections.row(
+                            rows,
+                            R.drawable.ic_people,
+                            masterRecordName(entry.name),
+                            subtitle,
+                            if (entry.status == "accepted") null else displayName(entry.direction),
+                        ) { revoke(entry, load) }
+                    }
+                }
+            }
+        }
+        action(R.string.party_network_invite_action) { showInvitePartyDialog(load) }
+        action(R.string.party_network_accept_action) { showAcceptPartyInviteDialog(load) }
+        retry.setOnClickListener { load() }
+        dialog.show()
+        load()
+    }
+
+    private fun showInvitePartyDialog(onChanged: (() -> Unit)? = null) {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
+        viewLifecycleOwner.lifecycleScope.launch {
+            val available = withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+            if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
+                    requestCompanyId, requestSessionId,
+                    PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+                )
+            ) return@launch
+            if (available == null) {
+                Snackbar.make(b.root, getString(R.string.party_network_party_load_failed), Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            if (available.isEmpty()) {
+                Snackbar.make(b.root, getString(R.string.party_network_no_parties), Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            val labels = available.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.party_network_select_party)
+                .setItems(labels) { _, selected ->
+                    val party = available.getOrNull(selected) ?: return@setItems
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val invite = withContext(Dispatchers.IO) {
+                            PosApi.createPartyNetworkInvitation(party.id)
+                        }
+                        if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
+                                requestCompanyId, requestSessionId,
+                                PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+                            )
+                        ) return@launch
+                        if (invite == null) {
+                            Snackbar.make(b.root, getString(R.string.party_network_invite_failed), Snackbar.LENGTH_LONG).show()
+                            return@launch
+                        }
+                        onChanged?.invoke()
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                getString(R.string.party_network_share_text, invite.code, invite.expiresAt),
+                            )
+                        }
+                        startActivity(Intent.createChooser(share, getString(R.string.party_network_invite_action)))
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun showAcceptPartyInviteDialog(onChanged: (() -> Unit)? = null) {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
+        val input = EditText(requireContext()).apply {
+            hint = getString(R.string.party_network_code_hint)
+            setSingleLine(true)
+        }
+        val status = text("", R.style.TextAppearance_Hisab_Label).apply { visibility = View.GONE }
+        val body = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(input)
+            addView(status)
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_network_accept_action)
+            .setView(body)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.continue_label, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val code = input.text?.toString()?.trim().orEmpty()
+                if (!code.matches(Regex("[0-9a-fA-F]{64}"))) {
+                    status.visibility = View.VISIBLE
+                    status.setText(R.string.party_network_invalid_code)
+                    return@setOnClickListener
+                }
+                status.visibility = View.VISIBLE
+                status.setText(R.string.party_network_loading)
+                val submit = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+                submit.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val available = withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+                    if (!isAdded || !dialog.isShowing) return@launch
+                    if (!CustomerLookupPolicy.isCurrentScope(
+                            requestCompanyId, requestSessionId,
+                            PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+                        )
+                    ) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    submit.isEnabled = true
+                    if (available == null) {
+                        status.setText(R.string.party_network_party_load_failed)
+                        return@launch
+                    }
+                    if (available.isEmpty()) {
+                        status.setText(R.string.party_network_no_parties)
+                        return@launch
+                    }
+                    val labels = available.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.party_network_select_party)
+                        .setItems(labels) { _, selected ->
+                            val party = available.getOrNull(selected) ?: return@setItems
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                val result = withContext(Dispatchers.IO) {
+                                    PosApi.acceptPartyNetworkInvitation(code, party.id)
+                                }
+                                if (!isAdded || !dialog.isShowing) return@launch
+                                if (!CustomerLookupPolicy.isCurrentScope(
+                                        requestCompanyId, requestSessionId,
+                                        PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+                                    )
+                                ) {
+                                    dialog.dismiss()
+                                    return@launch
+                                }
+                                if (result == PosApi.WriteResult.Ok) {
+                                    dialog.dismiss()
+                                    Sections.success(b.root, getString(R.string.party_network_link_done))
+                                    onChanged?.invoke()
+                                } else {
+                                    status.visibility = View.VISIBLE
+                                    status.setText(R.string.party_network_accept_failed)
+                                }
+                            }
+                        }
+                        .setNegativeButton(R.string.close, null)
+                        .show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun showHomeMoreOptions() {
         val isParties = activeTab == R.id.home_tab_parties
         val actions = if (isParties) {
             listOf(
-                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { showPartyStatementPicker() },
+                QuickLink(R.drawable.ic_people, R.string.home_quick_party_network) { showPartyNetworkDialog() },
+                QuickLink(R.drawable.ic_people, R.string.party_network_invite_action) { showInvitePartyDialog() },
+                QuickLink(R.drawable.ic_nav_more, R.string.party_reminder_settings_title) { showPartyReminderSettingsDialog() },
                 QuickLink(R.drawable.ic_nav_stock, R.string.home_quick_import_party) { shell.openParties(openImport = true) },
+                QuickLink(R.drawable.ic_nav_books, R.string.home_quick_party_statement) { showPartyStatementPicker() },
                 QuickLink(R.drawable.ic_people, R.string.party_settings_shortcut) { shell.openParties() },
                 QuickLink(R.drawable.ic_people, R.string.parties_report_all) { shell.openPartyBalanceBreakdown("all") },
                 QuickLink(R.drawable.ic_nav_books, R.string.report_party_items) {
                     shell.openBookReport(BookReportKind.ITEM_PARTY_ACTIVITY)
+                },
+                QuickLink(R.drawable.ic_nav_books, R.string.report_party_trade_summary) {
+                    shell.openBookReport(BookReportKind.PARTY_TRADE_SUMMARY)
+                },
+                QuickLink(R.drawable.ic_nav_books, R.string.report_party_profitability) {
+                    shell.openBookReport(BookReportKind.PARTY_PROFITABILITY)
                 },
                 QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_debtors) { shell.openPartyBalanceBreakdown("customer") },
                 QuickLink(R.drawable.ic_nav_dashboard, R.string.dashboard_creditors) { shell.openPartyBalanceBreakdown("supplier") },
@@ -572,6 +945,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 }
                 add(QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.openBookReport(BookReportKind.SALES_REGISTER) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_all_transactions) { shell.openBookReport(BookReportKind.ALL_TRANSACTIONS) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_order_transactions) { shell.openBookReport(BookReportKind.ORDER_TRANSACTIONS) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_order_items) { shell.openBookReport(BookReportKind.ORDER_ITEMS) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_day_book) { shell.openBookReport(BookReportKind.DAY_BOOK) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_cash_book) { shell.openBookReport(BookReportKind.CASH_BOOK) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_profit_loss) { shell.openBookReport(BookReportKind.PROFIT_LOSS) })
@@ -792,7 +1167,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         top.addView(text(txn.date, R.style.TextAppearance_Hisab_Label))
         content.addView(top)
         txn.partyName?.takeIf(String::isNotBlank)?.let { partyName ->
-            content.addView(text(displayName(partyName), R.style.TextAppearance_Hisab_Label).apply {
+            content.addView(text(masterRecordName(partyName), R.style.TextAppearance_Hisab_Label).apply {
                 setPadding(0, dp(5), 0, 0)
             })
         }
@@ -846,7 +1221,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             isClickable = true
             isFocusable = true
             setOnClickListener { shell.openPartyDetails(party) }
-            contentDescription = getString(R.string.home_transaction_party_content_description, displayName(party.name))
+            contentDescription = getString(R.string.home_transaction_party_content_description, masterRecordName(party.name))
         }
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(8)
@@ -894,7 +1269,18 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             setPadding(dp(12), dp(11), dp(12), dp(11))
         }
         val left = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        left.addView(text(displayName(party.name), R.style.TextAppearance_Hisab_Title))
+        val nameRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        nameRow.addView(text(masterRecordName(party.name), R.style.TextAppearance_Hisab_Title),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (party.networkLinked) {
+            nameRow.addView(text(getString(R.string.party_network_marker), R.style.TextAppearance_Hisab_Label).apply {
+                setTextColor(ContextCompat.getColor(context, R.color.color_brand_navy))
+            })
+        }
+        left.addView(nameRow)
         left.addView(text(
             listOfNotNull(party.code.takeIf(String::isNotBlank), displayName(party.partyType)).joinToString(" · "),
             R.style.TextAppearance_Hisab_Label,

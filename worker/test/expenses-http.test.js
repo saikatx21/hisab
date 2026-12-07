@@ -180,6 +180,48 @@ test('other income posts Dr Bank / Cr Other Income (4200)', async t => {
   assert.equal(trialNet(f.sqlite), 0);
 });
 
+test('other-income register supports inclusive date filters and offset pagination within the tenant', async t => {
+  const f = fixture(t, { companyId: 'company-a' });
+  const callAs = companyId => (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: f.env.DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN });
+  };
+  const add = (call, client_ref, txn_date) => call('/other-income', {
+    method: 'POST', body: { amount_paise: 1000, mode: 'cash', client_ref, txn_date },
+  });
+
+  await add(callAs('company-a'), 'income-a1', '2026-04-10');
+  await add(callAs('company-a'), 'income-a2', '2026-04-16');
+  await add(callAs('company-a'), 'income-a3', '2026-04-20');
+  await add(callAs('company-b'), 'income-b1', '2026-04-18');
+
+  const page = await callAs('company-a')('/other-income?from=2026-04-15&to=2026-04-20&limit=1&offset=1');
+  assert.equal(page.status, 200);
+  const rows = await page.json();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].client_ref, 'income-a2');
+
+  const otherTenant = await callAs('company-b')('/other-income?from=2026-04-15&to=2026-04-20');
+  assert.deepEqual((await otherTenant.json()).map(row => row.client_ref), ['income-b1']);
+});
+
+test('other-income register rejects invalid date ranges and pagination', async t => {
+  const f = fixture(t);
+  for (const query of [
+    '?from=2026-02-30',
+    '?from=2026-04-20&to=2026-04-19',
+    '?limit=0',
+    '?limit=501',
+    '?offset=-1',
+  ]) {
+    const response = await f.call(`/other-income${query}`);
+    assert.equal(response.status, 400, query);
+  }
+});
+
 test('expense and other-income transactions are idempotent and reject a reused ref for a different amount', async t => {
   const f = fixture(t);
   await createCategory(f);

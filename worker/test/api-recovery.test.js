@@ -28,6 +28,7 @@ const migrations = [
   '0051_stock_adjustment_quantity_milli.sql',
   '0052_item_party_attribution.sql',
   '0054_sale_payment_bank_account.sql',
+  '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {

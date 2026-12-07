@@ -21,10 +21,12 @@ import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.ViewPartyFiltersBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianDatePolicy
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.party.PartyGroupPolicy
 import com.example.pos.party.PartyPolicy
 import com.example.pos.party.PartyTransactionPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.text.SimpleDateFormat
@@ -239,7 +241,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         }
                         showFilteredParties()
                     }
-                    val row = Sections.row(list, R.drawable.ic_nav_stock, displayName(p.name), subtitle) {
+                    val partyTitle = masterRecordName(p.name) + if (p.networkLinked) {
+                        " · ${getString(R.string.party_network_marker)}"
+                    } else ""
+                    val row = Sections.row(list, R.drawable.ic_nav_stock, partyTitle, subtitle) {
                         if (requestSessionId == PosApi.customerLookupSessionId && PosApi.isAdmin) {
                             showLedger(p, applyPartyUpdate)
                         }
@@ -503,7 +508,6 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
 
     private fun showCreate() {
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
-        content.partyName.titleCaseOnBlur()
         content.partyGroupLayout.visibility = View.GONE
         var type = PartyPolicy.PartyType.CUSTOMER
         content.partyCustomer.isChecked = true
@@ -522,7 +526,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = content.partyCode.text?.toString().orEmpty()
-                val name = displayName(content.partyName.text?.toString().orEmpty())
+                val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()
 
@@ -561,9 +565,18 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         party: PosApi.Party,
         onPartyUpdated: (PosApi.Party) -> Unit = { render() },
     ) {
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
             val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
             if (!isAdded) return@launch
+            if (!CustomerLookupPolicy.isCurrentScope(
+                    requestCompanyId,
+                    requestSessionId,
+                    PosApi.currentCompanyId,
+                    PosApi.customerLookupSessionId,
+                )
+            ) return@launch
             if (ledger == null) {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.parties_ledger_title)
@@ -580,7 +593,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             val money = PartyTransactionPolicy::formatPaise
             content.partyLedgerSummary.text = getString(
                 R.string.parties_ledger_summary,
-                displayName(ledger.party.name),
+                masterRecordName(ledger.party.name),
                 ledger.party.code,
                 money(ledger.outstandingPaise),
                 ledger.asOf,
@@ -642,7 +655,6 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         onPartyUpdated: (PosApi.Party) -> Unit,
     ) {
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
-        content.partyName.titleCaseOnBlur()
         var type = if (party.partyType == PartyPolicy.PartyType.SUPPLIER.wire) {
             PartyPolicy.PartyType.SUPPLIER
         } else {
@@ -651,7 +663,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         content.partyCustomer.isChecked = type == PartyPolicy.PartyType.CUSTOMER
         content.partySupplier.isChecked = type == PartyPolicy.PartyType.SUPPLIER
         content.partyCode.setText(party.code)
-        content.partyName.setText(displayName(party.name))
+        content.partyName.setText(masterRecordName(party.name))
         content.partyGstin.setText(party.gstin.orEmpty())
         content.partyPhone.setText(party.phone.orEmpty())
         var selectedGroupId = party.groupId
@@ -692,7 +704,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val code = content.partyCode.text?.toString().orEmpty()
-                val name = displayName(content.partyName.text?.toString().orEmpty())
+                val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()
                 val problem = PartyPolicy.validate(code, name, gstin)
@@ -770,14 +782,23 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         var mode = PartyTransactionPolicy.Mode.CASH
         content.partyModeCash.isChecked = true
         content.partyTransactionDate.setText(today)
+        content.partyChequeDate.setText(today)
+        fun updateChequeFields() {
+            val visibility = if (mode == PartyTransactionPolicy.Mode.CHEQUE) View.VISIBLE else View.GONE
+            content.partyChequeNumberLayout.visibility = visibility
+            content.partyChequeBankLayout.visibility = visibility
+            content.partyChequeDateLayout.visibility = visibility
+        }
         content.partyTransactionMode.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             mode = when (checkedId) {
                 R.id.party_mode_bank -> PartyTransactionPolicy.Mode.BANK
                 R.id.party_mode_upi -> PartyTransactionPolicy.Mode.UPI
                 R.id.party_mode_card -> PartyTransactionPolicy.Mode.CARD
+                R.id.party_mode_cheque -> PartyTransactionPolicy.Mode.CHEQUE
                 else -> PartyTransactionPolicy.Mode.CASH
             }
+            updateChequeFields()
         }
 
         val clientRef = UUID.randomUUID().toString()
@@ -798,15 +819,33 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     content.partyTransactionStatus.text = problem
                     return@setOnClickListener
                 }
+                val cheque = if (mode == PartyTransactionPolicy.Mode.CHEQUE) {
+                    val number = content.partyChequeNumber.text?.toString().orEmpty()
+                    val chequeDate = content.partyChequeDate.text?.toString().orEmpty()
+                    val bank = content.partyChequeBank.text?.toString().orEmpty()
+                    val chequeIssue = when {
+                        !number.trim().matches(Regex("^[0-9]{1,20}$")) -> R.string.pos_cheque_error_number
+                        !PartyTransactionPolicy.isValidIsoDate(chequeDate) -> R.string.pos_cheque_error_date
+                        bank.trim().isEmpty() || bank.trim().length > 100 -> R.string.pos_cheque_error_bank
+                        else -> null
+                    }
+                    val details = PartyTransactionPolicy.chequeDetails(number, chequeDate, bank)
+                    if (chequeIssue != null || details == null) {
+                        content.partyTransactionStatus.visibility = View.VISIBLE
+                        content.partyTransactionStatus.setText(chequeIssue ?: R.string.pos_cheque_error_bank)
+                        return@setOnClickListener
+                    }
+                    details
+                } else null
                 val amountPaise = PartyTransactionPolicy.amountToPaise(amount) ?: return@setOnClickListener
                 content.partyTransactionStatus.visibility = View.VISIBLE
                 content.partyTransactionStatus.setText(R.string.parties_posting_transaction)
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
                         if (isCustomer) {
-                            PosApi.recordPartyReceipt(party.id, mode, amountPaise, date, clientRef, narration)
+                            PosApi.recordPartyReceipt(party.id, mode, amountPaise, date, clientRef, narration, cheque)
                         } else {
-                            PosApi.recordPartyPayment(party.id, mode, amountPaise, date, clientRef, narration)
+                            PosApi.recordPartyPayment(party.id, mode, amountPaise, date, clientRef, narration, cheque)
                         }
                     }
                     when (result) {

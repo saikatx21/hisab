@@ -14,8 +14,10 @@ import { DatabaseSync } from 'node:sqlite';
 
 import {
   buildVoucher, voucherStatements, saleVoucherLines, purchaseVoucherLines,
-  partyOpeningBalanceVoucherLines, partyReceiptPaymentVoucherLines,
-  UnbalancedVoucher, ACC,
+  partyOpeningBalanceVoucherLines, partyReceiptPaymentVoucherLines, chequeClearanceVoucherLines,
+  UnbalancedVoucher, ACC, advanceReceiptVoucherLines, loanDisbursementVoucherLines,
+  loanPaymentVoucherLines, expenseVoucherLines, otherIncomeVoucherLines,
+  fixedAssetPurchaseVoucherLines, vendorPaymentTdsVoucherLines, creditNoteVoucherLines,
 } from '../src/ledger.js';
 
 /**
@@ -304,6 +306,58 @@ test('a split sale debits each settlement account exactly once', () => {
   ]);
 });
 
+test('cheque receipts post to Cheques in Hand and cheque issues post to Cheques Issued', () => {
+  assert.equal(ACC.CHEQUES_IN_HAND, '1020');
+  assert.equal(ACC.CHEQUES_ISSUED, '2040');
+  const sale = saleVoucherLines({
+    total: 5000, goodsTaxable: 5000, serviceTaxable: 0,
+    cgst: 0, sgst: 0, igst: 0, roundOff: 0, cogs: 0, paymentMode: 'cheque',
+  });
+  assert.deepEqual(sale.lines.find(line => line.debit > 0), {
+    account: ACC.CHEQUES_IN_HAND, debit: 5000, credit: 0,
+  });
+  const received = partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cheque', amountPaise: 2500 });
+  assert.deepEqual(received.lines[0], { account: ACC.CHEQUES_IN_HAND, debit: 2500, credit: 0 });
+  const issued = partyReceiptPaymentVoucherLines({ kind: 'payment', mode: 'cheque', amountPaise: 1800 });
+  assert.deepEqual(issued.lines[1], { account: ACC.CHEQUES_ISSUED, debit: 0, credit: 1800 });
+  const purchase = purchaseVoucherLines({
+    taxable: 1000, cgst: 0, sgst: 0, igst: 0, total: 1000, paymentMode: 'cheque',
+  });
+  assert.deepEqual(purchase.lines.at(-1), { account: ACC.CHEQUES_ISSUED, debit: 0, credit: 1000 });
+});
+
+test('cheque modes use direction-specific control accounts across voucher builders', () => {
+  const advance = advanceReceiptVoucherLines({ receivedPaise: 1000, taxablePaise: 1000, cgst: 0, sgst: 0, igst: 0, receiptMode: 'cheque' });
+  assert.equal(advance.lines[0].account, ACC.CHEQUES_IN_HAND);
+  const loanReceipt = loanDisbursementVoucherLines({ mode: 'cheque', principalPaise: 2000 });
+  assert.equal(loanReceipt.lines[0].account, ACC.CHEQUES_IN_HAND);
+  const loanIssue = loanPaymentVoucherLines({ mode: 'cheque', principalPaise: 900, interestPaise: 100 });
+  assert.equal(loanIssue.lines.at(-1).account, ACC.CHEQUES_ISSUED);
+  const expense = expenseVoucherLines({ mode: 'cheque', categoryAccountCode: '5401', amountPaise: 500 });
+  assert.equal(expense.lines.at(-1).account, ACC.CHEQUES_ISSUED);
+  const otherIncome = otherIncomeVoucherLines({ mode: 'cheque', amountPaise: 500 });
+  assert.equal(otherIncome.lines[0].account, ACC.CHEQUES_IN_HAND);
+  const asset = fixedAssetPurchaseVoucherLines({ mode: 'cheque', costPaise: 500 });
+  assert.equal(asset.lines.at(-1).account, ACC.CHEQUES_ISSUED);
+  const vendor = vendorPaymentTdsVoucherLines({ mode: 'cheque', netPaise: 900, tdsPaise: 100, grossPaise: 1000 });
+  assert.equal(vendor.lines[1].account, ACC.CHEQUES_ISSUED);
+  const refund = creditNoteVoucherLines({ totalPaise: 1000, goodsTaxablePaise: 1000, serviceTaxablePaise: 0, cgstPaise: 0, sgstPaise: 0, igstPaise: 0, roundOffPaise: 0, cogsReversedPaise: 0, stockReturnMode: 'original_lot', taxAdjusted: 1, paymentMode: 'cash', refundMode: 'cheque' });
+  assert.equal(refund.lines[0].account, ACC.CHEQUES_ISSUED);
+});
+
+test('clearing received and issued cheques moves balances between control accounts', () => {
+  const received = chequeClearanceVoucherLines({ direction: 'received', amountPaise: 1200 });
+  assert.deepEqual(received.lines, [
+    { account: ACC.BANK, debit: 1200, credit: 0 },
+    { account: ACC.CHEQUES_IN_HAND, debit: 0, credit: 1200 },
+  ]);
+  const issued = chequeClearanceVoucherLines({ direction: 'issued', amountPaise: 800 });
+  assert.deepEqual(issued.lines, [
+    { account: ACC.CHEQUES_ISSUED, debit: 800, credit: 0 },
+    { account: ACC.BANK, debit: 0, credit: 800 },
+  ]);
+});
+
 test('split settlement refuses an unsafe accumulated amount', () => {
   assert.throws(() => saleVoucherLines({
     total: Number.MAX_SAFE_INTEGER,
@@ -461,6 +515,10 @@ test('party receipt/payment builder rejects bad input', () => {
   assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cash', amountPaise: 1.5 }), UnbalancedVoucher);
   // 'credit' is not a real money movement; it maps to Debtors and is refused.
   assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'credit', amountPaise: 100 }), UnbalancedVoucher);
-  assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cheque', amountPaise: 100 }), UnbalancedVoucher);
+  const chequeReceipt = partyReceiptPaymentVoucherLines({ kind: 'receipt', mode: 'cheque', amountPaise: 100 });
+  assert.deepEqual(chequeReceipt.lines, [
+    { account: ACC.CHEQUES_IN_HAND, debit: 100, credit: 0 },
+    { account: ACC.DEBTORS, debit: 0, credit: 100 },
+  ]);
   assert.throws(() => partyReceiptPaymentVoucherLines({ kind: 'transfer', mode: 'cash', amountPaise: 100 }), UnbalancedVoucher);
 });

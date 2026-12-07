@@ -9,6 +9,7 @@ import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.async
@@ -151,7 +152,7 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
                 Sections.row(
                     rows,
                     R.drawable.ic_nav_books,
-                    displayName(party.name),
+                    masterRecordName(party.name),
                     subtitle,
                     formatPaise(report.balances[party.id] ?: 0L),
                 ) { shell.openPartyLedger(party.id) }

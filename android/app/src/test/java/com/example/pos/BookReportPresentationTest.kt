@@ -4,6 +4,7 @@ import com.example.pos.ui.shell.BookReportKind
 import com.example.pos.ui.shell.BookReportPresentation
 import com.example.pos.ui.shell.ReportPeriod
 import com.example.pos.ui.shell.ReportValue
+import com.example.pos.ui.shell.StatusTone
 import com.example.pos.ui.shell.StockReportShortcutPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,14 +30,22 @@ class BookReportPresentationTest {
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
         assertEquals("/reports/bank-register?from=2026-04-01&to=2026-04-30", BookReportKind.BANK_REGISTER.path(range))
         assertEquals("/reports/expense-summary?from=2026-04-01&to=2026-04-30", BookReportKind.EXPENSE_SUMMARY.path(range))
+        assertEquals(
+            "/reports/expense-transactions?from=2026-04-01&to=2026-04-30&limit=500",
+            BookReportKind.EXPENSE_TRANSACTIONS.path(range),
+        )
+        assertEquals("/reports/order-transactions?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.ORDER_TRANSACTIONS.path(range))
+        assertEquals("/reports/order-items?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.ORDER_ITEMS.path(range))
         assertEquals("/reports/loan-summary", BookReportKind.LOAN_SUMMARY.path(null))
         assertEquals("/reports/fixed-asset-register", BookReportKind.FIXED_ASSET_REGISTER.path(null))
         assertEquals("/reports/stock?filter=low_stock", BookReportKind.LOW_STOCK.path(null))
         assertEquals("/reports/stock?view=categories", BookReportKind.STOCK_CATEGORY_SUMMARY.path(null))
         assertEquals("/reports/item-activity?from=2026-04-01&to=2026-04-30", BookReportKind.ITEM_ACTIVITY.path(range))
         assertEquals("/reports/item-party-activity?from=2026-04-01&to=2026-04-30", BookReportKind.ITEM_PARTY_ACTIVITY.path(range))
+        assertEquals("/reports/item-party-activity?from=2026-04-01&to=2026-04-30&party_id=42", BookReportKind.ITEM_PARTY_ACTIVITY.path(range, partyId = 42))
         assertEquals("/reports/item-activity?from=2026-04-01&to=2026-04-30", BookReportKind.ITEM_CATEGORY_ACTIVITY.path(range))
         assertEquals("/reports/stock-transfers?from=2026-04-01&to=2026-04-30", BookReportKind.STOCK_TRANSFERS.path(range))
+        assertEquals("/reports/party-trade-summary?from=2026-04-01&to=2026-04-30", BookReportKind.PARTY_TRADE_SUMMARY.path(range))
         assertEquals("/reports/stock?as_of=2026-04-30&filter=low_stock", BookReportKind.LOW_STOCK.path(ReportPeriod.AsOf("2026-04-30")))
         assertEquals("/reports/stock?from=2026-04-01&to=2026-04-30", BookReportKind.STOCK_DETAIL.path(range))
     }
@@ -74,6 +83,35 @@ class BookReportPresentationTest {
     }
 
     @Test
+    fun orderReportsUseServerPaiseAndExposeNonPostingStatusAndPaging() {
+        val orders = BookReportPresentation.fromResponse(
+            BookReportKind.ORDER_TRANSACTIONS,
+            mapOf("orders" to listOf(mapOf(
+                "id" to "order-1", "client_ref" to "ORDER-1", "order_type" to "sale",
+                "order_date" to "2026-12-08", "party_name" to "acme stores", "status" to "open",
+                "subtotal_paise" to 101,
+            )), "has_more" to true),
+        )!!
+        assertTrue(orders.hasMore)
+        assertEquals(BigDecimal("1.01"), (orders.sections.single().rows.single().fields.single().value as ReportValue.Rupees).value)
+        assertEquals(ReportValue.Status(R.string.report_status_open, StatusTone.WARNING), orders.sections.single().rows.single().metadata.last())
+        assertEquals(R.string.report_order_non_posting_notice, orders.notice)
+
+        val items = BookReportPresentation.fromResponse(
+            BookReportKind.ORDER_ITEMS,
+            mapOf("items" to listOf(mapOf(
+                "order_id" to "order-1", "order_ref" to "ORDER-1", "order_type" to "sale",
+                "order_date" to "2026-12-08", "status" to "open", "party_name" to "acme stores",
+                "product_name" to "bolt", "quantity" to 1.333, "unit" to "PCS",
+                "unit_price_paise" to 101, "line_subtotal_paise" to 135,
+            )), "has_more" to false),
+        )!!
+        assertFalse(items.hasMore)
+        assertEquals(3, items.sections.single().rows.single().fields.size)
+        assertEquals(BigDecimal("1.35"), (items.sections.single().rows.single().fields.last().value as ReportValue.Rupees).value)
+    }
+
+    @Test
     fun itemPartyReportShowsPartyAndNetMovement() {
         val report = build(BookReportKind.ITEM_PARTY_ACTIVITY, mapOf(
             "from" to "2026-04-01", "to" to "2026-04-30",
@@ -92,6 +130,64 @@ class BookReportPresentationTest {
     }
 
     @Test
+    fun partyTradeSummaryShowsLinkedAndUnlinkedSalesAndPurchases() {
+        val report = build(BookReportKind.PARTY_TRADE_SUMMARY, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "sales" to mapOf(
+                "parties" to listOf(
+                    mapOf("party_id" to 4, "party_name" to "Corner Shop", "gross_paise" to 10000,
+                        "returns_paise" to 1000, "net_paise" to 9000, "document_count" to 1, "return_count" to 1),
+                    mapOf("party_id" to null, "party_name" to null, "gross_paise" to 2000,
+                        "returns_paise" to 0, "net_paise" to 2000, "document_count" to 1, "return_count" to 0),
+                ),
+                "groups" to listOf(mapOf("party_group_id" to null, "party_group_name" to null, "gross_paise" to 2000, "returns_paise" to 0, "net_paise" to 2000, "document_count" to 1, "return_count" to 0)),
+                "totals" to mapOf("gross_paise" to 12000, "returns_paise" to 1000, "net_paise" to 11000),
+            ),
+            "purchases" to mapOf(
+                "parties" to listOf(mapOf("party_id" to 8, "party_name" to "Tea Supplier", "gross_paise" to 8000,
+                    "returns_paise" to 500, "net_paise" to 7500, "document_count" to 1, "return_count" to 1)),
+                "groups" to listOf(mapOf("party_group_id" to null, "party_group_name" to null, "gross_paise" to 8000, "returns_paise" to 500, "net_paise" to 7500, "document_count" to 1, "return_count" to 1)),
+                "totals" to mapOf("gross_paise" to 8000, "returns_paise" to 500, "net_paise" to 7500),
+            ),
+        ))
+
+        assertEquals(2, report.sections[0].rows.size)
+        assertEquals(ReportValue.Text("Corner Shop"), report.sections[0].rows[0].title)
+        assertEquals(ReportValue.Label(R.string.report_unlinked_sales), report.sections[0].rows[1].title)
+        assertEquals(ReportValue.Rupees(BigDecimal("90.00")), report.sections[0].rows[0].fields[2].value)
+        assertEquals(ReportValue.Text("Tea Supplier"), report.sections[1].rows.single().title)
+        assertEquals(ReportValue.Rupees(BigDecimal("75.00")), report.sections[1].rows.single().fields[2].value)
+        assertEquals(ReportValue.Label(R.string.report_no_party_group), report.sections[2].rows.single().title)
+        assertEquals(ReportValue.ofPaise(20), report.sections[2].rows.single().fields.last().value)
+        assertEquals(R.string.report_party_trade_basis, report.notice)
+        assertFalse(report.isEmpty)
+    }
+
+    @Test
+    fun partyProfitabilityShowsRecordedGrossMarginAndSupplierVolumeWithDisclosure() {
+        val report = build(BookReportKind.PARTY_PROFITABILITY, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "sales" to mapOf(
+                "parties" to listOf(mapOf(
+                    "party_name" to "Corner Shop", "net_revenue_paise" to 9000,
+                    "net_cogs_paise" to 4500, "gross_profit_paise" to 4500,
+                )),
+                "totals" to mapOf("gross_profit_paise" to 4500),
+            ),
+            "purchases" to mapOf(
+                "parties" to listOf(mapOf("party_name" to "Tea Supplier", "net_paise" to 7500)),
+                "totals" to mapOf("net_paise" to 7500),
+            ),
+        ))
+        assertEquals(ReportValue.ofPaise(4500), report.metrics[0].value)
+        assertEquals(ReportValue.Text("Corner Shop"), report.sections[0].rows.single().title)
+        assertEquals(ReportValue.ofPaise(4500), report.sections[0].rows.single().fields.last().value)
+        assertEquals(ReportValue.Text("Tea Supplier"), report.sections[1].rows.single().title)
+        assertEquals(ReportValue.ofPaise(7500), report.sections[1].rows.single().fields.single().value)
+        assertEquals(R.string.report_party_profitability_basis, report.notice)
+    }
+
+    @Test
     fun expenseSummaryUsesServerCategoryTotalsWithoutRecalculatingAmounts() {
         val report = build(BookReportKind.EXPENSE_SUMMARY, mapOf(
             "from" to "2026-04-01", "to" to "2026-04-30",
@@ -103,6 +199,26 @@ class BookReportPresentationTest {
         assertEquals(2, report.metrics.size)
         assertEquals(1, report.sections.single().rows.size)
         assertEquals(ReportValue.ofPaise(125_000), report.sections.single().rows.single().fields.single().value)
+    }
+
+    @Test
+    fun expenseTransactionReportShowsServerRowsAndDisclosesTruncation() {
+        val report = build(BookReportKind.EXPENSE_TRANSACTIONS, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "transactions" to listOf(mapOf(
+                "id" to 7, "expense_category_id" to 2, "category_name" to "Rent",
+                "amount_paise" to 12_345, "mode" to "cash", "txn_date" to "2026-04-10",
+                "narration" to "Shop rent", "client_ref" to "rent-7",
+            )),
+            "limit" to 500, "offset" to 0, "has_more" to true,
+        ))
+        val row = report.sections.single().rows.single()
+
+        assertEquals(ReportValue.Date("2026-04-10"), row.title)
+        assertEquals(listOf(ReportValue.Text("Rent"), ReportValue.Text("Cash")), row.metadata)
+        assertEquals(ReportValue.ofPaise(12_345), row.fields.last().value)
+        assertEquals(R.string.report_expense_transactions_more_notice, report.notice)
+        assertTrue(report.hasMore)
     }
 
     @Test

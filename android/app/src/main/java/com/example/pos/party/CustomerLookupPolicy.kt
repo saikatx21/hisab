@@ -14,4 +14,22 @@ object CustomerLookupPolicy {
 
     fun isCurrentSession(selectedSession: String?, currentSession: String?): Boolean =
         !selectedSession.isNullOrBlank() && selectedSession == currentSession
+
+    /** Compare captured local UI scope, allowing unchanged unauthenticated device state. */
+    fun isUnchangedScope(
+        selectedCompany: String?,
+        selectedSession: String?,
+        currentCompany: String?,
+        currentSession: String?,
+    ): Boolean = selectedCompany == currentCompany && selectedSession == currentSession
+
+    /** A server response is displayable only while both its tenant and login remain active. */
+    fun isCurrentScope(
+        selectedCompany: String?,
+        selectedSession: String?,
+        currentCompany: String?,
+        currentSession: String?,
+    ): Boolean =
+        !selectedCompany.isNullOrBlank() && selectedCompany == currentCompany &&
+            isCurrentSession(selectedSession, currentSession)
 }

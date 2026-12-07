@@ -13,6 +13,7 @@ import com.example.pos.net.PosApi
 import com.example.pos.party.PartyPolicy
 import com.example.pos.search.GlobalSearchPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -184,7 +185,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
             )
         } else {
             matchedItems.take(MAX_RESULTS).forEach { item ->
-                Sections.row(itemsSection, R.drawable.ic_nav_stock, displayName(item.name), item.code) {
+                Sections.row(itemsSection, R.drawable.ic_nav_stock, masterRecordName(item.name), item.code) {
                     shell.openItemDetails(item)
                 }
             }
@@ -209,7 +210,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                     getString(R.string.search_load_failed_body),
                 ) { load() }
                 matchedParties.take(MAX_RESULTS).forEach { party ->
-                    Sections.row(partiesSection, R.drawable.ic_lock, displayName(party.name), party.code) {
+                    Sections.row(partiesSection, R.drawable.ic_lock, masterRecordName(party.name), party.code) {
                         shell.openPartyDetails(party)
                     }
                 }
@@ -219,7 +220,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                 getString(R.string.search_no_matches_title), getString(R.string.search_no_matches_body),
             )
             else -> matchedParties.take(MAX_RESULTS).forEach { party ->
-                Sections.row(partiesSection, R.drawable.ic_lock, displayName(party.name), party.code) {
+                Sections.row(partiesSection, R.drawable.ic_lock, masterRecordName(party.name), party.code) {
                     shell.openPartyDetails(party)
                 }
             }

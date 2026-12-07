@@ -35,9 +35,12 @@ const migrations = [
   '0016_service_wip.sql',
   '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql',
+  '0019_parties.sql', '0020_party_transactions.sql', '0021_party_invoices.sql',
+  '0022_stock_adjustments.sql', '0023_party_groups.sql',
   '0024_companies.sql',
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0039_new_ledger_accounts.sql', '0040_locations.sql', '0049_import_template_fields.sql',
   '0037_remove_global_username_unique.sql',
   '0053_company_purge_immutable_guard.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));

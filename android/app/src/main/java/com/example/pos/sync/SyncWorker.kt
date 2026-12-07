@@ -12,6 +12,7 @@ import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
 import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
+import com.example.pos.payment.ChequePayloadCipher
 
 /**
  * Drains the offline sale queue to the POS API.
@@ -32,8 +33,14 @@ class SyncWorker(context: Context, params: WorkerParameters) :
 
         for (sale in dao.pendingSales()) {
             try {
-                if (PosApi.pushSale(sale)) dao.markSynced(sale.clientRef)
+                val uploadSale = sale.paymentsJson?.takeIf { it.startsWith("enc:v1:") }?.let { encrypted ->
+                    sale.copy(paymentsJson = ChequePayloadCipher.decrypt(encrypted))
+                } ?: sale
+                if (PosApi.pushSale(uploadSale)) dao.markSynced(sale.clientRef)
                 else deferred = true                        // 5xx: try again later
+            } catch (e: ChequePayloadCipher.PayloadException) {
+                Log.e(TAG, "encrypted cheque details unavailable, sale needs attention: " + sale.clientRef, e)
+                dao.markFailed(sale.clientRef)
             } catch (e: PosApi.PermanentRejection) {
                 // Server will never accept this row (bad token, rejected
                 // payload). Take it out of the retry loop so one bad sale

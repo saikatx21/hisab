@@ -516,6 +516,157 @@ export async function reportPurchaseRegister(db, options = {}) {
 }
 
 /**
+ * Read-only sales and purchase totals grouped only by saved party links.
+ * Unlinked historical documents remain in explicit unlinked buckets; supplier
+ * names are never matched to party masters at report time.
+ */
+export async function reportPartyTradeSummary(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) {
+    throw new Error('company scope is required for party trade reports');
+  }
+  const period = await reportPeriod(db, options);
+  const salesResult = await db.prepare(`
+    WITH documents AS (
+      SELECT s.party_id, s.total_paise AS gross_paise, 0 AS returns_paise,
+             1 AS document_count, 0 AS return_count
+        FROM sales s
+       WHERE s.company_id = ? AND s.sold_at >= ? AND s.sold_at < ?
+      UNION ALL
+      SELECT s.party_id, 0 AS gross_paise, cn.total_paise AS returns_paise,
+             0 AS document_count, 1 AS return_count
+        FROM credit_notes cn
+        JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id
+       WHERE cn.company_id = ? AND cn.note_date >= ? AND cn.note_date < ?
+    )
+    SELECT d.party_id, p.name AS party_name,
+           pg.id AS party_group_id, pg.name AS party_group_name,
+           COALESCE(SUM(d.gross_paise), 0) AS gross_paise,
+           COALESCE(SUM(d.returns_paise), 0) AS returns_paise,
+           COALESCE(SUM(d.document_count), 0) AS document_count,
+           COALESCE(SUM(d.return_count), 0) AS return_count
+      FROM documents d
+      LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = ?
+      LEFT JOIN party_groups pg ON pg.id = p.group_id AND pg.company_id = p.company_id
+     GROUP BY d.party_id, p.name, pg.id, pg.name
+     ORDER BY (SUM(d.gross_paise) - SUM(d.returns_paise)) DESC,
+              p.name COLLATE NOCASE, d.party_id
+  `).bind(
+    companyId, period.from_utc, period.to_exclusive_utc,
+    companyId, period.from_utc, period.to_exclusive_utc, companyId,
+  ).all();
+  const purchaseResult = await db.prepare(`
+    WITH documents AS (
+      SELECT p.party_id, p.total_paise AS gross_paise, 0 AS returns_paise,
+             1 AS document_count, 0 AS return_count
+        FROM purchases p
+       WHERE p.company_id = ? AND p.invoice_date >= ? AND p.invoice_date < ?
+      UNION ALL
+      SELECT p.party_id, 0 AS gross_paise, dn.total_paise AS returns_paise,
+             0 AS document_count, 1 AS return_count
+        FROM purchase_debit_notes dn
+        JOIN purchases p ON p.id = dn.purchase_id AND p.company_id = dn.company_id
+       WHERE dn.company_id = ? AND dn.note_date >= ? AND dn.note_date < ?
+    )
+    SELECT d.party_id, p.name AS party_name,
+           pg.id AS party_group_id, pg.name AS party_group_name,
+           COALESCE(SUM(d.gross_paise), 0) AS gross_paise,
+           COALESCE(SUM(d.returns_paise), 0) AS returns_paise,
+           COALESCE(SUM(d.document_count), 0) AS document_count,
+           COALESCE(SUM(d.return_count), 0) AS return_count
+      FROM documents d
+      LEFT JOIN parties p ON p.id = d.party_id AND p.company_id = ?
+      LEFT JOIN party_groups pg ON pg.id = p.group_id AND pg.company_id = p.company_id
+     GROUP BY d.party_id, p.name, pg.id, pg.name
+     ORDER BY (SUM(d.gross_paise) - SUM(d.returns_paise)) DESC,
+              p.name COLLATE NOCASE, d.party_id
+  `).bind(
+    companyId, period.from_utc, period.to_exclusive_utc,
+    companyId, period.from_utc, period.to_exclusive_utc, companyId,
+  ).all();
+
+  const safePaise = value => {
+    const amount = Number(value ?? 0);
+    if (!Number.isSafeInteger(amount)) throw new Error('party trade report amount exceeds safe paise range');
+    return amount;
+  };
+  const safeCount = value => {
+    const count = Number(value ?? 0);
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error('party trade report count is invalid');
+    return count;
+  };
+  const rows = results => results.map(row => {
+    const grossPaise = safePaise(row.gross_paise);
+    const returnsPaise = safePaise(row.returns_paise);
+    const netPaise = safePaise(grossPaise - returnsPaise);
+    return {
+      party_id: row.party_id == null ? null : safeCount(row.party_id),
+      party_name: row.party_name ?? null,
+      party_group_id: row.party_group_id == null ? null : safeCount(row.party_group_id),
+      party_group_name: row.party_group_name ?? null,
+      gross_paise: grossPaise,
+      returns_paise: returnsPaise,
+      net_paise: netPaise,
+      document_count: safeCount(row.document_count),
+      return_count: safeCount(row.return_count),
+    };
+  });
+  const totals = entries => {
+    const sumSafe = key => entries.reduce((sum, entry) => safePaise(sum + entry[key]), 0);
+    return {
+      gross_paise: sumSafe('gross_paise'),
+      returns_paise: sumSafe('returns_paise'),
+      net_paise: sumSafe('net_paise'),
+      document_count: entries.reduce((sum, entry) => safeCount(sum + entry.document_count), 0),
+      return_count: entries.reduce((sum, entry) => safeCount(sum + entry.return_count), 0),
+    };
+  };
+  const sales = rows(salesResult.results);
+  const purchases = rows(purchaseResult.results);
+  const groups = entries => {
+    const grouped = new Map();
+    for (const entry of entries) {
+      const key = entry.party_group_id == null ? 'none' : String(entry.party_group_id);
+      let group = grouped.get(key);
+      if (!group) {
+        group = { party_group_id: entry.party_group_id, party_group_name: entry.party_group_name,
+          gross_paise: 0, returns_paise: 0, net_paise: 0, document_count: 0, return_count: 0 };
+        grouped.set(key, group);
+      }
+      for (const field of ['gross_paise', 'returns_paise', 'net_paise']) group[field] = safePaise(group[field] + entry[field]);
+      for (const field of ['document_count', 'return_count']) group[field] = safeCount(group[field] + entry[field]);
+    }
+    return [...grouped.values()].sort((a,b) => (b.net_paise-a.net_paise) || (a.party_group_name ?? '').localeCompare(b.party_group_name ?? ''));
+  };
+  return {
+    ...reportMeta(period),
+    sales: { parties: sales, groups: groups(sales), totals: totals(sales) },
+    purchases: { parties: purchases, groups: groups(purchases), totals: totals(purchases) },
+  };
+}
+
+/**
+ * Party profitability from saved invoice taxable values and posted FIFO COGS.
+ * Returns follow their note dates. This is gross margin, not net P&L or allocation of overhead.
+ */
+export async function reportPartyProfitability(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) throw new Error('company scope is required for party profitability');
+  const period = await reportPeriod(db, options);
+  const sales = await db.prepare('SELECT s.party_id, pt.name AS party_name, COALESCE(SUM(sl.taxable_paise), 0) AS revenue_paise, COALESCE(SUM(ca.cost_paise), 0) AS cogs_paise, COUNT(DISTINCT s.client_ref) AS invoice_count FROM sales s JOIN sale_lines sl ON sl.sale_ref = s.client_ref AND sl.company_id = s.company_id LEFT JOIN (SELECT sale_line_id, SUM(cost_paise) AS cost_paise FROM cogs_allocations GROUP BY sale_line_id) ca ON ca.sale_line_id = sl.id LEFT JOIN parties pt ON pt.id = s.party_id AND pt.company_id = s.company_id WHERE s.company_id = ? AND s.sold_at >= ? AND s.sold_at < ? GROUP BY s.party_id, pt.name ORDER BY SUM(sl.taxable_paise) DESC, pt.name COLLATE NOCASE, s.party_id').bind(companyId, period.from_utc, period.to_exclusive_utc).all();
+  const returns = await db.prepare('SELECT s.party_id, pt.name AS party_name, COALESCE(SUM(cnl.taxable_paise), 0) AS returned_revenue_paise, COALESCE(SUM(cnl.cogs_reversed_paise), 0) AS cogs_reversed_paise, COUNT(DISTINCT cn.client_ref) AS credit_note_count FROM credit_notes cn JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id JOIN credit_note_lines cnl ON cnl.note_ref = cn.client_ref LEFT JOIN parties pt ON pt.id = s.party_id AND pt.company_id = s.company_id WHERE cn.company_id = ? AND cn.note_date >= ? AND cn.note_date < ? GROUP BY s.party_id, pt.name').bind(companyId, period.from_utc, period.to_exclusive_utc).all();
+  const trade = await reportPartyTradeSummary(db, { ...options, companyId });
+  const safe = value => { const amount = Number(value ?? 0); if (!Number.isSafeInteger(amount)) throw new Error('party profitability amount exceeds safe paise range'); return amount; };
+  const safeCount = value => { const count = Number(value ?? 0); if (!Number.isSafeInteger(count) || count < 0) throw new Error('party profitability count is invalid'); return count; };
+  const grouped = new Map();
+  const entry = (id, name) => { const key = id == null ? 'none' : String(id); if (!grouped.has(key)) grouped.set(key, { party_id: id == null ? null : safeCount(id), party_name: name ?? null, revenue_paise: 0, returned_revenue_paise: 0, net_revenue_paise: 0, cogs_paise: 0, cogs_reversed_paise: 0, net_cogs_paise: 0, gross_profit_paise: 0, invoice_count: 0, credit_note_count: 0 }); return grouped.get(key); };
+  for (const row of sales.results) { const r = entry(row.party_id, row.party_name); r.revenue_paise = safe(r.revenue_paise + safe(row.revenue_paise)); r.cogs_paise = safe(r.cogs_paise + safe(row.cogs_paise)); r.invoice_count = safeCount(r.invoice_count + safeCount(row.invoice_count)); }
+  for (const row of returns.results) { const r = entry(row.party_id, row.party_name); r.returned_revenue_paise = safe(r.returned_revenue_paise + safe(row.returned_revenue_paise)); r.cogs_reversed_paise = safe(r.cogs_reversed_paise + safe(row.cogs_reversed_paise)); r.credit_note_count = safeCount(r.credit_note_count + safeCount(row.credit_note_count)); }
+  const salesRows = [...grouped.values()].map(r => ({ ...r, net_revenue_paise: safe(r.revenue_paise - r.returned_revenue_paise), net_cogs_paise: safe(r.cogs_paise - r.cogs_reversed_paise), gross_profit_paise: safe((r.revenue_paise - r.returned_revenue_paise) - (r.cogs_paise - r.cogs_reversed_paise)) })).sort((a, b) => (a.gross_profit_paise === b.gross_profit_paise ? (a.party_name ?? '').localeCompare(b.party_name ?? '') : (a.gross_profit_paise < b.gross_profit_paise ? 1 : -1)));
+  const sum = key => salesRows.reduce((total, r) => safe(total + r[key]), 0);
+  return { ...reportMeta(period), sales: { parties: salesRows, totals: { revenue_paise: sum('revenue_paise'), returned_revenue_paise: sum('returned_revenue_paise'), net_revenue_paise: sum('net_revenue_paise'), cogs_paise: sum('cogs_paise'), cogs_reversed_paise: sum('cogs_reversed_paise'), net_cogs_paise: sum('net_cogs_paise'), gross_profit_paise: sum('gross_profit_paise') } }, purchases: trade.purchases };
+}
+/**
  * Item-wise sales, purchases and returns from the frozen document lines.
  * Amounts are the recorded taxable values; no current item price or tax rule
  * is reapplied. Gross profit uses posted FIFO COGS and recorded credit-note
@@ -623,6 +774,8 @@ export async function reportItemPartyActivity(db, options = {}) {
     : [period.from_utc, period.to_exclusive_utc, options.companyId];
   const productFilter = alias => options.productId ? ` AND ${alias}.product_id = ?` : '';
   const bindProduct = options.productId ? [options.productId] : [];
+  const partyFilter = alias => options.partyId == null ? '' : ` AND ${alias}.party_id = ?`;
+  const bindParty = options.partyId == null ? [] : [options.partyId];
   const records = [];
   const queries = [
     [`SELECT sl.product_id, sl.name AS item_name, s.party_id,
@@ -630,8 +783,8 @@ export async function reportItemPartyActivity(db, options = {}) {
              sl.qty, sl.taxable_paise AS amount_paise
         FROM sale_lines sl JOIN sales s ON s.client_ref = sl.sale_ref AND s.company_id = sl.company_id
         LEFT JOIN parties pt ON pt.id = s.party_id AND pt.company_id = s.company_id
-       WHERE s.sold_at >= ? AND s.sold_at < ?${companyFilter('s')}${productFilter('sl')}`,
-      options.companyId == null ? [...bindPeriod, ...bindProduct] : [...bindPeriod, ...bindProduct]],
+       WHERE s.sold_at >= ? AND s.sold_at < ?${companyFilter('s')}${productFilter('sl')}${partyFilter('s')}`,
+      [...bindPeriod, ...bindProduct, ...bindParty]],
     [`SELECT sl.product_id, sl.name AS item_name, s.party_id,
              COALESCE(pt.name, 'Unattributed') AS party_name, 'sale_return' AS event,
              cnl.qty, cnl.taxable_paise AS amount_paise
@@ -639,16 +792,16 @@ export async function reportItemPartyActivity(db, options = {}) {
         JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id
         JOIN sale_lines sl ON sl.id = cnl.sale_line_id AND sl.company_id = cn.company_id
         LEFT JOIN parties pt ON pt.id = s.party_id AND pt.company_id = s.company_id
-       WHERE cn.note_date >= ? AND cn.note_date < ?${companyFilter('cn')}${productFilter('sl')}`,
-      [...bindPeriod, ...bindProduct]],
+       WHERE cn.note_date >= ? AND cn.note_date < ?${companyFilter('cn')}${productFilter('sl')}${partyFilter('s')}`,
+      [...bindPeriod, ...bindProduct, ...bindParty]],
     [`SELECT pl.product_id, prod.name AS item_name, p.party_id,
              COALESCE(pt.name, 'Unattributed') AS party_name,
              'purchase' AS event, pl.qty, pl.taxable_paise AS amount_paise
         FROM purchase_lines pl JOIN purchases p ON p.id = pl.purchase_id
         JOIN products prod ON prod.id = pl.product_id AND prod.company_id = p.company_id
         LEFT JOIN parties pt ON pt.id = p.party_id AND pt.company_id = p.company_id
-       WHERE p.invoice_date >= ? AND p.invoice_date < ?${companyFilter('p')}${productFilter('pl')}`,
-      [...bindPeriod, ...bindProduct]],
+       WHERE p.invoice_date >= ? AND p.invoice_date < ?${companyFilter('p')}${productFilter('pl')}${partyFilter('p')}`,
+      [...bindPeriod, ...bindProduct, ...bindParty]],
     [`SELECT dnl.product_id, dnl.name AS item_name, p.party_id,
              COALESCE(pt.name, 'Unattributed') AS party_name,
              'purchase_return' AS event, dnl.qty, dnl.taxable_paise AS amount_paise
@@ -656,8 +809,8 @@ export async function reportItemPartyActivity(db, options = {}) {
         JOIN purchase_lines pl ON pl.id = dnl.purchase_line_id
         JOIN purchases p ON p.id = pl.purchase_id AND p.company_id = dn.company_id
         LEFT JOIN parties pt ON pt.id = p.party_id AND pt.company_id = p.company_id
-       WHERE dn.note_date >= ? AND dn.note_date < ?${companyFilter('dn')}${productFilter('pl')}`,
-      [...bindPeriod, ...bindProduct]],
+       WHERE dn.note_date >= ? AND dn.note_date < ?${companyFilter('dn')}${productFilter('pl')}${partyFilter('p')}`,
+      [...bindPeriod, ...bindProduct, ...bindParty]],
   ];
   for (const [sql, binds] of queries) {
     const { results } = await db.prepare(sql).bind(...binds).all();
@@ -944,11 +1097,18 @@ export async function reportBankRegister(db, options = {}) {
           AND COALESCE(s.business_date, s.sold_at) >= ?
           AND COALESCE(s.business_date, s.sold_at) < ?${company.replaceAll('company_id', 's.company_id')}`
     ).bind(...saleMovementBinds).first();
+    const chequeCompany = options.companyId == null ? '' : ' AND company_id = ?';
+    const chequeBinds = options.companyId == null
+      ? ['received', account.id, period.from, period.to_exclusive, 'cleared']
+      : ['received', account.id, period.from, period.to_exclusive, 'cleared', options.companyId];
+    const chequeMovement = await db.prepare(
+      'SELECT COALESCE(SUM(CASE WHEN direction = ? THEN amount_paise ELSE -amount_paise END), 0) AS net_paise, COUNT(*) AS txn_count FROM cheque_instruments WHERE bank_account_id = ? AND cleared_on >= ? AND cleared_on < ? AND status = ?' + chequeCompany
+    ).bind(...chequeBinds).first();
     rows.push({
       bank_account_id: account.id, account_name: account.account_name,
       bank_name: account.bank_name, is_active: account.is_active === 1,
-      net_movement_paise: money((movement?.net_paise ?? 0) + (saleMovement?.net_paise ?? 0)),
-      transaction_count: (movement?.txn_count ?? 0) + (saleMovement?.txn_count ?? 0),
+      net_movement_paise: money((movement?.net_paise ?? 0) + (saleMovement?.net_paise ?? 0) + (chequeMovement?.net_paise ?? 0)),
+      transaction_count: (movement?.txn_count ?? 0) + (saleMovement?.txn_count ?? 0) + (chequeMovement?.txn_count ?? 0),
     });
   }
   return { ...reportMeta(period), accounts: rows,
@@ -1011,6 +1171,37 @@ export async function reportExpenseSummary(db, options = {}) {
   return { ...reportMeta(period), categories: rows,
     total_expense_paise: sum(rows, 'total_paise'),
     other_income_paise: money(otherIncome?.total_paise) };
+}
+
+/** Paginated, company-scoped detail rows for the expense transaction report. */
+export async function reportExpenseTransactionRegister(db, options = {}) {
+  const period = await reportPeriod(db, options);
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  const company = options.companyId == null ? '' : ' AND et.company_id = ?';
+  const binds = options.companyId == null
+    ? [period.from_utc, period.to_exclusive_utc, limit + 1, offset]
+    : [period.from_utc, period.to_exclusive_utc, options.companyId, limit + 1, offset];
+  const { results } = await db.prepare(
+    `SELECT et.id, et.expense_category_id, ec.name AS category_name,
+            et.amount_paise, et.mode, et.txn_date, et.narration, et.client_ref
+       FROM expense_transactions et
+       JOIN expense_categories ec
+         ON ec.id = et.expense_category_id AND ec.company_id = et.company_id
+      WHERE et.txn_date >= ? AND et.txn_date < ?${company}
+      ORDER BY et.txn_date DESC, et.id DESC
+      LIMIT ? OFFSET ?`
+  ).bind(...binds).all();
+  return {
+    ...reportMeta(period),
+    transactions: results.slice(0, limit).map(row => ({
+      ...row,
+      amount_paise: money(row.amount_paise),
+    })),
+    limit,
+    offset,
+    has_more: results.length > limit,
+  };
 }
 
 /** Fixed-asset register: cost, accumulated depreciation, and net book value

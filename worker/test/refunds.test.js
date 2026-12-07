@@ -114,7 +114,7 @@ test('actual refund mode chooses cash, bank, card, upi or credit independently o
 });
 
 test('unknown, blank and missing refund modes are rejected rather than falling back to the original sale', () => {
-  for (const refundMode of [undefined, null, '', 'cheque', 'CASH', 'toString', 'constructor', '__proto__', ['cash']]) {
+  for (const refundMode of [undefined, null, '', 'CASH', 'toString', 'constructor', '__proto__', ['cash']]) {
     assert.throws(() => creditNoteVoucherLines({
       totalPaise: 100, goodsTaxablePaise: 100, serviceTaxablePaise: 0,
       cgstPaise: 0, sgstPaise: 0, igstPaise: 0, roundOffPaise: 0,

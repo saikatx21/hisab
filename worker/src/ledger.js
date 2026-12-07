@@ -16,12 +16,14 @@ import { divRound } from './gst.js';
 export const ACC = {
   CASH: '1000',
   BANK: '1010',
+  CHEQUES_IN_HAND: '1020',
   DEBTORS: '1100',
   STOCK: '1200',
   INPUT_CGST: '1300',
   INPUT_SGST: '1310',
   INPUT_IGST: '1320',
   CREDITORS: '2000',
+  CHEQUES_ISSUED: '2040',
   OUTPUT_CGST: '2100',
   OUTPUT_SGST: '2110',
   OUTPUT_IGST: '2120',
@@ -76,7 +78,7 @@ export const SETTLEMENT_ACCOUNTS = {
   credit: ACC.DEBTORS,   // unpaid: the customer owes us
 };
 
-export const PAYMENT_MODES = Object.keys(SETTLEMENT_ACCOUNTS);
+export const PAYMENT_MODES = [...Object.keys(SETTLEMENT_ACCOUNTS), 'cheque'];
 
 /**
  * Where the money lands for a given payment mode.
@@ -90,13 +92,18 @@ export const settlementAccount = mode => {
   return account;
 };
 
+const receiptSettlementAccount = mode =>
+  mode === 'cheque' ? ACC.CHEQUES_IN_HAND : settlementAccount(mode);
+const issueSettlementAccount = mode =>
+  mode === 'cheque' ? ACC.CHEQUES_ISSUED : settlementAccount(mode);
+
 export class UnbalancedVoucher extends Error {}
 
 const dr = (account, paise) => ({ account, debit: paise, credit: 0 });
 const cr = (account, paise) => ({ account, debit: 0, credit: paise });
 
 function saleSettlementLines(total, paymentMode, settlements) {
-  if (settlements === undefined) return [dr(settlementAccount(paymentMode), total)];
+  if (settlements === undefined) return [dr(receiptSettlementAccount(paymentMode), total)];
   if (!Array.isArray(settlements) || settlements.length === 0) {
     throw new UnbalancedVoucher('sale must have at least one settlement');
   }
@@ -113,7 +120,7 @@ function saleSettlementLines(total, paymentMode, settlements) {
     }
     seen.add(mode);
     settled += amountPaise;
-    return dr(settlementAccount(mode), amountPaise);
+    return dr(mode === 'cheque' ? ACC.CHEQUES_IN_HAND : settlementAccount(mode), amountPaise);
   });
 
   if (settled !== total) {
@@ -215,7 +222,7 @@ export function purchaseVoucherLines({ taxable, cgst, sgst, igst, total, payment
     dr(ACC.INPUT_CGST, cgst),
     dr(ACC.INPUT_SGST, sgst),
     dr(ACC.INPUT_IGST, igst),
-    cr(settlementAccount(paymentMode), total),
+    cr(issueSettlementAccount(paymentMode), total),
   ]);
 }
 
@@ -238,11 +245,11 @@ export function purchaseVoucherLines({ taxable, cgst, sgst, igst, total, payment
 export function advanceReceiptVoucherLines({
   receivedPaise, taxablePaise, cgst, sgst, igst, receiptMode,
 }) {
-  if (receiptMode !== 'cash' && receiptMode !== 'bank') {
+  if (receiptMode !== 'cash' && receiptMode !== 'bank' && receiptMode !== 'cheque') {
     throw new Error(`advance receipt mode must be cash or bank, got: ${receiptMode}`);
   }
   return buildVoucher([
-    dr(settlementAccount(receiptMode), receivedPaise),
+    dr(receiptSettlementAccount(receiptMode), receivedPaise),
     cr(ACC.ADVANCE_FROM_CUSTOMER, taxablePaise),
     cr(ACC.OUTPUT_CGST, cgst),
     cr(ACC.OUTPUT_SGST, sgst),
@@ -266,7 +273,7 @@ export function advanceReceiptVoucherLines({
  * for audit and reconciliation context, while the remittance advice controls
  * the amount posted.
  */
-export function tdsReceiptVoucherLines({ receivedPaise, tdsPaise, grossPaise }) {
+export function tdsReceiptVoucherLines({ receivedPaise, tdsPaise, grossPaise, mode = 'bank' }) {
   if (!Number.isSafeInteger(receivedPaise) || receivedPaise <= 0) {
     throw new UnbalancedVoucher('TDS receipt net amount must be positive');
   }
@@ -278,8 +285,11 @@ export function tdsReceiptVoucherLines({ receivedPaise, tdsPaise, grossPaise }) 
       receivedPaise + tdsPaise !== grossPaise) {
     throw new UnbalancedVoucher('TDS receipt amounts do not reconcile');
   }
+  if (mode !== 'bank' && mode !== 'cheque') {
+    throw new UnbalancedVoucher('TDS receipt mode must be bank or cheque');
+  }
   return buildVoucher([
-    dr(ACC.BANK, receivedPaise),
+    dr(receiptSettlementAccount(mode), receivedPaise),
     dr(ACC.TDS_RECEIVABLE, tdsPaise),
     cr(ACC.DEBTORS, grossPaise),
   ]);
@@ -518,7 +528,7 @@ export function partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise })
  * @param mode        'cash' | 'bank' | 'upi' | 'card'
  * @param amountPaise positive integer magnitude
  */
-const PARTY_SETTLEMENT_MODES = new Set(['cash', 'bank', 'upi', 'card']);
+const PARTY_SETTLEMENT_MODES = new Set(['cash', 'bank', 'upi', 'card', 'cheque']);
 
 export function partyReceiptPaymentVoucherLines({ kind, mode, amountPaise }) {
   if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
@@ -527,14 +537,29 @@ export function partyReceiptPaymentVoucherLines({ kind, mode, amountPaise }) {
   if (!PARTY_SETTLEMENT_MODES.has(mode)) {
     throw new UnbalancedVoucher(`unsupported party settlement mode: ${mode}`);
   }
-  const settlement = settlementAccount(mode); // cash -> Cash; bank/upi/card -> Bank
   if (kind === 'receipt') {
+    const settlement = receiptSettlementAccount(mode);
     return buildVoucher([dr(settlement, amountPaise), cr(ACC.DEBTORS, amountPaise)]);
   }
   if (kind === 'payment') {
+    const settlement = issueSettlementAccount(mode);
     return buildVoucher([dr(ACC.CREDITORS, amountPaise), cr(settlement, amountPaise)]);
   }
   throw new UnbalancedVoucher(`unknown party transaction kind: ${kind}`);
+}
+
+/** Move a pending cheque to/from the bank on its recorded clearance date. */
+export function chequeClearanceVoucherLines({ direction, amountPaise }) {
+  if (direction !== 'received' && direction !== 'issued') {
+    throw new UnbalancedVoucher('unknown cheque direction: ' + direction);
+  }
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('cheque clearance amount must be a positive integer in paise');
+  }
+  return buildVoucher(direction === 'received'
+    ? [dr(ACC.BANK, amountPaise), cr(ACC.CHEQUES_IN_HAND, amountPaise)]
+    : [dr(ACC.CHEQUES_ISSUED, amountPaise), cr(ACC.BANK, amountPaise)]
+  );
 }
 
 /**
@@ -588,7 +613,7 @@ export function loanDisbursementVoucherLines({ mode, principalPaise }) {
   if (!Number.isSafeInteger(principalPaise) || principalPaise <= 0) {
     throw new UnbalancedVoucher('loan principal must be a positive integer in paise');
   }
-  const settlement = settlementAccount(mode);
+  const settlement = receiptSettlementAccount(mode);
   return buildVoucher([dr(settlement, principalPaise), cr(ACC.LOANS_PAYABLE, principalPaise)]);
 }
 
@@ -616,7 +641,7 @@ export function loanPaymentVoucherLines({ mode, principalPaise, interestPaise })
   if (principalPaise + interestPaise <= 0) {
     throw new UnbalancedVoucher('loan payment must move a positive amount');
   }
-  const settlement = settlementAccount(mode);
+  const settlement = issueSettlementAccount(mode);
   return buildVoucher([
     dr(ACC.LOANS_PAYABLE, principalPaise),
     dr(ACC.INTEREST_EXPENSE, interestPaise),
@@ -640,7 +665,7 @@ export function expenseVoucherLines({ mode, categoryAccountCode, amountPaise }) 
   if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
     throw new UnbalancedVoucher('expense amount must be a positive integer in paise');
   }
-  const settlement = settlementAccount(mode);
+  const settlement = issueSettlementAccount(mode);
   return buildVoucher([dr(categoryAccountCode, amountPaise), cr(settlement, amountPaise)]);
 }
 
@@ -657,7 +682,7 @@ export function otherIncomeVoucherLines({ mode, amountPaise }) {
   if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
     throw new UnbalancedVoucher('other income amount must be a positive integer in paise');
   }
-  const settlement = settlementAccount(mode);
+  const settlement = receiptSettlementAccount(mode);
   return buildVoucher([dr(settlement, amountPaise), cr(ACC.OTHER_INCOME, amountPaise)]);
 }
 
@@ -673,7 +698,7 @@ export function fixedAssetPurchaseVoucherLines({ mode, costPaise }) {
   if (!Number.isSafeInteger(costPaise) || costPaise <= 0) {
     throw new UnbalancedVoucher('fixed asset cost must be a positive integer in paise');
   }
-  const settlement = settlementAccount(mode);
+  const settlement = issueSettlementAccount(mode);
   return buildVoucher([dr(ACC.FIXED_ASSETS, costPaise), cr(settlement, costPaise)]);
 }
 
@@ -720,7 +745,7 @@ export function vendorPaymentTdsVoucherLines({ mode, netPaise, tdsPaise, grossPa
   if (!Number.isSafeInteger(grossPaise) || grossPaise <= 0 || netPaise + tdsPaise !== grossPaise) {
     throw new UnbalancedVoucher('vendor payment amounts do not reconcile');
   }
-  const settlement = settlementAccount(mode);
+  const settlement = issueSettlementAccount(mode);
   return buildVoucher([
     dr(ACC.CREDITORS, grossPaise),
     cr(settlement, netPaise),
@@ -790,7 +815,7 @@ export function creditNoteVoucherLines({
   // Credit the account actually used for this refund. A card-origin sale
   // refunded in cash reduces Cash, not Bank; no fictitious transfer is needed.
   // Missing/unknown refund modes must fail, not fall back to the sale's mode.
-  lines.push(cr(settlementAccount(refundMode), totalPaise));
+  lines.push(cr(issueSettlementAccount(refundMode), totalPaise));
 
   // Revenue is debited.
   lines.push(dr(ACC.SALES, goodsTaxablePaise));

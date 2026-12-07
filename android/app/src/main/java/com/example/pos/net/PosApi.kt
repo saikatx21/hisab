@@ -103,6 +103,10 @@ object PosApi {
     /** The signed-in username, or null. */
     val currentUsername: String? get() = session?.username
 
+    /** Non-secret session identity for rejecting stale local UI reads. */
+    val currentSessionScopeId: String?
+        get() = session?.lookupId
+
     /** Server-authoritative company scope for the current account. */
     val currentCompanyId: String? get() = session?.companyId
 
@@ -927,11 +931,138 @@ object PosApi {
         val clientRef: String,
     )
 
+    data class BusinessOrderRecord(
+        val id: String,
+        val orderType: String,
+        val orderDate: String,
+        val deliveryDate: String?,
+        val status: String,
+        val partyId: Int,
+        val partyName: String,
+        val clientRef: String,
+        val subtotalPaise: Long,
+    )
+
+    data class BusinessOrderItemRecord(
+        val orderId: String,
+        val orderType: String,
+        val orderDate: String,
+        val status: String,
+        val partyName: String,
+        val productName: String,
+        val quantity: String,
+        val unit: String,
+        val unitPricePaise: Long,
+        val subtotalPaise: Long,
+    )
+
+    fun fetchBusinessOrders(limit: Int = 100): List<BusinessOrderRecord>? {
+        val body = fetchReport("/reports/order-transactions?limit=${limit.coerceIn(1, 500)}&offset=0") ?: return null
+        return runCatching {
+            val page = JSONObject(body)
+            val rows = page.getJSONArray("orders")
+            List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                BusinessOrderRecord(
+                    id = row.getString("id"),
+                    orderType = row.getString("order_type"),
+                    orderDate = row.getString("order_date"),
+                    deliveryDate = if (row.isNull("delivery_date")) null else row.optString("delivery_date"),
+                    status = row.getString("status"),
+                    partyId = row.getInt("party_id"),
+                    partyName = row.getString("party_name"),
+                    clientRef = row.getString("client_ref"),
+                    subtotalPaise = row.getLong("subtotal_paise"),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun cancelBusinessOrder(orderId: String): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (orderId.isBlank() || orderId.length > 128) return WriteResult.Rejected(400, "Order ID is invalid")
+        val id = java.net.URLEncoder.encode(orderId, "UTF-8").replace("+", "%20")
+        return sessionPost("/orders/$id/cancel", "{}")
+    }
+
+    /** Read the company-scoped non-posting sales/purchase order report. */
+    fun fetchBusinessOrderReport(
+        orderType: String? = null,
+        status: String? = null,
+        from: String? = null,
+        to: String? = null,
+        offset: Int = 0,
+    ): String? = fetchReport(orderReportPath("/reports/order-transactions", orderType, status, from, to, offset))
+
+    /** Read order lines; returned subtotals are pre-tax values from the Worker. */
+    fun fetchBusinessOrderItemReport(
+        orderType: String? = null,
+        status: String? = null,
+        from: String? = null,
+        to: String? = null,
+        offset: Int = 0,
+    ): String? = fetchReport(orderReportPath("/reports/order-items", orderType, status, from, to, offset))
+
+    private fun orderReportPath(
+        path: String,
+        orderType: String?,
+        status: String?,
+        from: String?,
+        to: String?,
+        offset: Int,
+    ): String {
+        val query = buildList {
+            orderType?.let { add("type=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+            status?.let { add("status=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+            from?.let { add("from=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+            to?.let { add("to=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+            add("limit=500")
+            add("offset=${offset.coerceAtLeast(0)}")
+        }.joinToString("&")
+        return "$path?$query"
+    }
+
+    /** Create a non-posting order through the audited, idempotent Worker route. */
+    fun createBusinessOrder(draft: com.example.pos.ui.shell.OrderDraft, clientRef: String): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (clientRef.isBlank() || clientRef.length > 128) return WriteResult.Rejected(400, "Order reference is invalid")
+        val body = JSONObject()
+            .put("order_type", draft.orderType)
+            .put("order_date", draft.orderDate)
+            .put("party_id", draft.partyId)
+            .put("client_ref", clientRef)
+            .put("lines", JSONArray().apply {
+                draft.lines.forEach { line ->
+                    val quantity = java.math.BigDecimal.valueOf(line.quantityMilli, 3)
+                        .stripTrailingZeros().toPlainString()
+                    put(JSONObject()
+                        .put("product_id", line.productId)
+                        .put("quantity", quantity)
+                        .put("unit_price_paise", line.unitPricePaise))
+                }
+            })
+            .apply { draft.deliveryDate?.let { put("delivery_date", it) } }
+        return sessionPost("/orders", body.toString())
+    }
+
     /** Read the company-scoped Other Income register; posting remains server-side. */
-    fun fetchOtherIncomeTransactions(): List<OtherIncomeTransaction>? {
+    fun fetchOtherIncomeTransactions(
+        limit: Int = 100,
+        offset: Int = 0,
+        from: String? = null,
+        to: String? = null,
+    ): List<OtherIncomeTransaction>? {
         val token = sessionToken ?: return null
+        val query = buildList {
+            add("limit=$limit")
+            add("offset=$offset")
+            from?.let { add("from=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+            to?.let { add("to=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+        }.joinToString("&")
         val request = Request.Builder()
-            .url("$BASE/other-income?limit=100")
+            .url("$BASE/other-income?$query")
             .header("Authorization", "Bearer $token")
             .build()
         return runCatching {
@@ -958,6 +1089,30 @@ object PosApi {
                 transactions
             }
         }.getOrNull()
+    }
+
+    fun recordOtherIncome(
+        amountPaise: Long,
+        date: String,
+        mode: String,
+        narration: String,
+        clientRef: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+    ): WriteResult {
+        if (amountPaise <= 0) return WriteResult.Rejected(400, "Amount must be positive")
+        if (mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
+        if (mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
+        val body = JSONObject()
+            .put("amount_paise", amountPaise)
+            .put("txn_date", date)
+            .put("mode", mode)
+            .put("narration", narration)
+            .put("client_ref", clientRef)
+        if (cheque != null) body.put("cheque", JSONObject()
+            .put("instrument_number", cheque.instrumentNumber)
+            .put("instrument_date", cheque.instrumentDate)
+            .put("bank_name", cheque.bankName))
+        return sessionPost("/other-income", body.toString())
     }
 
     /** Read company-scoped expense categories and transaction history. */
@@ -989,6 +1144,32 @@ object PosApi {
                 clientRef = row.optString("client_ref", ""),
             )
         }
+    }
+
+    fun recordExpenseTransaction(
+        categoryId: Long,
+        amountPaise: Long,
+        date: String,
+        mode: String,
+        narration: String,
+        clientRef: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+    ): WriteResult {
+        if (categoryId <= 0) return WriteResult.Rejected(400, "Expense category is required")
+        if (amountPaise <= 0) return WriteResult.Rejected(400, "Amount must be positive")
+        if (mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
+        if (mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
+        val body = JSONObject()
+            .put("amount_paise", amountPaise)
+            .put("txn_date", date)
+            .put("mode", mode)
+            .put("narration", narration)
+            .put("client_ref", clientRef)
+        if (cheque != null) body.put("cheque", JSONObject()
+            .put("instrument_number", cheque.instrumentNumber)
+            .put("instrument_date", cheque.instrumentDate)
+            .put("bank_name", cheque.bankName))
+        return sessionPost("/expense-categories/$categoryId/transactions", body.toString())
     }
 
     /** Read company-scoped fixed assets; no client depreciation is calculated. */
@@ -2156,7 +2337,27 @@ object PosApi {
         val phone: String?,
         val groupId: Int? = null,
         val lastTransactionDate: String? = null,
+        val networkLinked: Boolean = false,
     )
+
+    data class PartyReminderSettings(
+        val enabled: Boolean,
+        val firstAfterDays: Int?,
+        val repeatEveryDays: Int?,
+    )
+
+    data class PartyNetworkEntry(
+        val invitationId: String,
+        val status: String,
+        val expiresAt: String,
+        val partyId: Int,
+        val direction: String,
+        val code: String,
+        val name: String,
+        val partyType: String,
+    )
+
+    data class PartyNetworkInvite(val invitationId: String, val code: String, val expiresAt: String)
 
     data class PartyBalance(val party: Party, val outstandingPaise: Long)
 
@@ -2176,6 +2377,67 @@ object PosApi {
     )
 
     data class BankPaymentLinks(val upiAccountId: String?, val cardAccountId: String?)
+
+    data class ChequeInstrument(
+        val id: String,
+        val direction: String,
+        val sourceType: String,
+        val sourceRef: String,
+        val amountPaise: Long,
+        val instrumentLast4: String,
+        val bankName: String,
+        val instrumentDate: String,
+        val status: String,
+        val clearedOn: String?,
+        val bankAccountId: String?,
+    )
+
+    /** Admin-only, active-company cheque list; the API never returns full instrument numbers. */
+    fun fetchCheques(status: String? = null, direction: String? = null): List<ChequeInstrument>? {
+        if (!signedIn || !isAdmin) return null
+        val token = sessionToken ?: return null
+        val query = listOfNotNull(
+            status?.let { "status=$it" },
+            direction?.let { "direction=$it" },
+        ).joinToString("&").takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
+        val request = Request.Builder().url("$BASE/cheques$query")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rows = JSONArray(response.body?.string().orEmpty())
+                List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    ChequeInstrument(
+                        id = row.optString("id"),
+                        direction = row.optString("direction"),
+                        sourceType = row.optString("source_type"),
+                        sourceRef = row.optString("source_ref"),
+                        amountPaise = row.optLong("amount_paise"),
+                        instrumentLast4 = row.optString("instrument_last4"),
+                        bankName = row.optString("bank_name"),
+                        instrumentDate = row.optString("instrument_date"),
+                        status = row.optString("status"),
+                        clearedOn = row.optString("cleared_on").takeUnless { it == "null" || it.isBlank() },
+                        bankAccountId = row.optString("bank_account_id").takeUnless { it == "null" || it.isBlank() },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun clearCheque(id: String, bankAccountId: String, clearedOn: String): WriteResult {
+        if (!signedIn || !isAdmin) return WriteResult.Rejected(403, "Administrator access required")
+        if (id.isBlank() || bankAccountId.isBlank() || clearedOn.isBlank()) {
+            return WriteResult.Rejected(400, "Cheque, bank account, and clearance date are required")
+        }
+        val body = JSONObject()
+            .put("bank_account_id", bankAccountId)
+            .put("cleared_on", clearedOn)
+            .toString()
+        return sessionPost("/cheques/" + android.net.Uri.encode(id) + "/clear", body)
+    }
 
     data class BankAccountTransaction(
         val id: String,
@@ -2275,9 +2537,11 @@ object PosApi {
     fun createLoanAccount(
         lenderName: String, principalPaise: Long, annualRateBps: Int, tenureMonths: Int,
         date: String, mode: String, clientRef: String,
-    ): WriteResult = sessionPost(
-        "/loan-accounts",
-        JSONObject()
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+    ): WriteResult {
+        if (mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
+        if (mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
+        val body = JSONObject()
             .put("lender_name", lenderName.trim())
             .put("principal_paise", principalPaise)
             .put("annual_rate_bps", annualRateBps)
@@ -2285,15 +2549,21 @@ object PosApi {
             .put("started_on", date)
             .put("mode", mode)
             .put("client_ref", clientRef)
-            .toString(),
-    )
+        if (cheque != null) body.put("cheque", JSONObject()
+            .put("instrument_number", cheque.instrumentNumber)
+            .put("instrument_date", cheque.instrumentDate)
+            .put("bank_name", cheque.bankName))
+        return sessionPost("/loan-accounts", body.toString())
+    }
 
     fun createFixedAsset(
         name: String, category: String, costPaise: Long, usefulLifeYears: Int,
         date: String, mode: String, clientRef: String,
-    ): WriteResult = sessionPost(
-        "/fixed-assets",
-        JSONObject()
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+    ): WriteResult {
+        if (mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
+        if (mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
+        val body = JSONObject()
             .put("asset_name", name.trim())
             .put("category", category.trim())
             .put("cost_paise", costPaise)
@@ -2301,13 +2571,18 @@ object PosApi {
             .put("purchased_on", date)
             .put("mode", mode)
             .put("client_ref", clientRef)
-            .toString(),
-    )
+        if (cheque != null) body.put("cheque", JSONObject()
+            .put("instrument_number", cheque.instrumentNumber)
+            .put("instrument_date", cheque.instrumentDate)
+            .put("bank_name", cheque.bankName))
+        return sessionPost("/fixed-assets", body.toString())
+    }
 
     /** List parties (admin.all). Returns null on failure/not-signed-in. */
-    fun fetchParties(): List<Party>? {
+    fun fetchParties(activeOnly: Boolean = false): List<Party>? {
         val t = sessionToken ?: return null
-        val req = Request.Builder().url("$BASE/parties")
+        val path = if (activeOnly) "/parties?active=1" else "/parties"
+        val req = Request.Builder().url("$BASE$path")
             .header("Authorization", "Bearer $t").build()
         return runCatching {
             http.newCall(req).execute().use { res ->
@@ -2325,11 +2600,95 @@ object PosApi {
                         groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
                         lastTransactionDate = o.optString("last_transaction_date")
                             .takeUnless { it == "null" || it.isBlank() },
+                        networkLinked = o.optInt("network_linked", 0) == 1,
                     )
                 }
             }
         }.getOrNull()
     }
+
+    /** Read company-scoped reminder preferences; no reminder messages are sent by this API. */
+    fun fetchPartyReminderSettings(): PartyReminderSettings? {
+        val token = sessionToken ?: return null
+        val request = Request.Builder().url("$BASE/party-reminder-settings")
+            .header("Authorization", "Bearer $token").build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = JSONObject(response.body?.string().orEmpty())
+                PartyReminderSettings(
+                    enabled = body.optBoolean("enabled", false),
+                    firstAfterDays = if (body.isNull("first_after_days")) null else body.optInt("first_after_days"),
+                    repeatEveryDays = if (body.isNull("repeat_every_days")) null else body.optInt("repeat_every_days"),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun savePartyReminderSettings(settings: PartyReminderSettings): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = JSONObject()
+            .put("enabled", settings.enabled)
+            .put("first_after_days", settings.firstAfterDays ?: JSONObject.NULL)
+            .put("repeat_every_days", settings.repeatEveryDays ?: JSONObject.NULL)
+            .toString()
+        return sessionPost("/party-reminder-settings", body)
+    }
+
+    /** List only this company's local party rows in the invite-only network. */
+    fun fetchPartyNetwork(): List<PartyNetworkEntry>? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/party-network")
+            .header("Authorization", "Bearer $t").build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val rows = JSONArray(res.body?.string().orEmpty())
+                List(rows.length()) { i ->
+                    val row = rows.getJSONObject(i)
+                    PartyNetworkEntry(
+                        invitationId = row.getString("invitation_id"),
+                        status = row.getString("status"),
+                        expiresAt = row.getString("expires_at"),
+                        partyId = row.getInt("party_id"),
+                        direction = row.getString("direction"),
+                        code = row.getString("code"),
+                        name = row.getString("name"),
+                        partyType = row.getString("party_type"),
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun createPartyNetworkInvitation(partyId: Int): PartyNetworkInvite? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/party-network/invitations")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .post(JSONObject().put("party_id", partyId).toString().toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use null
+                val body = JSONObject(res.body?.string().orEmpty())
+                PartyNetworkInvite(
+                    invitationId = body.getString("invitation_id"),
+                    code = body.getString("invite_code"),
+                    expiresAt = body.getString("expires_at"),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun acceptPartyNetworkInvitation(code: String, partyId: Int): WriteResult =
+        sessionPost(
+            "/party-network/accept",
+            JSONObject().put("invite_code", code.trim()).put("party_id", partyId).toString(),
+        )
+
+    fun revokePartyNetworkInvitation(invitationId: String): WriteResult =
+        sessionPost("/party-network/invitations/$invitationId/revoke", "{}")
 
     /** Read server-calculated current debtor/creditor balances for dashboard drill-down. */
     fun fetchPartyBalances(partyType: String): List<PartyBalance>? {
@@ -2495,8 +2854,9 @@ object PosApi {
         date: String,
         clientRef: String,
         narration: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
     ): WriteResult = recordPartyTransaction(
-        "/parties/$partyId/receipts", mode, amountPaise, date, clientRef, narration,
+        "/parties/$partyId/receipts", mode, amountPaise, date, clientRef, narration, cheque,
     )
 
     fun recordPartyPayment(
@@ -2506,8 +2866,9 @@ object PosApi {
         date: String,
         clientRef: String,
         narration: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
     ): WriteResult = recordPartyTransaction(
-        "/parties/$partyId/payments", mode, amountPaise, date, clientRef, narration,
+        "/parties/$partyId/payments", mode, amountPaise, date, clientRef, narration, cheque,
     )
 
     private fun recordPartyTransaction(
@@ -2517,12 +2878,13 @@ object PosApi {
         date: String,
         clientRef: String,
         narration: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails?,
     ): WriteResult = sessionPost(
         path,
         com.example.pos.party.PartyTransactionPolicy.requestBody(
             if (path.endsWith("/receipts")) com.example.pos.party.PartyTransactionPolicy.Kind.RECEIPT
             else com.example.pos.party.PartyTransactionPolicy.Kind.PAYMENT,
-            mode, amountPaise, date, clientRef, narration,
+            mode, amountPaise, date, clientRef, narration, cheque,
         ),
     )
 

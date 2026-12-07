@@ -113,6 +113,35 @@ function fixture() {
       ('child-a', 'company-a', 'parent-a'), ('child-b', 'company-b', 'parent-b');
     COMMIT;
   `);
+  sqlite.exec(readFileSync(new URL('../migrations/0056_party_reminder_settings.sql', import.meta.url), 'utf8'));
+  sqlite.prepare('INSERT INTO party_reminder_settings (company_id, enabled, first_after_days, repeat_every_days, updated_by_user_id) VALUES (?, ?, ?, ?, ?)').run('company-a', 1, 10, 5, 'user-a');
+  sqlite.prepare('INSERT INTO party_reminder_settings (company_id, enabled, first_after_days, repeat_every_days) VALUES (?, ?, ?, ?)').run('company-b', 1, 7, 7);
+
+  sqlite.exec(readFileSync(new URL('../migrations/0058_cheque_instruments.sql', import.meta.url), 'utf8'));
+  sqlite.prepare('INSERT INTO cheque_instruments (id, company_id, direction, source_type, source_ref, amount_paise, instrument_number_enc, instrument_last4, instrument_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run('cheque-a', 'company-a', 'received', 'sale', 'sale-a', 500, 'cipher-a', '1234', '2026-12-07');
+  sqlite.prepare('INSERT INTO cheque_instruments (id, company_id, direction, source_type, source_ref, amount_paise, instrument_number_enc, instrument_last4, instrument_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run('cheque-b', 'company-b', 'issued', 'purchase', 'purchase-b', 700, 'cipher-b', '5678', '2026-12-07');
+
+  sqlite.exec(readFileSync(new URL('../migrations/0064_business_orders.sql', import.meta.url), 'utf8'));
+  sqlite.prepare('INSERT INTO parties (id, company_id, name) VALUES (?, ?, ?)').run('1', 'company-a', 'Order A');
+  sqlite.prepare('INSERT INTO parties (id, company_id, name) VALUES (?, ?, ?)').run('2', 'company-b', 'Order B');
+  const insertOrder = sqlite.prepare(`INSERT INTO business_orders
+    (id, company_id, order_type, party_id, order_date, subtotal_paise, client_ref, request_fingerprint)
+    VALUES (?, ?, 'sale', ?, '2026-12-07', 100, ?, '{}')`);
+  insertOrder.run('order-a', 'company-a', 1, 'order-a-ref');
+  insertOrder.run('order-b', 'company-b', 2, 'order-b-ref');
+  sqlite.prepare(`INSERT INTO business_order_lines
+    (company_id, order_id, line_no, product_id, product_name, unit, quantity_milli, unit_price_paise, line_subtotal_paise)
+    VALUES (?, ?, 1, ?, 'Bolt', 'PCS', 1000, 100, 100)`)
+    .run('company-a', 'order-a', 'item-a');
+  sqlite.prepare(`INSERT INTO business_order_lines
+    (company_id, order_id, line_no, product_id, product_name, unit, quantity_milli, unit_price_paise, line_subtotal_paise)
+    VALUES (?, ?, 1, ?, 'Bolt', 'PCS', 1000, 100, 100)`)
+    .run('company-b', 'order-b', 'item-b');
+  sqlite.prepare(`INSERT INTO business_order_events (id, company_id, order_id, event_type, detail)
+    VALUES (?, ?, ?, 'created', '')`).run('order-event-a', 'company-a', 'order-a');
+  sqlite.prepare(`INSERT INTO business_order_events (id, company_id, order_id, event_type, detail)
+    VALUES (?, ?, ?, 'created', '')`).run('order-event-b', 'company-b', 'order-b');
+
   sqlite.exec(readFileSync(new URL('../migrations/0053_company_purge_immutable_guard.sql', import.meta.url), 'utf8'));
 
   let requestCount = 0;
@@ -166,6 +195,11 @@ test('purges one company and dependent rows while preserving other tenants and s
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM e_invoice_events WHERE id = 1').get().n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM company_purge_permits').get().n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_reminder_settings WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM cheque_instruments WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_orders WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_order_lines WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_order_events WHERE company_id = ?').get('company-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM auth_users WHERE company_id = ?').get('company-a').n, 0);
 
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM companies WHERE id = ?').get('company-b').n, 1);
@@ -181,7 +215,12 @@ test('purges one company and dependent rows while preserving other tenants and s
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM e_invoice_events WHERE id = 2').get().n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM composite_child WHERE id = ?').get('child-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM composite_child WHERE id = ?').get('child-b').n, 1);
-  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-b').n, 2);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_reminder_settings WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM cheque_instruments WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_orders WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_order_lines WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_order_events WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM people WHERE id = ?').get('person-a').n, 1);
   assert.equal(db.requestCount, 2, 'purge should use one catalog query and one atomic delete batch');
 });

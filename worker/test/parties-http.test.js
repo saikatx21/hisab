@@ -35,6 +35,8 @@ const migrations = [
   '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql',
   '0019_parties.sql',
+  '0046_security.sql',
+  '0055_party_network_invites.sql',
   '0020_party_transactions.sql',
   '0021_party_invoices.sql',
   '0022_stock_adjustments.sql',

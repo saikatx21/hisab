@@ -9,6 +9,7 @@ import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.party.PartyDetailsPolicy
 import com.example.pos.party.PartyTransactionPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,13 +71,21 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     return@launch
                 }
                 val profile = Sections.section(b.pageBody, getString(R.string.parties_details_profile))
-                Sections.row(profile, null, displayName(partyName.ifBlank { ledger.party.name }), PartyDetailsPolicy.subtitle(partyType.ifBlank { ledger.party.partyType }, partyGstin, partyPhone))
+                Sections.row(profile, null, masterRecordName(partyName.ifBlank { ledger.party.name }), PartyDetailsPolicy.subtitle(partyType.ifBlank { ledger.party.partyType }, partyGstin, partyPhone))
                 Sections.row(
                     profile,
                     R.drawable.ic_nav_books,
                     getString(R.string.parties_details_title),
                     getString(R.string.parties_details_summary, PartyTransactionPolicy.formatPaise(ledger.outstandingPaise), ledger.asOf),
                 )
+                Sections.row(
+                    profile,
+                    R.drawable.ic_nav_books,
+                    getString(R.string.report_item_party_activity),
+                    getString(R.string.report_item_party_activity_hint),
+                ) {
+                    (activity as? ShellActivity)?.openPartyItemReport(partyId)
+                }
                 val aging = Sections.section(b.pageBody, getString(R.string.parties_details_aging))
                 Sections.row(aging, R.drawable.ic_nav_books, PartyDetailsPolicy.agingSummary(ledger.aging))
                 val entries = Sections.section(b.pageBody, getString(R.string.parties_details_statement))

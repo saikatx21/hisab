@@ -15,6 +15,7 @@ import com.example.pos.databinding.ItemCatalogRowBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 
 /** Read-only catalogue rows with opt-in multi-selection for availability actions. */
 class CatalogAdapter(
@@ -37,7 +38,7 @@ class CatalogAdapter(
         val item = getItem(position)
         val b = holder.binding
         val ctx = b.root.context
-        b.name.text = displayName(item.name)
+        b.name.text = masterRecordName(item.name)
         b.unitTag.text = displayName(item.unit)
         bindImage(b, item)
         b.itemId.text = ctx.getString(R.string.item_detail_id, item.id)
@@ -107,7 +108,7 @@ class CatalogAdapter(
         } else {
             b.photo.isVisible = false
             b.initial.isVisible = true
-            b.initial.text = displayName(item.name).take(1)
+            b.initial.text = masterRecordName(item.name).take(1)
         }
     }
 

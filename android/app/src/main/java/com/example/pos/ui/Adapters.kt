@@ -1,5 +1,6 @@
 package com.example.pos.ui
 
+import com.example.pos.ui.masterRecordName
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -48,7 +49,7 @@ class ProductAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val p = items[position]
         val b = holder.b
-        val name = displayName(p.name)
+        val name = masterRecordName(p.name)
 
         b.name.text = name
         b.price.text = formatMoney(p.pricePaise)
@@ -136,7 +137,7 @@ class ProductAdapter(
                 android.graphics.Color.HSVToColor(floatArrayOf(hue.toFloat(), 0.18f, 0.94f))
             )
             b.initial.setTextColor(ContextCompat.getColor(b.root.context, R.color.color_product_initial))
-            b.initial.text = displayName(p.name).split(" ").take(2)
+            b.initial.text = masterRecordName(p.name).split(" ").take(2)
                 .mapNotNull { it.firstOrNull()?.uppercase() }.joinToString("")
         }
     }
@@ -166,7 +167,7 @@ class CartAdapter(
     override fun onBindViewHolder(holder: VH, position: Int) {
         val l = lines[position]
         val b = holder.b
-        val name = displayName(l.product.name)
+        val name = masterRecordName(l.product.name)
 
         b.name.text = name
         b.qty.text = l.qty.toString()

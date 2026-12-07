@@ -51,6 +51,18 @@ test('company backup scopes every business table to the server company', async (
   assert.ok(backup.datasets.vouchers.every(row => row.company_id === 'tenant-a'));
   assert.ok(db.calls.filter(call => call.sql.includes('WHERE company_id = ?'))
     .every(call => call.binds[0] === 'tenant-a'));
+  for (const [table, parent] of [
+    ['purchase_debit_note_lines', 'purchase_debit_notes'],
+    ['purchase_return_allocations', 'purchase_debit_notes'],
+    ['service_invoice_lines', 'service_invoices'],
+    ['tds_reconciliation_event_lines', 'tds_reconciliation_events'],
+  ]) {
+    const call = db.calls.find(entry => entry.sql.includes(`FROM ${table} `));
+    assert.ok(call, `${table} is read`);
+    assert.match(call.sql, new RegExp(`JOIN ${parent}`));
+    assert.match(call.sql, /company_id = \?/);
+    assert.deepEqual(call.binds, ['tenant-a']);
+  }
   for (const table of ['users', 'auth_users', 'auth_sessions', 'api_keys', 'people', 'otp_challenges', 'audit_log']) {
     assert.ok(!(table in backup.datasets));
   }

@@ -35,6 +35,8 @@ const migrations = [
   '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql',
   '0019_parties.sql',
+  '0046_security.sql',
+  '0055_party_network_invites.sql',
   '0020_party_transactions.sql',
   '0021_party_invoices.sql',
   '0022_stock_adjustments.sql',
@@ -52,10 +54,15 @@ function fixture(t) {
   for (const sql of migrations) sqlite.exec(sql);
   t.after(() => sqlite.close());
 
+  const metrics = { partyNameLookups: 0, itemNameLookups: 0 };
   function statement(sql, params = []) {
     return {
       bind: (...values) => statement(sql, values),
-      async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+      async all() {
+        if (sql.includes('lower(trim(name))') && sql.includes('FROM parties')) metrics.partyNameLookups++;
+        if (sql.includes('lower(trim(p.name))') && sql.includes('FROM products')) metrics.itemNameLookups++;
+        return { results: sqlite.prepare(sql).all(...params) };
+      },
       async first() { return sqlite.prepare(sql).get(...params) ?? null; },
       async run() { return sqlite.prepare(sql).run(...params); },
     };
@@ -82,8 +89,23 @@ function fixture(t) {
     else if (body !== undefined) { headers.set('Content-Type', 'application/json'); payload = JSON.stringify(body); }
     return worker.fetch(new Request(`https://worker.test${path}`, { method, headers, body: payload }), env);
   };
-  return { sqlite, env, call };
+  return { sqlite, env, call, metrics };
 }
+
+test('party import batches existing-name lookups and rejects duplicate names in the same file', async t => {
+  const f = fixture(t);
+  const response = await f.call('/parties/import', {
+    method: 'POST',
+    csv: 'code,name,party_type\nP1,iPhone,customer\nP2,IPHONE,customer\nP3,Acme,supplier\nP4,Bravo,customer',
+  });
+  const body = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 3);
+  assert.equal(f.metrics.partyNameLookups, 1, 'existing party names are read in one batch');
+  assert.equal(f.sqlite.prepare('SELECT name FROM parties WHERE code = ?').get('P1').name, 'iPhone');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM parties').get().n, 3);
+  assert.ok(body.errors.some(row => row.line === 2 && /duplicate party in file/i.test(row.error)));
+});
 
 // --- party import -----------------------------------------------------------
 
@@ -241,6 +263,16 @@ test('the till token cannot bulk-import parties', async t => {
 });
 
 // --- item import ------------------------------------------------------------
+
+test('item import batches existing-name lookups for multiple rows', async t => {
+  const f = fixture(t);
+  const csv = 'name,kind,price_paise,purchase_price_paise,gst_rate_bps,unit,tax_code,opening_stock_qty\nOne,good,1000,500,0,PCS,1001,0\nTwo,good,1000,500,0,PCS,1001,0\nThree,good,1000,500,0,PCS,1001,0';
+  const response = await f.call('/items/import', { method: 'POST', csv });
+  const body = await response.json();
+  assert.equal(response.status, 201, JSON.stringify(body));
+  assert.equal(body.created, 3);
+  assert.equal(f.metrics.itemNameLookups, 1, 'existing item names are read in one batch');
+});
 
 test('item import creates valid catalogue rows and reports row errors', async t => {
   const f = fixture(t);

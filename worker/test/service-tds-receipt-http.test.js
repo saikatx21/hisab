@@ -24,7 +24,9 @@ const migrations = [
   '0013_service_invoices.sql',
   '0014_service_receipts.sql',
   '0015_tds_receipts_26as.sql',
+  '0024_companies.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0057_cheque_accounts.sql', '0058_cheque_instruments.sql', '0063_service_receipt_cheque_mode.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -56,7 +58,7 @@ function fixture(t, companyId = 'default') {
       } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
     },
   };
-  const env = { DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const env = { DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN, ENVIRONMENT: 'test' };
   const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set('Content-Type', 'application/json');
@@ -148,6 +150,24 @@ test('full TDS receipt posts Bank, TDS Receivable and Debtors exactly', async t 
   assert.equal(allocation.tds_rate_bps, 1000);
   assert.equal(allocation.tds_event_date, '2026-05-15');
   assert.equal(allocation.reconciliation_status, 'PENDING');
+  assert.equal((await trialBalance(f.env.DB)).net, 0);
+});
+
+test('TDS cheque receipt posts Cheques in Hand for cash received and records the instrument', async t => {
+  const f = fixture(t);
+  await confirmFramework(f); await approve(f); await createInvoice(f);
+  const response = await tdsReceipt(f, {
+    receipt_mode: 'cheque',
+    cheque: { instrument_number: '123987', instrument_date: '2026-06-15', bank_name: 'TDS Bank' },
+  });
+  assert.equal(response.status, 201, await response.text());
+  const voucher = f.sqlite.prepare("SELECT id FROM vouchers WHERE type = 'service_receipt' AND ref = 'tds-rv-1'").get();
+  const lines = f.sqlite.prepare('SELECT account_code, debit_paise FROM voucher_lines WHERE voucher_id = ?').all(voucher.id);
+  const by = Object.fromEntries(lines.map(line => [line.account_code, line.debit_paise]));
+  assert.equal(by['1020'], 108000);
+  assert.equal(by['1330'], 10000);
+  const instrument = f.sqlite.prepare("SELECT direction, amount_paise, instrument_last4 FROM cheque_instruments WHERE source_ref = 'tds-rv-1'").get();
+  assert.deepEqual({ ...instrument }, { direction: 'received', amount_paise: 108000, instrument_last4: '3987' });
   assert.equal((await trialBalance(f.env.DB)).net, 0);
 });
 

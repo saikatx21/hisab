@@ -2,6 +2,7 @@ package com.example.pos.ui.shell
 
 import com.example.pos.R
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.SimpleDateFormat
@@ -24,12 +25,17 @@ enum class BookReportKind(val titleRes: Int) {
     CASH_BOOK(R.string.report_cash_book),
     BANK_REGISTER(R.string.report_bank_register),
     EXPENSE_SUMMARY(R.string.report_expense_summary),
+    EXPENSE_TRANSACTIONS(R.string.report_expense_transactions),
     LOAN_SUMMARY(R.string.report_loan_summary),
     FIXED_ASSET_REGISTER(R.string.report_fixed_asset_register),
     PROFIT_LOSS(R.string.report_profit_loss),
     BALANCE_SHEET(R.string.report_balance_sheet),
     SALES_REGISTER(R.string.report_sales_register),
     PURCHASE_REGISTER(R.string.report_purchase_register),
+    ORDER_TRANSACTIONS(R.string.report_order_transactions),
+    ORDER_ITEMS(R.string.report_order_items),
+    PARTY_TRADE_SUMMARY(R.string.report_party_trade_summary),
+    PARTY_PROFITABILITY(R.string.report_party_profitability),
     ITEM_ACTIVITY(R.string.report_item_wise_pnl),
     ITEM_PARTY_ACTIVITY(R.string.report_item_party_activity),
     ITEM_CATEGORY_ACTIVITY(R.string.report_item_category_activity),
@@ -41,7 +47,7 @@ enum class BookReportKind(val titleRes: Int) {
     LOW_STOCK(R.string.report_low_stock),
     STOCK_DETAIL(R.string.report_stock_detail);
 
-    fun path(period: ReportPeriod?, preflight: Boolean = false, itemsWithStockOnly: Boolean = false): String {
+    fun path(period: ReportPeriod?, preflight: Boolean = false, itemsWithStockOnly: Boolean = false, partyId: Int? = null): String {
         val base = when (this) {
             TRIAL_BALANCE -> "/reports/trial-balance"
             DAY_BOOK -> "/reports/day-book"
@@ -49,12 +55,17 @@ enum class BookReportKind(val titleRes: Int) {
             CASH_BOOK -> "/reports/cash-book"
             BANK_REGISTER -> "/reports/bank-register"
             EXPENSE_SUMMARY -> "/reports/expense-summary"
+            EXPENSE_TRANSACTIONS -> "/reports/expense-transactions"
             LOAN_SUMMARY -> "/reports/loan-summary"
             FIXED_ASSET_REGISTER -> "/reports/fixed-asset-register"
             PROFIT_LOSS -> "/reports/profit-loss"
             BALANCE_SHEET -> "/reports/balance-sheet"
             SALES_REGISTER -> "/reports/sales-register"
             PURCHASE_REGISTER -> "/reports/purchase-register"
+            ORDER_TRANSACTIONS -> "/reports/order-transactions"
+            ORDER_ITEMS -> "/reports/order-items"
+            PARTY_TRADE_SUMMARY -> "/reports/party-trade-summary"
+            PARTY_PROFITABILITY -> "/reports/party-profitability"
             ITEM_ACTIVITY -> "/reports/item-activity"
             ITEM_PARTY_ACTIVITY -> "/reports/item-party-activity"
             ITEM_CATEGORY_ACTIVITY -> "/reports/item-activity"
@@ -75,6 +86,8 @@ enum class BookReportKind(val titleRes: Int) {
             "filter=low_stock".takeIf { this == LOW_STOCK },
             "filter=in_stock".takeIf { this == STOCK_SUMMARY && itemsWithStockOnly },
             "view=categories".takeIf { this == STOCK_CATEGORY_SUMMARY },
+            "limit=500".takeIf { this in setOf(EXPENSE_TRANSACTIONS, ORDER_TRANSACTIONS, ORDER_ITEMS) },
+            "party_id=$partyId".takeIf { this == ITEM_PARTY_ACTIVITY && partyId != null && partyId > 0 },
         ).joinToString("&")
         return if (query.isEmpty()) base else "$base?$query"
     }
@@ -209,6 +222,7 @@ data class BookReportPresentation(
     val sections: List<ReportSection>,
     val validationIssues: List<ReportValidationIssue>,
     val isEmpty: Boolean,
+    val hasMore: Boolean = false,
 ) {
     companion object {
         /**
@@ -223,12 +237,17 @@ data class BookReportPresentation(
                 BookReportKind.CASH_BOOK -> cashBook(kind, payload)
                 BookReportKind.BANK_REGISTER -> bankRegister(kind, payload)
                 BookReportKind.EXPENSE_SUMMARY -> expenseSummary(kind, payload)
+                BookReportKind.EXPENSE_TRANSACTIONS -> expenseTransactions(kind, payload)
                 BookReportKind.LOAN_SUMMARY -> loanSummary(kind, payload)
                 BookReportKind.FIXED_ASSET_REGISTER -> fixedAssetRegister(kind, payload)
                 BookReportKind.PROFIT_LOSS -> profitAndLoss(kind, payload)
                 BookReportKind.BALANCE_SHEET -> balanceSheet(kind, payload)
                 BookReportKind.SALES_REGISTER -> salesRegister(kind, payload)
                 BookReportKind.PURCHASE_REGISTER -> purchaseRegister(kind, payload)
+                BookReportKind.ORDER_TRANSACTIONS -> orderTransactions(kind, payload)
+                BookReportKind.ORDER_ITEMS -> orderItems(kind, payload)
+                BookReportKind.PARTY_TRADE_SUMMARY -> partyTradeSummary(kind, payload)
+                BookReportKind.PARTY_PROFITABILITY -> partyProfitability(kind, payload)
                 BookReportKind.ITEM_ACTIVITY -> itemActivity(kind, payload)
                 BookReportKind.ITEM_PARTY_ACTIVITY -> itemPartyActivity(kind, payload)
                 BookReportKind.ITEM_CATEGORY_ACTIVITY -> itemCategoryActivity(kind, payload)
@@ -276,7 +295,7 @@ private fun itemActivity(kind: BookReportKind, payload: Map<String, Any?>): Book
     val items = payload.rows("items") ?: return null
     val totals = payload.obj("totals")
     val rows = items.map { item ->
-        val title = textValue(displayName(item.text("name") ?: return null))
+        val title = textValue(masterRecordName(item.text("name") ?: return null))
         val quantityFields = listOf(
             "sale_qty" to R.string.report_item_sale_qty,
             "sales_return_qty" to R.string.report_item_sales_return_qty,
@@ -326,7 +345,7 @@ private fun itemActivity(kind: BookReportKind, payload: Map<String, Any?>): Book
 private fun itemPartyActivity(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
     val items = payload.rows("items") ?: return null
     val rows = items.map { item ->
-        val title = textValue(displayName(item.text("item_name") ?: return null))
+        val title = textValue(masterRecordName(item.text("item_name") ?: return null))
         val quantities = listOf(
             "sale_qty" to R.string.report_item_sale_qty,
             "sales_return_qty" to R.string.report_item_sales_return_qty,
@@ -345,7 +364,7 @@ private fun itemPartyActivity(kind: BookReportKind, payload: Map<String, Any?>):
         ).map { (key, label) -> ReportField(label, ReportValue.ofPaise(item.paise(key) ?: return null)) }
         ReportRow(
             title = title,
-            metadata = listOf(ReportValue.Text(displayName(item.text("party_name") ?: "Unattributed"))),
+            metadata = listOf(ReportValue.Text(masterRecordName(item.text("party_name") ?: "Unattributed"))),
             fields = quantities + amounts,
         )
     }
@@ -559,6 +578,8 @@ private fun textValue(raw: Any?): ReportValue =
 
 /** Server-reported document/sync state, rendered as a semantic chip. */
 private fun statusValue(raw: Any?): ReportValue.Status? = when (raw?.toString()?.lowercase()) {
+    "open" -> ReportValue.Status(R.string.report_status_open, StatusTone.WARNING)
+    "cancelled" -> ReportValue.Status(R.string.report_status_cancelled, StatusTone.NEUTRAL)
     "paid" -> ReportValue.Status(R.string.report_status_paid, StatusTone.POSITIVE)
     "partial", "partially_paid" -> ReportValue.Status(R.string.report_status_partial, StatusTone.WARNING)
     "overdue" -> ReportValue.Status(R.string.report_status_overdue, StatusTone.NEGATIVE)
@@ -806,6 +827,38 @@ private fun expenseSummary(kind: BookReportKind, payload: Map<String, Any?>): Bo
     )
 }
 
+private fun expenseTransactions(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val transactions = payload.rows("transactions") ?: return null
+    val hasMore = payload.bool("has_more") ?: return null
+    val rows = transactions.map { transaction ->
+        val date = transaction.text("txn_date") ?: return null
+        val category = transaction.text("category_name")?.let(::displayName)?.takeIf(String::isNotBlank) ?: return null
+        val mode = transaction.text("mode")?.let(::displayName)?.takeIf(String::isNotBlank) ?: return null
+        val narration = transaction.text("narration") ?: return null
+        val clientRef = transaction.text("client_ref") ?: return null
+        val amount = transaction.paise("amount_paise") ?: return null
+        ReportRow(
+            title = ReportValue.Date(date),
+            metadata = listOf(textValue(category), textValue(mode)),
+            fields = listOf(
+                ReportField(R.string.report_expense_narration, textValue(narration)),
+                ReportField(R.string.report_expense_reference, textValue(clientRef)),
+                ReportField(R.string.report_amount, ReportValue.ofPaise(amount)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_expense_transactions_more_notice.takeIf { hasMore },
+        metrics = emptyList(),
+        sections = listOf(ReportSection(R.string.books_group_expenses, rows)),
+        validationIssues = emptyList(),
+        isEmpty = rows.isEmpty(),
+        hasMore = hasMore,
+    )
+}
+
 private fun loanSummary(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
     val loans = payload.rows("loans") ?: return null
     val totalOutstanding = payload.paise("total_outstanding_paise") ?: return null
@@ -960,7 +1013,7 @@ private fun purchaseRegister(kind: BookReportKind, payload: Map<String, Any?>): 
             title = textValue(purchase.text("supplier_inv_no").orEmpty()),
             metadata = listOfNotNull(
                 dateValue(purchase.text("invoice_date")) ?: ReportValue.Text(""),
-                textValue(displayName(purchase.text("supplier_name").orEmpty())),
+                textValue(masterRecordName(purchase.text("supplier_name").orEmpty())),
                 statusValue(purchase.text("status") ?: purchase.text("payment_status")),
             ),
             fields = listOf(ReportField(R.string.report_total, ReportValue.ofPaise(total))),
@@ -980,6 +1033,171 @@ private fun purchaseRegister(kind: BookReportKind, payload: Map<String, Any?>): 
     )
 }
 
+private fun orderTransactions(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val orders = payload.rows("orders") ?: return null
+    val rows = orders.map { order ->
+        val subtotal = order.paise("subtotal_paise") ?: return null
+        ReportRow(
+            title = textValue(order.text("client_ref") ?: order.text("id").orEmpty()),
+            metadata = listOfNotNull(
+                dateValue(order.text("order_date")),
+                textValue(masterRecordName(order.text("party_name").orEmpty())),
+                textValue(order.text("order_type").orEmpty()),
+                statusValue(order.text("status")),
+            ),
+            fields = listOf(ReportField(R.string.report_order_subtotal_pretax, ReportValue.ofPaise(subtotal))),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_order_non_posting_notice,
+        metrics = emptyList(),
+        sections = listOf(ReportSection(R.string.report_order_transactions, rows)),
+        validationIssues = emptyList(),
+        isEmpty = orders.isEmpty(),
+        hasMore = payload.bool("has_more") == true,
+    )
+}
+
+private fun orderItems(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val items = payload.rows("items") ?: return null
+    val rows = items.map { item ->
+        val subtotal = item.paise("line_subtotal_paise") ?: return null
+        val price = item.paise("unit_price_paise") ?: return null
+        val quantity = item.quantity("quantity") ?: return null
+        ReportRow(
+            title = textValue(masterRecordName(item.text("product_name").orEmpty())),
+            metadata = listOfNotNull(
+                dateValue(item.text("order_date")),
+                textValue(masterRecordName(item.text("party_name").orEmpty())),
+                textValue(item.text("order_ref") ?: item.text("order_id").orEmpty()),
+                statusValue(item.text("status")),
+            ),
+            fields = listOf(
+                ReportField(R.string.report_order_quantity, ReportValue.Text("$quantity ${item.text("unit").orEmpty()}".trim())),
+                ReportField(R.string.report_order_unit_price, ReportValue.ofPaise(price)),
+                ReportField(R.string.report_order_subtotal_pretax, ReportValue.ofPaise(subtotal)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_order_non_posting_notice,
+        metrics = emptyList(),
+        sections = listOf(ReportSection(R.string.report_order_items, rows)),
+        validationIssues = emptyList(),
+        isEmpty = items.isEmpty(),
+        hasMore = payload.bool("has_more") == true,
+    )
+}
+
+private fun partyTradeSummary(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val sales = payload.obj("sales") ?: return null
+    val purchases = payload.obj("purchases") ?: return null
+    val salesRows = sales.rows("parties") ?: return null
+    val purchaseRows = purchases.rows("parties") ?: return null
+    val salesGroups = sales.rows("groups") ?: return null
+    val purchaseGroups = purchases.rows("groups") ?: return null
+
+    fun rows(
+        source: List<Map<String, Any?>>,
+        unlinkedLabel: Int,
+        grossLabel: Int,
+        returnsLabel: Int,
+        netLabel: Int,
+    ): List<ReportRow>? = source.map { row ->
+        val gross = row.paise("gross_paise") ?: return null
+        val returns = row.paise("returns_paise") ?: return null
+        val net = row.paise("net_paise") ?: return null
+        val linkedName = row.text("party_name")
+        ReportRow(
+            title = linkedName?.let { textValue(masterRecordName(it)) } ?: ReportValue.Label(unlinkedLabel),
+            fields = listOf(
+                ReportField(grossLabel, ReportValue.ofPaise(gross)),
+                ReportField(returnsLabel, ReportValue.ofPaise(returns)),
+                ReportField(netLabel, ReportValue.ofPaise(net)),
+            ),
+        )
+    }
+
+    val salesPresented = rows(
+        salesRows,
+        R.string.report_unlinked_sales,
+        R.string.report_sales_invoice_total,
+        R.string.report_credit_note_total,
+        R.string.report_net_sales_invoice_total,
+    ) ?: return null
+    val purchasesPresented = rows(
+        purchaseRows,
+        R.string.report_unlinked_purchases,
+        R.string.report_purchase_invoice_total,
+        R.string.report_debit_note_total,
+        R.string.report_net_purchase_invoice_total,
+    ) ?: return null
+    fun groupRows(source: List<Map<String, Any?>>, grossLabel: Int, returnsLabel: Int, netLabel: Int): List<ReportRow>? = source.map { row ->
+        val gross = row.paise("gross_paise") ?: return null
+        val returns = row.paise("returns_paise") ?: return null
+        val net = row.paise("net_paise") ?: return null
+        ReportRow(title = row.text("party_group_name")?.let { textValue(displayName(it)) } ?: ReportValue.Label(R.string.report_no_party_group),
+            fields = listOf(ReportField(grossLabel, ReportValue.ofPaise(gross)), ReportField(returnsLabel, ReportValue.ofPaise(returns)), ReportField(netLabel, ReportValue.ofPaise(net))))
+    }
+    val salesGroupRows = groupRows(salesGroups, R.string.report_sales_invoice_total, R.string.report_credit_note_total, R.string.report_net_sales_invoice_total) ?: return null
+    val purchaseGroupRows = groupRows(purchaseGroups, R.string.report_purchase_invoice_total, R.string.report_debit_note_total, R.string.report_net_purchase_invoice_total) ?: return null
+    val salesTotals = sales.obj("totals") ?: return null
+    val purchaseTotals = purchases.obj("totals") ?: return null
+
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_party_trade_basis,
+        metrics = listOfNotNull(
+            salesTotals.paise("net_paise")?.let { metric(R.string.report_net_sales_invoice_total, ReportValue.ofPaise(it)) },
+            purchaseTotals.paise("net_paise")?.let { metric(R.string.report_net_purchase_invoice_total, ReportValue.ofPaise(it)) },
+        ),
+        sections = listOf(
+            ReportSection(R.string.report_sales_by_customer, salesPresented),
+            ReportSection(R.string.report_purchases_by_supplier, purchasesPresented),
+            ReportSection(R.string.report_sales_by_party_group, salesGroupRows),
+            ReportSection(R.string.report_purchases_by_party_group, purchaseGroupRows),
+        ),
+        validationIssues = emptyList(),
+        isEmpty = salesRows.isEmpty() && purchaseRows.isEmpty(),
+    )
+}
+
+private fun partyProfitability(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val sales = payload.obj("sales") ?: return null
+    val purchases = payload.obj("purchases") ?: return null
+    val salesRows = sales.rows("parties") ?: return null
+    val purchaseRows = purchases.rows("parties") ?: return null
+    val grossProfit = sales.obj("totals")?.paise("gross_profit_paise") ?: return null
+    val netPurchases = purchases.obj("totals")?.paise("net_paise") ?: return null
+    fun saleRows(): List<ReportRow>? = salesRows.map { row ->
+        val name = row.text("party_name")?.let { textValue(masterRecordName(it)) } ?: ReportValue.Label(R.string.report_unlinked_sales)
+        val revenue = row.paise("net_revenue_paise") ?: return null
+        val cogs = row.paise("net_cogs_paise") ?: return null
+        val margin = row.paise("gross_profit_paise") ?: return null
+        ReportRow(name, fields = listOf(
+            ReportField(R.string.report_party_net_revenue, ReportValue.ofPaise(revenue)),
+            ReportField(R.string.report_party_net_cogs, ReportValue.ofPaise(cogs)),
+            ReportField(R.string.report_party_gross_margin, ReportValue.ofPaise(margin)),
+        ))
+    }
+    val presentedSales = saleRows() ?: return null
+    val presentedPurchases = purchaseRows.map { row ->
+        val name = row.text("party_name")?.let { textValue(masterRecordName(it)) } ?: ReportValue.Label(R.string.report_unlinked_purchases)
+        val net = row.paise("net_paise") ?: return null
+        ReportRow(name, fields = listOf(ReportField(R.string.report_net_purchase_invoice_total, ReportValue.ofPaise(net))))
+    }
+    return BookReportPresentation(
+        kind = kind, period = payload.periodRange(), notice = R.string.report_party_profitability_basis,
+        metrics = listOf(metric(R.string.report_party_gross_margin, ReportValue.ofPaise(grossProfit)), metric(R.string.report_net_purchase_invoice_total, ReportValue.ofPaise(netPurchases))),
+        sections = listOf(ReportSection(R.string.report_party_customer_gross_margin, presentedSales), ReportSection(R.string.report_party_supplier_volume, presentedPurchases)),
+        validationIssues = emptyList(), isEmpty = salesRows.isEmpty() && purchaseRows.isEmpty(),
+    )
+}
 private fun validationIssues(payload: Map<String, Any?>): Pair<Boolean, List<ReportValidationIssue>> {
     val validation = payload.obj("validation") ?: return true to emptyList()
     val ok = validation.bool("ok") != false

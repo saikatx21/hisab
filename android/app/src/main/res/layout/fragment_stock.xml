@@ -125,18 +125,6 @@
                     android:maxLines="1" />
             </com.google.android.material.textfield.TextInputLayout>
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/refresh_catalog"
-                style="?attr/materialButtonOutlinedStyle"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginStart="4dp"
-                android:contentDescription="@string/stock_refresh"
-                android:minWidth="48dp"
-                android:padding="0dp"
-                app:icon="@drawable/ic_refresh"
-                app:iconGravity="textStart"
-                app:iconSize="20dp" />
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
@@ -361,7 +349,7 @@
         android:elevation="4dp"
         android:orientation="vertical"
         android:paddingHorizontal="14dp"
-        android:paddingBottom="6dp">
+        android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -392,7 +380,7 @@
             android:id="@+id/create_item"
             style="?attr/materialButtonStyle"
             android:layout_width="match_parent"
-            android:layout_height="48dp"
+            android:layout_height="56dp"
             android:text="@string/stock_add_new_item"
             android:textAllCaps="false"
             app:cornerRadius="24dp"

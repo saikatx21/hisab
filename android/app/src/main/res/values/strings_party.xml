@@ -118,6 +118,7 @@
     <string name="party_mode_bank">Bank</string>
     <string name="party_mode_upi">UPI</string>
     <string name="party_mode_card">Card</string>
+    <string name="party_mode_cheque">Cheque</string>
 
     <!-- Account sign-in (Phase 5 session auth) -->
     <string name="more_section_account">Account</string>

@@ -11,6 +11,9 @@ private val titleCaseAcronyms = setOf(
     "P&L",
 )
 
+/** Returns a stored party or item name without changing user-entered casing. */
+fun masterRecordName(value: String): String = value
+
 /**
  * Formats names for presentation without changing the value saved or sent to
  * the server. Ordinary words are presented in title case; known acronyms,

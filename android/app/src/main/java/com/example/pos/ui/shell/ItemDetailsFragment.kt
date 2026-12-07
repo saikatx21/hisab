@@ -25,6 +25,7 @@ import com.example.pos.item.ItemPartyReportPolicy
 import com.example.pos.stock.ItemStockReportPolicy
 import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.math.BigDecimal
@@ -65,13 +66,13 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         val isActive = args.getBoolean(ARG_IS_ACTIVE, true)
 
         b.header.headerTitle.setText(R.string.item_details_title)
-        b.header.headerSubtitle.text = displayName(name)
+        b.header.headerSubtitle.text = masterRecordName(name)
 
         val summary = Sections.section(b.pageBody, getString(R.string.item_details_summary))
         Sections.row(
             summary,
             if (kind == "service") R.drawable.ic_nav_sell else R.drawable.ic_nav_stock,
-            displayName(name),
+            masterRecordName(name),
             ItemDetailsPolicy.kindLabel(kind),
             getString(
                 R.string.item_price,
@@ -227,7 +228,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 imageItemId = args.getString(ARG_ID).orEmpty()
                 imagePicker.launch("image/*")
             }
-            Sections.row(manage, R.drawable.ic_nav_stock, getString(R.string.item_edit_action), displayName(name)) {
+            Sections.row(manage, R.drawable.ic_nav_stock, getString(R.string.item_edit_action), masterRecordName(name)) {
                 showEdit(args)
             }
             val actionTitle = getString(if (isActive) R.string.item_delete_action else R.string.item_activate_action)
@@ -669,8 +670,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         content.itemId.isEnabled = false
         content.itemKind.setText(displayName(kind), false)
         content.itemKind.isEnabled = false
-        content.itemName.setText(displayName(args.getString(ARG_NAME).orEmpty()))
-        content.itemName.titleCaseOnBlur()
+        content.itemName.setText(masterRecordName(args.getString(ARG_NAME).orEmpty()))
         content.itemCategory.setText(displayName(ItemCategoryPolicy.normalize(args.getString(ARG_CATEGORY))))
         content.itemPrice.setText(BigDecimal.valueOf(args.getInt(ARG_PRICE).toLong(), 2).toPlainString())
         content.itemTaxCode.setText(args.getString(ARG_TAX_CODE).orEmpty())
@@ -684,9 +684,15 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         content.itemLocation.titleCaseOnBlur()
         content.itemDiscountType.setText(saved.optString("discount_type").takeUnless { saved.isNull("discount_type") }.orEmpty())
         content.itemSaleDiscount.setText(saved.optString("sale_discount").takeUnless { saved.isNull("sale_discount") }.orEmpty())
-        val taxInclusiveOptions = listOf("", "No", "Yes")
+        val inclusiveYes = getString(R.string.item_tax_inclusive_yes)
+        val inclusiveNo = getString(R.string.item_tax_inclusive_no)
+        val taxInclusiveOptions = listOf("", inclusiveNo, inclusiveYes)
         content.itemTaxInclusive.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, taxInclusiveOptions))
-        content.itemTaxInclusive.setText(when (saved.optString("price_mode", "")) { "inclusive" -> "Yes"; "exclusive" -> "No"; else -> "" }, false)
+        content.itemTaxInclusive.setText(when (saved.optString("price_mode", "")) {
+            "inclusive" -> inclusiveYes
+            "exclusive" -> inclusiveNo
+            else -> ""
+        }, false)
 
         val rates = listOf(0 to "0%", 25 to "0.25%", 300 to "3%", 500 to "5%", 1200 to "12%", 1800 to "18%", 2800 to "28%")
         content.itemGstRate.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, rates.map { it.second }))
@@ -707,7 +713,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val name = displayName(content.itemName.text?.toString().orEmpty()).trim()
+                val name = masterRecordName(content.itemName.text?.toString().orEmpty()).trim()
                 val category = content.itemCategory.text?.toString().orEmpty()
                 val pricePaise = parsePricePaise(content.itemPrice.text?.toString())
                 val rate = rates.firstOrNull { it.second == content.itemGstRate.text?.toString() }?.first
@@ -740,8 +746,8 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 fields.put("discount_type", content.itemDiscountType.text?.toString().orEmpty().trim())
                 fields.put("sale_discount", content.itemSaleDiscount.text?.toString().orEmpty().trim())
                 when (content.itemTaxInclusive.text?.toString().orEmpty()) {
-                    "Yes" -> fields.put("price_mode", "inclusive")
-                    "No" -> fields.put("price_mode", "exclusive")
+                    inclusiveYes -> fields.put("price_mode", "inclusive")
+                    inclusiveNo -> fields.put("price_mode", "exclusive")
                 }
                 val taxCode = content.itemTaxCode.text?.toString().orEmpty().trim()
                 if (taxCode.isNotBlank()) fields.put("tax_code", taxCode)

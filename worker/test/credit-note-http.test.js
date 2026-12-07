@@ -11,6 +11,7 @@ const migrations = [
   '0001_initial.sql',
   '0002_foundation.sql',
   '0003_items_images.sql',
+  '0024_companies.sql',
   '0025_core_catalog_company_scope.sql',
   '0004_refunds.sql',
   '0005_actor_identity.sql',
@@ -20,8 +21,10 @@ const migrations = [
   '0019_parties.sql', '0020_party_transactions.sql', '0021_party_invoices.sql',
   '0022_stock_adjustments.sql', '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
-  '0040_locations.sql', '0050_quantity_milliunits.sql',
+  '0039_new_ledger_accounts.sql', '0040_locations.sql', '0041_bank_accounts.sql',
+  '0049_import_template_fields.sql', '0050_quantity_milliunits.sql',
   '0051_stock_adjustment_quantity_milli.sql', '0052_item_party_attribution.sql',
+  '0054_sale_payment_bank_account.sql', '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -59,7 +62,7 @@ function fixture(t) {
       }
     },
   };
-  const env = { DB, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN };
+  const env = { DB, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN, ENVIRONMENT: 'test' };
   const call = (path, { token = ADMIN, method = 'GET', body } = {}) => {
     const headers = new Headers({ Authorization: `Bearer ${token}` });
     if (body !== undefined) headers.set('Content-Type', 'application/json');
@@ -256,6 +259,38 @@ test('split sale stores payment allocations and posts exact settlement debits', 
       FROM voucher_lines
   `).get();
   assert.equal(trialBalance.debits, trialBalance.credits);
+});
+
+test('cheque credit-note refund stores an issued instrument in the same ledger batch', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare(`INSERT INTO products
+    (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
+    VALUES ('cheque-refund-good', 'Cheque refund good', 250, 'refunds', 'good', '2106', 0, 'PCS')`).run();
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise, received_at)
+    VALUES ('cheque-refund-good', 1, 1, 100, 100, '2026-01-01 00:00:00')`).run();
+  const saleRef = 'sale-for-cheque-refund';
+  const sale = await f.call('/sales', { method: 'POST', body: {
+    client_ref: saleRef, total: 250, items: [{ id: 'cheque-refund-good', qty: 1 }], payment_mode: 'cash',
+  } });
+  assert.equal(sale.status, 201, await sale.text());
+  const saleLine = f.sqlite.prepare('SELECT id FROM sale_lines WHERE sale_ref = ?').get(saleRef);
+  const bad = await f.call('/credit-notes', { method: 'POST', body: {
+    client_ref: 'cheque-refund-missing', original_sale_ref: saleRef,
+    lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cheque', stock_return_mode: 'original_lot',
+  } });
+  assert.equal(bad.status, 400);
+  const response = await f.call('/credit-notes', { method: 'POST', body: {
+    client_ref: 'cheque-refund-1', original_sale_ref: saleRef,
+    lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cheque', stock_return_mode: 'original_lot',
+    cheque: { instrument_number: '778899', instrument_date: '2026-01-02', bank_name: 'Refund Bank' },
+  } });
+  assert.equal(response.status, 201, await response.text());
+  const instrument = f.sqlite.prepare("SELECT direction, amount_paise, instrument_last4 FROM cheque_instruments WHERE source_type = 'credit_note' AND source_ref = ?").get('cheque-refund-1');
+  const note = f.sqlite.prepare('SELECT total_paise FROM credit_notes WHERE client_ref = ?').get('cheque-refund-1');
+  assert.deepEqual({ ...instrument }, { direction: 'issued', amount_paise: note.total_paise, instrument_last4: '8899' });
+  const voucherLine = f.sqlite.prepare("SELECT vl.credit_paise FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE v.type = 'credit_note' AND v.ref = ? AND vl.account_code = '2040'").get('cheque-refund-1');
+  assert.equal(voucherLine.credit_paise, note.total_paise);
 });
 
 test('split payment validation rejects malformed or mismatched allocations', async t => {
