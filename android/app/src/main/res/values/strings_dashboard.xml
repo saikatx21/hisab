@@ -68,4 +68,12 @@
     <string name="dashboard_failed">Could not load some company figures. Check your connection and retry.</string>
     <string name="dashboard_retry">Retry</string>
     <string name="dashboard_balance_note">Debtors and creditors are ledger control-account totals, not overdue-party totals.</string>
+    <string name="dashboard_open_sale_orders">Open Sale Orders</string>
+    <string name="dashboard_open_sale_order_details">Order Date %1$s · Pre-Tax Amount</string>
+    <string name="dashboard_open_sale_orders_pre_tax_note">Shows order value before tax; this is not an unpaid invoice balance.</string>
+    <string name="dashboard_no_open_sale_orders_title">No Open Sale Orders</string>
+    <string name="dashboard_no_open_sale_orders_body">New open sale orders will appear here.</string>
+    <string name="dashboard_open_sale_orders_unavailable_title">Open Sale Orders Unavailable</string>
+    <string name="dashboard_open_sale_orders_unavailable_body">Could not load open sale orders. Refresh Dashboard to try again.</string>
+    <string name="dashboard_open_sale_orders_view_all">View Orders</string>
 </resources>

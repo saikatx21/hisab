@@ -130,7 +130,10 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     }.getOrNull()
                     val fresh = requests.mapValues { (_, request) -> request.await() }
                     val resolved = paths.associateWith { path -> fresh[path] ?: cachedPayloads[path] }
-                    dashboardData(paths, resolved, queue) to fresh.values.all { it != null }
+                    // Open sale orders are an optional add-on route; a rollout
+                    // where the Worker has not deployed orders must not mark
+                    // the existing Dashboard reports as stale.
+                    dashboardData(paths, resolved, queue) to paths.dropLast(1).all { fresh[it] != null }
                 }
             }
             if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
@@ -170,6 +173,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         "/reports/bank-register?from=${range.first}&to=${range.second}",
         "/reports/stock",
         "/reports/stock?filter=low_stock",
+        DashboardOpenSaleOrderPolicy.REPORT_PATH,
     )
 
     private suspend fun fetchObject(path: String, context: android.content.Context, scope: String): JSONObject? {
@@ -197,6 +201,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         lowStockCount = payloads[paths[9]]?.optJSONArray("items")?.length(),
         pendingSales = queue?.first,
         rejectedSales = queue?.second,
+        openSaleOrders = payloads[paths[10]],
     )
 
     private fun String.toObject(): JSONObject? = runCatching { JSONObject(this) }.getOrNull()
@@ -376,6 +381,45 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             setTextColor(color(R.color.color_text_secondary))
             setPadding(dp(12), dp(4), dp(12), dp(12))
             health.addView(this)
+        }
+
+        val openSalesSection = Sections.section(b.pageBody, getString(R.string.dashboard_open_sale_orders))
+        val openSalesSnapshot = DashboardOpenSaleOrderPolicy.snapshot(data.openSaleOrders)
+        when {
+            openSalesSnapshot == null -> Sections.empty(
+                openSalesSection,
+                R.drawable.ic_info,
+                getString(R.string.dashboard_open_sale_orders_unavailable_title),
+                getString(R.string.dashboard_open_sale_orders_unavailable_body),
+            )
+            openSalesSnapshot.orders.isEmpty() -> Sections.empty(
+                openSalesSection,
+                R.drawable.ic_nav_sell,
+                getString(R.string.dashboard_no_open_sale_orders_title),
+                getString(R.string.dashboard_no_open_sale_orders_body),
+            )
+            else -> {
+                openSalesSnapshot.orders.forEach { order ->
+                    Sections.row(
+                        openSalesSection,
+                        R.drawable.ic_nav_sell,
+                        order.partyName,
+                        getString(
+                            R.string.dashboard_open_sale_order_details,
+                            IndianDatePolicy.display(order.orderDate),
+                        ),
+                        trailing = formatPaise(order.subtotalPaise),
+                    ) { shell.openBookReport(BookReportKind.ORDER_TRANSACTIONS) }
+                }
+                if (openSalesSnapshot.hasMore) {
+                    Sections.row(
+                        openSalesSection,
+                        R.drawable.ic_nav_books,
+                        getString(R.string.dashboard_open_sale_orders_view_all),
+                        getString(R.string.dashboard_open_sale_orders_pre_tax_note),
+                    ) { shell.openBookReport(BookReportKind.ORDER_TRANSACTIONS) }
+                }
+            }
         }
 
         val expenseSection = Sections.section(b.pageBody, getString(R.string.dashboard_expense_breakdown))
@@ -628,6 +672,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         val lowStockCount: Int?,
         val pendingSales: Int?,
         val rejectedSales: Int?,
+        val openSaleOrders: JSONObject?,
     )
 
     private fun JSONArray.findDate(date: String): JSONObject? =
