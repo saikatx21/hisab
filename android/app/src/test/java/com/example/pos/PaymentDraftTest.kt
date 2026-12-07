@@ -146,7 +146,7 @@ class PaymentDraftTest {
     }
 
     @Test fun `all supported single modes restore unchanged and discard split allocations`() {
-        for (mode in listOf("cash", "upi", "card", "bank", "credit")) {
+        for (mode in listOf("cash", "upi", "card", "bank", "credit", "cheque")) {
             val expected = PaymentDraft(mode, emptyList())
 
             assertEquals(
@@ -175,7 +175,7 @@ class PaymentDraftTest {
     }
 
     @Test fun `null or unknown selection falls back to cash despite saved allocations`() {
-        for (mode in listOf(null, "cheque", "", "SPLIT")) {
+        for (mode in listOf(null, "", "SPLIT", "crypto")) {
             assertEquals(
                 "saved mode=$mode",
                 PaymentDraft("cash", emptyList()),

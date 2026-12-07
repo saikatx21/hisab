@@ -158,7 +158,7 @@ class BookReportPresentationTest {
         assertEquals(ReportValue.Text("Tea Supplier"), report.sections[1].rows.single().title)
         assertEquals(ReportValue.Rupees(BigDecimal("75.00")), report.sections[1].rows.single().fields[2].value)
         assertEquals(ReportValue.Label(R.string.report_no_party_group), report.sections[2].rows.single().title)
-        assertEquals(ReportValue.ofPaise(20), report.sections[2].rows.single().fields.last().value)
+        assertEquals(ReportValue.ofPaise(2_000), report.sections[2].rows.single().fields.last().value)
         assertEquals(R.string.report_party_trade_basis, report.notice)
         assertFalse(report.isEmpty)
     }
