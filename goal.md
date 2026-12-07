@@ -16,15 +16,14 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 
 ## Latest implementation in this worktree
 
-- SyncWorker: propagate coroutine cancellation during sale drain and catalogue refresh; real API failures keep retry behavior.
-- ReportRefreshWorker: product, party and report fetch exceptions result in WorkManager retry; coroutine cancellation propagates; failed requests do not replace cached snapshots.
-- docs/AI_IMPLEMENTATION_AUDIT.md and PROGRESS.md record these F-97 changes.
-- git diff --check passed after these edits. No Gradle build or tests have been run for them.
+- The current release fix checkpoint also contains UI compile fixes in `ThemeDialog.kt`, `BindingFragment.kt`, and `MoreFragment.kt`; `BookReportPresentationTest` expectations now match the existing Title Case output and stock-summary total row.
+- The later lint failure for `LocalDate` on minSdk 24 was fixed in commit `b587694` using API-24-compatible `SimpleDateFormat` parsing/formatting. Branch CI run `47808628044` is still active; no stable APK or OTA publication is confirmed.
+- Codemagic feature-branch builds intentionally skip OTA publishing. Only a `v*` tag sets `CM_TAG` and executes the R2 publish step. The next intended stable release is `v1.1.44`; `android/version.json` is set to 1.1.44 so the release tag matches.
 
 ## Latest release attempt
 
-- Commit f47c717 was pushed to feat/p6-secure-onboarding and tag v1.1.43 was pushed. GitHub Android verification run 47704019818 and release run 47704184233 both failed in their Gradle test/assemble step. Codemagic also started for the tag and failed at “Android tests and signed Hisab APK” (build 6b15d3abdbe73ff72bf40c66).
-- GitHub Actions logs require repository admin credentials; Codemagic logs require the account session. Available APIs expose only exit code 1, not the Kotlin/Gradle error. No v1.1.43 GitHub Release exists and OTA publication was skipped. Do not claim an APK was built or uploaded. Obtain the current failing Gradle log before changing code. The pushed v1.1.43 tag is immutable for this workflow; after fixing, use the correct next version/tag or rerun via the authorized GitHub UI.
+- Tag `v1.1.43` failed previously. Log `logs_128980376710.zip` exposed Kotlin errors; those were fixed in `ac71295`. CI then exposed stale report assertions, updated in `3f3be61` and `64c18d4`; the next run got past unit tests and release assembly but lint rejected three `java.time.LocalDate` calls on minSdk 24. Those were fixed in `b587694`.
+- GitHub branch verification `47808628044` is the active check for `b587694`. Codemagic success on an untagged branch does not publish OTA. Stable release requires tag `v1.1.44`, GitHub release success, and successful Codemagic/Worker R2 publish; verify the release manifest before reporting an app popup can appear.
 
 ## Worktree and handoff cautions
 
@@ -35,7 +34,7 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 
 ## Release checkpoint requested
 
-- Target signed stable tag: v1.1.43 (latest existing tag is v1.1.42). The 66-ID objective is still active at 33 Exists / 28 Partial / 5 Missing; this checkpoint must not be described as completing the full inventory.
+- Target signed stable tag: v1.1.44 (v1.1.43 already exists but failed). The 66-ID objective is still active at 33 Exists / 28 Partial / 5 Missing; this checkpoint must not be described as completing the full inventory.
 - Push only reviewed source/docs/version files from the current feature branch. Exclude unrelated instructions/design assets/logs/samples/secrets and the untracked one-off production SQL fixup. Verify the signed build in CI before creating the release tag.
 
 ## Next action
