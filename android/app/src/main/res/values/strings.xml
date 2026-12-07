@@ -872,6 +872,10 @@
     <string name="report_gstr_b2b">B2B Supplies</string>
     <string name="report_gstr_retail_supplies">B2C Retail Supplies</string>
     <string name="report_gstr_hsn">HSN Summary</string>
+    <string name="report_sales_hsn_summary">Sales By HSN/SAC</string>
+    <string name="report_sales_hsn_summary_hint">Monthly Sales Quantity And GST By HSN/SAC</string>
+    <string name="report_unit">Unit</string>
+    <string name="report_gst_rate">GST Rate</string>
     <string name="report_gstr_cdnr">Credit / Debit Notes</string>
     <string name="report_gstr_doc_issue">Document Issue</string>
     <string name="report_gstr_outward">Outward Supplies</string>

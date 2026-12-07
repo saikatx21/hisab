@@ -41,6 +41,7 @@ enum class BookReportKind(val titleRes: Int) {
     ITEM_CATEGORY_ACTIVITY(R.string.report_item_category_activity),
     GSTR1(R.string.report_gstr1),
     GSTR3B(R.string.report_gstr3b),
+    SALES_HSN_SUMMARY(R.string.report_sales_hsn_summary),
     STOCK_SUMMARY(R.string.report_stock_summary),
     STOCK_CATEGORY_SUMMARY(R.string.report_stock_by_category),
     STOCK_TRANSFERS(R.string.report_stock_transfers),
@@ -71,6 +72,7 @@ enum class BookReportKind(val titleRes: Int) {
             ITEM_CATEGORY_ACTIVITY -> "/reports/item-activity"
             GSTR1 -> "/reports/gstr1"
             GSTR3B -> "/reports/gstr3b"
+            SALES_HSN_SUMMARY -> "/reports/gstr1"
             STOCK_SUMMARY, STOCK_CATEGORY_SUMMARY, LOW_STOCK, STOCK_DETAIL -> "/reports/stock"
             STOCK_TRANSFERS -> "/reports/stock-transfers"
         }
@@ -253,6 +255,7 @@ data class BookReportPresentation(
                 BookReportKind.ITEM_CATEGORY_ACTIVITY -> itemCategoryActivity(kind, payload)
                 BookReportKind.GSTR1 -> gstr1(kind, payload)
                 BookReportKind.GSTR3B -> gstr3b(kind, payload)
+                BookReportKind.SALES_HSN_SUMMARY -> salesHsnSummary(kind, payload)
                 BookReportKind.STOCK_SUMMARY, BookReportKind.LOW_STOCK,
                 BookReportKind.STOCK_DETAIL -> stockSummary(kind, payload)
                 BookReportKind.STOCK_CATEGORY_SUMMARY -> stockCategorySummary(kind, payload)
@@ -1255,6 +1258,54 @@ private fun gstr1(kind: BookReportKind, payload: Map<String, Any?>): BookReportP
         sections = sections,
         validationIssues = issues,
         isEmpty = sections.isEmpty() && issues.isEmpty(),
+    )
+}
+
+private fun salesHsnSummary(
+    kind: BookReportKind,
+    payload: Map<String, Any?>,
+): BookReportPresentation? {
+    val month = payload.filingMonth() ?: return null
+    val (ok, issues) = validationIssues(payload)
+    val hsnRows = payload.obj("data")?.rows("hsn_b2c") ?: return null
+    val rows = hsnRows.map { row ->
+        val code = row.text("hsn_sc") ?: return null
+        val quantity = row.quantity("qty") ?: return null
+        val unit = row.text("uqc") ?: return null
+        val rate = row.text("rt")?.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: return null
+        val taxable = row.rupees("txval") ?: return null
+        val igst = row.rupees("iamt") ?: return null
+        val cgst = row.rupees("camt") ?: return null
+        val sgst = row.rupees("samt") ?: return null
+        val cess = row.rupees("csamt") ?: return null
+        val fields = listOfNotNull(
+            ReportField(R.string.report_quantity, ReportValue.Text(quantity)),
+            ReportField(R.string.report_unit, ReportValue.Text(unit)),
+            ReportField(R.string.report_gst_rate, ReportValue.Text("$rate%")),
+            ReportField(R.string.report_taxable_value, taxable),
+            ReportField(R.string.report_igst, igst),
+            ReportField(R.string.report_cgst, cgst),
+            ReportField(R.string.report_sgst, sgst),
+            ReportField(R.string.report_cess, cess),
+        )
+        ReportRow(
+            title = textValue(code),
+            metadata = listOfNotNull(row.text("desc")?.let { textValue(it) }),
+            fields = fields,
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = month,
+        notice = if (ok) null else R.string.report_gstr_validation_failed,
+        metrics = listOfNotNull(
+            payload.text("gstin")?.let { ReportField(R.string.report_gstin, ReportValue.Text(it)) },
+        ),
+        sections = if (rows.isEmpty()) emptyList() else listOf(
+            ReportSection(R.string.report_sales_hsn_summary, rows),
+        ),
+        validationIssues = issues,
+        isEmpty = rows.isEmpty() && issues.isEmpty(),
     )
 }
 

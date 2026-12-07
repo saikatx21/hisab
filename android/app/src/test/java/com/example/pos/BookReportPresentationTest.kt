@@ -27,6 +27,7 @@ class BookReportPresentationTest {
         assertEquals("/reports/trial-balance?from=2026-04-01&to=2026-04-30", BookReportKind.TRIAL_BALANCE.path(range))
         assertEquals("/reports/balance-sheet?as_of=2026-04-30", BookReportKind.BALANCE_SHEET.path(ReportPeriod.AsOf("2026-04-30")))
         assertEquals("/reports/gstr1?period=042026&preflight=1", BookReportKind.GSTR1.path(ReportPeriod.FilingMonth(2026, 4), preflight = true))
+        assertEquals("/reports/gstr1?period=042026", BookReportKind.SALES_HSN_SUMMARY.path(ReportPeriod.FilingMonth(2026, 4)))
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
         assertEquals("/reports/bank-register?from=2026-04-01&to=2026-04-30", BookReportKind.BANK_REGISTER.path(range))
         assertEquals("/reports/expense-summary?from=2026-04-01&to=2026-04-30", BookReportKind.EXPENSE_SUMMARY.path(range))
@@ -555,6 +556,40 @@ class BookReportPresentationTest {
         ))
         assertEquals(rupees("123.45"), report.metrics.first().value)
         assertEquals(rupees("2.50"), report.sections.last().rows.last().fields.first().value)
+    }
+
+    @Test
+    fun salesHsnSummaryShowsSavedQuantitiesRatesAndTaxComponents() {
+        val report = build(BookReportKind.SALES_HSN_SUMMARY, mapOf(
+            "fp" to "042026", "gstin" to "29ABCDE1234F1Z5",
+            "data" to mapOf("hsn_b2c" to listOf(mapOf(
+                "hsn_sc" to "2202", "desc" to "Bottled Water", "uqc" to "PCS",
+                "qty" to "2.500", "rt" to 18, "txval" to "100.00",
+                "iamt" to "18.00", "camt" to "0.00", "samt" to "0.00", "csamt" to "0.00",
+            ))),
+            "validation" to mapOf("ok" to true, "errors" to emptyList<Any>()),
+        ))
+        assertEquals(ReportPeriod.FilingMonth(2026, 4), report.period)
+        assertEquals("2202", (report.sections.single().rows.single().title as ReportValue.Text).value)
+        assertEquals("2.5", (report.sections.single().rows.single().fields[0].value as ReportValue.Text).value)
+        assertEquals("PCS", (report.sections.single().rows.single().fields[1].value as ReportValue.Text).value)
+        assertEquals("18%", (report.sections.single().rows.single().fields[2].value as ReportValue.Text).value)
+        assertEquals(rupees("100.00"), report.sections.single().rows.single().fields[3].value)
+        assertEquals(rupees("18.00"), report.sections.single().rows.single().fields[4].value)
+    }
+
+    @Test
+    fun salesHsnSummaryRejectsMalformedMoneyInsteadOfDroppingIt() {
+        val report = BookReportPresentation.fromResponse(BookReportKind.SALES_HSN_SUMMARY, mapOf(
+            "fp" to "042026",
+            "data" to mapOf("hsn_b2c" to listOf(mapOf(
+                "hsn_sc" to "2202", "uqc" to "PCS", "qty" to "1", "rt" to 18,
+                "txval" to "100.001", "iamt" to "18.00", "camt" to "0.00",
+                "samt" to "0.00", "csamt" to "0.00",
+            ))),
+            "validation" to mapOf("ok" to true, "errors" to emptyList<Any>()),
+        ))
+        assertNull(report)
     }
 
     @Test

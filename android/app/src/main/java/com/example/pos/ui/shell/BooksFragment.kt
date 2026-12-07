@@ -112,6 +112,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             ReportGroup(R.string.books_group_gst_other, listOf(
                 Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
                 Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
+                Triple(R.string.report_sales_hsn_summary, R.string.report_sales_hsn_summary_hint, BookReportKind.SALES_HSN_SUMMARY),
             )),
             ReportGroup(R.string.books_group_expenses, listOf(
                 Triple(R.string.report_expense_summary, R.string.report_expense_summary_hint, BookReportKind.EXPENSE_SUMMARY),
@@ -756,7 +757,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         fun applyRange(range: ReportPeriod.Range) {
             val period = when (kind) {
                 BookReportKind.BALANCE_SHEET -> ReportPeriod.AsOf(range.to)
-                BookReportKind.GSTR1, BookReportKind.GSTR3B ->
+                BookReportKind.GSTR1, BookReportKind.GSTR3B, BookReportKind.SALES_HSN_SUMMARY ->
                     ReportPeriod.filingMonthOf(range.to) ?: range
                 else -> range
             }
