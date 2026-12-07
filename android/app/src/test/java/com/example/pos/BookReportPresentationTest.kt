@@ -181,7 +181,9 @@ class BookReportPresentationTest {
                 )),
             )),
         )
-        val summary = build(BookReportKind.STOCK_SUMMARY, payload).sections.single().rows.single()
+        val summaryRows = build(BookReportKind.STOCK_SUMMARY, payload).sections.single().rows
+        val summary = summaryRows.first()
+        assertEquals(R.string.report_total, (summaryRows.last().title as ReportValue.Label).value)
         assertTrue(summary.fields.any { it.label == R.string.report_quantity && it.value == ReportValue.Text("2.375") })
         assertTrue(summary.fields.any { it.label == R.string.report_sale_price && it.value == rupees("8.00") })
         assertTrue(summary.fields.any { it.label == R.string.report_purchase_price && it.value == rupees("2.00") })
@@ -292,7 +294,7 @@ class BookReportPresentationTest {
         ))
         val rows = report.sections.single().rows
         assertEquals(R.string.report_item_category_activity_notice, report.notice)
-        assertEquals(listOf("Beverages", "general"), rows.map { (it.title as ReportValue.Text).value })
+        assertEquals(listOf("Beverages", "General"), rows.map { (it.title as ReportValue.Text).value })
         assertTrue(rows[0].fields.any { it.label == R.string.report_item_sale_qty && it.value == ReportValue.Text("3.5") })
         assertTrue(rows[0].fields.any { it.label == R.string.report_item_net_sales && it.value == rupees("90.00") })
         assertTrue(rows[0].fields.any { it.label == R.string.report_item_gross_profit && it.value == rupees("45.00") })
@@ -308,7 +310,7 @@ class BookReportPresentationTest {
         ))
         assertEquals(2, report.sections.single().rows.size)
         assertEquals(
-            listOf("Food", "food"),
+            listOf("Food", "Food"),
             report.sections.single().rows.map { (it.title as ReportValue.Text).value },
         )
     }
@@ -372,7 +374,7 @@ class BookReportPresentationTest {
         ))
         assertEquals(rupees("-1.00"), report.metrics.first().value)
         assertEquals(R.string.report_opening_stock_caveat, report.notice)
-        assertEquals(ReportValue.Text("Bank charges"), report.sections.last().rows.last().title)
+        assertEquals(ReportValue.Text("Bank Charges"), report.sections.last().rows.last().title)
     }
 
     @Test
