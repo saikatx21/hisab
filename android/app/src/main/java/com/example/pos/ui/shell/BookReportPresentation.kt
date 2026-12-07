@@ -1273,11 +1273,11 @@ private fun salesHsnSummary(
         val quantity = row.quantity("qty") ?: return null
         val unit = row.text("uqc") ?: return null
         val rate = row.text("rt")?.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: return null
-        val taxable = row.rupees("txval") ?: return null
-        val igst = row.rupees("iamt") ?: return null
-        val cgst = row.rupees("camt") ?: return null
-        val sgst = row.rupees("samt") ?: return null
-        val cess = row.rupees("csamt") ?: return null
+        val taxable = row.gstRupees("txval") ?: return null
+        val igst = row.gstRupees("iamt") ?: return null
+        val cgst = row.gstRupees("camt") ?: return null
+        val sgst = row.gstRupees("samt") ?: return null
+        val cess = row.gstRupees("csamt") ?: return null
         val fields = listOfNotNull(
             ReportField(R.string.report_quantity, ReportValue.Text(quantity)),
             ReportField(R.string.report_unit, ReportValue.Text(unit)),
@@ -1307,6 +1307,12 @@ private fun salesHsnSummary(
         validationIssues = issues,
         isEmpty = rows.isEmpty() && issues.isEmpty(),
     )
+}
+
+private fun Map<String, Any?>.gstRupees(key: String): ReportValue.Rupees? {
+    val amount = text(key)?.toBigDecimalOrNull() ?: return null
+    if (amount.scale() > 2) return null
+    return ReportValue.ofRupees(amount)
 }
 
 private fun gstr3b(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
