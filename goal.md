@@ -17,13 +17,13 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 ## Latest implementation in this worktree
 
 - The current release fix checkpoint also contains UI compile fixes in `ThemeDialog.kt`, `BindingFragment.kt`, and `MoreFragment.kt`; `BookReportPresentationTest` expectations now match the existing Title Case output and stock-summary total row.
-- The later lint failure for `LocalDate` on minSdk 24 was fixed in commit `b587694` using API-24-compatible `SimpleDateFormat` parsing/formatting. Branch CI run `47808628044` is still active; no stable APK or OTA publication is confirmed.
-- Codemagic feature-branch builds intentionally skip OTA publishing. Only a `v*` tag sets `CM_TAG` and executes the R2 publish step. The next intended stable release is `v1.1.44`; `android/version.json` is set to 1.1.44 so the release tag matches.
+- The later lint failure for `LocalDate` on minSdk 24 was fixed in commit `b587694` using API-24-compatible `SimpleDateFormat` parsing/formatting.
+- Stable release `v1.1.44` is complete. Tagged GitHub Actions run `47809114748` passed signed APK assembly, APK validation, first-writer-wins OTA publication, GitHub Release upload, and artifact upload. APK asset: https://github.com/saikatx21/hisab/releases/download/v1.1.44/hisab-v1.1.44-release.apk. Branch Codemagic builds skip OTA publishing; tag-based builds are the publishing path.
 
 ## Latest release attempt
 
 - Tag `v1.1.43` failed previously. Log `logs_128980376710.zip` exposed Kotlin errors; those were fixed in `ac71295`. CI then exposed stale report assertions, updated in `3f3be61` and `64c18d4`; the next run got past unit tests and release assembly but lint rejected three `java.time.LocalDate` calls on minSdk 24. Those were fixed in `b587694`.
-- GitHub branch verification `47808628044` is the active check for `b587694`. Codemagic success on an untagged branch does not publish OTA. Stable release requires tag `v1.1.44`, GitHub release success, and successful Codemagic/Worker R2 publish; verify the release manifest before reporting an app popup can appear.
+- GitHub branch verification `47808628044` was not required for the tag release. The stable release workflow and OTA publication both passed on tag `v1.1.44`; release asset is available at the link above.
 
 ## Worktree and handoff cautions
 
@@ -34,8 +34,8 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 
 ## Release checkpoint requested
 
-- Target signed stable tag: v1.1.44 (v1.1.43 already exists but failed). The 66-ID objective is still active at 33 Exists / 28 Partial / 5 Missing; this checkpoint must not be described as completing the full inventory.
-- Push only reviewed source/docs/version files from the current feature branch. Exclude unrelated instructions/design assets/logs/samples/secrets and the untracked one-off production SQL fixup. Verify the signed build in CI before creating the release tag.
+- Signed stable release v1.1.44 is published. The 66-ID objective remains active at 33 Exists / 28 Partial / 5 Missing; this release checkpoint does not complete the full inventory.
+- Release work is complete for this checkpoint. Do not stage unrelated instructions/design assets/logs/samples/secrets or the untracked one-off production SQL fixup. Continue the feature audit from Partial/Missing rows and keep updates on the current feature branch.
 
 ## Next action
 

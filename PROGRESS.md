@@ -2,7 +2,7 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-07
 
-- Release checkpoint: `logs_128980376710.zip` exposed Kotlin compile errors, fixed in `ac71295`. Two report-test expectation commits (`3f3be61`, `64c18d4`) aligned assertions with existing Title Case and stock-total rendering; CI confirmed the unit tests and release assemble pass, then lint caught three `LocalDate` API-26 calls. Commit `b587694` replaces these with API-24-compatible `SimpleDateFormat`. GitHub branch verification `47808628044` is active. Codemagic branch builds skip R2 publication by design; tagged builds publish only when `CM_TAG` is set. Version metadata is now prepared for `v1.1.44`; no stable release or OTA manifest is confirmed yet.
+- Release checkpoint: `logs_128980376710.zip` exposed Kotlin compile errors, fixed in `ac71295`. Report-test expectations were corrected in `3f3be61` and `64c18d4`; API-24-incompatible `LocalDate` calls were replaced in `b587694`. Stable tag `v1.1.44` has now passed signed APK assembly/validation, OTA publication, GitHub Release upload and artifact upload in run `47809114748`. APK: https://github.com/saikatx21/hisab/releases/download/v1.1.44/hisab-v1.1.44-release.apk. Untagged Codemagic branch builds do not publish the OTA manifest; the tagged release workflow did. The broader 66-ID audit remains active at 33 Exists / 28 Partial / 5 Missing.
 
 - F-97 background refresh recovery: ReportRefreshWorker now propagates coroutine cancellation and returns WorkManager retry after thrown product, party or report fetch failures; successful cached snapshots and tenant scoping are unchanged. git diff --check passes; build/tests not run.
 
