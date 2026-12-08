@@ -89,6 +89,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private var merchantUpiVpa: String? = null
     private var companyProfile: PosApi.CompanyProfile? = null
+    private var companyPhone: String? = null
     private var deviceSnapshotBinding: ViewDashboardSnapshotBinding? = null
     private var deviceSnapshotGeneration = 0L
     private var pendingCompanyExport: ByteArray? = null
@@ -275,7 +276,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val syncStateLabel = getString(
                 if (syncEnabled) R.string.more_sync_share_on else R.string.more_sync_share_off,
             )
-            val syncPhone = companyProfile?.phone
+            val syncPhone = companyPhone
             val syncShareRow = Sections.row(
                 data,
                 R.drawable.ic_cloud,
@@ -1272,6 +1273,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         PosDb.switchCatalogScope(appContext, null)
                     }
                     companyProfile = null
+                    companyPhone = null
                     Sections.success(b.root, getString(R.string.login_signed_out_toast))
                     render()
                 }
@@ -2411,6 +2413,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             PosDb.switchCatalogScope(appContext, null)
                         }
                         companyProfile = null
+                        companyPhone = null
                         dialog.dismiss()
                         if (!isAdded) return@launch
                         Sections.success(b.root, getString(if (result.imageCleanupPending) R.string.company_delete_success_images_pending else R.string.company_delete_success))
@@ -2431,15 +2434,30 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     }
 
     private fun loadCompanyProfile() {
-        if (!PosApi.signedIn) return
+        if (!PosApi.signedIn) {
+            companyProfile = null
+            companyPhone = null
+            return
+        }
+        val requestedCompanyId = PosApi.currentCompanyId
+        val requestedUsername = PosApi.currentUsername
         viewLifecycleOwner.lifecycleScope.launch {
-            companyProfile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
-            if (isAdded) render()
+            val result = withContext(Dispatchers.IO) {
+                PosApi.fetchCompanyProfile() to
+                    if (PosApi.isAdmin) PosApi.fetchBusinessCardProfile()?.phone else null
+            }
+            if (!isAdded || !PosApi.signedIn || requestedCompanyId != PosApi.currentCompanyId ||
+                requestedUsername != PosApi.currentUsername
+            ) return@launch
+            companyProfile = result.first
+            companyPhone = result.second
+            render()
         }
     }
 
     private fun onCompanyChanged(companyId: String) {
         companyProfile = null
+        companyPhone = null
         (activity as? ShellActivity)?.refreshShellCompanyHeader()
         viewLifecycleOwner.lifecycleScope.launch {
             withContext(Dispatchers.IO) {

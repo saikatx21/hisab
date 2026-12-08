@@ -2,7 +2,7 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-08
 
-- F-52 menu grouping slice (2026-12-09): added accessible collapsible Backup & Restore and Utilities groups in More; current company backup export is inside the admin Backup group, and connection/device status is inside Utilities. No company-backup restore/import API exists, so F-52 remains Partial. `git diff --check` and full Android verification are pending.
+- F-52 menu grouping slice (2026-12-09): added accessible collapsible Backup & Restore and Utilities groups in More; current company backup export is inside the admin Backup group, and connection/device status is inside Utilities. No company-backup restore/import API exists, so F-52 remains Partial. `git diff --check` and strings XML validation passed. CI run `48137492012` found a compile error because the Sync & Share row read `phone` from the company identity model; it now loads the saved phone through the admin business-card profile path with a company/login scope guard. Rerun pending.
 
 - User follow-up: confirms v1.1.45 is already installed. Transaction SMS preference design for F-16/F-90 is deferred (“do this later”); leave both gaps open and do not add preferences or message delivery until the user specifies the options. Online Store (F-40), Loyalty (F-25) and licensing (F-60) are also deferred. Current audit: 35 Exists / 30 Partial / 1 Missing; F-20/F-23 were rechecked against the company-scoped Worker tests and Android CI run `48075745918` and are now Exists.
 
