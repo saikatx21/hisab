@@ -101,6 +101,7 @@ import {
 import { planReturn, RefundRejection } from './refunds.js';
 import { clientUpdateManifestFromBucket, clientUpdateApk, publishClientUpdate } from './client-update.js';
 import { buildCompanyExport, encodeCompanyExportXls } from './company-export.js';
+import { restoreCompanyBackup } from './company-restore.js';
 import { purgeCompanyData } from './company-purge.js';
 import { encryptField, decryptField, isEncryptedField, FieldCryptoError } from './crypto.js';
 import { validateChequeDetails, chequeInstrumentInsert } from './cheques.js';
@@ -272,6 +273,7 @@ export default {
         route('/settings', 'PUT', 'settings.write', () => putSettings(request, env)) ??
         route('/shop', 'GET', null, () => getShop(env)) ??
         route('/company/export', 'GET', 'admin.all', () => exportCompanyData(url, env)) ??
+        route('/company/restore', 'POST', 'admin.all', () => restoreCompanyData(request, env, auth)) ??
         route('/client-update', 'GET', 'inventory.read', async () =>
           json(await clientUpdateManifestFromBucket(env, request.url))) ??
         route('/client-update/apk', 'GET', 'inventory.read', () => clientUpdateApk(env, request.url)) ??
@@ -9516,6 +9518,18 @@ async function exportCompanyData(url, env) {
       ...cors(),
     },
   });
+}
+
+async function restoreCompanyData(request, env, auth) {
+  let backup;
+  try {
+    backup = await request.json();
+  } catch {
+    return json({ error: 'Request body must be a valid JSON backup' }, 400);
+  }
+  const actor = String(auth?.username ?? auth?.userId ?? auth?.authType ?? 'admin').slice(0, 120);
+  const result = await restoreCompanyBackup(env.DB, env, companyIdFor(env), backup, actor);
+  return json(result.body, result.status);
 }
 
 async function reportResponse(url, env, builder) {

@@ -93,6 +93,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     private var deviceSnapshotBinding: ViewDashboardSnapshotBinding? = null
     private var deviceSnapshotGeneration = 0L
     private var pendingCompanyExport: ByteArray? = null
+    private var pendingCompanyRestore: String? = null
     private var signatureUploadHandler: ((Uri) -> Unit)? = null
     private val signatureImagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) signatureUploadHandler?.invoke(uri)
@@ -112,6 +113,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         ActivityResultContracts.CreateDocument("application/pdf"),
     ) { uri ->
         if (uri == null) pendingCompanyExport = null else saveCompanyExport(uri)
+    }
+    private val companyRestoreLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) prepareCompanyRestore(uri)
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -314,6 +318,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     getString(R.string.company_export_title),
                     getString(R.string.company_export_subtitle),
                 ) { prepareCompanyExport() }
+                Sections.row(
+                    backupActions,
+                    R.drawable.ic_cloud,
+                    getString(R.string.company_restore_title),
+                    getString(R.string.company_restore_subtitle),
+                ) { chooseCompanyRestore() }
             }
         }
 
@@ -563,6 +573,104 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 null -> chooseCompanyExportFormat()
             }
         }
+    }
+
+    private fun chooseCompanyRestore() {
+        if (!PosApi.signedIn) {
+            showCompanyExportMessage(R.string.login_signed_out)
+            return
+        }
+        if (!PosApi.isAdmin) {
+            showCompanyExportMessage(R.string.company_export_admin_required)
+            return
+        }
+        companyRestoreLauncher.launch(arrayOf("application/json", "text/json"))
+    }
+
+    private fun prepareCompanyRestore(uri: Uri) {
+        val context = requireContext()
+        val requestCompany = PosApi.currentCompanyId
+        val requestSession = PosApi.customerLookupSessionId
+        viewLifecycleOwner.lifecycleScope.launch {
+            val payload = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8 * 1024)
+                        var total = 0
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            require(total <= 50 * 1024 * 1024) { "Backup file exceeds 50 MB" }
+                            output.write(buffer, 0, count)
+                        }
+                        require(total > 0) { "Backup file is empty" }
+                        output.toByteArray().toString(Charsets.UTF_8)
+                    } ?: error("Could not open the selected backup")
+                }.getOrElse { error -> error.message ?: "Could not read the selected backup" }
+            }
+            if (!isAdded) return@launch
+            if (requestCompany != PosApi.currentCompanyId || requestSession != PosApi.customerLookupSessionId ||
+                !PosApi.signedIn || !PosApi.isAdmin
+            ) return@launch
+            if (payload.startsWith("Could not ") || payload.startsWith("Backup file ")) {
+                showCompanyRestoreMessage(payload)
+                return@launch
+            }
+            val preview = runCatching {
+                val root = org.json.JSONObject(payload)
+                require(root.getString("format") == "hisab-company-backup" && root.getInt("schema_version") == 1)
+                require(root.getString("company_id") == requestCompany)
+                val companies = root.getJSONObject("datasets").getJSONArray("companies")
+                require(companies.length() == 1)
+                val name = companies.getJSONObject(0).optString("legal_name").ifBlank {
+                    companies.getJSONObject(0).optString("name", requestCompany)
+                }
+                "$name\n${root.optString("exported_at")}".trimEnd()
+            }.getOrElse {
+                showCompanyRestoreMessage(getString(R.string.company_restore_invalid))
+                return@launch
+            }
+            pendingCompanyRestore = payload
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.company_restore_title)
+                .setMessage(getString(R.string.company_restore_confirm, preview))
+                .setNegativeButton(R.string.cancel) { _, _ -> pendingCompanyRestore = null }
+                .setPositiveButton(R.string.company_restore_action) { _, _ -> submitCompanyRestore(requestCompany, requestSession) }
+                .setOnCancelListener { pendingCompanyRestore = null }
+                .show()
+        }
+    }
+
+    private fun submitCompanyRestore(companyId: String?, sessionId: String?) {
+        val payload = pendingCompanyRestore ?: return
+        pendingCompanyRestore = null
+        val progress = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_restore_title)
+            .setMessage(R.string.company_restore_loading)
+            .setCancelable(false)
+            .create()
+        progress.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { PosApi.restoreCompanyBackup(payload) }
+            if (!isAdded) return@launch
+            progress.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                !PosApi.signedIn || !PosApi.isAdmin
+            ) return@launch
+            if (result == null) showCompanyRestoreMessage(getString(R.string.company_restore_conflict_or_failed))
+            else Sections.success(b.root, getString(R.string.company_restore_success, result))
+        }
+    }
+
+    private fun showCompanyRestoreMessage(message: String) {
+        if (!isAdded) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_restore_title)
+            .setMessage(message)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
     private fun chooseCompanyExportFormat() {

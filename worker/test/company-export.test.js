@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
 import { buildCompanyExport, companyExportTables, encodeCompanyExportXls } from '../src/company-export.js';
 
-function fakeDb({ unscoped = null } = {}) {
+function fakeDb({ unscoped = null, extraProduct = false } = {}) {
   const calls = [];
   return {
     calls,
@@ -25,6 +25,9 @@ function fakeDb({ unscoped = null } = {}) {
           }
           if (sql.includes('FROM companies')) return { results: [{ id: binds[0], code: 'A1' }] };
           if (sql.includes('FROM accounts')) return { results: [{ code: '1000' }] };
+          if (sql.includes('FROM products') && extraProduct) return { results: [
+            { company_id: binds[0], id: 1 }, { company_id: binds[0], id: 2 },
+          ] };
           if (sql.includes('FROM purchase_lines')) return { results: [{ id: 7 }] };
           return { results: [{ company_id: binds[0], id: 1 }] };
         },
@@ -48,6 +51,13 @@ test('company backup scopes every business table to the server company', async (
   assert.ok(Array.isArray(backup.datasets.sales));
   assert.ok(Array.isArray(backup.datasets.vouchers));
   assert.ok(Array.isArray(backup.datasets.purchase_lines));
+  for (const table of [
+    'party_reminder_settings', 'cheque_instruments', 'financial_year_locks',
+    'e_invoice_documents', 'e_invoice_attempts', 'e_invoice_events',
+    'business_orders', 'business_order_lines', 'business_order_events',
+  ]) {
+    assert.ok(Array.isArray(backup.datasets[table]), `${table} is included in the recovery snapshot`);
+  }
   assert.ok(backup.datasets.vouchers.every(row => row.company_id === 'tenant-a'));
   assert.ok(db.calls.filter(call => call.sql.includes('WHERE company_id = ?'))
     .every(call => call.binds[0] === 'tenant-a'));
@@ -56,6 +66,8 @@ test('company backup scopes every business table to the server company', async (
     ['purchase_return_allocations', 'purchase_debit_notes'],
     ['service_invoice_lines', 'service_invoices'],
     ['tds_reconciliation_event_lines', 'tds_reconciliation_events'],
+    ['e_invoice_attempts', 'e_invoice_documents'],
+    ['e_invoice_events', 'e_invoice_documents'],
   ]) {
     const call = db.calls.find(entry => entry.sql.includes(`FROM ${table} `));
     assert.ok(call, `${table} is read`);
@@ -94,6 +106,65 @@ test('HTTP company export requires an authenticated admin and marks data non-cac
   const backup = await response.json();
   assert.equal(backup.format, 'hisab-company-backup');
   assert.equal(backup.company_id, 'default');
+});
+
+test('HTTP company restore requires an authenticated admin and validates the snapshot boundary', async () => {
+  const { default: worker } = await import('../src/index.js');
+  const env = { DB: fakeDb(), POS_ADMIN_TOKEN: 'admin-secret' };
+  const anonymous = await worker.fetch(new Request('https://worker.test/company/restore', {
+    method: 'POST', body: '{}',
+  }), env);
+  assert.equal(anonymous.status, 401);
+
+  const wrongCompany = await worker.fetch(new Request('https://worker.test/company/restore', {
+    method: 'POST', headers: { Authorization: 'Bearer admin-secret', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ format: 'hisab-company-backup', schema_version: 1, company_id: 'other', datasets: {} }),
+  }), env);
+  assert.equal(wrongCompany.status, 400);
+  assert.match((await wrongCompany.json()).error, /Invalid backup/);
+});
+
+test('HTTP company restore rejects non-JSON input before touching company data', async () => {
+  const { default: worker } = await import('../src/index.js');
+  const db = fakeDb();
+  const response = await worker.fetch(new Request('https://worker.test/company/restore', {
+    method: 'POST', headers: { Authorization: 'Bearer admin-secret' }, body: '{invalid',
+  }), { DB: db, POS_ADMIN_TOKEN: 'admin-secret' });
+  assert.equal(response.status, 400);
+  assert.equal(db.batchCount, 0);
+});
+
+test('company restore rejects a same-identity row conflict before writing', async () => {
+  const { restoreCompanyBackup } = await import('../src/company-restore.js');
+  const db = fakeDb();
+  const backup = await buildCompanyExport(db, {}, 'tenant-a');
+  backup.datasets.products[0].name = 'different saved value';
+  const result = await restoreCompanyBackup(db, {}, 'tenant-a', backup);
+  assert.equal(result.status, 409);
+  assert.match(result.body.error, /Current products row conflicts/);
+  assert.equal(db.batchCount, 2, 'only initial and conflict-check snapshot batches ran');
+});
+
+test('company restore preserves newer non-conflicting current rows', async () => {
+  const { restoreCompanyBackup } = await import('../src/company-restore.js');
+  const backup = await buildCompanyExport(fakeDb(), {}, 'tenant-a');
+  const dbWithNewRow = fakeDb({ extraProduct: true });
+  const result = await restoreCompanyBackup(dbWithNewRow, {}, 'tenant-a', backup);
+  assert.deepEqual(result, { status: 200, body: { restored_rows: 0 } });
+  assert.equal(dbWithNewRow.batchCount, 2, 'the unchanged restore is audited without rewriting current rows');
+});
+
+test('company restore appends missing snapshot rows and records the restore in one batch', async () => {
+  const { restoreCompanyBackup } = await import('../src/company-restore.js');
+  const db = fakeDb();
+  const backup = await buildCompanyExport(db, {}, 'tenant-a');
+  backup.datasets.products.push({ id: 2, company_id: 'tenant-a', name: 'Saved item' });
+  const result = await restoreCompanyBackup(db, {}, 'tenant-a', backup, 'owner');
+  assert.deepEqual(result, { status: 200, body: { restored_rows: 1 } });
+  assert.equal(db.batchCount, 3, 'missing rows and the audit event are committed together');
+  const inserts = db.calls.filter(call => call.sql.includes('INSERT INTO'));
+  assert.equal(inserts.length, 2);
+  assert.ok(inserts.some(call => call.sql.includes('company_restore_events')));
 });
 
 test('company backup workbook keeps a separate worksheet for every dataset', async () => {

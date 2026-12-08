@@ -10,20 +10,23 @@ const COMPANY_TABLES = [
   'cogs_allocations', 'purchases', 'purchase_debit_notes',
   'purchase_debit_note_lines', 'purchase_return_allocations',
   'credit_notes', 'credit_note_lines', 'return_allocations', 'parties',
-  'party_transactions', 'party_invoices', 'party_groups', 'vouchers',
+  'party_transactions', 'party_invoices', 'party_groups', 'party_reminder_settings', 'vouchers',
   'voucher_lines', 'invoice_series', 'settings', 'service_rate_cards',
+  'business_orders', 'business_order_lines', 'business_order_events',
   'projects', 'timesheets', 'service_invoices', 'service_invoice_lines',
   'service_receipts', 'service_wip_entries', 'service_wip_releases',
   'service_wip_timesheets', 'service_revenue_accruals',
   'service_revenue_accrual_timesheets', 'service_invoice_contract_asset_allocations',
   'service_deferred_revenue_releases', 'locations', 'stock_adjustments',
   'stock_transfers', 'item_serials', 'bank_accounts', 'bank_transactions',
+  'cheque_instruments',
   'loan_accounts', 'loan_transactions', 'expense_categories',
   'expense_transactions', 'other_income_transactions', 'fixed_assets',
   'fixed_asset_depreciations', 'vendor_tds_deductions', 'party_tcs_collections',
   'client_tds_override', 'service_gst_rate_history', 'service_tds_map',
   'tds_receipt_allocations', 'tds_reconciliation_events',
-  'tds_reconciliation_event_lines',
+  'tds_reconciliation_event_lines', 'financial_year_locks', 'e_invoice_documents',
+  'e_invoice_attempts', 'e_invoice_events',
 ];
 
 const CONTEXT = (companyId, table, field, recordId) => ({
@@ -65,6 +68,20 @@ function companyQuery(db, table, companyId) {
       SELECT tel.* FROM tds_reconciliation_event_lines tel
       JOIN tds_reconciliation_events e ON e.reconciliation_ref = tel.event_ref
       WHERE e.company_id = ? ORDER BY tel.event_ref, tel.allocation_id
+    `).bind(companyId);
+  }
+  if (table === 'e_invoice_attempts') {
+    return db.prepare(`
+      SELECT a.* FROM e_invoice_attempts a
+      JOIN e_invoice_documents d ON d.id = a.document_id
+      WHERE d.company_id = ? ORDER BY a.id
+    `).bind(companyId);
+  }
+  if (table === 'e_invoice_events') {
+    return db.prepare(`
+      SELECT e.* FROM e_invoice_events e
+      JOIN e_invoice_documents d ON d.id = e.document_id
+      WHERE d.company_id = ? ORDER BY e.id
     `).bind(companyId);
   }
   return db.prepare(`SELECT * FROM ${table} WHERE company_id = ?`).bind(companyId);

@@ -2955,6 +2955,21 @@ object PosApi {
     /** Download the admin-only company backup as raw JSON for the Android save picker. */
     fun fetchCompanyExport(): String? = fetchReport("/company/export")
 
+    /** Restore an admin-selected same-company JSON backup through the append-only Worker path. */
+    fun restoreCompanyBackup(backupJson: String): Int? {
+        val t = sessionToken ?: return null
+        val req = Request.Builder().url("$BASE/company/restore")
+            .header("Authorization", "Bearer $t")
+            .post(backupJson.toRequestBody(JSON)).build()
+        return runCatching {
+            http.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) null
+                else response.body?.string()?.let { JSONObject(it).optInt("restored_rows", -1) }
+                    ?.takeIf { it >= 0 }
+            }
+        }.getOrNull()
+    }
+
     /** Download the same admin-only snapshot as an Excel workbook. */
     fun fetchCompanyExportXls(): ByteArray? {
         val t = sessionToken ?: return null

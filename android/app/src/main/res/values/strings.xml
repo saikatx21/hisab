@@ -1276,4 +1276,12 @@
     <string name="pos_cheque_error_date">Use a valid YYYY-MM-DD date</string>
     <string name="pos_cheque_secure_failure">Could not secure cheque details on this device</string>
 
+    <string name="company_restore_title">Restore Company Backup</string>
+    <string name="company_restore_subtitle">Add missing data from a matching JSON snapshot</string>
+    <string name="company_restore_action">Restore Missing Data</string>
+    <string name="company_restore_loading">Checking the backup and restoring missing rows…</string>
+    <string name="company_restore_invalid">This is not a supported backup for the currently selected company.</string>
+    <string name="company_restore_conflict_or_failed">Restore stopped because current data differs from the backup, or the file could not be restored. No existing rows were replaced.</string>
+    <string name="company_restore_success">Backup checked. %1$d missing rows were restored.</string>
+    <string name="company_restore_confirm">Backup snapshot:\n%1$s\n\nRestore adds missing rows only. Newer rows are preserved. If the same record exists with different data, the server rejects the whole restore. Existing vouchers are never changed or deleted.</string>
 </resources>
