@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   InvalidReportPeriod, istStart, reportTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportItemActivity, reportStockTransfers, reportStockRegister, reportStockIntegrity,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportGstRateSummary, reportItemActivity, reportStockTransfers, reportStockRegister, reportStockIntegrity,
   reportCashBook, reportDayBook,
 } from '../src/reports.js';
 
@@ -93,6 +93,39 @@ function returnsFixture(t) {
   }
   return f;
 }
+
+test('GST rate summary groups saved sales tax, nets tax-adjusted credit notes, and isolates company', async t => {
+  const { db, sqlite, insert } = returnsFixture(t);
+  sqlite.prepare(`UPDATE sale_lines SET gst_rate_bps = 500, cgst_paise = 150, sgst_paise = 150, igst_paise = 0
+    WHERE sale_ref = 'sale'`).run();
+  sqlite.prepare(`UPDATE credit_note_lines SET gst_rate_bps = 500, cgst_paise = 50, sgst_paise = 50, igst_paise = 0`).run();
+  insert('sales', { client_ref: 'other-company-sale', company_id: 'company-b', sold_at: istStart('2026-04-10'),
+    invoice_no: 'B-1', total: 10620, items: '[]', taxable_paise: 9000, total_paise: 10620, cogs_paise: 0 });
+  insert('sale_lines', { company_id: 'company-b', sale_ref: 'other-company-sale', product_id: 'report-good',
+    name: 'Other tenant', qty: 1, price_paise: 9000, gst_rate_bps: 1800, taxable_paise: 9000,
+    cgst_paise: 0, sgst_paise: 0, igst_paise: 1620 });
+  insert('sales', { client_ref: 'sale-may', company_id: 'default', sold_at: istStart('2026-05-01'),
+    invoice_no: 'A-2', total: 1180, items: '[]', taxable_paise: 1000, total_paise: 1180, cogs_paise: 0 });
+  insert('sale_lines', { company_id: 'default', sale_ref: 'sale-may', product_id: 'report-good',
+    name: 'Next period', qty: 1, price_paise: 1000, gst_rate_bps: 1800, taxable_paise: 1000,
+    cgst_paise: 90, sgst_paise: 90, igst_paise: 0 });
+
+  const report = await reportGstRateSummary(db, { companyId: 'default', ...april });
+  assert.equal(report.scope, 'sales_and_tax_adjusted_credit_notes');
+  assert.deepEqual(report.rates.map(row => [row.rate_bps, row.taxable_paise, row.cgst_paise,
+    row.sgst_paise, row.igst_paise, row.sale_count, row.credit_note_count]), [
+    [500, 500, 50, 50, 0, 1, 2],
+  ]);
+  assert.deepEqual(report.totals, {
+    taxable_paise: 500,
+    cgst_paise: 50,
+    sgst_paise: 50,
+    igst_paise: 0,
+    total_tax_paise: 100,
+    sale_count: 1,
+    credit_note_count: 2,
+  });
+});
 
 test('item activity report nets sale and purchase returns from saved line amounts', async t => {
   const { db, insert } = returnsFixture(t);

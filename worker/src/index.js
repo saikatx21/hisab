@@ -80,7 +80,7 @@ import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
 import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportGstRateSummary, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportExpenseTransactionRegister,
   reportFixedAssetRegister,
@@ -245,6 +245,7 @@ export default {
             }));
         }) ??
         route('/reports/stock-transfers', 'GET', 'reports.view', () => reportResponse(url, env, reportStockTransfers)) ??
+        route('/reports/gst-rate-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportGstRateSummary)) ??
         route('/reports/cash-book', 'GET', 'reports.view', () => reportResponse(url, env, reportCashBook)) ??
         route('/reports/day-book', 'GET', 'reports.view', () => reportResponse(url, env, reportDayBook)) ??
         route('/reports/bank-register', 'GET', 'reports.view', () => reportResponse(url, env, reportBankRegister)) ??

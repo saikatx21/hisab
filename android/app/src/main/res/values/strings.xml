@@ -882,6 +882,12 @@
     <string name="report_sales_hsn_summary_hint">Monthly Sales Quantity And GST By HSN/SAC</string>
     <string name="report_unit">Unit</string>
     <string name="report_gst_rate">GST Rate</string>
+    <string name="report_gst_rate_summary">GST Rate Summary</string>
+    <string name="report_gst_rate_summary_hint">Saved Sales Tax By Rate, Net Of Tax-Adjusted Credit Notes</string>
+    <string name="report_gst_rate_summary_notice">Sales-Side Summary From Saved Invoice Lines. Tax-Adjusted Credit Notes Reduce Amounts On Note Date. This Is Not A GST Filing.</string>
+    <string name="report_total_tax">Total Tax</string>
+    <string name="report_sale_documents">Sale Documents</string>
+    <string name="report_credit_notes">Credit Notes</string>
     <string name="report_gstr_cdnr">Credit / Debit Notes</string>
     <string name="report_gstr_doc_issue">Document Issue</string>
     <string name="report_gstr_outward">Outward Supplies</string>

@@ -113,6 +113,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             ReportGroup(R.string.books_group_gst_other, listOf(
                 Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
                 Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
+                Triple(R.string.report_gst_rate_summary, R.string.report_gst_rate_summary_hint, BookReportKind.GST_RATE_SUMMARY),
                 Triple(R.string.report_sales_hsn_summary, R.string.report_sales_hsn_summary_hint, BookReportKind.SALES_HSN_SUMMARY),
             )),
             ReportGroup(R.string.books_group_expenses, listOf(

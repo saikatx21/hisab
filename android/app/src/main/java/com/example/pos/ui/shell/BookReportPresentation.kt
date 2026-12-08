@@ -42,6 +42,7 @@ enum class BookReportKind(val titleRes: Int) {
     ITEM_CATEGORY_ACTIVITY(R.string.report_item_category_activity),
     GSTR1(R.string.report_gstr1),
     GSTR3B(R.string.report_gstr3b),
+    GST_RATE_SUMMARY(R.string.report_gst_rate_summary),
     SALES_HSN_SUMMARY(R.string.report_sales_hsn_summary),
     STOCK_SUMMARY(R.string.report_stock_summary),
     STOCK_CATEGORY_SUMMARY(R.string.report_stock_by_category),
@@ -74,6 +75,7 @@ enum class BookReportKind(val titleRes: Int) {
             ITEM_CATEGORY_ACTIVITY -> "/reports/item-activity"
             GSTR1 -> "/reports/gstr1"
             GSTR3B -> "/reports/gstr3b"
+            GST_RATE_SUMMARY -> "/reports/gst-rate-summary"
             SALES_HSN_SUMMARY -> "/reports/gstr1"
             STOCK_SUMMARY, STOCK_CATEGORY_SUMMARY, LOW_STOCK, STOCK_DETAIL -> "/reports/stock"
             STOCK_TRANSFERS -> "/reports/stock-transfers"
@@ -258,6 +260,7 @@ data class BookReportPresentation(
                 BookReportKind.ITEM_CATEGORY_ACTIVITY -> itemCategoryActivity(kind, payload)
                 BookReportKind.GSTR1 -> gstr1(kind, payload)
                 BookReportKind.GSTR3B -> gstr3b(kind, payload)
+                BookReportKind.GST_RATE_SUMMARY -> gstRateSummary(kind, payload)
                 BookReportKind.SALES_HSN_SUMMARY -> salesHsnSummary(kind, payload)
                 BookReportKind.STOCK_SUMMARY, BookReportKind.LOW_STOCK,
                 BookReportKind.STOCK_DETAIL -> stockSummary(kind, payload)
@@ -1368,6 +1371,54 @@ private fun salesHsnSummary(
         ),
         validationIssues = issues,
         isEmpty = rows.isEmpty() && issues.isEmpty(),
+    )
+}
+
+private fun gstRateSummary(
+    kind: BookReportKind,
+    payload: Map<String, Any?>,
+): BookReportPresentation? {
+    if (payload.text("scope") != "sales_and_tax_adjusted_credit_notes") return null
+    val rates = payload.rows("rates") ?: return null
+    val totals = payload.obj("totals") ?: return null
+    val taxableTotal = totals.paise("taxable_paise") ?: return null
+    val taxTotal = totals.paise("total_tax_paise") ?: return null
+    val rows = rates.map { row ->
+        val rateBps = row.paise("rate_bps")?.takeIf { it >= 0 } ?: return null
+        val taxable = row.paise("taxable_paise") ?: return null
+        val cgst = row.paise("cgst_paise") ?: return null
+        val sgst = row.paise("sgst_paise") ?: return null
+        val igst = row.paise("igst_paise") ?: return null
+        val totalTax = row.paise("total_tax_paise") ?: return null
+        val saleCount = row.paise("sale_count")?.takeIf { it >= 0 } ?: return null
+        val creditNoteCount = row.paise("credit_note_count")?.takeIf { it >= 0 } ?: return null
+        val rate = BigDecimal.valueOf(rateBps, 2).stripTrailingZeros().toPlainString()
+        ReportRow(
+            title = textValue("$rate%"),
+            fields = listOf(
+                ReportField(R.string.report_taxable_value, ReportValue.ofPaise(taxable)),
+                ReportField(R.string.report_cgst, ReportValue.ofPaise(cgst)),
+                ReportField(R.string.report_sgst, ReportValue.ofPaise(sgst)),
+                ReportField(R.string.report_igst, ReportValue.ofPaise(igst)),
+                ReportField(R.string.report_total_tax, ReportValue.ofPaise(totalTax)),
+                ReportField(R.string.report_sale_documents, ReportValue.Text(saleCount.toString())),
+                ReportField(R.string.report_credit_notes, ReportValue.Text(creditNoteCount.toString())),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_gst_rate_summary_notice,
+        metrics = listOf(
+            metric(R.string.report_taxable_value, ReportValue.ofPaise(taxableTotal)),
+            metric(R.string.report_total_tax, ReportValue.ofPaise(taxTotal)),
+        ),
+        sections = if (rows.isEmpty()) emptyList() else listOf(
+            ReportSection(R.string.report_gst_rate_summary, rows),
+        ),
+        validationIssues = emptyList(),
+        isEmpty = rows.isEmpty(),
     )
 }
 

@@ -503,6 +503,90 @@ export async function reportBillWiseProfit(db, options = {}) {
   };
 }
 
+/**
+ * Read-only sales-side GST rate summary from saved invoice lines. Tax-adjusted
+ * credit notes reduce the rate on their issue date; unadjusted notes are not
+ * treated as tax reversals. This is a management report, not a filing payload.
+ */
+export async function reportGstRateSummary(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) throw new Error('company scope is required for GST rate summary');
+  const period = await reportPeriod(db, options);
+  const { results } = await db.prepare(
+    `SELECT rate_rows.gst_rate_bps AS rate_bps,
+            SUM(rate_rows.taxable_paise) AS taxable_paise,
+            SUM(rate_rows.cgst_paise) AS cgst_paise,
+            SUM(rate_rows.sgst_paise) AS sgst_paise,
+            SUM(rate_rows.igst_paise) AS igst_paise,
+            SUM(rate_rows.sale_count) AS sale_count,
+            SUM(rate_rows.credit_note_count) AS credit_note_count
+       FROM (
+         SELECT sl.gst_rate_bps, SUM(sl.taxable_paise) AS taxable_paise,
+                SUM(sl.cgst_paise) AS cgst_paise, SUM(sl.sgst_paise) AS sgst_paise,
+                SUM(sl.igst_paise) AS igst_paise, 1 AS sale_count, 0 AS credit_note_count
+           FROM sales s
+           JOIN sale_lines sl ON sl.company_id = s.company_id AND sl.sale_ref = s.client_ref
+          WHERE s.company_id = ? AND s.sold_at >= ? AND s.sold_at < ?
+          GROUP BY s.client_ref, sl.gst_rate_bps
+         UNION ALL
+         SELECT cnl.gst_rate_bps, -SUM(cnl.taxable_paise),
+                -SUM(cnl.cgst_paise), -SUM(cnl.sgst_paise), -SUM(cnl.igst_paise),
+                0, 1
+           FROM credit_notes cn
+           JOIN credit_note_lines cnl ON cnl.company_id = cn.company_id AND cnl.note_ref = cn.client_ref
+          WHERE cn.company_id = ? AND cn.note_date >= ? AND cn.note_date < ? AND cn.tax_adjusted = 1
+          GROUP BY cn.client_ref, cnl.gst_rate_bps
+       ) rate_rows
+      GROUP BY rate_rows.gst_rate_bps
+      ORDER BY rate_rows.gst_rate_bps`
+  ).bind(companyId, period.from_utc, period.to_exclusive_utc,
+    companyId, period.from_utc, period.to_exclusive_utc).all();
+
+  const safeInteger = (value, name, { nonNegative = false } = {}) => {
+    const number = Number(value ?? 0);
+    if (!Number.isSafeInteger(number) || (nonNegative && number < 0)) {
+      throw new Error(`GST rate summary ${name} is outside the safe integer range`);
+    }
+    return number;
+  };
+  const safeAdd = (left, right, name) => safeInteger(left + right, name);
+  const rates = results.map(row => {
+    const rateBps = safeInteger(row.rate_bps, 'rate', { nonNegative: true });
+    const taxable = safeInteger(row.taxable_paise, 'taxable paise');
+    const cgst = safeInteger(row.cgst_paise, 'CGST paise');
+    const sgst = safeInteger(row.sgst_paise, 'SGST paise');
+    const igst = safeInteger(row.igst_paise, 'IGST paise');
+    return {
+      rate_bps: rateBps,
+      taxable_paise: taxable,
+      cgst_paise: cgst,
+      sgst_paise: sgst,
+      igst_paise: igst,
+      total_tax_paise: safeAdd(safeAdd(cgst, sgst, 'tax paise'), igst, 'tax paise'),
+      sale_count: safeInteger(row.sale_count, 'sale count', { nonNegative: true }),
+      credit_note_count: safeInteger(row.credit_note_count, 'credit note count', { nonNegative: true }),
+    };
+  });
+  const totals = rates.reduce((sum, row) => ({
+    taxable_paise: safeAdd(sum.taxable_paise, row.taxable_paise, 'taxable total'),
+    cgst_paise: safeAdd(sum.cgst_paise, row.cgst_paise, 'CGST total'),
+    sgst_paise: safeAdd(sum.sgst_paise, row.sgst_paise, 'SGST total'),
+    igst_paise: safeAdd(sum.igst_paise, row.igst_paise, 'IGST total'),
+    total_tax_paise: safeAdd(sum.total_tax_paise, row.total_tax_paise, 'tax total'),
+    sale_count: safeAdd(sum.sale_count, row.sale_count, 'sale count'),
+    credit_note_count: safeAdd(sum.credit_note_count, row.credit_note_count, 'credit note count'),
+  }), {
+    taxable_paise: 0, cgst_paise: 0, sgst_paise: 0, igst_paise: 0,
+    total_tax_paise: 0, sale_count: 0, credit_note_count: 0,
+  });
+  return {
+    ...reportMeta(period),
+    scope: 'sales_and_tax_adjusted_credit_notes',
+    rates,
+    totals,
+  };
+}
+
 /** Company-scoped, server-aggregated net sales by India business day.
  * Credit notes reduce the day they were issued. Amounts remain integer paise
  * and clients only format/render the returned series. */

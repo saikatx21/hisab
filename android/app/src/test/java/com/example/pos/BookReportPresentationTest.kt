@@ -28,6 +28,7 @@ class BookReportPresentationTest {
         assertEquals("/reports/balance-sheet?as_of=2026-04-30", BookReportKind.BALANCE_SHEET.path(ReportPeriod.AsOf("2026-04-30")))
         assertEquals("/reports/gstr1?period=042026&preflight=1", BookReportKind.GSTR1.path(ReportPeriod.FilingMonth(2026, 4), preflight = true))
         assertEquals("/reports/gstr1?period=042026", BookReportKind.SALES_HSN_SUMMARY.path(ReportPeriod.FilingMonth(2026, 4)))
+        assertEquals("/reports/gst-rate-summary?from=2026-04-01&to=2026-04-30", BookReportKind.GST_RATE_SUMMARY.path(range))
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
         assertEquals("/reports/bill-wise-profit?from=2026-04-01&to=2026-04-30", BookReportKind.BILL_WISE_PROFIT.path(range))
         assertEquals("/reports/bank-register?from=2026-04-01&to=2026-04-30", BookReportKind.BANK_REGISTER.path(range))
@@ -50,6 +51,37 @@ class BookReportPresentationTest {
         assertEquals("/reports/party-trade-summary?from=2026-04-01&to=2026-04-30", BookReportKind.PARTY_TRADE_SUMMARY.path(range))
         assertEquals("/reports/stock?as_of=2026-04-30&filter=low_stock", BookReportKind.LOW_STOCK.path(ReportPeriod.AsOf("2026-04-30")))
         assertEquals("/reports/stock?from=2026-04-01&to=2026-04-30", BookReportKind.STOCK_DETAIL.path(range))
+    }
+
+    @Test
+    fun gstRateSummaryRendersSavedPaiseAndRejectsMalformedAmounts() {
+        val report = BookReportPresentation.fromResponse(BookReportKind.GST_RATE_SUMMARY, mapOf(
+            "scope" to "sales_and_tax_adjusted_credit_notes",
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "rates" to listOf(mapOf(
+                "rate_bps" to 500, "taxable_paise" to 500, "cgst_paise" to 50,
+                "sgst_paise" to 50, "igst_paise" to 0, "total_tax_paise" to 100,
+                "sale_count" to 1, "credit_note_count" to 2,
+            )),
+            "totals" to mapOf("taxable_paise" to 500, "total_tax_paise" to 100),
+        ))!!
+        assertEquals(ReportValue.Text("5%"), report.sections.single().rows.single().title)
+        assertEquals(BigDecimal("5.00"), (report.sections.single().rows.single().fields[0].value as ReportValue.Rupees).value)
+        assertEquals(BigDecimal("1.00"), (report.metrics[1].value as ReportValue.Rupees).value)
+        assertEquals(R.string.report_gst_rate_summary_notice, report.notice)
+        assertFalse(report.isEmpty)
+
+        val malformed = BookReportPresentation.fromResponse(BookReportKind.GST_RATE_SUMMARY, mapOf(
+            "scope" to "sales_and_tax_adjusted_credit_notes",
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "rates" to listOf(mapOf(
+                "rate_bps" to 500, "taxable_paise" to 500.5, "cgst_paise" to 0,
+                "sgst_paise" to 0, "igst_paise" to 0, "total_tax_paise" to 0,
+                "sale_count" to 1, "credit_note_count" to 0,
+            )),
+            "totals" to mapOf("taxable_paise" to 500, "total_tax_paise" to 0),
+        ))
+        assertNull(malformed)
     }
 
     @Test
