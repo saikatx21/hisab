@@ -1186,6 +1186,12 @@
     <string name="business_loan_field_rate">Annual Interest Rate (%) *</string>
     <string name="business_loan_field_tenure">Tenure (Months) *</string>
     <string name="business_loan_field_date">Disbursement Date (YYYY-MM-DD) *</string>
+    <string name="business_loan_payment_action">Record Loan Payment</string>
+    <string name="business_loan_payment_title">Record Loan Payment</string>
+    <string name="business_loan_payment_amount">Total Payment Amount *</string>
+    <string name="business_loan_payment_date">Payment Date (YYYY-MM-DD) *</string>
+    <string name="business_loan_payment_note">Principal And Interest Are Calculated From The Saved Loan Terms.</string>
+    <string name="business_loan_payment_recorded">Loan Payment Recorded</string>
     <string name="business_asset_add">Add Fixed Asset</string>
     <string name="business_asset_created">Asset Purchase Recorded</string>
     <string name="business_asset_field_name">Asset Name *</string>
@@ -1202,6 +1208,7 @@
     <string name="finance_error_rate">Enter a valid annual interest rate</string>
     <string name="finance_error_tenure">Enter a valid tenure in months</string>
     <string name="finance_error_date">Enter a valid date as YYYY-MM-DD</string>
+    <string name="finance_error_payment_mode">Select Cash, Bank Or Cheque</string>
     <string name="finance_error_asset_life">Enter useful life from 1 to 100 years, as confirmed for this asset category</string>
     <string name="business_other_income_load_older">Load Older</string>
     <string name="business_other_income_export">Export Loaded Rows</string>

@@ -2556,6 +2556,36 @@ object PosApi {
         return sessionPost("/loan-accounts", body.toString())
     }
 
+    /** Post one loan repayment through the Worker, which alone calculates interest and principal. */
+    fun recordLoanPayment(
+        loanAccountId: Long,
+        amountPaise: Long,
+        txnDate: String,
+        mode: String,
+        clientRef: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+    ): WriteResult {
+        if (!signedIn || !isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (loanAccountId <= 0 || amountPaise <= 0 || clientRef.isBlank()) {
+            return WriteResult.Rejected(400, "Loan, amount, and payment reference are required")
+        }
+        if (mode !in setOf("cash", "bank", "cheque")) {
+            return WriteResult.Rejected(400, "Payment mode is invalid")
+        }
+        if (mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
+        if (mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
+        val body = JSONObject()
+            .put("amount_paise", amountPaise)
+            .put("txn_date", txnDate)
+            .put("mode", mode)
+            .put("client_ref", clientRef)
+        if (cheque != null) body.put("cheque", JSONObject()
+            .put("instrument_number", cheque.instrumentNumber)
+            .put("instrument_date", cheque.instrumentDate)
+            .put("bank_name", cheque.bankName))
+        return sessionPost("/loan-accounts/$loanAccountId/payments", body.toString())
+    }
+
     fun createFixedAsset(
         name: String, category: String, costPaise: Long, usefulLifeYears: Int,
         date: String, mode: String, clientRef: String,

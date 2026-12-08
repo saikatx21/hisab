@@ -24,6 +24,7 @@ const migrations = [
   '0001_initial.sql',
   '0002_foundation.sql',
   '0003_items_images.sql',
+  '0024_companies.sql',
   '0025_core_catalog_company_scope.sql',
   '0004_refunds.sql',
   '0005_actor_identity.sql',
@@ -35,6 +36,11 @@ const migrations = [
   '0040_locations.sql',
   '0041_bank_accounts.sql',
   '0042_loan_accounts.sql',
+  '0043_expenses.sql',
+  '0057_cheque_accounts.sql',
+  '0058_cheque_instruments.sql',
+  '0059_cheque_expense_income_modes.sql',
+  '0060_cheque_loan_modes.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {

@@ -2475,6 +2475,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         fetch: () -> List<T>?,
         addActionRes: Int? = null,
         onAddAction: (() -> Unit)? = null,
+        actionRow: ((LinearLayout, T, () -> Unit) -> Unit)? = null,
         renderRow: (LinearLayout, T) -> Unit,
     ) {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
@@ -2545,7 +2546,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         if (result.isEmpty()) {
                             Sections.empty(rows, R.drawable.ic_nav_books, getString(emptyTitleRes), getString(emptyBodyRes))
                         } else {
-                            result.forEach { item -> renderRow(rows, item) }
+                            result.forEach { item ->
+                                renderRow(rows, item)
+                                actionRow?.invoke(rows, item, { load.invoke() })
+                            }
                         }
                     }
                 } catch (e: CancellationException) {
@@ -2581,6 +2585,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             fetch = { PosApi.fetchLoanAccounts() },
             addActionRes = R.string.business_loan_add,
             onAddAction = { showCreateLoanDialog() },
+            actionRow = { parent, loan, refreshLoans ->
+                if (loan.active && loan.outstandingPrincipalPaise > 0) {
+                    Sections.row(
+                        parent,
+                        R.drawable.ic_nav_books,
+                        getString(R.string.business_loan_payment_action),
+                        onClick = { showRecordLoanPaymentDialog(loan, refreshLoans) },
+                    )
+                }
+            },
         ) { parent, loan ->
             val rate = java.math.BigDecimal.valueOf(loan.annualRateBps.toLong(), 2)
                 .stripTrailingZeros().toPlainString() + "%"
@@ -2599,6 +2613,112 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 IndianNumberPolicy.currencyFromPaise(loan.outstandingPrincipalPaise),
             )
         }
+    }
+
+    private fun showRecordLoanPaymentDialog(
+        loan: PosApi.LoanAccountRecord,
+        onSaved: () -> Unit,
+    ) {
+        if (!PosApi.signedIn || !PosApi.isAdmin || !loan.active || loan.outstandingPrincipalPaise <= 0) return
+        val context = requireContext()
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val form = financeForm()
+        val amount = financeInput(
+            form,
+            getString(R.string.business_loan_payment_amount),
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+        )
+        val date = financeInput(
+            form,
+            getString(R.string.business_loan_payment_date),
+            InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+        ).apply { setText(currentIsoDate()) }
+        val mode = financeModeSpinner(form)
+        val chequeFields = financeChequeFields(form, mode)
+        form.addView(TextView(context).apply {
+            setText(R.string.business_loan_payment_note)
+            setTextAppearance(R.style.TextAppearance.Hisab.Body)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        })
+        val error = financeError(form)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.business_loan_payment_title)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.finance_create_transaction, null)
+            .create()
+        var clientFingerprint = ""
+        var clientRef = ""
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                    !PosApi.signedIn || !PosApi.isAdmin
+                ) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                val amountPaise = parseFinancePaise(amount.text?.toString().orEmpty())
+                val txnDate = date.text?.toString().orEmpty()
+                val wireMode = financeModeWire(mode)
+                val cheque = financeChequeDetails(mode, chequeFields)
+                val chequeError = financeChequeError(mode, chequeFields)
+                val policyError = LoanPaymentEntryPolicy.validate(amountPaise, txnDate, wireMode, cheque != null)
+                val issue = when {
+                    chequeError != null -> getString(chequeError)
+                    policyError == LoanPaymentEntryPolicy.Error.AMOUNT -> getString(R.string.finance_error_amount)
+                    policyError == LoanPaymentEntryPolicy.Error.DATE -> getString(R.string.finance_error_date)
+                    policyError == LoanPaymentEntryPolicy.Error.MODE -> getString(R.string.finance_error_payment_mode)
+                    policyError == LoanPaymentEntryPolicy.Error.CHEQUE_REQUIRED -> getString(R.string.pos_cheque_error_number)
+                    policyError == LoanPaymentEntryPolicy.Error.CHEQUE_NOT_ALLOWED -> getString(R.string.finance_error_payment_mode)
+                    else -> null
+                }
+                if (issue != null) {
+                    error.text = issue
+                    return@setOnClickListener
+                }
+                val fingerprint = LoanPaymentEntryPolicy.requestFingerprint(
+                    amountPaise!!,
+                    txnDate,
+                    wireMode,
+                    cheque?.instrumentNumber,
+                    cheque?.instrumentDate,
+                    cheque?.bankName,
+                )
+                if (fingerprint != clientFingerprint) {
+                    clientFingerprint = fingerprint
+                    clientRef = java.util.UUID.randomUUID().toString()
+                }
+                val requestClientRef = clientRef
+                val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+                button.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.recordLoanPayment(loan.id, amountPaise!!, txnDate, wireMode, requestClientRef, cheque)
+                    }
+                    if (!isAdded) return@launch
+                    button.isEnabled = true
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                        !PosApi.signedIn || !PosApi.isAdmin
+                    ) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.business_loan_payment_recorded))
+                            onSaved()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun showFixedAssets() {
