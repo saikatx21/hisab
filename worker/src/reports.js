@@ -416,6 +416,93 @@ export async function reportSalesRegister(db, options = {}) {
   };
 }
 
+/**
+ * Per-document goods gross profit from frozen sales/credit-note lines and
+ * recorded FIFO allocations. Service revenue is deliberately excluded because
+ * this schema has no line-level labour/overhead cost allocation.
+ */
+export async function reportBillWiseProfit(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) throw new Error('company scope is required for bill-wise profit');
+  const period = await reportPeriod(db, options);
+  const { results } = await db.prepare(
+    `SELECT docs.* FROM (
+       SELECT 'sale' AS document_type, s.sold_at AS document_date,
+              s.client_ref AS document_ref, s.invoice_no AS document_no,
+              NULL AS original_invoice_no, p.name AS party_name,
+              COALESCE(lines.goods_line_count, 0) AS goods_line_count,
+              CASE WHEN COALESCE(lines.goods_line_count, 0) > 0 THEN lines.goods_taxable_paise ELSE NULL END AS goods_taxable_paise,
+              CASE WHEN COALESCE(lines.goods_line_count, 0) > 0 THEN lines.cogs_paise ELSE NULL END AS cogs_paise
+         FROM sales s
+         LEFT JOIN parties p ON p.id = s.party_id AND p.company_id = s.company_id
+         LEFT JOIN (
+           SELECT sl.company_id, sl.sale_ref,
+                  SUM(CASE WHEN sl.kind IN ('good', 'goods') THEN 1 ELSE 0 END) AS goods_line_count,
+                  SUM(CASE WHEN sl.kind IN ('good', 'goods') THEN sl.taxable_paise ELSE 0 END) AS goods_taxable_paise,
+                  SUM(CASE WHEN sl.kind IN ('good', 'goods') THEN sl.cogs_paise ELSE 0 END) AS cogs_paise
+             FROM sale_lines sl
+            GROUP BY sl.company_id, sl.sale_ref
+         ) lines ON lines.company_id = s.company_id AND lines.sale_ref = s.client_ref
+        WHERE s.company_id = ? AND s.sold_at >= ? AND s.sold_at < ?
+       UNION ALL
+       SELECT 'credit_note', cn.note_date, cn.client_ref, cn.note_no,
+              cn.original_invoice_no, p.name,
+              COALESCE(lines.goods_line_count, 0),
+              CASE WHEN COALESCE(lines.goods_line_count, 0) > 0 THEN -lines.goods_taxable_paise ELSE NULL END,
+              CASE WHEN COALESCE(lines.goods_line_count, 0) > 0 THEN -lines.cogs_reversed_paise ELSE NULL END
+         FROM credit_notes cn
+         JOIN sales s ON s.company_id = cn.company_id AND s.client_ref = cn.sale_ref
+         LEFT JOIN parties p ON p.id = s.party_id AND p.company_id = s.company_id
+         LEFT JOIN (
+           SELECT company_id, note_ref,
+                  SUM(CASE WHEN kind IN ('good', 'goods') THEN 1 ELSE 0 END) AS goods_line_count,
+                  SUM(CASE WHEN kind IN ('good', 'goods') THEN taxable_paise ELSE 0 END) AS goods_taxable_paise,
+                  SUM(CASE WHEN kind IN ('good', 'goods') THEN cogs_reversed_paise ELSE 0 END) AS cogs_reversed_paise
+             FROM credit_note_lines
+            GROUP BY company_id, note_ref
+         ) lines ON lines.company_id = cn.company_id AND lines.note_ref = cn.client_ref
+        WHERE cn.company_id = ? AND cn.note_date >= ? AND cn.note_date < ?
+     ) docs
+     ORDER BY document_date, document_type, document_ref`
+  ).bind(companyId, period.from_utc, period.to_exclusive_utc,
+    companyId, period.from_utc, period.to_exclusive_utc).all();
+
+  const safe = value => {
+    const amount = Number(value ?? 0);
+    if (!Number.isSafeInteger(amount)) throw new Error('bill-wise profit amount exceeds safe paise range');
+    return amount;
+  };
+  const safeCount = value => {
+    const count = Number(value ?? 0);
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error('bill-wise profit count is invalid');
+    return count;
+  };
+  const documents = results.map(row => {
+    const goodsLineCount = safeCount(row.goods_line_count);
+    if (goodsLineCount === 0) return {
+      ...row, goods_line_count: 0, goods_taxable_paise: null, cogs_paise: null, gross_profit_paise: null,
+    };
+    const goodsTaxablePaise = safe(row.goods_taxable_paise);
+    const cogsPaise = safe(row.cogs_paise);
+    return {
+      ...row, goods_line_count: goodsLineCount, goods_taxable_paise: goodsTaxablePaise,
+      cogs_paise: cogsPaise, gross_profit_paise: safe(goodsTaxablePaise - cogsPaise),
+    };
+  });
+  const grossProfit = documents.reduce((total, row) => safe(total + (row.gross_profit_paise ?? 0)), 0);
+  const includedCount = documents.filter(row => row.gross_profit_paise !== null).length;
+  return {
+    ...reportMeta(period),
+    documents,
+    count: documents.length,
+    totals: {
+      gross_profit_paise: grossProfit,
+      included_document_count: includedCount,
+      unavailable_document_count: documents.length - includedCount,
+    },
+  };
+}
+
 /** Company-scoped, server-aggregated net sales by India business day.
  * Credit notes reduce the day they were issued. Amounts remain integer paise
  * and clients only format/render the returned series. */

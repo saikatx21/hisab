@@ -91,6 +91,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 Triple(R.string.report_order_items, R.string.report_order_items_hint, BookReportKind.ORDER_ITEMS),
                 Triple(R.string.report_all_transactions, R.string.report_all_transactions_hint, BookReportKind.ALL_TRANSACTIONS),
                 Triple(R.string.report_day_book, R.string.report_day_book_hint, BookReportKind.DAY_BOOK),
+                Triple(R.string.report_bill_wise_profit, R.string.report_bill_wise_profit_hint, BookReportKind.BILL_WISE_PROFIT),
                 Triple(R.string.report_profit_loss, R.string.report_profit_loss_hint, BookReportKind.PROFIT_LOSS),
                 Triple(R.string.report_balance_sheet, R.string.report_balance_sheet_hint, BookReportKind.BALANCE_SHEET),
                 Triple(R.string.report_trial_balance, R.string.report_trial_balance_hint, BookReportKind.TRIAL_BALANCE),

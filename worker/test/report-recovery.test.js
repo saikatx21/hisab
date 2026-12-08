@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   InvalidReportPeriod, istStart, reportTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportItemActivity, reportStockTransfers, reportStockRegister, reportStockIntegrity,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportItemActivity, reportStockTransfers, reportStockRegister, reportStockIntegrity,
   reportCashBook, reportDayBook,
 } from '../src/reports.js';
 
@@ -59,7 +59,7 @@ function returnsFixture(t) {
   insert('sales', { client_ref: 'sale', total: 1800, items: '[]', sold_at: istStart('2026-04-02'),
     invoice_no: 'A/26-27/0001', taxable_paise: 1501, cgst_paise: 150, sgst_paise: 150,
     round_off_paise: -1, total_paise: 1800, cogs_paise: 1001, place_of_supply: '19', customer_gstin: 'snapshot', payment_mode: 'bank' });
-  const saleLine = insert('sale_lines', { sale_ref: 'sale', product_id: 'report-good', name: 'Frozen name', qty: 3, price_paise: 600, taxable_paise: 1501 });
+  const saleLine = insert('sale_lines', { sale_ref: 'sale', product_id: 'report-good', name: 'Frozen name', qty: 3, price_paise: 600, taxable_paise: 1501, cogs_paise: 1001 });
   const allocation = insert('cogs_allocations', { sale_line_id: saleLine, lot_id: lot, qty: 3, cost_paise: 1001 });
   voucher(istStart('2026-04-02'), [['1010', 1800, 0], ['4000', 0, 1501], ['2100', 0, 150],
     ['2110', 0, 150], ['5900', 1, 0], ['5000', 1001, 0], ['1200', 0, 1001]], 'sale');
@@ -253,6 +253,42 @@ test('sales register signs credit notes and separates commercial GST from GST-re
   assert.equal(report.totals.cogs_paise, 0);
   assert.equal(report.totals.gst_not_recoverable_paise, 100);
   assert.equal((await reportSalesRegister(db, { from: '2026-04-05', to: '2026-04-05' })).count, 1);
+});
+
+test('bill-wise profit uses goods taxable values and saved FIFO cost, with credit notes on note dates', async t => {
+  const { db, sqlite } = returnsFixture(t);
+  sqlite.exec('CREATE TABLE parties (id INTEGER PRIMARY KEY, company_id TEXT, name TEXT); ALTER TABLE sales ADD COLUMN party_id INTEGER');
+  const report = await reportBillWiseProfit(db, { ...april, companyId: 'default' });
+  const sale = report.documents.find(row => row.document_ref === 'sale');
+  const credit = report.documents.find(row => row.document_ref === 'note-0');
+  assert.equal(sale.goods_taxable_paise, 1501);
+  assert.equal(sale.cogs_paise, 1001);
+  assert.equal(sale.gross_profit_paise, 500);
+  assert.equal(credit.document_date, istStart('2026-04-03'));
+  assert.equal(credit.goods_taxable_paise, -501);
+  assert.equal(credit.cogs_paise, -333);
+  assert.equal(credit.gross_profit_paise, -168);
+  assert.equal(report.totals.gross_profit_paise, 0);
+});
+
+test('bill-wise profit is company-scoped and does not call service-only documents goods profit', async t => {
+  const { db, sqlite, insert } = returnsFixture(t);
+  sqlite.exec('CREATE TABLE parties (id INTEGER PRIMARY KEY, company_id TEXT, name TEXT); ALTER TABLE sales ADD COLUMN party_id INTEGER');
+  insert('products', { id: 'other-company-good', company_id: 'other', name: 'Other good', kind: 'good', price: 100 });
+  insert('sales', {
+    client_ref: 'other-company-sale', company_id: 'other', total: 112, items: '[]',
+    sold_at: istStart('2026-04-20'), invoice_no: 'OTHER/1', taxable_paise: 100,
+    total_paise: 112, cogs_paise: 50,
+  });
+  insert('sale_lines', {
+    company_id: 'other', sale_ref: 'other-company-sale', product_id: 'other-company-good',
+    name: 'Other good', kind: 'good', qty: 1, price_paise: 100, taxable_paise: 100, cogs_paise: 50,
+  });
+  const defaultCompany = await reportBillWiseProfit(db, { ...april, companyId: 'default' });
+  const otherCompany = await reportBillWiseProfit(db, { ...april, companyId: 'other' });
+  assert.equal(defaultCompany.documents.some(row => row.document_ref === 'other-company-sale'), false);
+  assert.equal(otherCompany.documents.length, 1);
+  assert.equal(otherCompany.documents[0].gross_profit_paise, 50);
 });
 
 test('service credit notes with zero quantity affect revenue, not stock', async t => {

@@ -663,6 +663,12 @@
     <string name="report_balance_sheet_hint">Review assets, liabilities and equity.</string>
     <string name="report_sales_register">Sales Register</string>
     <string name="report_sales_register_hint">Review invoices and linked credit notes.</string>
+    <string name="report_bill_wise_profit">Bill Wise Profit</string>
+    <string name="report_bill_wise_profit_hint">Review goods gross profit by invoice and credit note.</string>
+    <string name="report_bill_wise_profit_notice">Goods gross profit uses saved taxable values less recorded FIFO cost. Services, overhead and zero-cost stock are not included. Credit notes appear on their issue date.</string>
+    <string name="report_profit_documents">Documents With Goods Profit</string>
+    <string name="report_profit_unavailable_documents">Documents Without Goods Profit</string>
+    <string name="report_profit_unavailable">Unavailable</string>
     <string name="report_purchase_register">Purchase Register</string>
     <string name="report_purchase_register_hint">Review supplier purchases.</string>
     <string name="report_order_transactions">Order Transaction Report</string>

@@ -80,7 +80,7 @@ import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
 import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportExpenseTransactionRegister,
   reportFixedAssetRegister,
@@ -227,6 +227,7 @@ export default {
         route('/reports/party-balances', 'GET', 'reports.view', () => reportResponse(url, env,
           (db, options) => reportPartyBalances(db, { ...options, partyType: url.searchParams.get('party_type') }))) ??
         route('/reports/sales-register', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesRegister)) ??
+        route('/reports/bill-wise-profit', 'GET', 'reports.view', () => reportResponse(url, env, reportBillWiseProfit)) ??
         route('/reports/sales-trend', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesTrend)) ??
         route('/reports/purchase-register', 'GET', 'reports.view', () => reportResponse(url, env, reportPurchaseRegister)) ??
          route('/reports/party-trade-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportPartyTradeSummary)) ??

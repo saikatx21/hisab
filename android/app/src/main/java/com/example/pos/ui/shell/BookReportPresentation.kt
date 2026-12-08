@@ -31,6 +31,7 @@ enum class BookReportKind(val titleRes: Int) {
     PROFIT_LOSS(R.string.report_profit_loss),
     BALANCE_SHEET(R.string.report_balance_sheet),
     SALES_REGISTER(R.string.report_sales_register),
+    BILL_WISE_PROFIT(R.string.report_bill_wise_profit),
     PURCHASE_REGISTER(R.string.report_purchase_register),
     ORDER_TRANSACTIONS(R.string.report_order_transactions),
     ORDER_ITEMS(R.string.report_order_items),
@@ -62,6 +63,7 @@ enum class BookReportKind(val titleRes: Int) {
             PROFIT_LOSS -> "/reports/profit-loss"
             BALANCE_SHEET -> "/reports/balance-sheet"
             SALES_REGISTER -> "/reports/sales-register"
+            BILL_WISE_PROFIT -> "/reports/bill-wise-profit"
             PURCHASE_REGISTER -> "/reports/purchase-register"
             ORDER_TRANSACTIONS -> "/reports/order-transactions"
             ORDER_ITEMS -> "/reports/order-items"
@@ -245,6 +247,7 @@ data class BookReportPresentation(
                 BookReportKind.PROFIT_LOSS -> profitAndLoss(kind, payload)
                 BookReportKind.BALANCE_SHEET -> balanceSheet(kind, payload)
                 BookReportKind.SALES_REGISTER -> salesRegister(kind, payload)
+                BookReportKind.BILL_WISE_PROFIT -> billWiseProfit(kind, payload)
                 BookReportKind.PURCHASE_REGISTER -> purchaseRegister(kind, payload)
                 BookReportKind.ORDER_TRANSACTIONS -> orderTransactions(kind, payload)
                 BookReportKind.ORDER_ITEMS -> orderItems(kind, payload)
@@ -1000,6 +1003,65 @@ private fun salesRegister(kind: BookReportKind, payload: Map<String, Any?>): Boo
         metrics = listOfNotNull(
             totals?.paise("total_paise")?.let { metric(R.string.report_total_sales, ReportValue.ofPaise(it)) },
             totals?.paise("taxable_paise")?.let { metric(R.string.report_taxable_value, ReportValue.ofPaise(it)) },
+        ),
+        sections = listOf(ReportSection(R.string.report_documents, rows)),
+        validationIssues = emptyList(),
+        isEmpty = documents.isEmpty(),
+    )
+}
+
+private fun billWiseProfit(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val documents = payload.rows("documents") ?: return null
+    val totals = payload.obj("totals") ?: return null
+    val grossProfit = totals.paise("gross_profit_paise") ?: return null
+    val includedCount = totals.paise("included_document_count")?.takeIf { it >= 0 } ?: return null
+    val unavailableCount = totals.paise("unavailable_document_count")?.takeIf { it >= 0 } ?: return null
+    if (includedCount != documents.count { (it.paise("goods_line_count") ?: -1L) > 0 }.toLong() ||
+        unavailableCount != documents.size.toLong() - includedCount
+    ) return null
+    val rows = documents.map { document ->
+        val documentType = document.text("document_type") ?: return null
+        if (documentType != "sale" && documentType != "credit_note") return null
+        val goodsLineCount = document.paise("goods_line_count")?.takeIf { it >= 0 } ?: return null
+        val profitValue = if (goodsLineCount > 0) {
+            document.paise("goods_taxable_paise") ?: return null
+            document.paise("cogs_paise") ?: return null
+            val profit = document.paise("gross_profit_paise") ?: return null
+            ReportValue.ofPaise(profit)
+        } else {
+            if (document["gross_profit_paise"] != null || document["goods_taxable_paise"] != null || document["cogs_paise"] != null) return null
+            ReportValue.Label(R.string.report_profit_unavailable)
+        }
+        ReportRow(
+            title = textValue(document.text("document_no") ?: document.text("document_ref") ?: return null),
+            metadata = listOfNotNull(
+                document.text("document_date")?.let(::dateValue),
+                ReportValue.Label(if (documentType == "credit_note") R.string.report_credit_note else R.string.report_invoice),
+                document.text("party_name")?.let { textValue(masterRecordName(it)) },
+            ),
+            fields = listOf(
+                ReportField(
+                    R.string.report_taxable_value,
+                    document.paise("goods_taxable_paise")?.let(ReportValue::ofPaise)
+                        ?: ReportValue.Label(R.string.report_profit_unavailable),
+                ),
+                ReportField(
+                    R.string.report_cost_of_goods_sold,
+                    document.paise("cogs_paise")?.let(ReportValue::ofPaise)
+                        ?: ReportValue.Label(R.string.report_profit_unavailable),
+                ),
+                ReportField(R.string.report_gross_profit, profitValue),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_bill_wise_profit_notice,
+        metrics = listOf(
+            metric(R.string.report_gross_profit, ReportValue.ofPaise(grossProfit)),
+            metric(R.string.report_profit_documents, ReportValue.Text(includedCount.toString())),
+            metric(R.string.report_profit_unavailable_documents, ReportValue.Text(unavailableCount.toString())),
         ),
         sections = listOf(ReportSection(R.string.report_documents, rows)),
         validationIssues = emptyList(),

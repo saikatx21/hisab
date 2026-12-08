@@ -621,6 +621,7 @@ object ReportRenderer {
                 when (report.kind) {
                     BookReportKind.TRIAL_BALANCE -> context.getString(R.string.report_accounts)
                     BookReportKind.ALL_TRANSACTIONS, BookReportKind.SALES_REGISTER,
+                    BookReportKind.BILL_WISE_PROFIT,
                     BookReportKind.EXPENSE_TRANSACTIONS,
                     BookReportKind.PURCHASE_REGISTER, BookReportKind.ORDER_TRANSACTIONS,
                     BookReportKind.ORDER_ITEMS -> context.getString(R.string.report_documents)

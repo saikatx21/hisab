@@ -949,6 +949,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_order_items) { shell.openBookReport(BookReportKind.ORDER_ITEMS) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_day_book) { shell.openBookReport(BookReportKind.DAY_BOOK) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_cash_book) { shell.openBookReport(BookReportKind.CASH_BOOK) })
+                add(QuickLink(R.drawable.ic_nav_books, R.string.report_bill_wise_profit) { shell.openBookReport(BookReportKind.BILL_WISE_PROFIT) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_profit_loss) { shell.openBookReport(BookReportKind.PROFIT_LOSS) })
                 add(QuickLink(R.drawable.ic_nav_books, R.string.report_balance_sheet) { shell.openBookReport(BookReportKind.BALANCE_SHEET) })
                 add(QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.openTransactionSettings() })

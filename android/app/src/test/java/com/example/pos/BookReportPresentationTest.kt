@@ -29,6 +29,7 @@ class BookReportPresentationTest {
         assertEquals("/reports/gstr1?period=042026&preflight=1", BookReportKind.GSTR1.path(ReportPeriod.FilingMonth(2026, 4), preflight = true))
         assertEquals("/reports/gstr1?period=042026", BookReportKind.SALES_HSN_SUMMARY.path(ReportPeriod.FilingMonth(2026, 4)))
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
+        assertEquals("/reports/bill-wise-profit?from=2026-04-01&to=2026-04-30", BookReportKind.BILL_WISE_PROFIT.path(range))
         assertEquals("/reports/bank-register?from=2026-04-01&to=2026-04-30", BookReportKind.BANK_REGISTER.path(range))
         assertEquals("/reports/expense-summary?from=2026-04-01&to=2026-04-30", BookReportKind.EXPENSE_SUMMARY.path(range))
         assertEquals(
@@ -522,6 +523,42 @@ class BookReportPresentationTest {
         val row = report.sections.single().rows.single()
         assertEquals(ReportValue.Label(R.string.report_credit_note), row.metadata[1])
         assertEquals(rupees("-11.05"), row.fields.first().value)
+    }
+
+    @Test
+    fun billWiseProfitShowsGoodsMarginAndMarksDocumentsWithoutGoodsLinesUnavailable() {
+        val report = build(BookReportKind.BILL_WISE_PROFIT, mapOf(
+            "period" to period,
+            "totals" to mapOf(
+                "gross_profit_paise" to 540,
+                "included_document_count" to 2,
+                "unavailable_document_count" to 1,
+            ),
+            "documents" to listOf(
+                mapOf(
+                    "document_type" to "sale", "document_ref" to "sale-1", "document_no" to "INV/1",
+                    "document_date" to "2026-04-10", "party_name" to "acme stores",
+                    "goods_line_count" to 1, "goods_taxable_paise" to 1000,
+                    "cogs_paise" to 400, "gross_profit_paise" to 600,
+                ),
+                mapOf(
+                    "document_type" to "credit_note", "document_ref" to "cn-1", "document_no" to "CN/1",
+                    "document_date" to "2026-04-11", "original_invoice_no" to "INV/1",
+                    "goods_line_count" to 1, "goods_taxable_paise" to -100,
+                    "cogs_paise" to -40, "gross_profit_paise" to -60,
+                ),
+                mapOf(
+                    "document_type" to "sale", "document_ref" to "service-1", "document_no" to "INV/2",
+                    "document_date" to "2026-04-12", "goods_line_count" to 0,
+                    "goods_taxable_paise" to null, "cogs_paise" to null, "gross_profit_paise" to null,
+                ),
+            ),
+        ))
+        assertEquals(rupees("5.40"), report.metrics.first().value)
+        assertEquals(rupees("6.00"), report.sections.single().rows.first().fields.last().value)
+        assertEquals(rupees("-0.60"), report.sections.single().rows[1].fields.last().value)
+        assertEquals(ReportValue.Label(R.string.report_profit_unavailable), report.sections.single().rows.last().fields.last().value)
+        assertEquals(R.string.report_bill_wise_profit_notice, report.notice)
     }
 
     @Test

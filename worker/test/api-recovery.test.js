@@ -118,7 +118,7 @@ test('till credentials cannot reach books, settings, purchases, refunds or inven
   const routes = [
     ['GET', '/sales'], ['GET', '/settings'], ['PUT', '/settings'],
     ['GET', '/reports/stock'], ['GET', '/reports/trial-balance'],
-    ['GET', '/reports/profit-loss'], ['GET', '/reports/sales-register'],
+    ['GET', '/reports/profit-loss'], ['GET', '/reports/sales-register'], ['GET', '/reports/bill-wise-profit'],
     ['GET', '/reports/sales-trend'],
     ['GET', '/reports/gstr1'], ['POST', '/purchases'], ['POST', '/credit-notes'],
     ['POST', '/debit-notes'],
@@ -316,7 +316,7 @@ test('legacy settings update succeeds without activating the draft audit schema'
 });
 
 const reports = [
-  'stock', 'trial-balance', 'profit-loss', 'balance-sheet', 'sales-register',
+  'stock', 'trial-balance', 'profit-loss', 'balance-sheet', 'sales-register', 'bill-wise-profit',
   'purchase-register', 'item-activity', 'stock-transfers', 'cash-book', 'day-book', 'integrity/stock',
 ];
 
@@ -396,6 +396,7 @@ test('report queries remain bound to the supplied per-shop database', async t =>
     ['profit-loss', body => body.revenue.total_paise],
     ['balance-sheet', body => body.totals.assets_paise],
     ['purchase-register', body => body.count],
+    ['bill-wise-profit', body => body.totals.unavailable_document_count],
     ['item-activity', body => body.totals.net_sales_paise],
     ['cash-book', body => body.entries.length],
     ['day-book', body => body.count],

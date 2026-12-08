@@ -39,6 +39,7 @@ class ReportPdfLayoutPolicyTest {
     @Test
     fun reportFamiliesHaveDistinctVisualIdentitiesAndDenseReportsUseTables() {
         assertEquals(ReportPdfLayoutPolicy.Family.REGISTER, ReportPdfLayoutPolicy.family(BookReportKind.SALES_REGISTER))
+        assertEquals(ReportPdfLayoutPolicy.Family.REGISTER, ReportPdfLayoutPolicy.family(BookReportKind.BILL_WISE_PROFIT))
         assertEquals(ReportPdfLayoutPolicy.Family.REGISTER, ReportPdfLayoutPolicy.family(BookReportKind.PARTY_TRADE_SUMMARY))
         assertEquals(ReportPdfLayoutPolicy.Family.REGISTER, ReportPdfLayoutPolicy.family(BookReportKind.PARTY_PROFITABILITY))
         assertEquals(ReportPdfLayoutPolicy.Family.STATEMENT, ReportPdfLayoutPolicy.family(BookReportKind.BALANCE_SHEET))
@@ -46,6 +47,7 @@ class ReportPdfLayoutPolicyTest {
         assertEquals(ReportPdfLayoutPolicy.Family.INVENTORY, ReportPdfLayoutPolicy.family(BookReportKind.STOCK_SUMMARY))
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.TRIAL_BALANCE))
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.SALES_REGISTER))
+        assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.BILL_WISE_PROFIT))
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.PARTY_TRADE_SUMMARY))
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.PARTY_PROFITABILITY))
         assertTrue(ReportPdfLayoutPolicy.usesTable(BookReportKind.STOCK_SUMMARY))

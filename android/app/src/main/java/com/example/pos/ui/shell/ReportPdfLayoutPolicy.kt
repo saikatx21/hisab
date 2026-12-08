@@ -16,7 +16,8 @@ internal object ReportPdfLayoutPolicy {
 
     fun family(kind: BookReportKind): Family = when (kind) {
         BookReportKind.TRIAL_BALANCE, BookReportKind.PROFIT_LOSS, BookReportKind.BALANCE_SHEET -> Family.STATEMENT
-        BookReportKind.SALES_REGISTER, BookReportKind.PURCHASE_REGISTER, BookReportKind.ORDER_TRANSACTIONS,
+        BookReportKind.SALES_REGISTER, BookReportKind.BILL_WISE_PROFIT,
+        BookReportKind.PURCHASE_REGISTER, BookReportKind.ORDER_TRANSACTIONS,
         BookReportKind.ORDER_ITEMS, BookReportKind.PARTY_TRADE_SUMMARY, BookReportKind.PARTY_PROFITABILITY,
         BookReportKind.EXPENSE_TRANSACTIONS,
         BookReportKind.FIXED_ASSET_REGISTER -> Family.REGISTER
@@ -34,6 +35,7 @@ internal object ReportPdfLayoutPolicy {
         BookReportKind.EXPENSE_SUMMARY, BookReportKind.EXPENSE_TRANSACTIONS,
         BookReportKind.LOAN_SUMMARY, BookReportKind.FIXED_ASSET_REGISTER,
         BookReportKind.SALES_REGISTER,
+        BookReportKind.BILL_WISE_PROFIT,
         BookReportKind.PURCHASE_REGISTER,
         BookReportKind.ORDER_TRANSACTIONS,
         BookReportKind.ORDER_ITEMS,
