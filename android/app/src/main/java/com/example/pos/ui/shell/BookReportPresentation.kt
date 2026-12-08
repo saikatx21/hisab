@@ -1060,8 +1060,8 @@ private fun billWiseProfit(kind: BookReportKind, payload: Map<String, Any?>): Bo
         notice = R.string.report_bill_wise_profit_notice,
         metrics = listOf(
             metric(R.string.report_gross_profit, ReportValue.ofPaise(grossProfit)),
-            metric(R.string.report_profit_documents, ReportValue.Text(includedCount.toString())),
-            metric(R.string.report_profit_unavailable_documents, ReportValue.Text(unavailableCount.toString())),
+            ReportField(R.string.report_profit_documents, ReportValue.Text(includedCount.toString())),
+            ReportField(R.string.report_profit_unavailable_documents, ReportValue.Text(unavailableCount.toString())),
         ),
         sections = listOf(ReportSection(R.string.report_documents, rows)),
         validationIssues = emptyList(),

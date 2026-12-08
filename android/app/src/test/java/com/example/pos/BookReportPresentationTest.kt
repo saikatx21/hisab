@@ -555,6 +555,8 @@ class BookReportPresentationTest {
             ),
         ))
         assertEquals(rupees("5.40"), report.metrics.first().value)
+        assertEquals(ReportValue.Text("2"), report.metrics[1].value)
+        assertEquals(ReportValue.Text("1"), report.metrics[2].value)
         assertEquals(rupees("6.00"), report.sections.single().rows.first().fields.last().value)
         assertEquals(rupees("-0.60"), report.sections.single().rows[1].fields.last().value)
         assertEquals(ReportValue.Label(R.string.report_profit_unavailable), report.sections.single().rows.last().fields.last().value)
