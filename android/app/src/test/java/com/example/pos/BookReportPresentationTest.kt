@@ -37,6 +37,10 @@ class BookReportPresentationTest {
             "/reports/expense-transactions?from=2026-04-01&to=2026-04-30&limit=500",
             BookReportKind.EXPENSE_TRANSACTIONS.path(range),
         )
+        assertEquals(
+            "/reports/other-income-transactions?from=2026-04-01&to=2026-04-30&limit=500",
+            BookReportKind.OTHER_INCOME_TRANSACTIONS.path(range),
+        )
         assertEquals("/reports/order-transactions?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.ORDER_TRANSACTIONS.path(range))
         assertEquals("/reports/order-items?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.ORDER_ITEMS.path(range))
         assertEquals("/reports/loan-summary", BookReportKind.LOAN_SUMMARY.path(null))
@@ -80,6 +84,34 @@ class BookReportPresentationTest {
                 "sale_count" to 1, "credit_note_count" to 0,
             )),
             "totals" to mapOf("taxable_paise" to 500, "total_tax_paise" to 0),
+        ))
+        assertNull(malformed)
+    }
+
+    @Test
+    fun otherIncomeReportUsesSavedPaiseAndCarriesPagingState() {
+        val report = BookReportPresentation.fromResponse(BookReportKind.OTHER_INCOME_TRANSACTIONS, mapOf(
+            "period" to mapOf("from" to "2026-04-01", "to" to "2026-04-30"),
+            "transactions" to listOf(mapOf(
+                "id" to 7, "amount_paise" to 1250, "mode" to "bank", "txn_date" to "2026-04-21",
+                "narration" to "deposit refund", "client_ref" to "income-7",
+            )),
+            "limit" to 500, "offset" to 0, "has_more" to true,
+        ))!!
+
+        assertTrue(report.hasMore)
+        assertEquals(ReportValue.Date("2026-04-21"), report.sections.single().rows.single().title)
+        assertEquals(ReportValue.Text("Bank"), report.sections.single().rows.single().metadata.single())
+        assertEquals("deposit refund", (report.sections.single().rows.single().fields[0].value as ReportValue.Text).value)
+        assertEquals(BigDecimal("12.50"), (report.sections.single().rows.single().fields.last().value as ReportValue.Rupees).value)
+        assertFalse(report.isEmpty)
+
+        val malformed = BookReportPresentation.fromResponse(BookReportKind.OTHER_INCOME_TRANSACTIONS, mapOf(
+            "transactions" to listOf(mapOf(
+                "amount_paise" to 1250.5, "mode" to "bank", "txn_date" to "2026-04-21",
+                "narration" to "deposit refund", "client_ref" to "income-7",
+            )),
+            "limit" to 500, "offset" to 0, "has_more" to false,
         ))
         assertNull(malformed)
     }

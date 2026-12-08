@@ -208,6 +208,48 @@ test('other-income register supports inclusive date filters and offset paginatio
   assert.deepEqual((await otherTenant.json()).map(row => row.client_ref), ['income-b1']);
 });
 
+test('Other Income report returns saved transactions with report paging and tenant scope', async t => {
+  const f = fixture(t, { companyId: 'company-a' });
+  const callAs = companyId => (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: f.env.DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN });
+  };
+  const add = (call, client_ref, txn_date) => call('/other-income', {
+    method: 'POST', body: { amount_paise: 1250, mode: 'cash', narration: 'rent refund', client_ref, txn_date },
+  });
+
+  await add(callAs('company-a'), 'income-r1', '2026-04-16');
+  await add(callAs('company-a'), 'income-r2', '2026-04-20');
+  await add(callAs('company-b'), 'income-other', '2026-04-18');
+
+  const response = await callAs('company-a')(
+    '/reports/other-income-transactions?from=2026-04-15&to=2026-04-30&limit=1',
+  );
+  assert.equal(response.status, 200);
+  const report = await response.json();
+  assert.equal(report.period.from, '2026-04-15');
+  assert.equal(report.period.to, '2026-04-30');
+  assert.equal(report.limit, 1);
+  assert.equal(report.offset, 0);
+  assert.equal(report.has_more, true);
+  assert.deepEqual(report.transactions.map(row => row.client_ref), ['income-r2']);
+  assert.equal(report.transactions[0].amount_paise, 1250);
+  assert.equal(report.transactions[0].narration, 'rent refund');
+
+  const otherTenant = await callAs('company-b')('/reports/other-income-transactions');
+  assert.deepEqual((await otherTenant.json()).transactions.map(row => row.client_ref), ['income-other']);
+
+  for (const query of ['?limit=0', '?limit=501', '?offset=-1']) {
+    const invalid = await callAs('company-a')(`/reports/other-income-transactions${query}`);
+    assert.equal(invalid.status, 400, query);
+  }
+  const denied = await callAs('company-a')('/reports/other-income-transactions', { token: TOKEN });
+  assert.equal(denied.status, 401);
+});
+
 test('other-income register rejects invalid date ranges and pagination', async t => {
   const f = fixture(t);
   for (const query of [

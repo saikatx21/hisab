@@ -83,6 +83,7 @@ import {
   reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportGstRateSummary, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportExpenseTransactionRegister,
+  reportOtherIncomeTransactionRegister,
   reportFixedAssetRegister,
   reportPartyBalances, reportPartyTradeSummary, reportPartyProfitability,
 } from './reports.js';
@@ -252,6 +253,7 @@ export default {
         route('/reports/loan-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportLoanSummary)) ??
         route('/reports/expense-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportExpenseSummary)) ??
         route('/reports/expense-transactions', 'GET', 'reports.view', () => reportExpenseTransactionsResponse(url, env)) ??
+        route('/reports/other-income-transactions', 'GET', 'reports.view', () => reportOtherIncomeTransactionsResponse(url, env)) ??
         route('/reports/order-transactions', 'GET', 'reports.view', () => reportOrders(url, env, 'transactions')) ??
         route('/reports/order-items', 'GET', 'reports.view', () => reportOrders(url, env, 'items')) ??
         route('/reports/fixed-asset-register', 'GET', 'reports.view', () => reportResponse(url, env, reportFixedAssetRegister)) ??
@@ -9517,6 +9519,26 @@ async function reportExpenseTransactionsResponse(url, env) {
     return json({ error: 'offset must be a non-negative safe integer' }, 400);
   }
   const result = await reportExpenseTransactionRegister(env.DB, {
+    ...reportOptions(url),
+    companyId: companyIdFor(env),
+    limit,
+    offset,
+  });
+  return json(result);
+}
+
+async function reportOtherIncomeTransactionsResponse(url, env) {
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const limit = rawLimit === null ? 100 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    return json({ error: 'limit must be an integer from 1 to 500' }, 400);
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return json({ error: 'offset must be a non-negative safe integer' }, 400);
+  }
+  const result = await reportOtherIncomeTransactionRegister(env.DB, {
     ...reportOptions(url),
     companyId: companyIdFor(env),
     limit,

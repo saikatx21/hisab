@@ -26,6 +26,7 @@ enum class BookReportKind(val titleRes: Int) {
     BANK_REGISTER(R.string.report_bank_register),
     EXPENSE_SUMMARY(R.string.report_expense_summary),
     EXPENSE_TRANSACTIONS(R.string.report_expense_transactions),
+    OTHER_INCOME_TRANSACTIONS(R.string.report_other_income),
     LOAN_SUMMARY(R.string.report_loan_summary),
     FIXED_ASSET_REGISTER(R.string.report_fixed_asset_register),
     PROFIT_LOSS(R.string.report_profit_loss),
@@ -59,6 +60,7 @@ enum class BookReportKind(val titleRes: Int) {
             BANK_REGISTER -> "/reports/bank-register"
             EXPENSE_SUMMARY -> "/reports/expense-summary"
             EXPENSE_TRANSACTIONS -> "/reports/expense-transactions"
+            OTHER_INCOME_TRANSACTIONS -> "/reports/other-income-transactions"
             LOAN_SUMMARY -> "/reports/loan-summary"
             FIXED_ASSET_REGISTER -> "/reports/fixed-asset-register"
             PROFIT_LOSS -> "/reports/profit-loss"
@@ -92,7 +94,7 @@ enum class BookReportKind(val titleRes: Int) {
             "filter=low_stock".takeIf { this == LOW_STOCK },
             "filter=in_stock".takeIf { this == STOCK_SUMMARY && itemsWithStockOnly },
             "view=categories".takeIf { this == STOCK_CATEGORY_SUMMARY },
-            "limit=500".takeIf { this in setOf(EXPENSE_TRANSACTIONS, ORDER_TRANSACTIONS, ORDER_ITEMS) },
+            "limit=500".takeIf { this in setOf(EXPENSE_TRANSACTIONS, OTHER_INCOME_TRANSACTIONS, ORDER_TRANSACTIONS, ORDER_ITEMS) },
             "party_id=$partyId".takeIf { this == ITEM_PARTY_ACTIVITY && partyId != null && partyId > 0 },
         ).joinToString("&")
         return if (query.isEmpty()) base else "$base?$query"
@@ -244,6 +246,7 @@ data class BookReportPresentation(
                 BookReportKind.BANK_REGISTER -> bankRegister(kind, payload)
                 BookReportKind.EXPENSE_SUMMARY -> expenseSummary(kind, payload)
                 BookReportKind.EXPENSE_TRANSACTIONS -> expenseTransactions(kind, payload)
+                BookReportKind.OTHER_INCOME_TRANSACTIONS -> otherIncomeTransactions(kind, payload)
                 BookReportKind.LOAN_SUMMARY -> loanSummary(kind, payload)
                 BookReportKind.FIXED_ASSET_REGISTER -> fixedAssetRegister(kind, payload)
                 BookReportKind.PROFIT_LOSS -> profitAndLoss(kind, payload)
@@ -862,6 +865,40 @@ private fun expenseTransactions(kind: BookReportKind, payload: Map<String, Any?>
         notice = R.string.report_expense_transactions_more_notice.takeIf { hasMore },
         metrics = emptyList(),
         sections = listOf(ReportSection(R.string.books_group_expenses, rows)),
+        validationIssues = emptyList(),
+        isEmpty = rows.isEmpty(),
+        hasMore = hasMore,
+    )
+}
+
+private fun otherIncomeTransactions(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val transactions = payload.rows("transactions") ?: return null
+    val hasMore = payload.bool("has_more") ?: return null
+    val limit = integralLong(payload["limit"]) ?: return null
+    val offset = integralLong(payload["offset"]) ?: return null
+    if (limit !in 1L..500L || offset < 0L) return null
+    val rows = transactions.map { transaction ->
+        val date = transaction.text("txn_date")?.takeIf(String::isNotBlank) ?: return null
+        val mode = transaction.text("mode")?.let(::displayName)?.takeIf(String::isNotBlank) ?: return null
+        val narration = transaction.text("narration") ?: return null
+        val clientRef = transaction.text("client_ref")?.takeIf(String::isNotBlank) ?: return null
+        val amount = transaction.paise("amount_paise")?.takeIf { it > 0 } ?: return null
+        ReportRow(
+            title = ReportValue.Date(date),
+            metadata = listOf(textValue(mode)),
+            fields = listOf(
+                ReportField(R.string.business_other_income_narration, textValue(narration)),
+                ReportField(R.string.business_other_income_client_reference, textValue(clientRef)),
+                ReportField(R.string.report_amount, ReportValue.ofPaise(amount)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_other_income_more_notice.takeIf { hasMore },
+        metrics = emptyList(),
+        sections = listOf(ReportSection(R.string.report_other_income, rows)),
         validationIssues = emptyList(),
         isEmpty = rows.isEmpty(),
         hasMore = hasMore,

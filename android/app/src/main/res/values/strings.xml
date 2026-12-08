@@ -149,7 +149,10 @@
     <string name="report_active">Active</string>
     <string name="report_inactive">Inactive</string>
     <string name="books_group_expenses">Expenses</string>
+    <string name="books_group_expenses_income">Expenses &amp; Other Income</string>
     <string name="report_other_income">Other Income</string>
+    <string name="report_other_income_hint">Review Recorded Other Income Transactions</string>
+    <string name="report_other_income_more_notice">More Other Income Transactions Are Available</string>
     <string name="business_other_income_subtitle">View Recorded Other-Income Transactions</string>
     <string name="business_other_income_loading">Loading other-income transactions…</string>
     <string name="business_other_income_error">Could not load other-income transactions. Check the connection and retry.</string>

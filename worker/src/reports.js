@@ -1375,6 +1375,40 @@ export async function reportExpenseTransactionRegister(db, options = {}) {
   };
 }
 
+/** Paginated, company-scoped detail rows for the Other Income report. */
+export async function reportOtherIncomeTransactionRegister(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) {
+    throw new Error('company scope is required for other income transactions');
+  }
+  const period = await reportPeriod(db, options);
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error('limit must be an integer from 1 to 500');
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error('offset must be a non-negative safe integer');
+  }
+  const { results } = await db.prepare(
+    `SELECT id, amount_paise, mode, txn_date, narration, client_ref
+       FROM other_income_transactions
+      WHERE company_id = ? AND txn_date >= ? AND txn_date < ?
+      ORDER BY txn_date DESC, id DESC
+      LIMIT ? OFFSET ?`
+  ).bind(companyId, period.from_utc, period.to_exclusive_utc, limit + 1, offset).all();
+  return {
+    ...reportMeta(period),
+    transactions: results.slice(0, limit).map(row => ({
+      ...row,
+      amount_paise: money(row.amount_paise),
+    })),
+    limit,
+    offset,
+    has_more: results.length > limit,
+  };
+}
+
 /** Fixed-asset register: cost, accumulated depreciation, and net book value
  * (the figure that actually belongs on a balance sheet) per asset. */
 export async function reportFixedAssetRegister(db, options = {}) {
