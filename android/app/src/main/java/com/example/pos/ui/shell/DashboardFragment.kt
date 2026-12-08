@@ -205,6 +205,23 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         openSaleOrders = payloads[paths[10]],
     )
 
+    private fun openSaleOrderSnapshot(payload: JSONObject?): DashboardOpenSaleOrderSnapshot? {
+        payload ?: return null
+        val rows = payload.optJSONArray("orders") ?: return null
+        val normalizedRows = mutableListOf<Map<String, Any?>>()
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: return null
+            normalizedRows += mapOf(
+                "order_type" to row.opt("order_type"),
+                "status" to row.opt("status"),
+                "party_name" to row.opt("party_name"),
+                "order_date" to row.opt("order_date"),
+                "subtotal_paise" to row.opt("subtotal_paise"),
+            )
+        }
+        return DashboardOpenSaleOrderPolicy.snapshot(normalizedRows, payload.opt("has_more"))
+    }
+
     private fun String.toObject(): JSONObject? = runCatching { JSONObject(this) }.getOrNull()
 
     private fun render(
@@ -385,7 +402,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         }
 
         val openSalesSection = Sections.section(b.pageBody, getString(R.string.dashboard_open_sale_orders))
-        val openSalesSnapshot = DashboardOpenSaleOrderPolicy.snapshot(data.openSaleOrders)
+        val openSalesSnapshot = openSaleOrderSnapshot(data.openSaleOrders)
         when {
             openSalesSnapshot == null -> Sections.empty(
                 openSalesSection,
