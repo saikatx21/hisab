@@ -17,6 +17,7 @@ function sqliteCompanyDb({
   sqlite.prepare('INSERT INTO accounts VALUES (?, ?)').run('1000', 'Cash');
   for (const table of companyExportTables) {
     let schema = `company_id TEXT, id TEXT, name TEXT, value TEXT, PRIMARY KEY(company_id, id)`;
+    if (table === 'products') schema = 'company_id TEXT, id TEXT, name TEXT, value TEXT, PRIMARY KEY(company_id, id), UNIQUE(company_id, name)';
     if (table === 'settings') schema = 'company_id TEXT, key TEXT PRIMARY KEY, value TEXT';
     if (table === 'parties') schema = 'company_id TEXT, id TEXT, code TEXT, gstin TEXT, PRIMARY KEY(company_id, id)';
     if (table === 'bank_accounts') schema = 'company_id TEXT, id TEXT, account_number TEXT, PRIMARY KEY(company_id, id)';
@@ -328,6 +329,24 @@ test('SQLite restore re-encrypts sensitive values with the current company conte
   await assert.rejects(() => decryptField(storedParty, env, {
     companyId: 'tenant-b', table: 'parties', field: 'gstin', recordId: 'P1',
   }));
+  source.sqlite.close();
+  current.sqlite.close();
+});
+
+test('SQLite D1 batch rolls back earlier restore inserts and audit on a database constraint error', async () => {
+  const { restoreCompanyBackup } = await import('../src/company-restore.js');
+  const source = sqliteCompanyDb({ products: [
+    { id: 'item-a', name: 'Repeated name' },
+    { id: 'item-b', name: 'Different name' },
+  ] });
+  const backup = await buildCompanyExport(source, {}, 'tenant-a');
+  backup.datasets.products[0].name = 'Repeated name';
+  assert.equal(backup.datasets.products.length, 2);
+  assert.deepEqual(backup.datasets.products.map(row => row.name), ['Repeated name', 'Repeated name']);
+  const current = sqliteCompanyDb({ migrateRestoreAudit: true });
+  await assert.rejects(() => restoreCompanyBackup(current, {}, 'tenant-a', backup), /UNIQUE constraint failed/);
+  assert.equal(current.sqlite.prepare('SELECT COUNT(*) AS count FROM products').get().count, 0);
+  assert.equal(current.sqlite.prepare('SELECT COUNT(*) AS count FROM company_restore_events').get().count, 0);
   source.sqlite.close();
   current.sqlite.close();
 });

@@ -9,13 +9,30 @@ const FIELD_CONTEXT = {
   'settings.value': row => ['value', row.key],
 };
 const COMPANY_RELATIONS = [
+  ['purchase_lines', 'product_id', 'products', 'id'],
   ['purchase_lines', 'purchase_id', 'purchases', 'id'],
+  ['purchase_debit_notes', 'purchase_id', 'purchases', 'id'],
   ['purchase_debit_note_lines', 'note_ref', 'purchase_debit_notes', 'client_ref'],
   ['purchase_return_allocations', 'debit_note_line_id', 'purchase_debit_note_lines', 'id'],
+  ['sale_lines', 'sale_ref', 'sales', 'client_ref'],
+  ['sale_lines', 'product_id', 'products', 'id'],
+  ['sale_payments', 'sale_ref', 'sales', 'client_ref'],
+  ['cogs_allocations', 'sale_line_id', 'sale_lines', 'id'],
+  ['cogs_allocations', 'lot_id', 'stock_lots', 'id'],
+  ['credit_notes', 'sale_ref', 'sales', 'client_ref'],
+  ['credit_note_lines', 'note_ref', 'credit_notes', 'client_ref'],
+  ['credit_note_lines', 'sale_line_id', 'sale_lines', 'id'],
+  ['return_allocations', 'credit_note_line_id', 'credit_note_lines', 'id'],
+  ['return_allocations', 'cogs_allocation_id', 'cogs_allocations', 'id'],
+  ['voucher_lines', 'voucher_id', 'vouchers', 'id'],
   ['service_invoice_lines', 'invoice_ref', 'service_invoices', 'client_ref'],
   ['tds_reconciliation_event_lines', 'event_ref', 'tds_reconciliation_events', 'reconciliation_ref'],
   ['e_invoice_attempts', 'document_id', 'e_invoice_documents', 'id'],
   ['e_invoice_events', 'document_id', 'e_invoice_documents', 'id'],
+  ['business_orders', 'party_id', 'parties', 'id'],
+  ['business_order_lines', 'order_id', 'business_orders', 'id'],
+  ['business_order_lines', 'product_id', 'products', 'id'],
+  ['business_order_events', 'order_id', 'business_orders', 'id'],
 ];
 
 const stable = value => {
