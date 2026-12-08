@@ -275,6 +275,7 @@ export default {
         route('/client-update', 'GET', 'inventory.read', async () =>
           json(await clientUpdateManifestFromBucket(env, request.url))) ??
         route('/client-update/apk', 'GET', 'inventory.read', () => clientUpdateApk(env, request.url)) ??
+        route('/company/contact', 'GET', 'company.contact.read', () => getCompanyContact(env)) ??
         publicRoute('/auth/register', 'POST', () => authRegister(request, env, auth)) ??         publicRoute('/auth/login', 'POST', () => authLogin(request, env)) ??
          publicRoute('/auth/login/verify', 'POST', () => authLoginVerify(request, env)) ??
          publicRoute('/auth/login/email-otp', 'POST', () => authLoginEmailOtp(request, env)) ??
@@ -471,6 +472,14 @@ async function loadSettings(env) {
 
 async function getSettings(env) {
   return json(await loadSettings(env));
+}
+
+/** Expose only the business phone needed by signed-in Sync & Share screens. */
+async function getCompanyContact(env) {
+  const row = await env.DB.prepare(
+    "SELECT value FROM settings WHERE company_id = ? AND key = 'phone'",
+  ).bind(companyIdFor(env)).first();
+  return json({ phone: row?.value?.trim() || null });
 }
 
 /**

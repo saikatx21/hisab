@@ -1444,6 +1444,22 @@ object PosApi {
             fetchShop()?.let { CompanyProfile(companyId, it.legalName, it.companyCode) }
         }
 
+    /** The company contact endpoint deliberately returns only the company-scoped business phone. */
+    fun fetchCompanyContactPhone(): String? {
+        val token = sessionToken ?: return null
+        val request = Request.Builder()
+            .url("$BASE/company/contact")
+            .header("Authorization", "Bearer $token")
+            .build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                JSONObject(response.body?.string().orEmpty())
+                    .optString("phone").trim().takeIf(String::isNotBlank)
+            }
+        }.getOrNull()
+    }
+
     /** Admin-only company card fields from the existing tenant-scoped settings endpoint. */
     fun fetchBusinessCardProfile(): BusinessCardProfile? {
         val token = sessionToken ?: return null

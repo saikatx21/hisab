@@ -30,11 +30,11 @@ export const ROLE_PERMISSIONS = {
   admin: ['admin.all'],
   accountant: [
     'inventory.read', 'sales.read', 'sales.print', 'reports.view', 'reports.gstr',
-    'settings.read',
+    'settings.read', 'company.contact.read',
   ],
-  sales: ['inventory.read', 'sales.create', 'sales.print', 'customers.read'],
-  inventory: ['inventory.read', 'inventory.write'],
-  auditor: ['reports.view', 'reports.gstr', 'sales.read', 'inventory.read', 'settings.read'],
+  sales: ['inventory.read', 'sales.create', 'sales.print', 'customers.read', 'company.contact.read'],
+  inventory: ['inventory.read', 'inventory.write', 'company.contact.read'],
+  auditor: ['reports.view', 'reports.gstr', 'sales.read', 'inventory.read', 'settings.read', 'company.contact.read'],
 };
 
 export const ROLES = Object.keys(ROLE_PERMISSIONS);

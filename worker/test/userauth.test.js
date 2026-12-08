@@ -82,9 +82,14 @@ test('hashSessionToken is deterministic SHA-256 hex', async () => {
 test('permissionsForRole maps owner/admin to admin.all and limits others', () => {
   assert.deepEqual(permissionsForRole('owner'), ['admin.all']);
   assert.deepEqual(permissionsForRole('admin'), ['admin.all']);
-  assert.deepEqual(permissionsForRole('sales'), ['inventory.read', 'sales.create', 'sales.print', 'customers.read']);
+  assert.deepEqual(permissionsForRole('sales'), [
+    'inventory.read', 'sales.create', 'sales.print', 'customers.read', 'company.contact.read',
+  ]);
   assert.ok(!permissionsForRole('accountant').includes('admin.all'));
   assert.ok(!permissionsForRole('sales').includes('settings.write'));
+  for (const role of ['accountant', 'sales', 'inventory', 'auditor']) {
+    assert.ok(permissionsForRole(role).includes('company.contact.read'), role);
+  }
   assert.deepEqual(permissionsForRole('nope'), []);
   for (const r of ROLES) assert.ok(Array.isArray(permissionsForRole(r)));
 });

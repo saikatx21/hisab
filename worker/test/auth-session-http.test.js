@@ -406,6 +406,28 @@ test('a sales-role session can read catalog but cannot write settings', async t 
   assert.equal(write.status, 403, await write.text());
 });
 
+test('company contact exposes only the saved phone to app roles, not the till token', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const owner = await (await login(f, { username: 'founder', password: 'hunter2hunter' })).json();
+  const saved = await f.call('/settings', {
+    method: 'PUT', token: owner.token, body: { phone: '+91 98765 43210', address: 'Private office' },
+  });
+  assert.equal(saved.status, 200, await saved.text());
+  f.sqlite.prepare(
+    "INSERT INTO settings (company_id, key, value) VALUES ('another-company', 'phone', '+91 11111 22222')",
+  ).run();
+  await register(f, { username: 'clerk', password: 'register11', role: 'sales' }, owner.token);
+  const { token } = await (await login(f, { username: 'clerk', password: 'register11' })).json();
+
+  const contact = await f.call('/company/contact', { token });
+  const contactBody = await contact.json();
+  assert.equal(contact.status, 200, JSON.stringify(contactBody));
+  assert.deepEqual(contactBody, { phone: '+91 98765 43210' });
+  assert.equal((await f.call('/company/contact', { token: TOKEN })).status, 401);
+  assert.equal((await f.call('/company/contact')).status, 401);
+});
+
 test('logout revokes the token; it no longer authenticates', async t => {
   const f = fixture(t);
   await register(f, { username: 'founder', password: 'hunter2hunter' });

@@ -2449,7 +2449,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 PosApi.fetchCompanyProfile() to
-                    if (PosApi.isAdmin) PosApi.fetchBusinessCardProfile()?.phone else null
+                    PosApi.fetchCompanyContactPhone()
             }
             if (!isAdded || !PosApi.signedIn || requestedCompanyId != PosApi.currentCompanyId ||
                 requestedUsername != PosApi.currentUsername
