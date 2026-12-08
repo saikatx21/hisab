@@ -114,7 +114,7 @@ Source: `designs/final/AI_IMPLEMENTATION_PROMPT.md`. Scope: native Android app o
 
 Party and item master names preserve the spelling saved by the user; the formatter is for labels, not master-record names. Stock Summary, Low Stock and Stock Detail now preserve item-name casing, with a mixed-case regression case in `BookReportPresentationTest`.
 
-In the Cheques register, a failed bank-account lookup now offers Retry and reloads the company-scoped register before the user retries cheque clearance.
+In the Cheques register, a failed bank-account lookup offers Retry before cheque clearance; both null fetch results and thrown list-fetch exceptions show a retryable error state. The retry reloads the company-scoped register and bank-account data.
 
 | ID | Feature | Status | Where in app | Gap to close |
 |---|---|---|---|---|
