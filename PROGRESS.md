@@ -2,6 +2,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-08
 
+- User follow-up: confirms v1.1.45 is already installed. Transaction SMS preference design for F-16/F-90 is deferred (“do this later”); leave both gaps open and do not add preferences or message delivery until the user specifies the options.
+
 - F-70 Bill Wise Profit slice (2026-12-08): added a company-scoped, reports.view-protected Worker report and searchable Books/Home Show All destinations. It uses saved goods taxable values and recorded line COGS, signs credit notes negative on their issue date, and marks documents without saved goods lines unavailable. It discloses exclusions for service margin, overhead and zero-cost stock; no ledger, tax or stock posting changes. `npm run test:unit` passes 729/729; `node --check worker/src/reports.js`, `node --check worker/src/index.js`, and `git diff --check` pass. Android tests, signed Release assembly, API-token check, APK validation and artifact upload passed GitHub run `48075745918` after the first run exposed a Kotlin metric type mismatch; full debug lint run `48075745981` remains in progress. Java/Gradle/wrapper are unavailable locally. F-70 stays Partial because Cashflow is not implemented.
 
 - Stable signed Android release artifact: GitHub Actions run `48039380250` on `4bcb60a` passed Android unit tests, Release assembly, package/signature validation, and artifact upload. Downloaded `hisab-162-release.apk` to the ignored build output directory; local SHA-256 `bcb55f9d6a487a786edc358e48f0452352b93493ab859df8c0d50f681c9e8b36` matches the CI checksum. Full debug lint run `48039380214` remains in progress; do not report lint as passed until it completes.

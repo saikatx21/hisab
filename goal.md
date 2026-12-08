@@ -10,6 +10,7 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 
 ## Current audit
 
+- User decision: transaction SMS preference design for F-16/F-90 is deferred (“do this later”); leave the gap open and do not add preference controls or message sending until options are defined. User confirms v1.1.45 is already installed.
 - 33 Exists, 32 Partial, 1 Missing of 66 IDs, according to the current audit table. This is a code-inspection status; verification remains pending for some Android changes.
 - Existing shortcut and entry-point inventory is at the end of docs/AI_IMPLEMENTATION_AUDIT.md. It covers root tabs/FABs, Home transaction/party shortcuts and sheets, Dashboard cards, Items/Stock actions, Books reports, and More/settings.
 - Known gaps include open/unpaid sale allocation and open sales, license data, partial cheque Android coverage, some tax/expense/other-income reports, and unsupported settings/destinations. F-77 order creation/reports now have a first implementation slice; delivery progress and invoice conversion remain undefined. Do not add placeholder routes or infer balances. Financial calculations/posting must remain server/ledger backed.
