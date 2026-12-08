@@ -1408,7 +1408,7 @@ private fun stockSummary(kind: BookReportKind, payload: Map<String, Any?>): Book
             )
         }
         ReportRow(
-            title = textValue(displayName(item.text("name") ?: item.text("item_name").orEmpty())),
+            title = textValue(masterRecordName(item.text("name") ?: item.text("item_name").orEmpty())),
             metadata = listOfNotNull(
                 item.text("code")?.let(ReportValue::Text),
                 if (low) ReportValue.Status(R.string.report_low_stock, StatusTone.WARNING) else null,

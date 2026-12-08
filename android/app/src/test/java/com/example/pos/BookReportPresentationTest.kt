@@ -287,7 +287,7 @@ class BookReportPresentationTest {
             "period" to period,
             "totals" to mapOf("qty" to 7, "value_paise" to 1275, "closing_qty" to 7),
             "items" to listOf(mapOf(
-                "name" to "Tea", "code" to "H-1", "category" to "Beverages",
+                "name" to "iPhone case", "code" to "H-1", "category" to "Beverages",
                 "qty" to 2.375, "value_paise" to 400, "low_stock" to true,
                 "minimum_stock_qty" to 3, "price" to 800, "purchase_price_paise" to 200,
                 "opening_qty" to 5.125, "received_qty" to 4.25, "sold_qty" to 3.875,
@@ -300,18 +300,21 @@ class BookReportPresentationTest {
         )
         val summaryRows = build(BookReportKind.STOCK_SUMMARY, payload).sections.single().rows
         val summary = summaryRows.first()
+        assertEquals(ReportValue.Text("iPhone case"), summary.title)
         assertEquals(R.string.report_total, (summaryRows.last().title as ReportValue.Label).value)
         assertTrue(summary.fields.any { it.label == R.string.report_quantity && it.value == ReportValue.Text("2.375") })
         assertTrue(summary.fields.any { it.label == R.string.report_sale_price && it.value == rupees("8.00") })
         assertTrue(summary.fields.any { it.label == R.string.report_purchase_price && it.value == rupees("2.00") })
         assertTrue(summary.metadata.any { it == ReportValue.Status(R.string.report_low_stock, com.example.pos.ui.shell.StatusTone.WARNING) })
         val lowStock = build(BookReportKind.LOW_STOCK, payload).sections.single().rows.single()
+        assertEquals(ReportValue.Text("iPhone case"), lowStock.title)
         assertTrue(lowStock.fields.any { it.label == R.string.report_minimum_stock_qty && it.value == ReportValue.Text("3") })
         val detailReport = build(BookReportKind.STOCK_DETAIL, payload)
         assertTrue(detailReport.metrics.any {
             it.label == R.string.report_closing_quantity && it.value == ReportValue.Text("7")
         })
         val detail = detailReport.sections.single().rows.single()
+        assertEquals(ReportValue.Text("iPhone case"), detail.title)
         assertTrue(detail.fields.any { it.label == R.string.report_stock_in && it.value == ReportValue.Text("4.25") })
         assertTrue(detail.fields.any { it.label == R.string.report_stock_out && it.value == ReportValue.Text("3.875") })
         assertEquals(ReportValue.Text("Return To Stock"), detail.details.single().title)
