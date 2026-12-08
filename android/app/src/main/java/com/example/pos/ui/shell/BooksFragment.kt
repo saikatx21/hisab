@@ -114,6 +114,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
                 Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
                 Triple(R.string.report_gst_rate_summary, R.string.report_gst_rate_summary_hint, BookReportKind.GST_RATE_SUMMARY),
+                Triple(R.string.report_tds_receivable, R.string.report_tds_receivable_hint, BookReportKind.TDS_RECEIVABLE),
                 Triple(R.string.report_sales_hsn_summary, R.string.report_sales_hsn_summary_hint, BookReportKind.SALES_HSN_SUMMARY),
             )),
             ReportGroup(R.string.books_group_expenses_income, listOf(
@@ -597,6 +598,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             if (kind in setOf(
                     BookReportKind.EXPENSE_TRANSACTIONS,
                     BookReportKind.OTHER_INCOME_TRANSACTIONS,
+                    BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.ORDER_TRANSACTIONS,
                     BookReportKind.ORDER_ITEMS,
                 ) && report.hasMore
@@ -698,6 +700,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             if (kind !in setOf(
                     BookReportKind.EXPENSE_TRANSACTIONS,
                     BookReportKind.OTHER_INCOME_TRANSACTIONS,
+                    BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.ORDER_TRANSACTIONS,
                     BookReportKind.ORDER_ITEMS,
                 ) || current?.hasMore != true ||

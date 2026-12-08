@@ -29,6 +29,7 @@ class BookReportPresentationTest {
         assertEquals("/reports/gstr1?period=042026&preflight=1", BookReportKind.GSTR1.path(ReportPeriod.FilingMonth(2026, 4), preflight = true))
         assertEquals("/reports/gstr1?period=042026", BookReportKind.SALES_HSN_SUMMARY.path(ReportPeriod.FilingMonth(2026, 4)))
         assertEquals("/reports/gst-rate-summary?from=2026-04-01&to=2026-04-30", BookReportKind.GST_RATE_SUMMARY.path(range))
+        assertEquals("/reports/tds-receivable?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.TDS_RECEIVABLE.path(range))
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
         assertEquals("/reports/bill-wise-profit?from=2026-04-01&to=2026-04-30", BookReportKind.BILL_WISE_PROFIT.path(range))
         assertEquals("/reports/bank-register?from=2026-04-01&to=2026-04-30", BookReportKind.BANK_REGISTER.path(range))
@@ -86,6 +87,50 @@ class BookReportPresentationTest {
             "totals" to mapOf("taxable_paise" to 500, "total_tax_paise" to 0),
         ))
         assertNull(malformed)
+    }
+
+    @Test
+    fun tdsReceivableRendersSavedAllocationValuesAndRejectsMalformedPaise() {
+        val allocation = mapOf(
+            "tds_event_date" to "2026-04-15", "receipt_ref" to "receipt-1", "invoice_ref" to "invoice-1",
+            "tds_section_code" to "194J_b", "reconciliation_status" to "PENDING",
+            "tds_base_paise" to 100000, "tds_deducted_paise" to 10000, "matched_paise" to 0,
+        )
+        val payload = mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30", "allocations" to listOf(allocation),
+            "limit" to 500, "offset" to 0, "has_more" to false,
+        )
+        val report = build(BookReportKind.TDS_RECEIVABLE, payload)
+        val fields = report.sections.single().rows.single().fields
+        assertEquals(rupees("1000.00"), fields[1].value)
+        assertEquals(rupees("100.00"), fields[2].value)
+        assertEquals(rupees("0.00"), fields[3].value)
+        assertNull(BookReportPresentation.fromResponse(
+            BookReportKind.TDS_RECEIVABLE,
+            payload + ("allocations" to listOf(allocation + ("tds_deducted_paise" to "10000.5"))),
+        ))
+    }
+
+    @Test
+    fun tdsReceivableRendersSavedAllocationValuesAndRejectsMalformedPaise() {
+        val allocation = mapOf(
+            "tds_event_date" to "2026-04-15", "receipt_ref" to "receipt-1", "invoice_ref" to "invoice-1",
+            "tds_section_code" to "194J_b", "reconciliation_status" to "PENDING",
+            "tds_base_paise" to 100000, "tds_deducted_paise" to 10000, "matched_paise" to 0,
+        )
+        val payload = mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30", "allocations" to listOf(allocation),
+            "limit" to 500, "offset" to 0, "has_more" to false,
+        )
+        val report = build(BookReportKind.TDS_RECEIVABLE, payload)
+        val fields = report.sections.single().rows.single().fields
+        assertEquals(rupees("1000.00"), fields[1].value)
+        assertEquals(rupees("100.00"), fields[2].value)
+        assertEquals(rupees("0.00"), fields[3].value)
+        assertNull(BookReportPresentation.fromResponse(
+            BookReportKind.TDS_RECEIVABLE,
+            payload + ("allocations" to listOf(allocation + ("tds_deducted_paise" to "10000.5"))),
+        ))
     }
 
     @Test

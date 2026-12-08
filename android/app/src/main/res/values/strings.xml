@@ -888,6 +888,14 @@
     <string name="report_gst_rate_summary">GST Rate Summary</string>
     <string name="report_gst_rate_summary_hint">Saved Sales Tax By Rate, Net Of Tax-Adjusted Credit Notes</string>
     <string name="report_gst_rate_summary_notice">Sales-Side Summary From Saved Invoice Lines. Tax-Adjusted Credit Notes Reduce Amounts On Note Date. This Is Not A GST Filing.</string>
+    <string name="report_tds_receivable">TDS Receivable</string>
+    <string name="report_tds_receivable_hint">Saved TDS Deductions On Service Receipts</string>
+    <string name="report_tds_receivable_more_notice">More TDS Allocations Are Available. Load The Next Page To Continue.</string>
+    <string name="report_tds_receipt_reference">Receipt Reference</string>
+    <string name="report_tds_base">TDS Base</string>
+    <string name="report_tds_deducted">TDS Deducted</string>
+    <string name="report_tds_matched">Matched</string>
+    <string name="report_tds_reconciliation_status">Reconciliation Status</string>
     <string name="report_total_tax">Total Tax</string>
     <string name="report_sale_documents">Sale Documents</string>
     <string name="report_credit_notes">Credit Notes</string>

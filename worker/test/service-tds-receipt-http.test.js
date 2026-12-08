@@ -153,6 +153,50 @@ test('full TDS receipt posts Bank, TDS Receivable and Debtors exactly', async t 
   assert.equal((await trialBalance(f.env.DB)).net, 0);
 });
 
+test('TDS Receivable report returns saved allocation data by event date and company', async t => {
+  const f = fixture(t);
+  await confirmFramework(f);
+  await approve(f);
+  await createInvoice(f);
+  const receipt = await tdsReceipt(f);
+  assert.equal(receipt.status, 201, await receipt.text());
+
+  const response = await f.call('/reports/tds-receivable?from=2026-05-01&to=2026-05-31');
+  const responseText = await response.text();
+  assert.equal(response.status, 200, responseText);
+  const report = JSON.parse(responseText);
+  assert.equal(report.allocations.length, 1);
+  assert.deepEqual(
+    {
+      receipt_ref: report.allocations[0].receipt_ref,
+      invoice_ref: report.allocations[0].invoice_ref,
+      section_code: report.allocations[0].tds_section_code,
+      event_date: report.allocations[0].tds_event_date,
+      base_paise: report.allocations[0].tds_base_paise,
+      deducted_paise: report.allocations[0].tds_deducted_paise,
+      matched_paise: report.allocations[0].matched_paise,
+      status: report.allocations[0].reconciliation_status,
+    },
+    {
+      receipt_ref: 'tds-rv-1', invoice_ref: 'si-1', section_code: '194J_b',
+      event_date: '2026-05-15', base_paise: 100000, deducted_paise: 10000,
+      matched_paise: 0, status: 'PENDING',
+    },
+  );
+
+  const outsidePeriod = await f.call('/reports/tds-receivable?from=2026-06-01&to=2026-06-30');
+  assert.deepEqual((await outsidePeriod.json()).allocations, []);
+
+  f.env.COMPANY_ID = 'another-company';
+  const otherCompany = await f.call('/reports/tds-receivable?from=2026-05-01&to=2026-05-31');
+  assert.deepEqual((await otherCompany.json()).allocations, []);
+
+  const invalidLimit = await f.call('/reports/tds-receivable?limit=501');
+  assert.equal(invalidLimit.status, 400);
+  const till = await f.call('/reports/tds-receivable', { token: TOKEN });
+  assert.equal(till.status, 401);
+});
+
 test('TDS cheque receipt posts Cheques in Hand for cash received and records the instrument', async t => {
   const f = fixture(t);
   await confirmFramework(f); await approve(f); await createInvoice(f);
