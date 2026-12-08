@@ -41,6 +41,7 @@ import com.example.pos.data.CompanyBackupPdf
 import com.example.pos.data.CompanyExportBlockReason
 import com.example.pos.data.companyExportBlockReason
 import com.example.pos.net.PosApi
+import com.example.pos.loan.LoanPaymentEntryPolicy
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.ThemeDialog
