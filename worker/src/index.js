@@ -86,6 +86,7 @@ import {
   reportOtherIncomeTransactionRegister,
   reportTdsReceivableRegister,
   reportTdsPayableRegister,
+  reportTcsReceivableRegister,
   reportFixedAssetRegister,
   reportPartyBalances, reportPartyTradeSummary, reportPartyProfitability,
 } from './reports.js';
@@ -258,6 +259,7 @@ export default {
         route('/reports/other-income-transactions', 'GET', 'reports.view', () => reportOtherIncomeTransactionsResponse(url, env)) ??
         route('/reports/tds-receivable', 'GET', 'reports.view', () => reportTdsReceivableResponse(url, env)) ??
         route('/reports/tds-payable', 'GET', 'reports.view', () => reportTdsPayableResponse(url, env)) ??
+        route('/reports/tcs-receivable', 'GET', 'reports.view', () => reportTcsReceivableResponse(url, env)) ??
         route('/reports/order-transactions', 'GET', 'reports.view', () => reportOrders(url, env, 'transactions')) ??
         route('/reports/order-items', 'GET', 'reports.view', () => reportOrders(url, env, 'items')) ??
         route('/reports/fixed-asset-register', 'GET', 'reports.view', () => reportResponse(url, env, reportFixedAssetRegister)) ??
@@ -9580,6 +9582,23 @@ async function reportTdsPayableResponse(url, env) {
     return json({ error: 'offset must be a non-negative safe integer' }, 400);
   }
   const report = await reportTdsPayableRegister(env.DB, {
+    ...reportOptions(url), companyId: companyIdFor(env), limit, offset,
+  });
+  return json(report);
+}
+
+async function reportTcsReceivableResponse(url, env) {
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const limit = rawLimit === null ? 100 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    return json({ error: 'limit must be an integer from 1 to 500' }, 400);
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return json({ error: 'offset must be a non-negative safe integer' }, 400);
+  }
+  const report = await reportTcsReceivableRegister(env.DB, {
     ...reportOptions(url), companyId: companyIdFor(env), limit, offset,
   });
   return json(report);

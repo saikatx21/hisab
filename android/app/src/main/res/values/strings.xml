@@ -904,6 +904,13 @@
     <string name="report_tds_payable_gross">Gross Payment</string>
     <string name="report_tds_payable_withheld">TDS Withheld</string>
     <string name="report_tds_payable_net">Net Paid</string>
+    <string name="report_tcs_receivable">TCS Receivable</string>
+    <string name="report_tcs_receivable_hint">Saved TCS Collections On Linked Sales</string>
+    <string name="report_tcs_receivable_more_notice">More TCS Collections Are Available. Load The Next Page To Continue.</string>
+    <string name="report_tcs_receivable_party">Customer</string>
+    <string name="report_tcs_receivable_sale_reference">Sale Reference</string>
+    <string name="report_tcs_receivable_gross">Gross Sale</string>
+    <string name="report_tcs_receivable_collected">TCS Collected</string>
     <string name="report_total_tax">Total Tax</string>
     <string name="report_sale_documents">Sale Documents</string>
     <string name="report_credit_notes">Credit Notes</string>

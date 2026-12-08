@@ -309,3 +309,54 @@ test('TCS on an unknown sale_ref is refused', async t => {
   const r = await f.call(`/parties/${customerId}/tcs`, { method: 'POST', body: { sale_ref: 'no-such-sale' } });
   assert.equal(r.status, 404);
 });
+
+test('TCS Receivable report lists saved collections by invoice date and company', async t => {
+  const f = fixture(t);
+  seedConfirmedTcsSection(f);
+  const { customerId } = await supplierAndCustomer(f);
+  for (const [saleRef, amount, date] of [
+    ['tcs-apr-10', 5000000100, '2026-04-10'],
+    ['tcs-apr-11', 1000, '2026-04-11'],
+    ['tcs-may-02', 1000, '2026-05-02'],
+  ]) {
+    await creditSale(f, customerId, saleRef, amount, date);
+    const collected = await f.call(`/parties/${customerId}/tcs`, {
+      method: 'POST', body: { sale_ref: saleRef, section_code: 'TEST_TCS' },
+    });
+    assert.equal(collected.status, 201, await collected.text());
+  }
+
+  const response = await f.call('/reports/tcs-receivable?from=2026-04-01&to=2026-04-30&limit=1');
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  const report = JSON.parse(text);
+  assert.equal(report.collections.length, 1);
+  assert.equal(report.collections[0].invoice_date, '2026-04-11');
+  assert.equal(report.collections[0].party_name, 'Buyer Co');
+  assert.equal(report.collections[0].sale_ref, 'tcs-apr-11');
+  assert.equal(report.collections[0].section_code, 'TEST_TCS');
+  assert.equal(report.collections[0].financial_year, '2026-27');
+  assert.equal(report.collections[0].gross_paise, 1000);
+  assert.equal(report.collections[0].tcs_paise, 1);
+  assert.equal(report.has_more, true);
+
+  const nextPage = await f.call('/reports/tcs-receivable?from=2026-04-01&to=2026-04-30&limit=1&offset=1');
+  const nextPageReport = await nextPage.json();
+  assert.equal(nextPage.status, 200);
+  assert.equal(nextPageReport.collections[0].sale_ref, 'tcs-apr-10');
+  assert.equal(nextPageReport.has_more, false);
+
+  const outsidePeriod = await f.call('/reports/tcs-receivable?from=2026-05-01&to=2026-05-31');
+  assert.deepEqual((await outsidePeriod.json()).collections.map(row => row.sale_ref), ['tcs-may-02']);
+
+  f.env.COMPANY_ID = 'another-company';
+  const otherCompany = await f.call('/reports/tcs-receivable?from=2026-04-01&to=2026-04-30');
+  assert.deepEqual((await otherCompany.json()).collections, []);
+
+  const invalidLimit = await f.call('/reports/tcs-receivable?limit=501');
+  assert.equal(invalidLimit.status, 400);
+  const invalidDate = await f.call('/reports/tcs-receivable?from=2026-02-30&to=2026-03-01');
+  assert.equal(invalidDate.status, 400);
+  const till = await f.call('/reports/tcs-receivable', { token: 'test-token' });
+  assert.equal(till.status, 401);
+});

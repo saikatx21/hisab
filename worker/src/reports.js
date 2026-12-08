@@ -1495,6 +1495,48 @@ export async function reportTdsPayableRegister(db, options = {}) {
   };
 }
 
+/** TCS collected on sales, using the saved collection and invoice-date rows. */
+export async function reportTcsReceivableRegister(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) {
+    throw new Error('company scope is required for TCS receivable');
+  }
+  const period = await reportPeriod(db, options);
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error('limit must be an integer from 1 to 500');
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error('offset must be a non-negative safe integer');
+  }
+  const { results } = await db.prepare(
+    `SELECT c.id, c.sale_ref, c.section_code, c.financial_year,
+            c.gross_paise, c.tcs_paise, c.party_id, p.name AS party_name,
+            i.invoice_date
+       FROM party_tcs_collections c
+       JOIN party_invoices i
+         ON i.company_id = c.company_id AND i.party_id = c.party_id AND i.sale_ref = c.sale_ref
+       JOIN parties p
+         ON p.company_id = c.company_id AND p.id = c.party_id
+      WHERE c.company_id = ? AND i.invoice_date >= ? AND i.invoice_date < ?
+        AND c.tcs_paise > 0
+      ORDER BY i.invoice_date DESC, c.id DESC
+      LIMIT ? OFFSET ?`
+  ).bind(companyId, period.from, period.to_exclusive, limit + 1, offset).all();
+  return {
+    ...reportMeta(period),
+    collections: results.slice(0, limit).map(row => ({
+      ...row,
+      gross_paise: money(row.gross_paise),
+      tcs_paise: money(row.tcs_paise),
+    })),
+    limit,
+    offset,
+    has_more: results.length > limit,
+  };
+}
+
 /** Fixed-asset register: cost, accumulated depreciation, and net book value
  * (the figure that actually belongs on a balance sheet) per asset. */
 export async function reportFixedAssetRegister(db, options = {}) {

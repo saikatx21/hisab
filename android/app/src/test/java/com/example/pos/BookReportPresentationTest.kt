@@ -31,6 +31,7 @@ class BookReportPresentationTest {
         assertEquals("/reports/gst-rate-summary?from=2026-04-01&to=2026-04-30", BookReportKind.GST_RATE_SUMMARY.path(range))
         assertEquals("/reports/tds-receivable?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.TDS_RECEIVABLE.path(range))
         assertEquals("/reports/tds-payable?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.TDS_PAYABLE.path(range))
+        assertEquals("/reports/tcs-receivable?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.TCS_RECEIVABLE.path(range))
         assertEquals("/reports/cash-book", BookReportKind.CASH_BOOK.path(null))
         assertEquals("/reports/bill-wise-profit?from=2026-04-01&to=2026-04-30", BookReportKind.BILL_WISE_PROFIT.path(range))
         assertEquals("/reports/bank-register?from=2026-04-01&to=2026-04-30", BookReportKind.BANK_REGISTER.path(range))
@@ -162,6 +163,33 @@ class BookReportPresentationTest {
         val malformed = BookReportPresentation.fromResponse(BookReportKind.TDS_PAYABLE, mapOf(
             "from" to "2026-04-01", "to" to "2026-04-30",
             "deductions" to listOf(deduction + ("tds_paise" to 10000.5)),
+            "limit" to 500, "offset" to 0, "has_more" to false,
+        ))
+        assertNull(malformed)
+    }
+
+    @Test
+    fun tcsReceivableRendersSavedCollectionAmountsAndRejectsMalformedPaise() {
+        val collection = mapOf(
+            "invoice_date" to "2026-04-15", "sale_ref" to "sale-1", "party_name" to "miXeD buyer",
+            "section_code" to "TEST_TCS", "financial_year" to "2026-27",
+            "gross_paise" to 100000, "tcs_paise" to 100,
+        )
+        val payload = mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30", "collections" to listOf(collection),
+            "limit" to 500, "offset" to 0, "has_more" to false,
+        )
+        val report = build(BookReportKind.TCS_RECEIVABLE, payload)
+        val row = report.sections.single().rows.single()
+        assertEquals(ReportValue.Date("2026-04-15"), row.title)
+        assertEquals(ReportValue.Text("miXeD buyer"), row.fields[0].value)
+        assertEquals(BigDecimal("1000.00"), (row.fields[2].value as ReportValue.Rupees).value)
+        assertEquals(BigDecimal("1.00"), (row.fields[3].value as ReportValue.Rupees).value)
+        assertFalse(report.isEmpty)
+
+        val malformed = BookReportPresentation.fromResponse(BookReportKind.TCS_RECEIVABLE, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "collections" to listOf(collection + ("tcs_paise" to 100.5)),
             "limit" to 500, "offset" to 0, "has_more" to false,
         ))
         assertNull(malformed)
