@@ -49,16 +49,7 @@ class ChequesFragment : BindingFragment<com.example.pos.databinding.FragmentPage
                 if (!isAdded || request != loadGeneration) return@launch
                 b.pageBody.removeAllViews()
                 if (cheques == null) {
-                    Sections.empty(
-                        b.pageBody,
-                        R.drawable.ic_cloud,
-                        getString(R.string.cheques_load_error_title),
-                        getString(R.string.cheques_load_error_body),
-                    )
-                    b.pageBody.addView(MaterialButton(requireContext()).apply {
-                        setText(R.string.cheques_retry)
-                        setOnClickListener { loadCheques() }
-                    })
+                    showLoadError()
                     return@launch
                 }
                 renderFilters()
@@ -112,15 +103,23 @@ class ChequesFragment : BindingFragment<com.example.pos.databinding.FragmentPage
                 throw cancelled
             } catch (_: Exception) {
                 if (!isAdded || request != loadGeneration) return@launch
-                b.pageBody.removeAllViews()
-                Sections.empty(
-                    b.pageBody,
-                    R.drawable.ic_cloud,
-                    getString(R.string.cheques_load_error_title),
-                    getString(R.string.cheques_load_error_body),
-                )
+                showLoadError()
             }
         }
+    }
+
+    private fun showLoadError() {
+        b.pageBody.removeAllViews()
+        Sections.empty(
+            b.pageBody,
+            R.drawable.ic_cloud,
+            getString(R.string.cheques_load_error_title),
+            getString(R.string.cheques_load_error_body),
+        )
+        b.pageBody.addView(MaterialButton(requireContext()).apply {
+            setText(R.string.cheques_retry)
+            setOnClickListener { loadCheques() }
+        })
     }
 
     private fun renderFilters() {
