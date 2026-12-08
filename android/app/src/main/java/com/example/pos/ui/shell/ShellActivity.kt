@@ -306,6 +306,13 @@ class ShellActivity : AppCompatActivity() {
             ?.openBillFormatSettings()
     }
 
+    fun openPartyReminderSettings() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        navigateTo(ShellDestination.HOME)
+        (supportFragmentManager.findFragmentByTag(ShellDestination.HOME.name) as? HomeFragment)
+            ?.openPartyReminderSettingsFromSettings()
+    }
+
     private fun openBooks() {
         val existing = supportFragmentManager.findFragmentByTag(TAG_BOOKS) as? BooksFragment
         if (existing != null) {

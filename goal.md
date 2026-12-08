@@ -10,7 +10,9 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 
 ## Current audit
 
-- F-52 menu grouping slice (2026-12-09): added accessible collapsible Backup & Restore and Utilities groups in More; current company backup export is inside the admin Backup group, and connection/device status is inside Utilities. No company-backup restore/import API exists, so F-52 remains Partial. CI run `48137492012` found a compile error because the Sync & Share row read `phone` from the company identity model; it now loads the saved phone through the admin business-card profile path with a company/login scope guard. Rerun pending.
+- F-90 reminder discoverability slice (2026-12-09): admin users can now search “reminder” or “schedule” in Menu Settings and open the existing company-scoped preference editor through Home. The editor continues to save preferences only; it does not send messages. Added search-policy coverage. Android verification will run with the next feature-branch build.
+
+- F-52 menu grouping slice (2026-12-09): added accessible collapsible Backup & Restore and Utilities groups in More; current company backup export is inside the admin Backup group, and connection/device status is inside Utilities. No company-backup restore/import API exists, so F-52 remains Partial. CI run `48137492012` found a compile error because the Sync & Share row read `phone` from the company identity model; it now loads the saved phone through the admin business-card profile path with a company/login scope guard. Android verification passed in run `48139028810` for `4f5764b`, including unit tests, signed Release assembly, API-token validation, APK validation and artifact upload. Full lint run `48139028838` remains in progress.
 
 - User decisions: transaction SMS settings (F-16/F-90), Online Store (F-40), Loyalty (F-25), and licensing (F-60) are deferred; do not implement these until the user reopens them. User confirms v1.1.45 is already installed.
 - 35 Exists, 30 Partial, 1 Missing of 66 IDs, according to the current audit table. This is a code-inspection status; verification remains pending for some Android changes.

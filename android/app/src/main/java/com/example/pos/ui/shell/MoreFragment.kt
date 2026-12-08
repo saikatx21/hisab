@@ -424,6 +424,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     getString(R.string.settings_invoice_print_description),
                 ) { showBillFormatSettings() }
                 addSearchableSetting(
+                    R.drawable.ic_cloud,
+                    R.string.party_reminder_settings_title,
+                    getString(R.string.party_reminder_search_description),
+                ) { shell.openPartyReminderSettings() }
+                addSearchableSetting(
                     R.drawable.ic_people,
                     R.string.settings_user_management,
                     getString(R.string.settings_user_management_description),

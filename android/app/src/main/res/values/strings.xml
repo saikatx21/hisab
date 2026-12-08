@@ -745,6 +745,7 @@
     <string name="report_purchases_by_party_group">Purchases By Party Group</string>
     <string name="report_no_party_group">No Party Group</string>
         <string name="party_reminder_settings_title">Reminder Settings</string>
+        <string name="party_reminder_search_description">Company Payment Reminder Schedule</string>
         <string name="party_reminder_enabled">Configure Payment Reminder Schedule</string>
         <string name="party_reminder_first_after">First Reminder After Days Overdue</string>
         <string name="party_reminder_repeat_every">Repeat Every (Days)</string>

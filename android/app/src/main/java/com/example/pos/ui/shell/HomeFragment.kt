@@ -635,6 +635,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             editor.show()
         }
     }
+
+    fun openPartyReminderSettingsFromSettings() = showPartyReminderSettingsDialog()
     private fun showPartyNetworkDialog() {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
         val requestCompanyId = PosApi.currentCompanyId
