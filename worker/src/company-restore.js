@@ -8,6 +8,15 @@ const FIELD_CONTEXT = {
   'bank_accounts.account_number': row => ['account_number', row.id],
   'settings.value': row => ['value', row.key],
 };
+const COMPANY_RELATIONS = [
+  ['purchase_lines', 'purchase_id', 'purchases', 'id'],
+  ['purchase_debit_note_lines', 'note_ref', 'purchase_debit_notes', 'client_ref'],
+  ['purchase_return_allocations', 'debit_note_line_id', 'purchase_debit_note_lines', 'id'],
+  ['service_invoice_lines', 'invoice_ref', 'service_invoices', 'client_ref'],
+  ['tds_reconciliation_event_lines', 'event_ref', 'tds_reconciliation_events', 'reconciliation_ref'],
+  ['e_invoice_attempts', 'document_id', 'e_invoice_documents', 'id'],
+  ['e_invoice_events', 'document_id', 'e_invoice_documents', 'id'],
+];
 
 const stable = value => {
   if (Array.isArray(value)) return value.map(stable);
@@ -58,6 +67,17 @@ export async function restoreCompanyBackup(db, env, companyId, backup, actor = '
   }
 
   const current = await buildCompanyExport(db, env, companyId);
+  for (const [childTable, childColumn, parentTable, parentColumn] of COMPANY_RELATIONS) {
+    const parents = new Set([
+      ...current.datasets[parentTable], ...backup.datasets[parentTable],
+    ].map(row => String(row[parentColumn])));
+    for (const row of backup.datasets[childTable]) {
+      const reference = row[childColumn];
+      if (reference != null && !parents.has(String(reference))) {
+        return { status: 400, body: { error: `Unmatched company reference in ${childTable}.${childColumn}` } };
+      }
+    }
+  }
   const additions = [];
   for (const table of [...companyExportTables, 'accounts', 'companies']) {
     const saved = backup.datasets[table];
