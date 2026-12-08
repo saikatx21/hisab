@@ -55,6 +55,11 @@
     <string name="bill_format_content_description">Bill Format</string>
     <string name="sync_status_content_description">Open The Local Sales Queue</string>
     <string name="sync_queue_title">Local Sales Queue</string>
+    <string name="more_sync_share_title">Sync &amp; Share</string>
+    <string name="more_sync_share_phone_missing">Business Phone Not Set</string>
+    <string name="more_sync_share_on">On</string>
+    <string name="more_sync_share_off">Off</string>
+    <string name="more_sync_share_status">Sync Status: %1$s · Phone Number: %2$s</string>
     <string name="sync_queue_empty">No sales are waiting for sync or need attention.</string>
     <string name="sync_queue_pending_heading">Awaiting Sync: %1$d</string>
     <string name="sync_queue_failed_heading">Needs Attention: %1$d</string>

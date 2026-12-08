@@ -1,7 +1,7 @@
 # Current Goal — Hisab Android Prompt Implementation
 
 **Status:** Active — the user resumed this goal on 2026-12-07. Continue implementation and keep the 66-ID audit open until all supported features and shortcuts are implemented and re-verified.
-**Updated:** 2026-12-08
+**Updated:** 2026-12-09
 **Branch:** feat/p6-secure-onboarding (never push to main, master, or production).
 
 ## Objective and scope
@@ -19,6 +19,7 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 - F-75 TCS Receivable now has a company-scoped, date-filtered register over saved TCS collections and linked invoice dates, with Android Books presentation and paging. It shows saved amounts without recalculating TCS or changing postings. Focused Worker coverage passes 10/10 and the full Worker unit suite passes 741/741. Android unit tests, signed Release assembly, package/API validation and artifact upload passed run `48116261625` for commit `9a68f32`; full lint run `48116261548` was cancelled by the next branch push after 14m06. Form 27EQ and GSTR-2/9 remain incomplete.
 - F-01/F-02 shared business header now appears on root tabs with a company initial mark, the saved company name, Business Profile click target and Settings gear. It reuses existing company-scoped `/shop` data and More/profile destinations; responses are discarded after company/session changes and a profile save refreshes the header. No schema or posting changes. Premium remains deferred with licensing; notifications still lack a backed destination. Android unit tests, signed Release assembly, API-token validation, APK validation and artifact upload passed run `48119038719` for commit `71a153d`; full lint run `48119038898` is in progress.
 - F-51/F-55 loan repayment entry is committed in `56c70b0`; a follow-up missing import is in `a73381f`, and compile fix `8aa5fdc` corrects `R.style.TextAppearance_Hisab_Body` in `MoreFragment.kt`. Android verification run `#176` passed, including signed Release APK assembly, API-token validation, APK validation and artifact upload. Full lint run `#17` is still running. Worker unit suite passed 749/749 before the one-line Android fix; Worker code did not change in that fix.
+- F-52 Sync & Share now shows the saved company phone and a configuration-based On/Off badge, with routes to the existing sales queue and company profile. Policy tests cover the status condition and missing-phone fallback; Android CI verification is pending. Backup/Restore and Utilities still need the reference expandable grouping.
 - Existing shortcut and entry-point inventory is at the end of docs/AI_IMPLEMENTATION_AUDIT.md. It covers root tabs/FABs, Home transaction/party shortcuts and sheets, Dashboard cards, Items/Stock actions, Books reports, and More/settings.
 - Known gaps include open/unpaid sale allocation, partial cheque Android coverage, some tax/expense/other-income reports, and unsupported settings/destinations. F-77 order creation/reports now have a first implementation slice; delivery progress and invoice conversion remain undefined. Do not add placeholder routes or infer balances. Financial calculations/posting must remain server/ledger backed.
 

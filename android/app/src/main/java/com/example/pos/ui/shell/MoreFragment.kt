@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.net.Uri
 import android.content.Intent
 import android.content.ActivityNotFoundException
+import android.graphics.drawable.GradientDrawable
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
@@ -267,12 +268,37 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 getString(R.string.firm_switch_title),
                 getString(R.string.firm_switch_subtitle),
             ) { showFirmSwitcher() }
-            Sections.row(
+            val syncEnabled = SyncSharePresentationPolicy.isEnabled(
+                signedIn = PosApi.signedIn,
+                apiConfigured = PosApi.configured,
+            )
+            val syncStateLabel = getString(
+                if (syncEnabled) R.string.more_sync_share_on else R.string.more_sync_share_off,
+            )
+            val syncPhone = companyProfile?.phone
+            val syncShareRow = Sections.row(
                 data,
                 R.drawable.ic_cloud,
-                getString(R.string.sync_queue_title),
-                getString(R.string.sync_status_content_description),
-            ) { shell.openSalesQueue() }
+                getString(R.string.more_sync_share_title),
+                SyncSharePresentationPolicy.phoneSubtitle(
+                    syncPhone,
+                    getString(R.string.more_sync_share_phone_missing),
+                ),
+                syncStateLabel,
+            ) { showSyncAndShare(syncEnabled, syncPhone) }
+            if (syncEnabled) {
+                val density = resources.displayMetrics.density
+                syncShareRow.rowTrailing.apply {
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    setPadding((8 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt())
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 20 * density
+                        setColor(MaterialColors.getColor(syncShareRow.root, R.attr.hisabCreditText))
+                    }
+                    setTextColor(ContextCompat.getColor(context, R.color.feedback_success_text))
+                }
+            }
         }
         Sections.row(
             data,
@@ -4540,6 +4566,23 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 ),
             )
             .setPositiveButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showSyncAndShare(syncEnabled: Boolean, phone: String?) {
+        val status = getString(
+            if (syncEnabled) R.string.more_sync_share_on else R.string.more_sync_share_off,
+        )
+        val phoneSubtitle = SyncSharePresentationPolicy.phoneSubtitle(
+            phone,
+            getString(R.string.more_sync_share_phone_missing),
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.more_sync_share_title)
+            .setMessage(getString(R.string.more_sync_share_status, status, phoneSubtitle))
+            .setNegativeButton(R.string.close, null)
+            .setNeutralButton(R.string.shell_open_business_profile) { _, _ -> showCompanyProfile() }
+            .setPositiveButton(R.string.sync_queue_title) { _, _ -> shell.openSalesQueue() }
             .show()
     }
 }
