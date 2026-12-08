@@ -2639,7 +2639,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val chequeFields = financeChequeFields(form, mode)
         form.addView(TextView(context).apply {
             setText(R.string.business_loan_payment_note)
-            setTextAppearance(R.style.TextAppearance.Hisab.Body)
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
             setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
             setPadding(dp(12), dp(8), dp(12), dp(8))
         })
