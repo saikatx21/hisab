@@ -1238,38 +1238,38 @@
     <string name="expense_transaction_recorded">Expense Recorded</string>
 
     <string name="cheques_title">Cheques</string>
-    <string name="cheques_subtitle">Track received and issued cheques, then record bank clearance</string>
-    <string name="cheques_loading_title">Loading cheques</string>
+    <string name="cheques_subtitle">Track Received And Issued Cheques, Then Record Bank Clearance</string>
+    <string name="cheques_loading_title">Loading Cheques</string>
     <string name="cheques_loading_body">Getting this company’s cheque register.</string>
-    <string name="cheques_load_error_title">Could not load cheques</string>
+    <string name="cheques_load_error_title">Could Not Load Cheques</string>
     <string name="cheques_load_error_body">Check your connection and try again.</string>
     <string name="cheques_retry">Retry</string>
-    <string name="cheques_empty_title">No cheques yet</string>
+    <string name="cheques_empty_title">No Cheques Yet</string>
     <string name="cheques_empty_body">Cheques recorded with transactions will appear here.</string>
-    <string name="cheques_list_title">Cheque register</string>
+    <string name="cheques_list_title">Cheque Register</string>
     <string name="cheques_filter_all">All</string>
     <string name="cheques_filter_pending">Pending</string>
     <string name="cheques_filter_cleared">Cleared</string>
     <string name="cheques_received">Received</string>
     <string name="cheques_issued">Issued</string>
     <string name="cheques_cleared_on">Cleared · %1$s</string>
-    <string name="cheques_pending">Pending · tap to clear</string>
+    <string name="cheques_pending">Pending · Tap To Clear</string>
     <string name="cheques_row_subtitle">%1$s · %2$s · %3$s · %4$s · %5$s</string>
     <string name="cheques_number_masked">Cheque •••• %1$s</string>
     <string name="cheques_bank_load_error">Could not load company bank accounts. Refresh and try again.</string>
     <string name="cheques_no_active_bank">Add an active bank account before clearing a cheque.</string>
-    <string name="cheques_clearance_date">Clearance date (YYYY-MM-DD)</string>
-    <string name="cheques_clear_title">Clear cheque •••• %1$s</string>
-    <string name="cheques_clear_action">Record clearance</string>
-    <string name="cheques_clear_success">Cheque clearance recorded</string>
+    <string name="cheques_clearance_date">Clearance Date (YYYY-MM-DD)</string>
+    <string name="cheques_clear_title">Clear Cheque •••• %1$s</string>
+    <string name="cheques_clear_action">Record Clearance</string>
+    <string name="cheques_clear_success">Cheque Clearance Recorded</string>
     <string name="cheques_sign_in_required">Sign in as an administrator to clear cheques.</string>
     <string name="cheques_network_error">Network unavailable. Try again.</string>
 
 
-    <string name="pos_cheque_number">Cheque number</string>
-    <string name="pos_cheque_bank">Drawer bank</string>
-    <string name="pos_cheque_date">Cheque date (YYYY-MM-DD)</string>
-    <string name="pos_cheque_dialog_title">Cheque details</string>
+    <string name="pos_cheque_number">Cheque Number</string>
+    <string name="pos_cheque_bank">Drawer Bank</string>
+    <string name="pos_cheque_date">Cheque Date (YYYY-MM-DD)</string>
+    <string name="pos_cheque_dialog_title">Cheque Details</string>
     <string name="pos_cheque_secure_hint">Details are encrypted on this device until the sale syncs.</string>
     <string name="pos_cheque_error_number">Enter a valid cheque number</string>
     <string name="pos_cheque_error_bank">Enter the bank name</string>
@@ -1277,7 +1277,7 @@
     <string name="pos_cheque_secure_failure">Could not secure cheque details on this device</string>
 
     <string name="company_restore_title">Restore Company Backup</string>
-    <string name="company_restore_subtitle">Add missing data from a matching JSON snapshot</string>
+    <string name="company_restore_subtitle">Add Missing Data From A Matching JSON Snapshot</string>
     <string name="company_restore_action">Restore Missing Data</string>
     <string name="company_restore_loading">Checking the backup and restoring missing rows…</string>
     <string name="company_restore_invalid">This is not a supported backup for the currently selected company.</string>
