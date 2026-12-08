@@ -44,6 +44,7 @@ const migrations = [
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0039_new_ledger_accounts.sql',
   '0047_vendor_tds_tcs.sql',
+  '0049_import_template_fields.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -140,6 +141,56 @@ test('a payment with a TDS section posts gross/net/withheld correctly', async t 
   assert.equal(deduction.section_code, '194J_b');
   assert.equal(deduction.gross_paise, 1000000);
   assert.equal(deduction.tds_paise, 100000);
+});
+
+test('TDS Payable report lists saved vendor deductions by payment date and company', async t => {
+  const f = fixture(t);
+  const { supplierId } = await supplierAndCustomer(f);
+
+  for (const [client_ref, txn_date] of [
+    ['tds-apr', '2026-04-10'],
+    ['tds-apr-2', '2026-04-11'],
+    ['tds-may', '2026-05-02'],
+  ]) {
+    const payment = await f.call(`/parties/${supplierId}/payments`, {
+      method: 'POST',
+      body: { mode: 'bank', amount_paise: 1000000, client_ref, txn_date, tds_section_code: '194J_b' },
+    });
+    assert.equal(payment.status, 201, await payment.text());
+  }
+
+  const response = await f.call('/reports/tds-payable?from=2026-04-01&to=2026-04-30&limit=1');
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  const report = JSON.parse(text);
+  assert.equal(report.deductions.length, 1);
+  assert.equal(report.deductions[0].payment_date, '2026-04-11');
+  assert.equal(report.deductions[0].party_name, 'Vendor Co');
+  assert.equal(report.deductions[0].section_code, '194J_b');
+  assert.equal(report.deductions[0].gross_paise, 1000000);
+  assert.equal(report.deductions[0].tds_paise, 100000);
+  assert.equal(report.deductions[0].net_paise, 900000);
+  assert.equal(report.has_more, true);
+
+  const nextPage = await f.call('/reports/tds-payable?from=2026-04-01&to=2026-04-30&limit=1&offset=1');
+  const nextPageReport = await nextPage.json();
+  assert.equal(nextPage.status, 200);
+  assert.equal(nextPageReport.deductions[0].payment_date, '2026-04-10');
+  assert.equal(nextPageReport.has_more, false);
+
+  const outsidePeriod = await f.call('/reports/tds-payable?from=2026-05-01&to=2026-05-31');
+  assert.deepEqual((await outsidePeriod.json()).deductions.map(row => row.payment_date), ['2026-05-02']);
+
+  f.env.COMPANY_ID = 'another-company';
+  const otherCompany = await f.call('/reports/tds-payable?from=2026-04-01&to=2026-04-30');
+  assert.deepEqual((await otherCompany.json()).deductions, []);
+
+  const invalidLimit = await f.call('/reports/tds-payable?limit=501');
+  assert.equal(invalidLimit.status, 400);
+  const invalidDate = await f.call('/reports/tds-payable?from=2026-02-30&to=2026-03-01');
+  assert.equal(invalidDate.status, 400);
+  const till = await f.call('/reports/tds-payable', { token: 'test-token' });
+  assert.equal(till.status, 401);
 });
 
 test('a payment with no TDS section behaves exactly as before', async t => {

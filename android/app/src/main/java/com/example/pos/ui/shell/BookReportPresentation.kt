@@ -45,6 +45,7 @@ enum class BookReportKind(val titleRes: Int) {
     GSTR3B(R.string.report_gstr3b),
     GST_RATE_SUMMARY(R.string.report_gst_rate_summary),
     TDS_RECEIVABLE(R.string.report_tds_receivable),
+    TDS_PAYABLE(R.string.report_tds_payable),
     SALES_HSN_SUMMARY(R.string.report_sales_hsn_summary),
     STOCK_SUMMARY(R.string.report_stock_summary),
     STOCK_CATEGORY_SUMMARY(R.string.report_stock_by_category),
@@ -80,6 +81,7 @@ enum class BookReportKind(val titleRes: Int) {
             GSTR3B -> "/reports/gstr3b"
             GST_RATE_SUMMARY -> "/reports/gst-rate-summary"
             TDS_RECEIVABLE -> "/reports/tds-receivable"
+            TDS_PAYABLE -> "/reports/tds-payable"
             SALES_HSN_SUMMARY -> "/reports/gstr1"
             STOCK_SUMMARY, STOCK_CATEGORY_SUMMARY, LOW_STOCK, STOCK_DETAIL -> "/reports/stock"
             STOCK_TRANSFERS -> "/reports/stock-transfers"
@@ -98,6 +100,7 @@ enum class BookReportKind(val titleRes: Int) {
             "view=categories".takeIf { this == STOCK_CATEGORY_SUMMARY },
             "limit=500".takeIf { this in setOf(EXPENSE_TRANSACTIONS, OTHER_INCOME_TRANSACTIONS, ORDER_TRANSACTIONS, ORDER_ITEMS) },
             "limit=500".takeIf { this == TDS_RECEIVABLE },
+            "limit=500".takeIf { this == TDS_PAYABLE },
             "party_id=$partyId".takeIf { this == ITEM_PARTY_ACTIVITY && partyId != null && partyId > 0 },
         ).joinToString("&")
         return if (query.isEmpty()) base else "$base?$query"
@@ -268,6 +271,7 @@ data class BookReportPresentation(
                 BookReportKind.GSTR3B -> gstr3b(kind, payload)
                 BookReportKind.GST_RATE_SUMMARY -> gstRateSummary(kind, payload)
                 BookReportKind.TDS_RECEIVABLE -> tdsReceivable(kind, payload)
+                BookReportKind.TDS_PAYABLE -> tdsPayable(kind, payload)
                 BookReportKind.SALES_HSN_SUMMARY -> salesHsnSummary(kind, payload)
                 BookReportKind.STOCK_SUMMARY, BookReportKind.LOW_STOCK,
                 BookReportKind.STOCK_DETAIL -> stockSummary(kind, payload)
@@ -942,6 +946,44 @@ private fun tdsReceivable(kind: BookReportKind, payload: Map<String, Any?>): Boo
         notice = R.string.report_tds_receivable_more_notice.takeIf { hasMore },
         metrics = emptyList(),
         sections = listOf(ReportSection(R.string.report_tds_receivable, rows)),
+        validationIssues = emptyList(),
+        isEmpty = rows.isEmpty(),
+        hasMore = hasMore,
+    )
+}
+
+private fun tdsPayable(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val deductions = payload.rows("deductions") ?: return null
+    val hasMore = payload.bool("has_more") ?: return null
+    val limit = integralLong(payload["limit"]) ?: return null
+    val offset = integralLong(payload["offset"]) ?: return null
+    if (limit !in 1L..500L || offset < 0L) return null
+    val rows = deductions.map { deduction ->
+        val date = deduction.text("payment_date")?.takeIf(String::isNotBlank) ?: return null
+        val partyName = deduction.text("party_name")?.takeIf(String::isNotBlank) ?: return null
+        val clientRef = deduction.text("client_ref")?.takeIf(String::isNotBlank) ?: return null
+        val section = deduction.text("section_code")?.takeIf(String::isNotBlank) ?: return null
+        val gross = deduction.paise("gross_paise") ?: return null
+        val withheld = deduction.paise("tds_paise") ?: return null
+        val net = deduction.paise("net_paise") ?: return null
+        ReportRow(
+            title = ReportValue.Date(date),
+            metadata = listOf(textValue(section)),
+            fields = listOf(
+                ReportField(R.string.report_tds_payable_party, textValue(partyName)),
+                ReportField(R.string.report_tds_payable_payment_reference, textValue(clientRef)),
+                ReportField(R.string.report_tds_payable_gross, ReportValue.ofPaise(gross)),
+                ReportField(R.string.report_tds_payable_withheld, ReportValue.ofPaise(withheld)),
+                ReportField(R.string.report_tds_payable_net, ReportValue.ofPaise(net)),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_tds_payable_more_notice.takeIf { hasMore },
+        metrics = emptyList(),
+        sections = listOf(ReportSection(R.string.report_tds_payable, rows)),
         validationIssues = emptyList(),
         isEmpty = rows.isEmpty(),
         hasMore = hasMore,

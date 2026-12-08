@@ -896,6 +896,14 @@
     <string name="report_tds_deducted">TDS Deducted</string>
     <string name="report_tds_matched">Matched</string>
     <string name="report_tds_reconciliation_status">Reconciliation Status</string>
+    <string name="report_tds_payable">TDS Payable</string>
+    <string name="report_tds_payable_hint">Saved TDS Deductions On Supplier Payments</string>
+    <string name="report_tds_payable_more_notice">More TDS Deductions Are Available. Load The Next Page To Continue.</string>
+    <string name="report_tds_payable_party">Supplier</string>
+    <string name="report_tds_payable_payment_reference">Payment Reference</string>
+    <string name="report_tds_payable_gross">Gross Payment</string>
+    <string name="report_tds_payable_withheld">TDS Withheld</string>
+    <string name="report_tds_payable_net">Net Paid</string>
     <string name="report_total_tax">Total Tax</string>
     <string name="report_sale_documents">Sale Documents</string>
     <string name="report_credit_notes">Credit Notes</string>

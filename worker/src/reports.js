@@ -1452,6 +1452,49 @@ export async function reportTdsReceivableRegister(db, options = {}) {
   };
 }
 
+/** TDS withheld on supplier payments, using the saved deduction and payment rows. */
+export async function reportTdsPayableRegister(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) {
+    throw new Error('company scope is required for TDS payable');
+  }
+  const period = await reportPeriod(db, options);
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error('limit must be an integer from 1 to 500');
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error('offset must be a non-negative safe integer');
+  }
+  const { results } = await db.prepare(
+    `SELECT d.id, d.section_code, d.gross_paise, d.tds_paise, d.net_paise,
+            t.client_ref, t.party_id, p.name AS party_name,
+            date(t.txn_date, '+5 hours', '+30 minutes') AS payment_date
+       FROM vendor_tds_deductions d
+       JOIN party_transactions t
+         ON t.id = d.party_transaction_id AND t.company_id = d.company_id
+       JOIN parties p
+         ON p.id = t.party_id AND p.company_id = t.company_id
+      WHERE d.company_id = ? AND t.kind = 'payment' AND d.tds_paise > 0
+        AND t.txn_date >= ? AND t.txn_date < ?
+      ORDER BY t.txn_date DESC, d.id DESC
+      LIMIT ? OFFSET ?`
+  ).bind(companyId, period.from_utc, period.to_exclusive_utc, limit + 1, offset).all();
+  return {
+    ...reportMeta(period),
+    deductions: results.slice(0, limit).map(row => ({
+      ...row,
+      gross_paise: money(row.gross_paise),
+      tds_paise: money(row.tds_paise),
+      net_paise: money(row.net_paise),
+    })),
+    limit,
+    offset,
+    has_more: results.length > limit,
+  };
+}
+
 /** Fixed-asset register: cost, accumulated depreciation, and net book value
  * (the figure that actually belongs on a balance sheet) per asset. */
 export async function reportFixedAssetRegister(db, options = {}) {
