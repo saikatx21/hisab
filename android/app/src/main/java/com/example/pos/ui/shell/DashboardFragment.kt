@@ -14,6 +14,7 @@ import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
+import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
 import com.google.android.material.button.MaterialButton
