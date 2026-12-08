@@ -60,6 +60,6 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:lintDebug --no-daemon --build-cache --stacktrace \
+          gradle :app:lintDebug --no-daemon --build-cache --stacktrace --info --console=plain \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
