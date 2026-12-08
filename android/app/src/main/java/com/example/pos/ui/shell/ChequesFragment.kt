@@ -98,7 +98,8 @@ class ChequesFragment : BindingFragment<com.example.pos.databinding.FragmentPage
                                 if (accounts == null) {
                                     MaterialAlertDialogBuilder(requireContext())
                                         .setMessage(R.string.cheques_bank_load_error)
-                                        .setPositiveButton(R.string.close, null)
+                                        .setPositiveButton(R.string.cheques_retry) { _, _ -> loadCheques() }
+                                        .setNegativeButton(R.string.close, null)
                                         .show()
                                 } else {
                                     showClearDialog(cheque, accounts.filter { it.active })
