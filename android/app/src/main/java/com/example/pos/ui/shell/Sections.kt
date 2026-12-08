@@ -120,6 +120,45 @@ object Sections {
         return row
     }
 
+    /** Adds a menu row that reveals its child actions in place. */
+    fun expandableGroup(
+        container: LinearLayout,
+        @DrawableRes icon: Int?,
+        title: String,
+        subtitle: String? = null,
+        expandedInitially: Boolean = false,
+        content: (LinearLayout) -> Unit,
+    ): LinearLayout {
+        val children = LinearLayout(container.context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (expandedInitially) View.VISIBLE else View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { marginStart = dp(resources, 16) }
+        }
+        lateinit var header: ItemListRowBinding
+        var expanded = expandedInitially
+        header = row(container, icon, title, subtitle) {
+            expanded = !expanded
+            children.visibility = if (expanded) View.VISIBLE else View.GONE
+            header.rowChevron.rotation = if (expanded) 90f else 0f
+            header.root.contentDescription = container.context.getString(
+                if (expanded) R.string.expandable_group_expanded else R.string.expandable_group_collapsed,
+                title,
+            )
+            header.root.announceForAccessibility(header.root.contentDescription)
+        }
+        header.rowChevron.rotation = if (expanded) 90f else 0f
+        header.root.contentDescription = container.context.getString(
+            if (expanded) R.string.expandable_group_expanded else R.string.expandable_group_collapsed,
+            title,
+        )
+        container.addView(children)
+        content(children)
+        return children
+    }
+
     fun empty(container: LinearLayout, @DrawableRes icon: Int, title: String, body: String) {
         val state = ViewEmptyStateBinding.inflate(LayoutInflater.from(container.context), container, false)
         state.emptyProgress.isVisible = false

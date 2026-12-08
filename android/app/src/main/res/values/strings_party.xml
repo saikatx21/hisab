@@ -212,6 +212,12 @@
     <string name="more_group_business">My Business</string>
     <string name="more_group_cash_bank">Cash, Bank &amp; Assets</string>
     <string name="more_group_important_utilities">Important Utilities</string>
+    <string name="more_group_backup_restore">Backup &amp; Restore</string>
+    <string name="more_group_backup_restore_subtitle">Company Data Tools</string>
+    <string name="more_group_utilities">Utilities</string>
+    <string name="more_group_utilities_subtitle">Connection And Device Status</string>
+    <string name="expandable_group_expanded">%1$s, Expanded</string>
+    <string name="expandable_group_collapsed">%1$s, Collapsed</string>
     <string name="more_group_others">Others</string>
     <string name="more_group_data_connection">Data &amp; Connection</string>
     <string name="more_group_settings">Settings</string>

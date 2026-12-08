@@ -10,6 +10,8 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 
 ## Current audit
 
+- F-52 menu grouping slice (2026-12-09): added accessible collapsible Backup & Restore and Utilities groups in More; current company backup export is inside the admin Backup group, and connection/device status is inside Utilities. No company-backup restore/import API exists, so F-52 remains Partial. Android verification is pending.
+
 - User decisions: transaction SMS settings (F-16/F-90), Online Store (F-40), Loyalty (F-25), and licensing (F-60) are deferred; do not implement these until the user reopens them. User confirms v1.1.45 is already installed.
 - 35 Exists, 30 Partial, 1 Missing of 66 IDs, according to the current audit table. This is a code-inspection status; verification remains pending for some Android changes.
 - F-75 now includes a date-filtered, company-scoped sales GST Rate Summary from saved invoice-line tax values, with tax-adjusted credit notes netted on issue date. It is a management report only and excludes purchase/input GST. Worker coverage passes 730/730; Android unit tests, signed Release assembly, API-token check, APK validation and artifact upload passed run `48082569587`; full lint run `48082569581` was cancelled before completion.

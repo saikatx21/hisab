@@ -300,33 +300,45 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 }
             }
         }
-        Sections.row(
-            data,
-            R.drawable.ic_cloud,
-            getString(R.string.more_server),
-            getString(
-                if (PosApi.configured) R.string.more_server_configured
-                else R.string.more_server_not_configured
-            ),
-        ) { showConnectionDetails() }
-
-        val snapshot = ViewDashboardSnapshotBinding.inflate(layoutInflater, b.pageBody, false)
-        deviceSnapshotBinding = snapshot
-        data.addView(snapshot.root)
-        snapshot.snapshotCachedMetric.setOnClickListener { shell.navigateTo(ShellDestination.STOCK) }
-        snapshot.snapshotPendingMetric.setOnClickListener { shell.openSalesQueue() }
-        snapshot.snapshotRejectedMetric.setOnClickListener { shell.openSalesQueue() }
-        loadDeviceSnapshot(snapshot)
-
-        if (PosApi.signedIn) {
-            if (PosApi.isAdmin) {
+        if (PosApi.signedIn && PosApi.isAdmin) {
+            Sections.expandableGroup(
+                container = data,
+                icon = R.drawable.ic_cloud,
+                title = getString(R.string.more_group_backup_restore),
+                subtitle = getString(R.string.more_group_backup_restore_subtitle),
+            ) { backupActions ->
                 Sections.row(
-                    data,
+                    backupActions,
                     R.drawable.ic_cloud,
                     getString(R.string.company_export_title),
                     getString(R.string.company_export_subtitle),
                 ) { prepareCompanyExport() }
             }
+        }
+
+        Sections.expandableGroup(
+            container = data,
+            icon = R.drawable.ic_cloud,
+            title = getString(R.string.more_group_utilities),
+            subtitle = getString(R.string.more_group_utilities_subtitle),
+        ) { utilityActions ->
+            Sections.row(
+                utilityActions,
+                R.drawable.ic_cloud,
+                getString(R.string.more_server),
+                getString(
+                    if (PosApi.configured) R.string.more_server_configured
+                    else R.string.more_server_not_configured
+                ),
+            ) { showConnectionDetails() }
+
+            val snapshot = ViewDashboardSnapshotBinding.inflate(layoutInflater, b.pageBody, false)
+            deviceSnapshotBinding = snapshot
+            utilityActions.addView(snapshot.root)
+            snapshot.snapshotCachedMetric.setOnClickListener { shell.navigateTo(ShellDestination.STOCK) }
+            snapshot.snapshotPendingMetric.setOnClickListener { shell.openSalesQueue() }
+            snapshot.snapshotRejectedMetric.setOnClickListener { shell.openSalesQueue() }
+            loadDeviceSnapshot(snapshot)
         }
 
         val others = Sections.section(b.pageBody, getString(R.string.more_group_others))
