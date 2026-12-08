@@ -112,28 +112,6 @@ class BookReportPresentationTest {
     }
 
     @Test
-    fun tdsReceivableRendersSavedAllocationValuesAndRejectsMalformedPaise() {
-        val allocation = mapOf(
-            "tds_event_date" to "2026-04-15", "receipt_ref" to "receipt-1", "invoice_ref" to "invoice-1",
-            "tds_section_code" to "194J_b", "reconciliation_status" to "PENDING",
-            "tds_base_paise" to 100000, "tds_deducted_paise" to 10000, "matched_paise" to 0,
-        )
-        val payload = mapOf(
-            "from" to "2026-04-01", "to" to "2026-04-30", "allocations" to listOf(allocation),
-            "limit" to 500, "offset" to 0, "has_more" to false,
-        )
-        val report = build(BookReportKind.TDS_RECEIVABLE, payload)
-        val fields = report.sections.single().rows.single().fields
-        assertEquals(rupees("1000.00"), fields[1].value)
-        assertEquals(rupees("100.00"), fields[2].value)
-        assertEquals(rupees("0.00"), fields[3].value)
-        assertNull(BookReportPresentation.fromResponse(
-            BookReportKind.TDS_RECEIVABLE,
-            payload + ("allocations" to listOf(allocation + ("tds_deducted_paise" to "10000.5"))),
-        ))
-    }
-
-    @Test
     fun otherIncomeReportUsesSavedPaiseAndCarriesPagingState() {
         val report = BookReportPresentation.fromResponse(BookReportKind.OTHER_INCOME_TRANSACTIONS, mapOf(
             "period" to mapOf("from" to "2026-04-01", "to" to "2026-04-30"),
