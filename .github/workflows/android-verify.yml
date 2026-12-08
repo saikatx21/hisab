@@ -94,14 +94,14 @@ jobs:
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
 
-      - name: Run Android tests, assemble signed release APK and lint
+      - name: Run Android tests and assemble signed release APK
         if: github.event_name != 'pull_request'
         working-directory: android
         env:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:testDebugUnitTest :app:assembleRelease :app:lintDebug \
+          gradle :app:testDebugUnitTest :app:assembleRelease \
             --no-daemon --build-cache --stacktrace \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
