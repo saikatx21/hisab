@@ -911,6 +911,9 @@
     <string name="report_tcs_receivable_sale_reference">Sale Reference</string>
     <string name="report_tcs_receivable_gross">Gross Sale</string>
     <string name="report_tcs_receivable_collected">TCS Collected</string>
+    <string name="shell_company_name_fallback">Hisab</string>
+    <string name="shell_company_mark_fallback">H</string>
+    <string name="shell_open_business_profile">Open Business Profile</string>
     <string name="report_total_tax">Total Tax</string>
     <string name="report_sale_documents">Sale Documents</string>
     <string name="report_credit_notes">Credit Notes</string>

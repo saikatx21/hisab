@@ -1886,6 +1886,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                 when (result) {
                                     PosApi.WriteResult.Ok -> {
                                         profile = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+                                        (activity as? ShellActivity)?.updateShellCompanyNameAfterProfileSave(profile?.legalName ?: newName)
                                         if (isAdded && dialog.isShowing) {
                                             showGstin.isChecked = profile?.showGstin == true
                                             renderCard()
@@ -2400,6 +2401,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun onCompanyChanged(companyId: String) {
         companyProfile = null
+        (activity as? ShellActivity)?.refreshShellCompanyHeader()
         viewLifecycleOwner.lifecycleScope.launch {
             withContext(Dispatchers.IO) {
                 PosDb.switchCatalogScope(requireContext(), companyId)

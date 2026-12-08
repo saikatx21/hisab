@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +28,7 @@ import com.example.pos.sync.ReportRefreshWorker
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +46,14 @@ class ShellActivity : AppCompatActivity() {
         private set
     private lateinit var nav: NavigationBarView
     private lateinit var tabPrimaryAction: com.google.android.material.button.MaterialButton
+    private lateinit var shellTopBar: View
+    private lateinit var shellCompanyProfile: View
+    private lateinit var shellCompanyName: TextView
+    private lateinit var shellCompanyMark: TextView
     private lateinit var inactivityLock: InactivityLockController
+    private var companyHeaderRequestGeneration = 0L
+    private var companyHeaderRequestInFlight = false
+    private var companyHeaderScope: Pair<String?, String?>? = null
     private var openingTill = false
     private var rootWarningShown = false
     private val updateNoticeStore by lazy { UpdateNoticeStore(this) }
@@ -90,6 +99,12 @@ class ShellActivity : AppCompatActivity() {
 
         nav = findViewById(R.id.nav)
         tabPrimaryAction = findViewById(R.id.tab_primary_action)
+        shellTopBar = findViewById(R.id.shell_top_bar)
+        shellCompanyProfile = findViewById(R.id.shell_company_profile)
+        shellCompanyName = findViewById(R.id.shell_company_name)
+        shellCompanyMark = findViewById(R.id.shell_company_mark)
+        shellCompanyProfile.setOnClickListener { openCompanyProfile() }
+        findViewById<View>(R.id.shell_settings).setOnClickListener { navigateTo(ShellDestination.MORE) }
         tabPrimaryAction.setOnClickListener { openTill() }
         nav.setOnItemSelectedListener { item ->
             val dest = destinationFor(item.itemId) ?: return@setOnItemSelectedListener false
@@ -116,6 +131,7 @@ class ShellActivity : AppCompatActivity() {
         nav.selectedItemId = menuIdFor(start)
         show(start)
         updateNavigationVisibility()
+        refreshShellCompanyHeader()
         if (savedInstanceState == null && shortcutAction != null) {
             window.decorView.post {
                 if (isFinishing || isDestroyed) return@post
@@ -156,6 +172,7 @@ class ShellActivity : AppCompatActivity() {
         inactivityLock.onResume()
         cleanupInstalledUpdateApk()
         if (!inactivityLock.isLocked) checkForUpdate()
+        refreshShellCompanyHeader()
     }
 
     private fun cleanupInstalledUpdateApk() {
@@ -262,6 +279,15 @@ class ShellActivity : AppCompatActivity() {
             ?.showCompanyProfile()
     }
 
+    fun updateShellCompanyNameAfterProfileSave(name: String) {
+        val scope = companyHeaderScope ?: return
+        if (!ShellCompanyHeaderPolicy.isSameScope(
+                scope.first, scope.second, PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+            )
+        ) return
+        if (::shellCompanyName.isInitialized) setShellCompanyName(name)
+    }
+
     fun openTransactionSettings() {
         navigateTo(ShellDestination.MORE)
         (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
@@ -298,9 +324,51 @@ class ShellActivity : AppCompatActivity() {
 
     private fun updateNavigationVisibility() {
         if (::nav.isInitialized) {
-            nav.visibility = if (supportFragmentManager.backStackEntryCount == 0) View.VISIBLE else View.GONE
+            val onRootTab = supportFragmentManager.backStackEntryCount == 0
+            nav.visibility = if (onRootTab) View.VISIBLE else View.GONE
+            if (::shellTopBar.isInitialized) {
+                shellTopBar.visibility = if (onRootTab) View.VISIBLE else View.GONE
+            }
         }
         updatePrimaryTabAction()
+    }
+
+    fun refreshShellCompanyHeader() {
+        if (!::shellCompanyName.isInitialized) return
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val scope = companyId to sessionId
+        val showingFallback = shellCompanyName.text.toString() == getString(R.string.shell_company_name_fallback)
+        if (companyHeaderScope == scope && (companyHeaderRequestInFlight || !showingFallback)) return
+        companyHeaderScope = scope
+        if (companyId.isNullOrBlank()) {
+            setShellCompanyName(null)
+            return
+        }
+        val generation = ++companyHeaderRequestGeneration
+        companyHeaderRequestInFlight = true
+        lifecycleScope.launch {
+            val profile = try {
+                withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+            if (generation != companyHeaderRequestGeneration) return@launch
+            companyHeaderRequestInFlight = false
+            if (isFinishing || isDestroyed || !ShellCompanyHeaderPolicy.isSameScope(
+                    companyId, sessionId, PosApi.currentCompanyId, PosApi.customerLookupSessionId,
+                )
+            ) return@launch
+            if (profile?.companyId == companyId) setShellCompanyName(profile.legalName)
+        }
+    }
+
+    private fun setShellCompanyName(savedName: String?) {
+        val displayName = ShellCompanyHeaderPolicy.displayName(savedName)
+        shellCompanyName.text = displayName
+        shellCompanyMark.text = ShellCompanyHeaderPolicy.mark(displayName)
     }
 
     private fun updatePrimaryTabAction() {

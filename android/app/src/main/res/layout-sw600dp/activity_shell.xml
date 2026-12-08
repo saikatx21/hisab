@@ -20,27 +20,88 @@
         android:layout_height="match_parent"
         android:background="@color/color_border" />
 
-    <FrameLayout
-        android:id="@+id/shell_content"
+    <LinearLayout
+        android:id="@+id/shell_main_area"
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="1">
+        android:layout_weight="1"
+        android:orientation="vertical">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/tab_primary_action"
-            style="?attr/materialButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="52dp"
-            android:layout_gravity="bottom|end"
-            android:layout_marginEnd="24dp"
-            android:layout_marginBottom="16dp"
-            android:elevation="8dp"
-            android:minWidth="196dp"
-            android:text="@string/home_start_sale"
-            android:textAllCaps="false"
-            android:visibility="gone"
-            app:cornerRadius="26dp"
-            app:icon="@drawable/ic_add"
-            app:iconGravity="textStart" />
-    </FrameLayout>
+        <LinearLayout
+            android:id="@+id/shell_top_bar"
+            android:layout_width="match_parent"
+            android:layout_height="64dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="24dp"
+            android:paddingEnd="16dp">
+
+            <LinearLayout
+                android:id="@+id/shell_company_profile"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="?attr/selectableItemBackground"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:contentDescription="@string/shell_open_business_profile">
+
+                <TextView
+                    android:id="@+id/shell_company_mark"
+                    android:layout_width="40dp"
+                    android:layout_height="40dp"
+                    android:background="@drawable/icon_bubble"
+                    android:gravity="center"
+                    android:text="@string/shell_company_mark_fallback"
+                    android:textAppearance="@style/TextAppearance.Hisab.Title" />
+
+                <TextView
+                    android:id="@+id/shell_company_name"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp"
+                    android:layout_weight="1"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="@string/shell_company_name_fallback"
+                    android:textAppearance="@style/TextAppearance.Hisab.Title" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/shell_settings"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/more_group_settings"
+                android:padding="12dp"
+                android:src="@drawable/ic_settings"
+                android:tint="?attr/colorOnSurface" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:id="@+id/shell_content"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/tab_primary_action"
+                style="?attr/materialButtonStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="52dp"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="24dp"
+                android:layout_marginBottom="16dp"
+                android:elevation="8dp"
+                android:minWidth="196dp"
+                android:text="@string/home_start_sale"
+                android:textAllCaps="false"
+                android:visibility="gone"
+                app:cornerRadius="26dp"
+                app:icon="@drawable/ic_add"
+                app:iconGravity="textStart" />
+        </FrameLayout>
+    </LinearLayout>
 </LinearLayout>
