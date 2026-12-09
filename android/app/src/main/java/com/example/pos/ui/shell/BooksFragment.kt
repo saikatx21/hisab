@@ -122,6 +122,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             ReportGroup(R.string.books_group_expenses_income, listOf(
                 Triple(R.string.report_expense_summary, R.string.report_expense_summary_hint, BookReportKind.EXPENSE_SUMMARY),
                 Triple(R.string.report_expense_transactions, R.string.report_expense_transactions_hint, BookReportKind.EXPENSE_TRANSACTIONS),
+                Triple(R.string.report_expense_items, R.string.report_expense_items_hint, BookReportKind.EXPENSE_ITEMS),
                 Triple(R.string.report_other_income, R.string.report_other_income_hint, BookReportKind.OTHER_INCOME_TRANSACTIONS),
             )),
             ReportGroup(R.string.books_group_bank, listOf(
@@ -599,6 +600,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             content.addView(ReportRenderer.buildView(context, report))
             if (kind in setOf(
                     BookReportKind.EXPENSE_TRANSACTIONS,
+                    BookReportKind.EXPENSE_ITEMS,
                     BookReportKind.OTHER_INCOME_TRANSACTIONS,
                     BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.TDS_PAYABLE,
@@ -703,6 +705,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             val scope = activeScope
             if (kind !in setOf(
                     BookReportKind.EXPENSE_TRANSACTIONS,
+                    BookReportKind.EXPENSE_ITEMS,
                     BookReportKind.OTHER_INCOME_TRANSACTIONS,
                     BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.TDS_PAYABLE,

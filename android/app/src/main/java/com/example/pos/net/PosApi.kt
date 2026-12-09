@@ -879,6 +879,7 @@ object PosApi {
         val date: String,
         val narration: String,
         val clientRef: String,
+        val itemName: String?,
     )
 
     data class ExpenseCategory(
@@ -1142,6 +1143,7 @@ object PosApi {
                 date = row.optString("txn_date", ""),
                 narration = row.optString("narration", ""),
                 clientRef = row.optString("client_ref", ""),
+                itemName = row.optStringOrNull("item_name"),
             )
         }
     }
@@ -1154,9 +1156,13 @@ object PosApi {
         narration: String,
         clientRef: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+        itemId: String? = null,
     ): WriteResult {
         if (categoryId <= 0) return WriteResult.Rejected(400, "Expense category is required")
         if (amountPaise <= 0) return WriteResult.Rejected(400, "Amount must be positive")
+        if (itemId != null && (itemId.isBlank() || itemId.length > 128 || itemId != itemId.trim())) {
+            return WriteResult.Rejected(400, "Expense item is invalid")
+        }
         if (mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
         if (mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
         val body = JSONObject()
@@ -1165,6 +1171,7 @@ object PosApi {
             .put("mode", mode)
             .put("narration", narration)
             .put("client_ref", clientRef)
+        if (itemId != null) body.put("item_id", itemId)
         if (cheque != null) body.put("cheque", JSONObject()
             .put("instrument_number", cheque.instrumentNumber)
             .put("instrument_date", cheque.instrumentDate)

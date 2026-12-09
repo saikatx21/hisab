@@ -41,6 +41,10 @@ class BookReportPresentationTest {
             BookReportKind.EXPENSE_TRANSACTIONS.path(range),
         )
         assertEquals(
+            "/reports/expense-items?from=2026-04-01&to=2026-04-30&limit=500",
+            BookReportKind.EXPENSE_ITEMS.path(range),
+        )
+        assertEquals(
             "/reports/other-income-transactions?from=2026-04-01&to=2026-04-30&limit=500",
             BookReportKind.OTHER_INCOME_TRANSACTIONS.path(range),
         )
@@ -364,6 +368,24 @@ class BookReportPresentationTest {
         assertEquals(ReportValue.ofPaise(12_345), row.fields.last().value)
         assertEquals(R.string.report_expense_transactions_more_notice, report.notice)
         assertTrue(report.hasMore)
+    }
+
+    @Test
+    fun expenseItemReportUsesSavedItemSnapshotsAndIncludesUnassignedTotal() {
+        val report = build(BookReportKind.EXPENSE_ITEMS, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "items" to listOf(
+                mapOf("item_id" to "mixer-1", "item_name" to "Mixer", "total_paise" to 30_000, "transaction_count" to 2),
+                mapOf("item_id" to null, "item_name" to "Unassigned", "total_paise" to 5_000, "transaction_count" to 1),
+            ),
+            "total_expense_paise" to 35_000, "limit" to 500, "offset" to 0, "has_more" to false,
+        ))
+
+        assertEquals(ReportValue.ofPaise(35_000), report.metrics.single().value)
+        assertEquals(listOf(ReportValue.Text("Mixer"), ReportValue.Text("Unassigned")), report.sections.single().rows.map { it.title })
+        assertEquals(ReportValue.ofPaise(30_000), report.sections.single().rows.first().fields.first().value)
+        assertEquals(ReportValue.Text("2"), report.sections.single().rows.first().fields.last().value)
+        assertFalse(report.hasMore)
     }
 
     @Test

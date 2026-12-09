@@ -109,6 +109,11 @@
     <string name="report_expense_transactions_load_older">Load Older Transactions</string>
     <string name="report_expense_transactions_loading_older">Loading Older Transactions…</string>
     <string name="report_expense_transactions_load_failed">Could Not Load Older Transactions. Retry To Continue.</string>
+    <string name="report_expense_items">Expense Item Report</string>
+    <string name="report_expense_items_hint">Review Expense Totals Tagged To Items For A Date Range.</string>
+    <string name="report_expense_items_more_notice">More Items Are Available. Load Older To Continue.</string>
+    <string name="report_expense_transactions_count">Transactions</string>
+    <string name="report_total_expense">Total Expense</string>
     <string name="report_loan_summary">Loan Account Summary</string>
     <string name="report_loan_summary_hint">Current Principal And Outstanding Amount For Each Loan Account.</string>
     <string name="report_fixed_asset_register">Fixed Asset Register</string>
@@ -1233,6 +1238,11 @@
     <string name="business_other_income_recorded">Other Income Recorded</string>
     <string name="expense_category_record">Record Expense</string>
     <string name="expense_transaction_amount">Amount</string>
+    <string name="expense_transaction_item">Item (Optional)</string>
+    <string name="expense_transaction_item_value">Item: %1$s</string>
+    <string name="expense_transaction_no_item">No Item</string>
+    <string name="expense_transaction_items_loading">Loading Items…</string>
+    <string name="expense_transaction_items_unavailable">Items Could Not Be Loaded. This Expense Can Still Be Saved Without An Item Tag.</string>
     <string name="expense_transaction_date">Transaction Date (YYYY-MM-DD)</string>
     <string name="expense_transaction_narration">Narration</string>
     <string name="expense_transaction_recorded">Expense Recorded</string>

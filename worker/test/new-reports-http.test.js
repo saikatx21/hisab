@@ -41,7 +41,7 @@ const migrations = [
   '0054_sale_payment_bank_account.sql',
   '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
   '0059_cheque_expense_income_modes.sql', '0060_cheque_loan_modes.sql',
-  '0062_fixed_asset_cheque_mode.sql',
+  '0062_fixed_asset_cheque_mode.sql', '0066_expense_item_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -265,6 +265,98 @@ test('expense transaction register validates pagination parameters', async t => 
   }
 });
 
+test('expense item report tags only active items in the current company', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'company-a';
+  f.sqlite.exec(`
+    INSERT OR IGNORE INTO companies (id, code, legal_name) VALUES
+      ('company-a', 'company-a', 'Company A'), ('company-b', 'company-b', 'Company B');
+    INSERT INTO products (id, name, price, stock, category, company_id)
+      VALUES ('local-expense-item', 'Mixer', 100, 0, 'general', 'company-a');
+    INSERT INTO products (id, name, price, stock, category, company_id)
+      VALUES ('foreign-expense-item', 'Other Tenant Item', 100, 0, 'general', 'company-b');
+  `);
+  await f.call('/expense-categories', { method: 'POST', body: { name: 'Repairs' } });
+  const categoryId = f.sqlite.prepare('SELECT id FROM expense_categories WHERE company_id = ?').get('company-a').id;
+
+  const crossCompanyItem = await f.call(`/expense-categories/${categoryId}/transactions`, {
+    method: 'POST',
+    body: {
+      amount_paise: 1000, mode: 'cash', client_ref: 'foreign-item-expense',
+      txn_date: '2026-04-10', item_id: 'foreign-expense-item',
+    },
+  });
+  assert.equal(crossCompanyItem.status, 404);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM expense_transactions').get().count, 0);
+
+  const inactiveItem = f.sqlite.prepare("UPDATE products SET is_active = 0 WHERE id = 'local-expense-item'").run();
+  assert.equal(inactiveItem.changes, 1);
+  const inactive = await f.call(`/expense-categories/${categoryId}/transactions`, {
+    method: 'POST',
+    body: {
+      amount_paise: 1000, mode: 'cash', client_ref: 'inactive-item-expense',
+      txn_date: '2026-04-10', item_id: 'local-expense-item',
+    },
+  });
+  assert.equal(inactive.status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM expense_transactions').get().count, 0);
+});
+
+test('expense item report returns company-scoped saved item totals', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'company-a';
+  f.sqlite.exec(`
+    INSERT OR IGNORE INTO companies (id, code, legal_name) VALUES
+      ('company-a', 'company-a', 'Company A'), ('company-b', 'company-b', 'Company B');
+    INSERT INTO products (id, name, price, stock, category, company_id)
+      VALUES ('local-expense-item', 'Mixer', 100, 0, 'general', 'company-a');
+    INSERT INTO products (id, name, price, stock, category, company_id)
+      VALUES ('foreign-expense-item', 'Other Tenant Item', 100, 0, 'general', 'company-b');
+  `);
+  await f.call('/expense-categories', { method: 'POST', body: { name: 'Repairs' } });
+  const categoryId = f.sqlite.prepare('SELECT id FROM expense_categories WHERE company_id = ?').get('company-a').id;
+  for (const body of [
+    { amount_paise: 10000, mode: 'cash', client_ref: 'mixer-repair-1', txn_date: '2026-04-10', item_id: 'local-expense-item' },
+    { amount_paise: 20000, mode: 'bank', client_ref: 'mixer-repair-2', txn_date: '2026-04-11', item_id: 'local-expense-item' },
+    { amount_paise: 5000, mode: 'cash', client_ref: 'unassigned-repair', txn_date: '2026-04-12' },
+  ]) {
+    const saved = await f.call(`/expense-categories/${categoryId}/transactions`, { method: 'POST', body });
+    assert.equal(saved.status, 201, JSON.stringify(await saved.json()));
+  }
+  const changedRetry = await f.call(`/expense-categories/${categoryId}/transactions`, {
+    method: 'POST',
+    body: { amount_paise: 10000, mode: 'cash', client_ref: 'mixer-repair-1', txn_date: '2026-04-10', item_id: 'foreign-expense-item' },
+  });
+  assert.equal(changedRetry.status, 409);
+
+  const report = await f.call('/reports/expense-items?from=2026-04-01&to=2026-04-30&limit=1');
+  const body = await report.json();
+  assert.equal(report.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.items.map(row => [row.item_id, row.item_name, row.total_paise, row.transaction_count]), [
+    ['local-expense-item', 'Mixer', 30000, 2],
+  ]);
+  assert.equal(body.total_expense_paise, 35000);
+  assert.equal(body.has_more, true);
+  const lastPage = await f.call('/reports/expense-items?from=2026-04-01&to=2026-04-30&limit=1&offset=1');
+  const lastPageBody = await lastPage.json();
+  assert.deepEqual(lastPageBody.items.map(row => [row.item_id, row.item_name, row.total_paise, row.transaction_count]), [
+    [null, 'Unassigned', 5000, 1],
+  ]);
+  assert.equal(lastPageBody.total_expense_paise, 35000);
+  assert.equal(lastPageBody.has_more, false);
+  f.env.COMPANY_ID = 'company-b';
+  const otherTenant = await f.call('/reports/expense-items?from=2026-04-01&to=2026-04-30');
+  assert.deepEqual((await otherTenant.json()).items, []);
+});
+
+test('expense item report validates pagination parameters', async t => {
+  const f = fixture(t);
+  for (const query of ['limit=0', 'limit=501', 'limit=1.5', 'offset=-1', 'offset=1.2']) {
+    const invalid = await f.call(`/reports/expense-items?${query}`);
+    assert.equal(invalid.status, 400, query);
+  }
+});
+
 test('fixed-asset register reports net book value (cost minus accumulated depreciation)', async t => {
   const f = fixture(t);
   await f.call('/fixed-assets', {
@@ -294,7 +386,7 @@ test('the till token is denied on every new report route', async t => {
   const f = fixture(t);
   for (const path of [
     '/reports/bank-register', '/reports/loan-summary',
-    '/reports/expense-summary', '/reports/expense-transactions', '/reports/fixed-asset-register',
+    '/reports/expense-summary', '/reports/expense-transactions', '/reports/expense-items', '/reports/fixed-asset-register',
   ]) {
     const r = await f.call(path, { token: TOKEN });
     assert.equal(r.status, 401, path);

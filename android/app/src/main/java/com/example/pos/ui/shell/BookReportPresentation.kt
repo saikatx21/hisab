@@ -26,6 +26,7 @@ enum class BookReportKind(val titleRes: Int) {
     BANK_REGISTER(R.string.report_bank_register),
     EXPENSE_SUMMARY(R.string.report_expense_summary),
     EXPENSE_TRANSACTIONS(R.string.report_expense_transactions),
+    EXPENSE_ITEMS(R.string.report_expense_items),
     OTHER_INCOME_TRANSACTIONS(R.string.report_other_income),
     LOAN_SUMMARY(R.string.report_loan_summary),
     FIXED_ASSET_REGISTER(R.string.report_fixed_asset_register),
@@ -63,6 +64,7 @@ enum class BookReportKind(val titleRes: Int) {
             BANK_REGISTER -> "/reports/bank-register"
             EXPENSE_SUMMARY -> "/reports/expense-summary"
             EXPENSE_TRANSACTIONS -> "/reports/expense-transactions"
+            EXPENSE_ITEMS -> "/reports/expense-items"
             OTHER_INCOME_TRANSACTIONS -> "/reports/other-income-transactions"
             LOAN_SUMMARY -> "/reports/loan-summary"
             FIXED_ASSET_REGISTER -> "/reports/fixed-asset-register"
@@ -100,7 +102,7 @@ enum class BookReportKind(val titleRes: Int) {
             "filter=low_stock".takeIf { this == LOW_STOCK },
             "filter=in_stock".takeIf { this == STOCK_SUMMARY && itemsWithStockOnly },
             "view=categories".takeIf { this == STOCK_CATEGORY_SUMMARY },
-            "limit=500".takeIf { this in setOf(EXPENSE_TRANSACTIONS, OTHER_INCOME_TRANSACTIONS, ORDER_TRANSACTIONS, ORDER_ITEMS) },
+            "limit=500".takeIf { this in setOf(EXPENSE_TRANSACTIONS, EXPENSE_ITEMS, OTHER_INCOME_TRANSACTIONS, ORDER_TRANSACTIONS, ORDER_ITEMS) },
             "limit=500".takeIf { this == TDS_RECEIVABLE },
             "limit=500".takeIf { this == TDS_PAYABLE },
             "limit=500".takeIf { this == TCS_RECEIVABLE },
@@ -255,6 +257,7 @@ data class BookReportPresentation(
                 BookReportKind.BANK_REGISTER -> bankRegister(kind, payload)
                 BookReportKind.EXPENSE_SUMMARY -> expenseSummary(kind, payload)
                 BookReportKind.EXPENSE_TRANSACTIONS -> expenseTransactions(kind, payload)
+                BookReportKind.EXPENSE_ITEMS -> expenseItems(kind, payload)
                 BookReportKind.OTHER_INCOME_TRANSACTIONS -> otherIncomeTransactions(kind, payload)
                 BookReportKind.LOAN_SUMMARY -> loanSummary(kind, payload)
                 BookReportKind.FIXED_ASSET_REGISTER -> fixedAssetRegister(kind, payload)
@@ -877,6 +880,38 @@ private fun expenseTransactions(kind: BookReportKind, payload: Map<String, Any?>
         notice = R.string.report_expense_transactions_more_notice.takeIf { hasMore },
         metrics = emptyList(),
         sections = listOf(ReportSection(R.string.books_group_expenses, rows)),
+        validationIssues = emptyList(),
+        isEmpty = rows.isEmpty(),
+        hasMore = hasMore,
+    )
+}
+
+private fun expenseItems(kind: BookReportKind, payload: Map<String, Any?>): BookReportPresentation? {
+    val items = payload.rows("items") ?: return null
+    val hasMore = payload.bool("has_more") ?: return null
+    val limit = integralLong(payload["limit"]) ?: return null
+    val offset = integralLong(payload["offset"]) ?: return null
+    if (limit !in 1L..500L || offset < 0L) return null
+    val total = payload.paise("total_expense_paise")?.takeIf { it >= 0 } ?: return null
+    val rows = items.map { item ->
+        val name = item.text("item_name")?.takeIf(String::isNotBlank) ?: return null
+        val itemId = item.text("item_id")
+        val amount = item.paise("total_paise")?.takeIf { it >= 0 } ?: return null
+        val count = item.paise("transaction_count")?.takeIf { it >= 0 } ?: return null
+        ReportRow(
+            title = textValue(if (itemId == null) name else masterRecordName(name)),
+            fields = listOf(
+                ReportField(R.string.report_amount, ReportValue.ofPaise(amount)),
+                ReportField(R.string.report_expense_transactions_count, ReportValue.Text(count.toString())),
+            ),
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_expense_items_more_notice.takeIf { hasMore },
+        metrics = listOf(metric(R.string.report_total_expense, ReportValue.ofPaise(total))),
+        sections = if (rows.isEmpty()) emptyList() else listOf(ReportSection(R.string.report_expense_items, rows)),
         validationIssues = emptyList(),
         isEmpty = rows.isEmpty(),
         hasMore = hasMore,

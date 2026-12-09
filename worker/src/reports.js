@@ -1375,6 +1375,57 @@ export async function reportExpenseTransactionRegister(db, options = {}) {
   };
 }
 
+/** Item attribution for expenses is optional and descriptive; no ledger value is recomputed. */
+export async function reportExpenseItemRegister(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) throw new Error('company scope is required for expense item report');
+  const period = await reportPeriod(db, options);
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error('limit must be an integer from 1 to 500');
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error('offset must be a non-negative safe integer');
+  }
+  const binds = [companyId, period.from_utc, period.to_exclusive_utc];
+  const totalsRow = await db.prepare(
+    `SELECT COALESCE(SUM(amount_paise), 0) AS total_paise
+       FROM expense_transactions
+      WHERE company_id = ? AND txn_date >= ? AND txn_date < ?`
+  ).bind(...binds).first();
+  const totalPaise = Number(totalsRow?.total_paise ?? 0);
+  if (!Number.isSafeInteger(totalPaise) || totalPaise < 0) {
+    throw new Error('expense item report total exceeds the safe integer paise range');
+  }
+  const { results } = await db.prepare(
+    `SELECT item_id, COALESCE(item_name, 'Unassigned') AS item_name,
+            SUM(amount_paise) AS total_paise, COUNT(*) AS transaction_count
+       FROM expense_transactions
+      WHERE company_id = ? AND txn_date >= ? AND txn_date < ?
+      GROUP BY item_id, item_name
+      ORDER BY CASE WHEN item_id IS NULL THEN 1 ELSE 0 END, item_name COLLATE NOCASE, item_id
+      LIMIT ? OFFSET ?`
+  ).bind(...binds, limit + 1, offset).all();
+  const items = results.slice(0, limit).map(row => {
+    const itemTotal = Number(row.total_paise);
+    const transactionCount = Number(row.transaction_count);
+    if (!Number.isSafeInteger(itemTotal) || itemTotal < 0 ||
+        !Number.isSafeInteger(transactionCount) || transactionCount < 0) {
+      throw new Error('expense item report row exceeds the safe integer range');
+    }
+    return { item_id: row.item_id ?? null, item_name: row.item_name, total_paise: itemTotal, transaction_count: transactionCount };
+  });
+  return {
+    ...reportMeta(period),
+    items,
+    total_expense_paise: totalPaise,
+    limit,
+    offset,
+    has_more: results.length > limit,
+  };
+}
+
 /** Paginated, company-scoped detail rows for the Other Income report. */
 export async function reportOtherIncomeTransactionRegister(db, options = {}) {
   const companyId = options.companyId;

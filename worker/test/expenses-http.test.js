@@ -33,6 +33,7 @@ const migrations = [
   '0039_new_ledger_accounts.sql',
   '0040_locations.sql',
   '0043_expenses.sql',
+  '0066_expense_item_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
