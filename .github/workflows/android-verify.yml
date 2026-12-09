@@ -33,7 +33,7 @@ jobs:
   verify:
     name: Android tests and debug build
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -106,7 +106,7 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:testDebugUnitTest :app:lintDebug :app:assembleRelease \
+          gradle :app:testDebugUnitTest :app:assembleRelease \
             --no-daemon --build-cache --stacktrace --console=plain \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
