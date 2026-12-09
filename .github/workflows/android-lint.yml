@@ -51,6 +51,11 @@ jobs:
           gradle-version: "8.9"
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
+      - name: Give Gradle lint a larger CI heap
+        run: |
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 -XX:+HeapDumpOnOutOfMemoryError' > "$HOME/.gradle/gradle.properties"
+
       - name: Install required Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
@@ -60,6 +65,6 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:lintDebug --no-daemon --build-cache --stacktrace --info --console=plain \
+          gradle :app:lintDebug --no-daemon --build-cache --stacktrace --console=plain \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
