@@ -270,7 +270,9 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             refresh.isRefreshing = true
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val loans = withContext(Dispatchers.IO) { PosApi.fetchLoanAccounts() }
+                    val loans = SuspendFallbackPolicy.capture {
+                        withContext(Dispatchers.IO) { PosApi.fetchLoanAccounts() }
+                    }.getOrNull()
                     if (!isAdded || !dialog.isShowing || request != generation) return@launch
                     if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
                         dialog.dismiss()
@@ -386,9 +388,11 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 refresh.isRefreshing = true
                 viewLifecycleOwner.lifecycleScope.launch {
                     try {
-                        val page = withContext(Dispatchers.IO) {
-                            PosApi.fetchLoanPayments(loan.id, offset, pageSize, probeMore = true)
-                        }
+                        val page = SuspendFallbackPolicy.capture {
+                            withContext(Dispatchers.IO) {
+                                PosApi.fetchLoanPayments(loan.id, offset, pageSize, probeMore = true)
+                            }
+                        }.getOrNull()
                         if (!isAdded || !dialog.isShowing || request != generation) return@launch
                         if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
                             dialog.dismiss()
@@ -418,9 +422,11 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             refresh.isRefreshing = true
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val page = withContext(Dispatchers.IO) {
-                        PosApi.fetchLoanPayments(loan.id, offset = 0, limit = pageSize, probeMore = true)
-                    }
+                    val page = SuspendFallbackPolicy.capture {
+                        withContext(Dispatchers.IO) {
+                            PosApi.fetchLoanPayments(loan.id, offset = 0, limit = pageSize, probeMore = true)
+                        }
+                    }.getOrNull()
                     if (!isAdded || !dialog.isShowing || request != generation) return@launch
                     if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
                         dialog.dismiss()
