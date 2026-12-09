@@ -4,6 +4,7 @@ import com.example.pos.ui.shell.SuspendFallbackPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 
@@ -19,6 +20,7 @@ class SuspendFallbackPolicyTest {
         val result = SuspendFallbackPolicy.capture<String> { throw failure }
 
         assertSame(failure, result.exceptionOrNull())
+        assertNull(result.getOrNull())
     }
 
     @Test

@@ -568,7 +568,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
-            val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
+            val ledger = SuspendFallbackPolicy.capture {
+                withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
+            }.getOrNull()
             if (!isAdded) return@launch
             if (!CustomerLookupPolicy.isCurrentScope(
                     requestCompanyId,
