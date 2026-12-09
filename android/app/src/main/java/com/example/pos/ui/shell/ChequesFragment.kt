@@ -104,6 +104,8 @@ class ChequesFragment : BindingFragment<com.example.pos.databinding.FragmentPage
             } catch (_: Exception) {
                 if (!isAdded || request != loadGeneration) return@launch
                 showLoadError()
+            } finally {
+                if (request == loadGeneration) finishPullToRefresh()
             }
         }
     }
