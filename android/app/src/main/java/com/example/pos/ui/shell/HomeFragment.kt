@@ -709,9 +709,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 .setNegativeButton(R.string.close, null)
                 .setPositiveButton(R.string.party_network_remove_action) { _, _ ->
                     viewLifecycleOwner.lifecycleScope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            PosApi.revokePartyNetworkInvitation(entry.invitationId)
-                        }
+                        val result = SuspendFallbackPolicy.capture {
+                            withContext(Dispatchers.IO) {
+                                PosApi.revokePartyNetworkInvitation(entry.invitationId)
+                            }
+                        }.getOrElse { PosApi.WriteResult.NetworkError }
                         if (!isAdded || !dialog.isShowing) return@launch
                         if (!CustomerLookupPolicy.isCurrentScope(
                                 requestCompanyId, requestSessionId,
@@ -821,9 +823,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 .setItems(labels) { _, selected ->
                     val party = available.getOrNull(selected) ?: return@setItems
                     viewLifecycleOwner.lifecycleScope.launch {
-                        val invite = withContext(Dispatchers.IO) {
-                            PosApi.createPartyNetworkInvitation(party.id)
-                        }
+                        val invite = SuspendFallbackPolicy.capture {
+                            withContext(Dispatchers.IO) {
+                                PosApi.createPartyNetworkInvitation(party.id)
+                            }
+                        }.getOrNull()
                         if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
                                 requestCompanyId, requestSessionId,
                                 PosApi.currentCompanyId, PosApi.customerLookupSessionId,
@@ -910,9 +914,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         .setItems(labels) { _, selected ->
                             val party = available.getOrNull(selected) ?: return@setItems
                             viewLifecycleOwner.lifecycleScope.launch {
-                                val result = withContext(Dispatchers.IO) {
-                                    PosApi.acceptPartyNetworkInvitation(code, party.id)
-                                }
+                                val result = SuspendFallbackPolicy.capture {
+                                    withContext(Dispatchers.IO) {
+                                        PosApi.acceptPartyNetworkInvitation(code, party.id)
+                                    }
+                                }.getOrElse { PosApi.WriteResult.NetworkError }
                                 if (!isAdded || !dialog.isShowing) return@launch
                                 if (!CustomerLookupPolicy.isCurrentScope(
                                         requestCompanyId, requestSessionId,
