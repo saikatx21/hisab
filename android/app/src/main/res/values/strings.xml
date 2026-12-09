@@ -501,6 +501,7 @@
     <string name="item_details_not_set">Not Set</string>
     <string name="item_details_not_applicable">Not Applicable</string>
     <string name="item_details_live_unavailable">Live Details Unavailable</string>
+    <string name="item_details_retry">Retry</string>
     <string name="item_details_live_source_note">Live Company Data · FIFO Stock Valuation</string>
     <string name="item_details_identifiers">Identifiers</string>
     <string name="item_details_reports">Item Reports</string>

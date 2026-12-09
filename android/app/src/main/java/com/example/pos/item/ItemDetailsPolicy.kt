@@ -7,6 +7,14 @@ import java.math.BigDecimal
 
 /** Presentation-only formatting for the cached item detail screen. */
 object ItemDetailsPolicy {
+    fun isCurrentLocationRequest(
+        requestCompanyId: String?,
+        requestSessionId: String?,
+        currentCompanyId: String?,
+        currentSessionId: String?,
+    ): Boolean = !requestCompanyId.isNullOrBlank() && requestCompanyId == currentCompanyId &&
+        !requestSessionId.isNullOrBlank() && requestSessionId == currentSessionId
+
     fun kindLabel(kind: String): String = if (kind == "service") "Service" else "Goods"
 
     fun stockSummary(kind: String, stockMilli: Long?, unit: String): String = when {

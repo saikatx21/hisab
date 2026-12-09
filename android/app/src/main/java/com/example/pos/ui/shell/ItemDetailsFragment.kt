@@ -386,11 +386,21 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             ).show()
             return
         }
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.customerLookupSessionId
+        val locationRequestIsCurrent = {
+            PosApi.signedIn && PosApi.isAdmin && ItemDetailsPolicy.isCurrentLocationRequest(
+                requestCompanyId,
+                requestSessionId,
+                PosApi.currentCompanyId,
+                PosApi.customerLookupSessionId,
+            )
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             val pendingCount = withContext(Dispatchers.IO) {
                 PosDb.get(requireContext()).dao().pendingCount()
             }
-            if (!isAdded) return@launch
+            if (!isAdded || !locationRequestIsCurrent()) return@launch
             if (pendingCount > 0) {
                 com.google.android.material.snackbar.Snackbar.make(
                     b.pageBody,
@@ -400,10 +410,11 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 return@launch
             }
             val snapshot = withContext(Dispatchers.IO) { PosApi.fetchItemLocationStockSnapshot() }
-            if (!isAdded) return@launch
+            if (!isAdded || !locationRequestIsCurrent()) return@launch
             val hasPendingSales = withContext(Dispatchers.IO) {
                 PosDb.get(requireContext()).dao().pendingCount() > 0
             }
+            if (!isAdded || !locationRequestIsCurrent()) return@launch
             if (hasPendingSales) {
                 com.google.android.material.snackbar.Snackbar.make(
                     b.pageBody,
@@ -417,7 +428,9 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     b.pageBody,
                     R.string.stock_location_unavailable,
                     com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
-                ).show()
+                ).setAction(R.string.item_details_retry) {
+                    showItemLocationPicker(itemId, unit, stockText, valueText, locationText)
+                }.show()
                 return@launch
             }
             val labels = buildList {
@@ -434,16 +447,20 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 .setTitle(R.string.stock_location_choose)
                 .setSingleChoiceItems(labels, selectedIndex) { dialog, which ->
                     dialog.dismiss()
+                    if (!locationRequestIsCurrent()) return@setSingleChoiceItems
                     viewLifecycleOwner.lifecycleScope.launch selectedLocation@{
                         if (which == 0) {
                             val detail = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(itemId) }
                             if (!isAdded) return@selectedLocation
+                            if (!locationRequestIsCurrent()) return@selectedLocation
                             if (detail == null) {
                                 com.google.android.material.snackbar.Snackbar.make(
                                     b.pageBody,
                                     R.string.item_details_live_unavailable,
                                     com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
-                                ).show()
+                                ).setAction(R.string.item_details_retry) {
+                                    showItemLocationPicker(itemId, unit, stockText, valueText, locationText)
+                                }.show()
                                 return@selectedLocation
                             }
                             selectedDetailLocations[itemId] = null

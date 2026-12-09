@@ -22,4 +22,12 @@ class ItemDetailsPolicyTest {
         assertEquals("Non-stock item", ItemDetailsPolicy.liveStockSummary("service", "0", "NA"))
         assertEquals("1,234.56", ItemDetailsPolicy.rupees(123456))
     }
+
+    @Test fun locationSnapshotResultsAreDiscardedAfterCompanyOrSessionSwitch() {
+        assertEquals(true, ItemDetailsPolicy.isCurrentLocationRequest("company-a", "session-a", "company-a", "session-a"))
+        assertEquals(false, ItemDetailsPolicy.isCurrentLocationRequest("company-a", "session-a", "company-b", "session-b"))
+        assertEquals(false, ItemDetailsPolicy.isCurrentLocationRequest(null, "session-a", null, "session-a"))
+        assertEquals(false, ItemDetailsPolicy.isCurrentLocationRequest("company-a", null, "company-a", null))
+        assertEquals(false, ItemDetailsPolicy.isCurrentLocationRequest(" ", "session-a", " ", "session-a"))
+    }
 }
