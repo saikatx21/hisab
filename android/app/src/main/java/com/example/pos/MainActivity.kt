@@ -60,6 +60,7 @@ import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
 import com.example.pos.ui.ProductAdapter
 import com.example.pos.ui.shell.Sections
+import com.example.pos.ui.shell.SuspendFallbackPolicy
 import com.example.pos.ui.UpiPaymentPosterView
 import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.availableOf
@@ -1341,7 +1342,7 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             val bill = withContext(Dispatchers.IO) {
-                runCatching { PosApi.fetchBill(ref, format) }.getOrNull()
+                SuspendFallbackPolicy.capture { PosApi.fetchBill(ref, format) }.getOrNull()
             }
 
             if (bill == null) {

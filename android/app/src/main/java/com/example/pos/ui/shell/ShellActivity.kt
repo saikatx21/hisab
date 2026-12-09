@@ -261,7 +261,7 @@ class ShellActivity : AppCompatActivity() {
     fun printOrShareSaleBill(clientRef: String, share: Boolean) {
         lifecycleScope.launch {
             val bill = withContext(Dispatchers.IO) {
-                runCatching { PosApi.fetchBill(clientRef, "") }.getOrNull()
+                SuspendFallbackPolicy.capture { PosApi.fetchBill(clientRef, "") }.getOrNull()
             }
             if (isFinishing || isDestroyed) return@launch
             if (bill == null) {
