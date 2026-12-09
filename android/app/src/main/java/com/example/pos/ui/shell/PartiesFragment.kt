@@ -1027,7 +1027,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             scope != PosApi.customerCacheScope
         ) return
 
-        runCatching {
+        SuspendFallbackPolicy.capture {
             PosDb.get(requireContext()).dao().replaceCustomerCache(
                 scope,
                 result.customers.map { CustomerEntity(scope, it.id, it.code, it.name) },
