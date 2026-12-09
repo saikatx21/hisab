@@ -125,7 +125,11 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             val dashboard = withContext(Dispatchers.IO) {
                 coroutineScope {
                     val requests = paths.associateWith { path ->
-                        async { fetchObject(path, appContext, scope) }
+                        async {
+                            SuspendFallbackPolicy.capture {
+                                fetchObject(path, appContext, scope)
+                            }.getOrNull()
+                        }
                     }
                     val queue = SuspendFallbackPolicy.capture {
                         val db = PosDb.get(appContext)

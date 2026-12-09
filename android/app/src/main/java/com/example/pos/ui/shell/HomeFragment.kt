@@ -204,22 +204,34 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 }
                 val result = withContext(Dispatchers.IO) {
                     coroutineScope {
-                        val profile = async { if (PosApi.signedIn) PosApi.fetchCompanyProfile() else null }
+                        val profile = async {
+                            SuspendFallbackPolicy.capture {
+                                if (PosApi.signedIn) PosApi.fetchCompanyProfile() else null
+                            }.getOrNull()
+                        }
                         val sales = async {
-                            if (!PosApi.signedIn || !PosApi.isAdmin) null
-                            else PosApi.fetchReport(salesPath)
+                            SuspendFallbackPolicy.capture {
+                                if (!PosApi.signedIn || !PosApi.isAdmin) null
+                                else PosApi.fetchReport(salesPath)
+                            }.getOrNull()
                         }
                         val partiesRequest = async {
-                            if (!PosApi.signedIn || !PosApi.isAdmin) null
-                            else PosApi.fetchParties()
+                            SuspendFallbackPolicy.capture {
+                                if (!PosApi.signedIn || !PosApi.isAdmin) null
+                                else PosApi.fetchParties()
+                            }.getOrNull()
                         }
                         val customerBalances = async {
-                            if (!PosApi.signedIn || !PosApi.isAdmin) null
-                            else PosApi.fetchReport(customerBalancePath)
+                            SuspendFallbackPolicy.capture {
+                                if (!PosApi.signedIn || !PosApi.isAdmin) null
+                                else PosApi.fetchReport(customerBalancePath)
+                            }.getOrNull()
                         }
                         val supplierBalances = async {
-                            if (!PosApi.signedIn || !PosApi.isAdmin) null
-                            else PosApi.fetchReport(supplierBalancePath)
+                            SuspendFallbackPolicy.capture {
+                                if (!PosApi.signedIn || !PosApi.isAdmin) null
+                                else PosApi.fetchReport(supplierBalancePath)
+                            }.getOrNull()
                         }
                         val queue = SuspendFallbackPolicy.capture {
                             PosDb.switchCatalogScope(context, PosApi.currentCompanyId)
