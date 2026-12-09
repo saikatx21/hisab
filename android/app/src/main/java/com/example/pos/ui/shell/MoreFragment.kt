@@ -3952,7 +3952,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             emptyBodyRes = R.string.expense_category_transactions_empty_body,
             fetch = { PosApi.fetchExpenseTransactions(category.id) },
         ) { transactionRows, transaction ->
-            val subtitle = listOfNotNull(
+            val subtitle = listOfNotNull<String>(
                 transaction.narration.ifBlank { transaction.clientRef },
                 transaction.itemName?.let { getString(R.string.expense_transaction_item_value, it) },
             ).joinToString(" · ")
