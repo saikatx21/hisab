@@ -2,6 +2,8 @@ package com.example.pos
 
 import com.example.pos.ui.shell.SuspendFallbackPolicy
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -21,6 +23,23 @@ class SuspendFallbackPolicyTest {
 
         assertSame(failure, result.exceptionOrNull())
         assertNull(result.getOrNull())
+    }
+
+    @Test
+    fun `a failed parallel read does not discard successful sibling reads`() = runBlocking {
+        coroutineScope {
+            val failed = async {
+                SuspendFallbackPolicy.capture<String> {
+                    throw IllegalStateException("party list unavailable")
+                }.getOrNull()
+            }
+            val succeeded = async {
+                SuspendFallbackPolicy.capture { "customer balances" }.getOrNull()
+            }
+
+            assertNull(failed.await())
+            assertEquals("customer balances", succeeded.await())
+        }
     }
 
     @Test

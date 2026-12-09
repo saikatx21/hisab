@@ -71,7 +71,9 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
         val session = PosApi.customerLookupSessionId
         val report = withContext(Dispatchers.IO) {
             if (!isAllParties) {
-                val balances = PosApi.fetchPartyBalances(partyType)
+                val balances = SuspendFallbackPolicy.capture {
+                    PosApi.fetchPartyBalances(partyType)
+                }.getOrNull()
                 PartyBalanceReport(
                     parties = balances?.map { it.party },
                     balances = balances?.associate { it.party.id to it.outstandingPaise },
@@ -79,9 +81,21 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
                 )
             } else {
                 coroutineScope {
-                    val partiesRequest = async { PosApi.fetchParties() }
-                    val customerBalancesRequest = async { PosApi.fetchPartyBalances("customer") }
-                    val supplierBalancesRequest = async { PosApi.fetchPartyBalances("supplier") }
+                    // Keep each request independent so an unexpected exception
+                    // in one endpoint still reaches the screen's Retry state.
+                    val partiesRequest = async {
+                        SuspendFallbackPolicy.capture { PosApi.fetchParties() }.getOrNull()
+                    }
+                    val customerBalancesRequest = async {
+                        SuspendFallbackPolicy.capture {
+                            PosApi.fetchPartyBalances("customer")
+                        }.getOrNull()
+                    }
+                    val supplierBalancesRequest = async {
+                        SuspendFallbackPolicy.capture {
+                            PosApi.fetchPartyBalances("supplier")
+                        }.getOrNull()
+                    }
                     val parties = partiesRequest.await()
                     val customerBalances = customerBalancesRequest.await()
                     val supplierBalances = supplierBalancesRequest.await()
