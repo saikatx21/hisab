@@ -31,6 +31,7 @@ import com.example.pos.databinding.FragmentStockBinding
 import com.example.pos.net.PosApi
 import com.example.pos.stock.StockAdjustPolicy
 import com.example.pos.stock.StockQuantityPolicy
+import com.example.pos.stock.StockItemExportLoadPolicy
 import com.example.pos.stock.StockItemExportPolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.ui.displayName
@@ -658,30 +659,40 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
             return
         }
-        b.stockQuickActions.isEnabled = false
+        val exportButton = b.stockQuickActions
+        exportButton.isEnabled = false
         viewLifecycleOwner.lifecycleScope.launch {
-            val csv = withContext(Dispatchers.IO) {
-                PosApi.fetchReport("/reports/stock")?.let { raw ->
-                    val items = org.json.JSONObject(raw).optJSONArray("items") ?: return@withContext null
-                    val rows = (0 until items.length()).mapNotNull { index ->
-                        val row = items.optJSONObject(index) ?: return@mapNotNull null
-                        StockItemExportPolicy.Item(
-                            id = row.optString("id"),
-                            name = row.optString("name"),
-                            salePricePaise = row.optLong("price"),
-                            purchasePricePaise = if (row.isNull("purchase_price_paise")) null
-                                else row.optLong("purchase_price_paise"),
-                            stockQuantity = row.optString("closing_qty", "0"),
-                            stockValuePaise = row.optLong("closing_value_paise"),
-                            category = row.optString("category", "general"),
-                        )
+            val csv = try {
+                StockItemExportLoadPolicy.load {
+                    withContext(Dispatchers.IO) {
+                        PosApi.fetchReport("/reports/stock")?.let { raw ->
+                            val items = org.json.JSONObject(raw).optJSONArray("items")
+                                ?: return@withContext null
+                            val rows = (0 until items.length()).mapNotNull { index ->
+                                val row = items.optJSONObject(index) ?: return@mapNotNull null
+                                StockItemExportPolicy.Item(
+                                    id = row.optString("id"),
+                                    name = row.optString("name"),
+                                    salePricePaise = row.optLong("price"),
+                                    purchasePricePaise = if (row.isNull("purchase_price_paise")) null
+                                        else row.optLong("purchase_price_paise"),
+                                    stockQuantity = row.optString("closing_qty", "0"),
+                                    stockValuePaise = row.optLong("closing_value_paise"),
+                                    category = row.optString("category", "general"),
+                                )
+                            }
+                            StockItemExportPolicy.csv(rows)
+                        }
                     }
-                    StockItemExportPolicy.csv(rows)
                 }
+            } finally {
+                exportButton.isEnabled = true
             }
-            b.stockQuickActions.isEnabled = true
+            if (!isAdded) return@launch
             if (csv == null) {
-                Snackbar.make(b.root, R.string.item_export_failed, Snackbar.LENGTH_LONG).show()
+                Snackbar.make(b.root, R.string.item_export_failed, Snackbar.LENGTH_INDEFINITE)
+                    .setAction(R.string.company_users_retry) { exportStockItems() }
+                    .show()
             } else {
                 ReportRenderer.shareStockItemsCsv(requireContext(), csv)
             }
