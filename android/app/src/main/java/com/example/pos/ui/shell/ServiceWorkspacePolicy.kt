@@ -1,6 +1,7 @@
 package com.example.pos.ui.shell
 
 import com.example.pos.ui.IndianNumberPolicy
+import kotlinx.coroutines.CancellationException
 
 /**
  * Which access state each row of the service workspace is in.
@@ -72,6 +73,18 @@ fun serviceRowAccess(
  * configured. Cached service items remain available independently.
  */
 fun serviceWorkspaceReadOnly(apiConfigured: Boolean): Boolean = !apiConfigured
+
+/**
+ * Keeps independent service workspace sections available when one read fails.
+ * Cancellation still belongs to the caller and must stop the whole load.
+ */
+suspend fun <T> captureServiceListRead(fetch: suspend () -> T?): T? = try {
+    fetch()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (_: Exception) {
+    null
+}
 
 /**
  * Display integer paise without going through a floating-point value. The

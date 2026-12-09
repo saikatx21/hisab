@@ -2,13 +2,18 @@ package com.example.pos
 
 import com.example.pos.ui.shell.ServiceAccess
 import com.example.pos.ui.shell.ServiceWorkspaceRow
+import com.example.pos.ui.shell.captureServiceListRead
 import com.example.pos.ui.shell.serviceRowAccess
 import com.example.pos.ui.shell.serviceWorkspaceReadOnly
 import com.example.pos.ui.shell.formatServiceGstRate
 import com.example.pos.ui.shell.formatServiceMinutes
 import com.example.pos.ui.shell.formatServicePaise
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -97,5 +102,24 @@ class ServiceWorkspacePolicyTest {
         assertEquals("0%", formatServiceGstRate(0))
         assertEquals("18%", formatServiceGstRate(1800))
         assertEquals("0.25%", formatServiceGstRate(25))
+    }
+
+    @Test fun `one service endpoint failure becomes a retryable missing section`() = runBlocking {
+        assertNull(captureServiceListRead { throw IllegalStateException("network failure") })
+    }
+
+    @Test fun `a successful service endpoint keeps its rows`() = runBlocking {
+        assertEquals(listOf("rate card"), captureServiceListRead { listOf("rate card") })
+    }
+
+    @Test fun `service endpoint cancellation propagates unchanged`() = runBlocking {
+        val cancellation = CancellationException("workspace closed")
+        val thrown = try {
+            captureServiceListRead<String> { throw cancellation }
+            null
+        } catch (error: CancellationException) {
+            error
+        }
+        assertSame(cancellation, thrown)
     }
 }

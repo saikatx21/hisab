@@ -85,10 +85,18 @@ class ServicesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindin
                 if (canReadServer) {
                     // Fetch sections independently: a permission or network problem
                     // in one endpoint must not hide data already returned by others.
-                    val serviceJob = async(Dispatchers.IO) { PosApi.fetchServiceItems() }
-                    val rateCardJob = async(Dispatchers.IO) { PosApi.fetchServiceRateCards() }
-                    val projectJob = async(Dispatchers.IO) { PosApi.fetchServiceProjects() }
-                    val timesheetJob = async(Dispatchers.IO) { PosApi.fetchServiceTimesheets() }
+                    val serviceJob = async(Dispatchers.IO) {
+                        captureServiceListRead { PosApi.fetchServiceItems() }
+                    }
+                    val rateCardJob = async(Dispatchers.IO) {
+                        captureServiceListRead { PosApi.fetchServiceRateCards() }
+                    }
+                    val projectJob = async(Dispatchers.IO) {
+                        captureServiceListRead { PosApi.fetchServiceProjects() }
+                    }
+                    val timesheetJob = async(Dispatchers.IO) {
+                        captureServiceListRead { PosApi.fetchServiceTimesheets() }
+                    }
                     remoteServices = serviceJob.await()
                     rateCards = rateCardJob.await()
                     projects = projectJob.await()
