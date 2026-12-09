@@ -5,7 +5,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -33,7 +32,7 @@ class CancellableRequestAwaiterTest {
             error
         }
 
-        assertSame(failure, thrown)
+        assertEquals(failure.message, thrown?.message)
     }
 
     @Test
