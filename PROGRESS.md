@@ -2,6 +2,7 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-95 preserve typed master-name spelling (2026-12-10): item-name and party-name fields now request plain text input from Android’s keyboard, so it does not automatically capitalize each word while typing. Category, location and other non-master-name fields retain their existing input behavior. Android CI verification is pending.
 - F-97 admin business-card profile recovery (2026-12-10): thrown profile reads now render the existing unavailable state and expose its Retry control; lifecycle cancellation still propagates by `SuspendFallbackPolicy`. Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload passed run 48384154121.
 - F-97 non-admin Company Details recovery (2026-12-10): thrown company-profile reads now use the existing unavailable state and session-scoped Retry action, with lifecycle cancellation still propagated by `SuspendFallbackPolicy`. Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload passed run 48383133278.
 - F-97 Business Order Register read recovery (2026-12-10): thrown order-list fetch failures now flow into the existing unavailable state and Retry action through the tested cancellation-safe order-read policy; lifecycle cancellation still propagates. Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload passed run 48382021921.
