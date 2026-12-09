@@ -200,8 +200,10 @@ class ChequesFragment : BindingFragment<com.example.pos.databinding.FragmentPage
 
     private fun clear(cheque: PosApi.ChequeInstrument, accountId: String, date: String) {
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                PosApi.clearCheque(cheque.id, accountId, date)
+            val result = ChequeClearRequestPolicy.execute {
+                withContext(Dispatchers.IO) {
+                    PosApi.clearCheque(cheque.id, accountId, date)
+                }
             }
             if (!isAdded) return@launch
             when (result) {
