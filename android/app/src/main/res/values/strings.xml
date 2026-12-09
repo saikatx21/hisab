@@ -1040,7 +1040,7 @@
     <string name="invoice_series_hint">Sale Invoice Series (E.g. INV)</string>
     <string name="service_invoice_series_hint">Service Invoice Series (E.g. SV)</string>
     <string name="invoice_numbering_loading">Loading Invoice Numbering…</string>
-    <string name="invoice_numbering_load_failed_retry">Could Not Load Numbering · Tap to Retry</string>
+    <string name="invoice_numbering_load_failed_retry">Could Not Load Numbering · Tap To Retry</string>
     <string name="invoice_numbering_invalid">Each series must be 1-5 letters, digits, - or /.</string>
     <string name="invoice_numbering_saving">Saving…</string>
     <string name="invoice_numbering_saved">Invoice Numbering Updated</string>
