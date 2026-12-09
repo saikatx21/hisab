@@ -1023,7 +1023,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private suspend fun refreshImportedCustomerCache() {
         val scope = PosApi.customerCacheScope ?: return
         val sessionId = PosApi.customerLookupSessionId ?: return
-        val result = withContext(Dispatchers.IO) { PosApi.fetchCustomers() }
+        val result = SuspendFallbackPolicy.capture {
+            withContext(Dispatchers.IO) { PosApi.fetchCustomers() }
+        }.getOrNull() ?: return
         if (result !is PosApi.CustomerLookupResult.Loaded ||
             result.sessionId != sessionId ||
             scope != PosApi.customerCacheScope

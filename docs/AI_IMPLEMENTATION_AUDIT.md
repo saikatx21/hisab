@@ -124,6 +124,8 @@ In the Cheques register, a failed bank-account lookup offers Retry before cheque
 
 F-95 master-name entry follow-up: item and party name inputs now request plain text rather than the keyboard's per-word capitalization mode; the stored/displayed spelling remains exact. Targeted XML parse/input-type checks passed; existing `DisplayTextTest` and Android build passed in run 48385753422.
 
+F-97 party-import customer-cache follow-up: a thrown post-import `fetchCustomers()` error now skips the best-effort cache update instead of escaping its child coroutine; lifecycle cancellation still propagates. Android CI is pending.
+
 F-97 All Parties follow-up: the report captures ordinary exceptions from its party list and parallel customer/supplier balance reads independently, routing failures to its existing Retry state without hiding successful sibling results; coroutine cancellation still propagates. `SuspendFallbackPolicyTest` covers the independent-failure behavior. Android unit tests and signed Release assembly passed in run 48372327629. F-97 remains Partial pending the remaining list and background-sync audit.
 
 F-97 Home Party Network/reminder follow-up: reminder preference read/save failures and invite/accept party-list read exceptions now return through the existing failure feedback instead of leaving a loading or disabled state. Reminder and invite-selection failures offer Retry; coroutine cancellation still propagates. `git diff --check` passes; Android unit tests and signed Release assembly passed in run 48375004562.

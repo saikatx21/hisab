@@ -2,6 +2,7 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-97 party-import customer-cache recovery (2026-12-10): a thrown `fetchCustomers()` error after a successful import now skips only the best-effort cache refresh instead of escaping the child coroutine; lifecycle cancellation still propagates. Android CI verification is pending.
 - F-95 preserve typed master-name spelling (2026-12-10): item-name and party-name fields now request plain text input from Android’s keyboard, so it does not automatically capitalize each word while typing. Category, location and other non-master-name fields retain their existing input behavior. Targeted XML parse/input-type checks passed; existing `DisplayTextTest` and Android build passed run 48385753422.
 - F-97 admin business-card profile recovery (2026-12-10): thrown profile reads now render the existing unavailable state and expose its Retry control; lifecycle cancellation still propagates by `SuspendFallbackPolicy`. Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload passed run 48384154121.
 - F-97 non-admin Company Details recovery (2026-12-10): thrown company-profile reads now use the existing unavailable state and session-scoped Retry action, with lifecycle cancellation still propagated by `SuspendFallbackPolicy`. Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload passed run 48383133278.
