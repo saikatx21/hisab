@@ -10,13 +10,17 @@ import com.example.pos.auth.SessionCredentialStore
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.update.ClientUpdate
 import com.example.pos.stock.StockQuantityPolicy
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
+import java.io.IOException
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -1744,15 +1748,32 @@ object PosApi {
      * Worker sets to "<DOC TYPE> <invoice no>" precisely so a client can name a
      * saved or shared file without a second request.
      */
-    fun fetchBill(clientRef: String, format: String): Bill? {
+    suspend fun fetchBill(clientRef: String, format: String): Bill? {
         val req = Request.Builder()
             .url("$BASE/sales/$clientRef?format=$format").auth().build()
 
-        return http.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return@use null
-            val html = res.body?.string() ?: return@use null
-            val title = Regex("<title>([^<]*)</title>").find(html)?.groupValues?.get(1)
-            Bill(html, title?.trim()?.substringAfterLast(' ')?.ifBlank { null })
+        return CancellableRequestAwaiter.await { callbacks ->
+            val call = http.newCall(req)
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) {
+                    callbacks.onFailure(error)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val bill = response.use { res ->
+                            if (!res.isSuccessful) return@use null
+                            val html = res.body?.string() ?: return@use null
+                            val title = Regex("<title>([^<]*)</title>").find(html)?.groupValues?.get(1)
+                            Bill(html, title?.trim()?.substringAfterLast(' ')?.ifBlank { null })
+                        }
+                        callbacks.onSuccess(bill)
+                    } catch (error: Exception) {
+                        callbacks.onFailure(error)
+                    }
+                }
+            })
+            RequestCancellation { call.cancel() }
         }
     }
 

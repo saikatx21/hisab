@@ -260,9 +260,7 @@ class ShellActivity : AppCompatActivity() {
     /** Prints or shares an already-synced sale using the Worker-rendered bill. */
     fun printOrShareSaleBill(clientRef: String, share: Boolean) {
         lifecycleScope.launch {
-            val bill = withContext(Dispatchers.IO) {
-                runCatching { PosApi.fetchBill(clientRef, "") }.getOrNull()
-            }
+            val bill = SuspendFallbackPolicy.capture { PosApi.fetchBill(clientRef, "") }.getOrNull()
             if (isFinishing || isDestroyed) return@launch
             if (bill == null) {
                 Toast.makeText(this@ShellActivity, R.string.home_bill_unavailable, Toast.LENGTH_LONG).show()
