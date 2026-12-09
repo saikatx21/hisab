@@ -85,7 +85,7 @@ All paths below start at `android/app/src/main/java/com/example/pos/`.
 | `ui/Adapters.kt`, `DisplayText.kt`, `BillPrinter.kt`, `Totals.kt`, `ThemeManager.kt`, `ThemeDialog.kt` | Shared UI presentation, receipt printing, totals and theme |
 | `auth/SessionCredentialStore.kt`, `auth/SessionAuthPolicy.kt` | Local secure session state and role-aware UI affordances |
 | `data/Db.kt`, `data/ReportSnapshotStore.kt`, `data/CatalogScopePolicy.kt`, `data/CompanyExportPolicy.kt`, `data/CompanyBackupPdf.kt` | Room catalogue, minimal credit-customer lookup cache, company-scoped party-list cache (v7→v8), bounded company-scoped report cache (v8→v9), and durable offline sale queue; guards and PDF rendering for company backup export |
-| `sync/SyncWorker.kt`, `sync/ReportRefreshWorker.kt`, `sync/QueueRecoveryPolicy.kt` | Background offline sale upload/recovery and periodic refresh of recently used report snapshots |
+| `sync/SyncWorker.kt`, `sync/ReportRefreshWorker.kt`, `sync/QueueRecoveryPolicy.kt`, `sync/CatalogRefreshFailurePolicy.kt`, `MainActivity.kt` | Background offline sale upload/recovery, periodic report refresh, and checkout catalogue-refresh error/cancellation policy; tested by `CatalogRefreshFailurePolicyTest.kt` |
 | `payment/Payment.kt`, `PaymentDraft.kt`, `CreditSalePolicy.kt`, `UpiQrPolicy.kt` | Payment models, draft validation and payment policy |
 | `party/PartyPolicy.kt`, `PartyDetailsPolicy.kt`, `PartyGroupPolicy.kt`, `PartyTransactionPolicy.kt`, `CustomerLookupPolicy.kt`, `CustomerCachePolicy.kt` | Party validation, transaction, group, search and cache rules |
 | `item/ItemDetailsPolicy.kt`, `stock/StockAdjustPolicy.kt`, `search/GlobalSearchPolicy.kt` | Item, inventory adjustment and search policies |

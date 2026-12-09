@@ -48,6 +48,7 @@ import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.payment.validSplitPayments
 import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
+import com.example.pos.sync.catalogRefreshFailure
 import com.example.pos.sync.QueueRecoveryAction
 import com.example.pos.sync.failedSalesAction
 import com.example.pos.stock.StockQuantityPolicy
@@ -561,12 +562,7 @@ class MainActivity : AppCompatActivity() {
                 // Keep the cached catalog, but distinguish setup/auth failures from
                 // an unavailable server so an operator is not told that offline mode
                 // is the cause when credentials are actually rejected.
-                val message = e.message.orEmpty()
-                val state = when {
-                    message.contains(" 401") -> "API authentication failed"
-                    message.contains(" 403") -> "API access denied"
-                    else -> "Offline or server unavailable"
-                }
+                val state = catalogRefreshFailure(e)
                 status("$state · cached catalogue is read-only (${dao.pendingCount()} queued)")
             }
         } finally {
