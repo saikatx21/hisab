@@ -1,7 +1,7 @@
 # Current Goal — Hisab Android Prompt Implementation
 
 **Status:** Active — the user resumed this goal on 2026-12-07. Continue implementation and keep the 66-ID audit open until all supported features and shortcuts are implemented and re-verified.
-**Updated:** 2026-12-09
+**Updated:** 2026-12-10
 **Branch:** feat/p6-secure-onboarding (never push to main, master, or production).
 
 ## Objective and scope
@@ -9,6 +9,17 @@
 Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the native Android app, including shortcut destinations. Use docs/AI_IMPLEMENTATION_AUDIT.md as the item-by-item tracker. The user authorized implementation and, in the latest instruction, asked to push the completed features/shortcuts and build a stable release. Do not publish a partial implementation as the completed objective. Preserve the existing ledger, posting, tax, permissions, offline sale recovery, app languages, theme modes/palettes, and Navi font. Android only; do not redesign the legacy web clients. Later user choices override reference details, including removal of the item-share action.
 
 ## Current audit
+
+### Current continuation — 2026-12-10
+
+- The audit remains at **35 Exists, 30 Partial, 1 Missing** of 66. Deferred scope remains F-40 Online Store, F-25 Loyalty, F-60 licensing, and automated transaction/reminder messaging (F-16/F-90). The full native Android implementation and release objective is still active.
+- **F-51 Cash In-Hand shortcut:** commit 32854e0 adds a direct More → Cash, Bank & Assets → Cash In-Hand route to the existing Cash Book report. Android run 48395630232 passed unit tests, signed Release assembly, API-token verification, APK signature validation, and artifact upload. F-51 remains Partial because cheque modes, on-device runtime, and unapplied live D1 migrations remain open.
+- **F-95 Title Case:** 308 main English string resources, title-case exceptions, and the company-switch fallback are verified by Android runs 48391678981, 48392823232, and 48393833547. Another 138 Dashboard/Party/Services resources and a new LLP formatter regression are pushed in 00928ee; Android run 48396766230 passed unit tests, signed Release assembly, API-token verification, APK signature validation, and artifact upload. XML parsing, duplicate string-ID scan, placeholder preservation, and git diff --check pass. The pass keeps item and party names as entered. F-95 remains Partial pending the broader dynamic/form copy review.
+- **F-95 dialog-label cleanup:** commit 0782224 moves Apply, Clear, and Continue into resources and uses the shared Cancel resource in MainActivity. Android run 48397920151 passed unit tests, signed Release assembly, API-token validation, APK signature validation, and artifact upload; XML parsing and the targeted button-literal scan pass.
+- **F-97 cheque-clear recovery in progress:** `ChequeClearRequestPolicy` maps an unexpected clear-write exception to the existing network-error feedback without retrying; lifecycle cancellation propagates. Regression tests cover both paths. Android run 48399420824 passed unit tests, signed Release assembly, API-token validation, APK signature validation, and artifact upload.
+- **F-44/F-97 stock export recovery:** thrown stock-report read/parse errors now reach visible Retry feedback and the action re-enables after success, failure, or cancellation; run 48388995241 passed Android unit tests and signed Release verification.
+- **Cheque status:** F-55 is not complete. Worker ledger-backed cheque recording/clearance and several Android entry modes exist. Remaining Android modes and on-device verification are open; a fresh read-only `npx wrangler d1 migrations list pos --remote` confirms migrations 0054–0068 remain unapplied. Do not claim production readiness until that is resolved.
+- **Gradle performance:** build cache, configuration cache, parallel execution, Kotlin incremental compilation, and CI Gradle caching are already enabled. No Gradle changes were needed; this environment has no local Java/Gradle wrapper for timing measurements.
 
 - F-52 company phone access slice (2026-12-09): added company-scoped `GET /company/contact`, returning only the saved phone to app roles with `company.contact.read`; the legacy till token cannot call it. Sync & Share now uses this endpoint for signed-in staff while retaining its company/login stale-response guard. Regression covers minimal response, staff access, and till/anonymous denial. Focused Worker tests pass 34/34; full `npm run test:unit` passes 750/750; `node --check src/index.js`, `node --check src/userauth.js` and `git diff --check` pass. Android build could not run locally (`java` and `android/gradlew.bat` are absent). F-52 remains Partial because company backup restore/import is not implemented.
 
