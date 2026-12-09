@@ -3243,11 +3243,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val sessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
             val catalogue = withContext(Dispatchers.IO) {
-                runCatching {
-                    val parties = PosApi.fetchParties(activeOnly = true) ?: return@runCatching null
+                OrderCatalogLoadPolicy.load {
+                    val parties = PosApi.fetchParties(activeOnly = true) ?: return@load null
                     val products = PosApi.fetchProducts().filter { it.kind == "good" }
                     parties to products
-                }.getOrNull()
+                }
             }
             if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
                 !PosApi.signedIn || !PosApi.isAdmin
