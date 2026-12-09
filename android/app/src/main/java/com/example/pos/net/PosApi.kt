@@ -897,6 +897,7 @@ object PosApi {
         val date: String,
         val narration: String,
         val clientRef: String,
+        val itemName: String? = null,
     )
 
     data class FixedAssetRecord(
