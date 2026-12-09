@@ -3808,6 +3808,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
         })
         form.addView(itemPicker)
+        val category = financeInput(
+            form,
+            getString(R.string.business_other_income_category),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+        ).apply { filters = arrayOf(InputFilter.LengthFilter(100)) }
         val mode = financeModeSpinner(form)
         val chequeFields = financeChequeFields(form, mode)
         val narration = financeInput(
@@ -3850,6 +3855,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             clientRef,
                             financeChequeDetails(mode, chequeFields),
                             itemOptions.getOrNull(itemPicker.selectedItemPosition - 1)?.id,
+                            category.text?.toString()?.trim()?.takeIf(String::isNotEmpty),
                         )
                     }
                     if (!isAdded) return@launch

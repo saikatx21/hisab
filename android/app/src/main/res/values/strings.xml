@@ -120,6 +120,10 @@
     <string name="other_income_item">Item (Optional)</string>
     <string name="other_income_no_item">No Item</string>
     <string name="other_income_items_unavailable">Items Could Not Be Loaded. This Entry Can Still Be Saved Without An Item Tag.</string>
+    <string name="business_other_income_category">Category (Optional)</string>
+    <string name="report_other_income_categories">Other Income Category Report</string>
+    <string name="report_other_income_categories_hint">Review Other Income Totals By Category For A Date Range.</string>
+    <string name="report_other_income_categories_more_notice">More Categories Are Available. Load Older To Continue.</string>
     <string name="report_loan_summary">Loan Account Summary</string>
     <string name="report_loan_summary_hint">Current Principal And Outstanding Amount For Each Loan Account.</string>
     <string name="report_fixed_asset_register">Fixed Asset Register</string>

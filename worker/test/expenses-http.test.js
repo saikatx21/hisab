@@ -35,6 +35,7 @@ const migrations = [
   '0043_expenses.sql',
   '0066_expense_item_attribution.sql',
   '0067_other_income_item_attribution.sql',
+  '0068_other_income_category_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
@@ -301,6 +302,47 @@ test('Other Income item report groups saved item snapshots and isolates companie
   assert.deepEqual((await otherTenant.json()).items, []);
   const denied = await callAs('company-a')('/reports/other-income-items', { token: TOKEN });
   assert.equal(denied.status, 401);
+});
+
+test('Other Income category report groups saved names, keeps unassigned totals, and is tenant-scoped', async t => {
+  const f = fixture(t, { companyId: 'company-a' });
+  const callAs = companyId => (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: f.env.DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN });
+  };
+  const add = (call, clientRef, amountPaise, categoryName) => call('/other-income', {
+    method: 'POST', body: { amount_paise: amountPaise, mode: 'bank', client_ref: clientRef, txn_date: '2026-04-17', category_name: categoryName },
+  });
+  assert.equal((await add(callAs('company-a'), 'category-1', 1200, 'Asset Sale')).status, 201);
+  assert.equal((await add(callAs('company-a'), 'category-1', 1200, 'Different')).status, 409);
+  assert.equal((await add(callAs('company-a'), 'category-2', 800, 'Asset Sale')).status, 201);
+  assert.equal((await add(callAs('company-a'), 'category-unassigned', 300, null)).status, 201);
+  assert.equal((await add(callAs('company-b'), 'category-foreign', 500, 'Asset Sale')).status, 201);
+  assert.equal(trialNet(f.sqlite), 0);
+  assert.equal(f.sqlite.prepare(
+    "SELECT SUM(vl.credit_paise) AS credit FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE v.type = 'other_income' AND vl.account_code = '4200'"
+  ).get().credit, 2800);
+
+  const report = await callAs('company-a')('/reports/other-income-categories?from=2026-04-01&to=2026-04-30&limit=1');
+  const body = await report.json();
+  assert.equal(report.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.categories.map(row => [row.category_name, row.total_paise, row.transaction_count]), [
+    ['Asset Sale', 2000, 2],
+  ]);
+  assert.equal(body.total_income_paise, 2300);
+  assert.equal(body.has_more, true);
+  const lastPage = await callAs('company-a')('/reports/other-income-categories?from=2026-04-01&to=2026-04-30&limit=1&offset=1');
+  assert.deepEqual((await lastPage.json()).categories.map(row => [row.category_name, row.total_paise]), [['Unassigned', 300]]);
+  const otherTenant = await callAs('company-b')('/reports/other-income-categories?from=2026-04-01&to=2026-04-30');
+  assert.equal((await otherTenant.json()).total_income_paise, 500);
+  assert.equal((await callAs('company-a')('/reports/other-income-categories', { token: TOKEN })).status, 401);
+  const invalid = await callAs('company-a')('/other-income', {
+    method: 'POST', body: { amount_paise: 100, mode: 'cash', client_ref: 'bad-category', txn_date: '2026-04-17', category_name: ' '.repeat(101) },
+  });
+  assert.equal(invalid.status, 400);
 });
 
 test('other-income register rejects invalid date ranges and pagination', async t => {

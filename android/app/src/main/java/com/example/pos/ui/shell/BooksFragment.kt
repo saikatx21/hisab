@@ -125,6 +125,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 Triple(R.string.report_expense_items, R.string.report_expense_items_hint, BookReportKind.EXPENSE_ITEMS),
                 Triple(R.string.report_other_income, R.string.report_other_income_hint, BookReportKind.OTHER_INCOME_TRANSACTIONS),
                 Triple(R.string.report_other_income_items, R.string.report_other_income_items_hint, BookReportKind.OTHER_INCOME_ITEMS),
+                Triple(R.string.report_other_income_categories, R.string.report_other_income_categories_hint, BookReportKind.OTHER_INCOME_CATEGORIES),
             )),
             ReportGroup(R.string.books_group_bank, listOf(
                 Triple(R.string.report_bank_register, R.string.report_bank_register_hint, BookReportKind.BANK_REGISTER),
@@ -604,6 +605,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                     BookReportKind.EXPENSE_ITEMS,
                     BookReportKind.OTHER_INCOME_TRANSACTIONS,
                     BookReportKind.OTHER_INCOME_ITEMS,
+                    BookReportKind.OTHER_INCOME_CATEGORIES,
                     BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.TDS_PAYABLE,
                     BookReportKind.TCS_RECEIVABLE,
@@ -710,6 +712,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                     BookReportKind.EXPENSE_ITEMS,
                     BookReportKind.OTHER_INCOME_TRANSACTIONS,
                     BookReportKind.OTHER_INCOME_ITEMS,
+                    BookReportKind.OTHER_INCOME_CATEGORIES,
                     BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.TDS_PAYABLE,
                     BookReportKind.TCS_RECEIVABLE,

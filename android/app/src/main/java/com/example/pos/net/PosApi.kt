@@ -880,6 +880,7 @@ object PosApi {
         val narration: String,
         val clientRef: String,
         val itemName: String?,
+        val categoryName: String? = null,
     )
 
     data class ExpenseCategory(
@@ -1086,6 +1087,7 @@ object PosApi {
                         narration = row.optString("narration", ""),
                         clientRef = row.optString("client_ref", ""),
                         itemName = row.optString("item_name").takeIf { it.isNotBlank() },
+                        categoryName = row.optString("category_name").takeIf { it.isNotBlank() },
                     )
                 }
                 transactions
@@ -1101,10 +1103,14 @@ object PosApi {
         clientRef: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
         itemId: String? = null,
+        categoryName: String? = null,
     ): WriteResult {
         if (amountPaise <= 0) return WriteResult.Rejected(400, "Amount must be positive")
         if (itemId != null && (itemId.isBlank() || itemId.trim() != itemId || itemId.length > 128)) {
             return WriteResult.Rejected(400, "Item selection is invalid")
+        }
+        if (categoryName != null && (categoryName.isBlank() || categoryName.trim() != categoryName || categoryName.length > 100)) {
+            return WriteResult.Rejected(400, "Category must be 1 to 100 characters")
         }
         if (mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
         if (mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
@@ -1115,6 +1121,7 @@ object PosApi {
             .put("narration", narration)
             .put("client_ref", clientRef)
         if (itemId != null) body.put("item_id", itemId)
+        if (categoryName != null) body.put("category_name", categoryName)
         if (cheque != null) body.put("cheque", JSONObject()
             .put("instrument_number", cheque.instrumentNumber)
             .put("instrument_date", cheque.instrumentDate)
