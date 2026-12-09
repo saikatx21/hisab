@@ -879,7 +879,7 @@ object PosApi {
         val date: String,
         val narration: String,
         val clientRef: String,
-        val itemName: String?,
+        val itemName: String? = null,
         val categoryName: String? = null,
     )
 
