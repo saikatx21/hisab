@@ -1,17 +1,6 @@
 name: Hisab Android full lint
 
 on:
-  push:
-    branches:
-      - fix/refund-reversal-foundation
-      - feat/p2-client-foundation
-      - feat/p3-service-foundation
-      - feat/p5-auth-foundation
-      - feat/p6-secure-onboarding
-    paths:
-      - "android/**"
-      - ".github/workflows/android-lint.yml"
-      - ".github/workflows/android-verify.yml"
   workflow_dispatch:
   pull_request:
     branches:
