@@ -352,7 +352,7 @@
     <string name="item_import_success">Added %1$d; updated %2$d; reconciled stock %3$d; unchanged %4$d; stock skipped %5$d. %6$d of %7$d rows failed; %8$d stock-value mismatches kept at FIFO value.%9$s</string>
     <string name="item_import_preview_title">Review Item Import</string>
     <string name="item_import_preview_counts">New: %1$d; updates: %2$d; rows with issues: %3$d</string>
-    <string name="item_import_preview_more">…and %1$d more rows</string>
+    <string name="item_import_preview_more">…And %1$d More Rows</string>
     <string name="item_import_confirm">Save Import</string>
     <string name="item_import_preview_failed">Could not prepare the import preview. Please retry.</string>
     <string name="item_import_failed">Could not import items: %1$s</string>
@@ -462,7 +462,7 @@
     <string name="item_non_stock">Non-Stock Item</string>
     <string name="item_stock_unknown">Quantity Unknown</string>
     <string name="item_unavailable">Out of Stock in Cache</string>
-    <string name="item_cached_quantity">%1$s %2$s cached</string>
+    <string name="item_cached_quantity">%1$s %2$s Cached</string>
     <string name="item_price">₹ %1$s</string>
     <string name="item_catalog_sale_price">Sale: ₹ %1$s</string>
     <string name="item_catalog_purchase_price">Purchase: ₹ %1$s</string>
