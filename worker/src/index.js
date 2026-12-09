@@ -83,7 +83,7 @@ import {
   reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportGstRateSummary, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportExpenseTransactionRegister, reportExpenseItemRegister,
-  reportOtherIncomeTransactionRegister,
+  reportOtherIncomeTransactionRegister, reportOtherIncomeItemRegister,
   reportTdsReceivableRegister,
   reportTdsPayableRegister,
   reportTcsReceivableRegister,
@@ -259,6 +259,7 @@ export default {
         route('/reports/expense-transactions', 'GET', 'reports.view', () => reportExpenseTransactionsResponse(url, env)) ??
         route('/reports/expense-items', 'GET', 'reports.view', () => reportExpenseItemsResponse(url, env)) ??
         route('/reports/other-income-transactions', 'GET', 'reports.view', () => reportOtherIncomeTransactionsResponse(url, env)) ??
+        route('/reports/other-income-items', 'GET', 'reports.view', () => reportOtherIncomeItemsResponse(url, env)) ??
         route('/reports/tds-receivable', 'GET', 'reports.view', () => reportTdsReceivableResponse(url, env)) ??
         route('/reports/tds-payable', 'GET', 'reports.view', () => reportTdsPayableResponse(url, env)) ??
         route('/reports/tcs-receivable', 'GET', 'reports.view', () => reportTcsReceivableResponse(url, env)) ??
@@ -3261,7 +3262,7 @@ async function listOtherIncome(url, env) {
     binds.push(nextDate(to));
   }
   const { results } = await env.DB.prepare(
-    `SELECT id, amount_paise, mode, txn_date, narration, client_ref
+    `SELECT id, amount_paise, mode, txn_date, narration, client_ref, item_id, item_name
        FROM other_income_transactions
       WHERE ${filters.join(' AND ')}
       ORDER BY txn_date DESC, id DESC
@@ -3279,6 +3280,10 @@ async function recordOtherIncome(request, env) {
   }
 
   const { amount_paise, mode, client_ref, narration = '', actor_id = null, business_date = null } = body ?? {};
+  const itemId = body?.item_id ?? null;
+  if (itemId !== null && (typeof itemId !== 'string' || itemId.length < 1 || itemId.length > 128 || itemId.trim() !== itemId)) {
+    return json({ error: 'item_id must be a valid item id or null' }, 400);
+  }
   const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
   if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
   if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
@@ -3300,13 +3305,22 @@ async function recordOtherIncome(request, env) {
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, amount_paise, mode FROM other_income_transactions WHERE company_id = ? AND client_ref = ?'
+    'SELECT id, amount_paise, mode, item_id FROM other_income_transactions WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.amount_paise !== amount_paise || prior.mode !== mode) {
+    if (prior.amount_paise !== amount_paise || prior.mode !== mode || (prior.item_id ?? null) !== itemId) {
       return json({ error: 'client_ref already used for a different transaction' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
+  }
+
+  let item = null;
+  if (itemId !== null) {
+    item = await env.DB.prepare(
+      'SELECT id, name, is_active FROM products WHERE id = ? AND company_id = ?'
+    ).bind(itemId, companyId).first();
+    if (!item) return json({ error: 'unknown or inactive item for this company' }, 404);
+    if (item.is_active !== 1) return json({ error: 'other income item is inactive' }, 409);
   }
 
   let voucher;
@@ -3321,10 +3335,11 @@ async function recordOtherIncome(request, env) {
   const statements = [
     env.DB.prepare(
       `INSERT INTO other_income_transactions
-         (company_id, amount_paise, mode, txn_date, narration, client_ref, voucher_ref, actor_id, business_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         (company_id, amount_paise, mode, txn_date, narration, client_ref, voucher_ref, actor_id, business_date, item_id, item_name)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       companyId, amount_paise, mode, txnDbDate, narration, client_ref, client_ref, actor_id, business_date,
+      item?.id ?? null, item?.name ?? null,
     ),
   ];
   if (cheque) {
@@ -3351,7 +3366,7 @@ async function recordOtherIncome(request, env) {
     }
     throw err;
   }
-  return json({ ok: true, amount_paise, client_ref, txn_date: txnDbDate }, 201);
+  return json({ ok: true, item_id: item?.id ?? null, amount_paise, client_ref, txn_date: txnDbDate }, 201);
 }
 
 // ===========================================================================
@@ -9607,6 +9622,23 @@ async function reportOtherIncomeTransactionsResponse(url, env) {
     companyId: companyIdFor(env),
     limit,
     offset,
+  });
+  return json(result);
+}
+
+async function reportOtherIncomeItemsResponse(url, env) {
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const limit = rawLimit === null ? 100 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    return json({ error: 'limit must be an integer from 1 to 500' }, 400);
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return json({ error: 'offset must be a non-negative safe integer' }, 400);
+  }
+  const result = await reportOtherIncomeItemRegister(env.DB, {
+    ...reportOptions(url), companyId: companyIdFor(env), limit, offset,
   });
   return json(result);
 }

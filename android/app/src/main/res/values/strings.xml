@@ -114,6 +114,12 @@
     <string name="report_expense_items_more_notice">More Items Are Available. Load Older To Continue.</string>
     <string name="report_expense_transactions_count">Transactions</string>
     <string name="report_total_expense">Total Expense</string>
+    <string name="report_other_income_items">Other Income Item Report</string>
+    <string name="report_other_income_items_hint">Review Other Income Totals Tagged To Items For A Date Range.</string>
+    <string name="report_total_other_income">Total Other Income</string>
+    <string name="other_income_item">Item (Optional)</string>
+    <string name="other_income_no_item">No Item</string>
+    <string name="other_income_items_unavailable">Items Could Not Be Loaded. This Entry Can Still Be Saved Without An Item Tag.</string>
     <string name="report_loan_summary">Loan Account Summary</string>
     <string name="report_loan_summary_hint">Current Principal And Outstanding Amount For Each Loan Account.</string>
     <string name="report_fixed_asset_register">Fixed Asset Register</string>

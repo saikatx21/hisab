@@ -41,7 +41,7 @@ const migrations = [
   '0054_sale_payment_bank_account.sql',
   '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
   '0059_cheque_expense_income_modes.sql', '0060_cheque_loan_modes.sql',
-  '0062_fixed_asset_cheque_mode.sql', '0066_expense_item_attribution.sql',
+  '0062_fixed_asset_cheque_mode.sql', '0066_expense_item_attribution.sql', '0067_other_income_item_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {

@@ -48,6 +48,10 @@ class BookReportPresentationTest {
             "/reports/other-income-transactions?from=2026-04-01&to=2026-04-30&limit=500",
             BookReportKind.OTHER_INCOME_TRANSACTIONS.path(range),
         )
+        assertEquals(
+            "/reports/other-income-items?from=2026-04-01&to=2026-04-30&limit=500",
+            BookReportKind.OTHER_INCOME_ITEMS.path(range),
+        )
         assertEquals("/reports/order-transactions?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.ORDER_TRANSACTIONS.path(range))
         assertEquals("/reports/order-items?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.ORDER_ITEMS.path(range))
         assertEquals("/reports/loan-summary", BookReportKind.LOAN_SUMMARY.path(null))
@@ -385,6 +389,23 @@ class BookReportPresentationTest {
         assertEquals(listOf(ReportValue.Text("Mixer"), ReportValue.Text("Unassigned")), report.sections.single().rows.map { it.title })
         assertEquals(ReportValue.ofPaise(30_000), report.sections.single().rows.first().fields.first().value)
         assertEquals(ReportValue.Text("2"), report.sections.single().rows.first().fields.last().value)
+        assertFalse(report.hasMore)
+    }
+
+    @Test
+    fun otherIncomeItemReportUsesSavedSnapshotsAndExactTotals() {
+        val report = build(BookReportKind.OTHER_INCOME_ITEMS, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "items" to listOf(
+                mapOf("item_id" to "pump-1", "item_name" to "Pump", "total_paise" to 3_000, "transaction_count" to 2),
+                mapOf("item_id" to null, "item_name" to "Unassigned", "total_paise" to 500, "transaction_count" to 1),
+            ),
+            "total_income_paise" to 3_500, "limit" to 500, "offset" to 0, "has_more" to false,
+        ))
+
+        assertEquals(ReportValue.ofPaise(3_500), report.metrics.single().value)
+        assertEquals(listOf(ReportValue.Text("Pump"), ReportValue.Text("Unassigned")), report.sections.single().rows.map { it.title })
+        assertEquals(ReportValue.ofPaise(3_000), report.sections.single().rows.first().fields.first().value)
         assertFalse(report.hasMore)
     }
 

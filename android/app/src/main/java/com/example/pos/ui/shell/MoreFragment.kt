@@ -3793,6 +3793,21 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             getString(R.string.business_other_income_date),
             InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
         ).apply { setText(currentIsoDate()) }
+        val itemPicker = Spinner(requireContext()).apply {
+            adapter = ArrayAdapter(
+                requireContext(),
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf(getString(R.string.other_income_no_item)),
+            )
+            isEnabled = false
+        }
+        form.addView(TextView(requireContext()).apply {
+            text = getString(R.string.other_income_item)
+            textSize = 14f
+            setPadding(0, 12, 0, 0)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+        })
+        form.addView(itemPicker)
         val mode = financeModeSpinner(form)
         val chequeFields = financeChequeFields(form, mode)
         val narration = financeInput(
@@ -3811,6 +3826,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
         val clientRef = java.util.UUID.randomUUID().toString()
+        var itemOptions: List<com.example.pos.data.ProductEntity> = emptyList()
         dialog.setOnShowListener {
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val paise = parseFinancePaise(amount.text?.toString().orEmpty())
@@ -3833,6 +3849,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             narration.text?.toString().orEmpty(),
                             clientRef,
                             financeChequeDetails(mode, chequeFields),
+                            itemOptions.getOrNull(itemPicker.selectedItemPosition - 1)?.id,
                         )
                     }
                     if (!isAdded) return@launch
@@ -3853,6 +3870,33 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         PosApi.WriteResult.NetworkError -> error.text = getString(R.string.parties_network_error)
                         is PosApi.WriteResult.Rejected -> error.text = result.message
                     }
+                }
+            }
+            viewLifecycleOwner.lifecycleScope.launch {
+                val products = try {
+                    withContext(Dispatchers.IO) { PosApi.fetchProducts() }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
+                if (!isAdded) return@launch
+                if (requestCompanyId != PosApi.currentCompanyId ||
+                    requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
+                ) {
+                    dialog.dismiss()
+                    return@launch
+                }
+                if (products == null) {
+                    error.text = getString(R.string.other_income_items_unavailable)
+                } else {
+                    itemOptions = products
+                    itemPicker.adapter = ArrayAdapter(
+                        requireContext(),
+                        android.R.layout.simple_spinner_dropdown_item,
+                        listOf(getString(R.string.other_income_no_item)) + products.map { it.name },
+                    )
+                    itemPicker.isEnabled = products.isNotEmpty()
                 }
             }
         }

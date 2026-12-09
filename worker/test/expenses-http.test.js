@@ -34,6 +34,7 @@ const migrations = [
   '0040_locations.sql',
   '0043_expenses.sql',
   '0066_expense_item_attribution.sql',
+  '0067_other_income_item_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
@@ -248,6 +249,57 @@ test('Other Income report returns saved transactions with report paging and tena
     assert.equal(invalid.status, 400, query);
   }
   const denied = await callAs('company-a')('/reports/other-income-transactions', { token: TOKEN });
+  assert.equal(denied.status, 401);
+});
+
+test('Other Income item report groups saved item snapshots and isolates companies', async t => {
+  const f = fixture(t, { companyId: 'company-a' });
+  f.sqlite.exec(`
+    INSERT INTO products (id, name, price, stock, category, company_id)
+      VALUES ('income-item-a', 'Pump', 100, 0, 'general', 'company-a');
+    INSERT INTO products (id, name, price, stock, category, company_id)
+      VALUES ('income-item-b', 'Foreign Item', 100, 0, 'general', 'company-b');
+  `);
+  const callAs = companyId => (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: f.env.DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN });
+  };
+  const add = (companyCall, clientRef, amountPaise, itemId) => companyCall('/other-income', {
+    method: 'POST', body: { amount_paise: amountPaise, mode: 'cash', client_ref: clientRef, txn_date: '2026-04-16', item_id: itemId },
+  });
+
+  assert.equal((await add(callAs('company-a'), 'inc-item-1', 1000, 'income-item-a')).status, 201);
+  assert.equal((await add(callAs('company-a'), 'inc-item-2', 2000, 'income-item-a')).status, 201);
+  assert.equal((await add(callAs('company-a'), 'inc-unassigned', 500, null)).status, 201);
+  assert.equal(trialNet(f.sqlite), 0);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM vouchers WHERE type = 'other_income'").get().count, 3);
+  assert.equal(f.sqlite.prepare(
+    "SELECT SUM(vl.credit_paise) AS credit FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE v.type = 'other_income' AND vl.account_code = '4200'"
+  ).get().credit, 3500);
+  assert.equal((await add(callAs('company-a'), 'inc-foreign', 1000, 'income-item-b')).status, 404);
+  const changedRetry = await add(callAs('company-a'), 'inc-item-1', 1000, 'income-item-b');
+  assert.equal(changedRetry.status, 409);
+
+  f.sqlite.prepare('UPDATE other_income_transactions SET item_name = ? WHERE company_id = ? AND client_ref = ?')
+    .run('Pump Renamed', 'company-a', 'inc-item-2');
+  const report = await callAs('company-a')('/reports/other-income-items?from=2026-04-01&to=2026-04-30&limit=1');
+  const body = await report.json();
+  assert.equal(report.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.items.map(row => [row.item_id, row.item_name, row.total_paise, row.transaction_count]), [
+    ['income-item-a', 'Pump Renamed', 3000, 2],
+  ]);
+  assert.equal(body.total_income_paise, 3500);
+  assert.equal(body.has_more, true);
+  const lastPage = await callAs('company-a')('/reports/other-income-items?from=2026-04-01&to=2026-04-30&limit=1&offset=1');
+  assert.deepEqual((await lastPage.json()).items.map(row => [row.item_id, row.item_name, row.total_paise]), [
+    [null, 'Unassigned', 500],
+  ]);
+  const otherTenant = await callAs('company-b')('/reports/other-income-items?from=2026-04-01&to=2026-04-30');
+  assert.deepEqual((await otherTenant.json()).items, []);
+  const denied = await callAs('company-a')('/reports/other-income-items', { token: TOKEN });
   assert.equal(denied.status, 401);
 });
 

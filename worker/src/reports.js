@@ -1461,6 +1461,44 @@ export async function reportOtherIncomeTransactionRegister(db, options = {}) {
   };
 }
 
+/** Optional item attribution for saved Other Income; never recalculates postings. */
+export async function reportOtherIncomeItemRegister(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) throw new Error('company scope is required for other income item report');
+  const period = await reportPeriod(db, options);
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) throw new Error('limit must be an integer from 1 to 500');
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('offset must be a non-negative safe integer');
+  const binds = [companyId, period.from_utc, period.to_exclusive_utc];
+  const totalsRow = await db.prepare(
+    `SELECT COALESCE(SUM(amount_paise), 0) AS total_paise
+       FROM other_income_transactions
+      WHERE company_id = ? AND txn_date >= ? AND txn_date < ?`
+  ).bind(...binds).first();
+  const totalPaise = Number(totalsRow?.total_paise ?? 0);
+  if (!Number.isSafeInteger(totalPaise) || totalPaise < 0) throw new Error('other income item report total exceeds the safe integer paise range');
+  const { results } = await db.prepare(
+    `SELECT item_id,
+            CASE WHEN item_id IS NULL THEN 'Unassigned' ELSE MAX(item_name) END AS item_name,
+            SUM(amount_paise) AS total_paise, COUNT(*) AS transaction_count
+       FROM other_income_transactions
+      WHERE company_id = ? AND txn_date >= ? AND txn_date < ?
+      GROUP BY item_id
+      ORDER BY CASE WHEN item_id IS NULL THEN 1 ELSE 0 END, MAX(item_name) COLLATE NOCASE, item_id
+      LIMIT ? OFFSET ?`
+  ).bind(...binds, limit + 1, offset).all();
+  const items = results.slice(0, limit).map(row => {
+    const amount = Number(row.total_paise);
+    const count = Number(row.transaction_count);
+    if (!Number.isSafeInteger(amount) || amount < 0 || !Number.isSafeInteger(count) || count < 0) {
+      throw new Error('other income item report row exceeds the safe integer range');
+    }
+    return { item_id: row.item_id ?? null, item_name: row.item_name, total_paise: amount, transaction_count: count };
+  });
+  return { ...reportMeta(period), items, total_income_paise: totalPaise, limit, offset, has_more: results.length > limit };
+}
+
 /** Paginated, company-scoped report of saved TDS deductions on service receipts. */
 export async function reportTdsReceivableRegister(db, options = {}) {
   const companyId = options.companyId;
