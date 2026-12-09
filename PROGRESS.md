@@ -2,6 +2,7 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-51 Cash In-Hand menu destination (2026-12-10): More now opens the existing Cash Book report directly from the Cash, Bank & Assets section, using the same signed-in admin visibility as the adjacent finance entries. The destination route is covered by `BookReportPresentationTest`; both affected resource XML files parse and `git diff --check` passes. Android CI verification is pending.
 - F-95 static fallback copy (2026-12-10): the company-switch rejection fallback now uses Title Case. A Kotlin UI-literal scan found no other static text beyond this fallback; other matches were dynamic values or string-resource references. `git diff --check` passes; Android run `48393833547` passed unit tests and signed Release assembly.
 - F-95 title-case exception corrections (2026-12-10): the pin action remains “Pin Report” and plural markers stay lowercase in `Sale(s)`; XML parsing and exact resource assertions pass. Android run `48392823232` passed unit tests and signed Release assembly.
 - F-95 Android string-resource pass (2026-12-10): 308 English resources now use Title Case; format placeholders, acronyms and mixed-case brands are preserved, and party/item placeholder values retain exact spelling. `strings.xml` parses, the conversion is idempotent, 102 formatted resources retain their placeholders, and `git diff --check` passes. The initial two-label slice passed Android run `48390738697`; the broader pass passed unit tests and signed Release assembly in run `48391678981`.

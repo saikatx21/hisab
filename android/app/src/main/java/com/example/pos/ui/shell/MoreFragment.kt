@@ -238,6 +238,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             Sections.row(
                 cash,
                 R.drawable.ic_nav_books,
+                getString(R.string.more_cash_in_hand_title),
+                getString(R.string.report_cash_book_hint),
+            ) { shell.openBookReport(BookReportKind.CASH_BOOK) }
+            Sections.row(
+                cash,
+                R.drawable.ic_nav_books,
                 getString(R.string.bank_accounts_title),
                 getString(R.string.bank_accounts_subtitle),
             ) { shell.openBankAccounts() }

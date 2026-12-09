@@ -211,6 +211,7 @@
     <string name="more_section_business">Business</string>
     <string name="more_group_business">My Business</string>
     <string name="more_group_cash_bank">Cash, Bank &amp; Assets</string>
+    <string name="more_cash_in_hand_title">Cash In-Hand</string>
     <string name="more_group_important_utilities">Important Utilities</string>
     <string name="more_group_backup_restore">Backup &amp; Restore</string>
     <string name="more_group_backup_restore_subtitle">Company Data Tools</string>
