@@ -50,7 +50,9 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         val requestSessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val ledger = withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(partyId) }
+                val ledger = SuspendFallbackPolicy.capture {
+                    withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(partyId) }
+                }.getOrNull()
                 if (!isAdded || generation != ledgerLoadGeneration) return@launch
                 if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
                     b.pageBody.removeAllViews()

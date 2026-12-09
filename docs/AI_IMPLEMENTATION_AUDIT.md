@@ -128,6 +128,8 @@ F-97 Home Party Network/reminder follow-up: reminder preference read/save failur
 
 F-97 Home/Dashboard composite-read follow-up: concurrent profile, party, balance, sales and report reads capture ordinary thrown exceptions independently, preserving successful sibling data and their existing retry/failure presentation; lifecycle cancellation still propagates. `SuspendFallbackPolicyTest` covers a failed parallel read with a successful sibling. Android unit tests and signed Release assembly passed in run 48376195930.
 
+F-97 Party Details follow-up: a thrown party-ledger read now reaches the screen’s existing failure and Retry state; cancellation propagates. Android CI is pending.
+
 F-97 follow-up: the item detail godown selector now rejects its location snapshot and selection callbacks after the company or login session changes. Failed location snapshots and failed all-godowns detail reads expose a Retry action. `ItemDetailsPolicyTest` covers matching, changed, missing and blank company/session scope. Android verification run `48274379109` passed on `a33528d`. F-97 remains Partial pending the broader list and background-sync audit.
 
 F-97 checkout follow-up: `MainActivity.loadCatalog()` now rethrows coroutine cancellation from server refresh rather than showing it as an offline/API failure. `CatalogRefreshFailurePolicyTest` covers cancellation identity and the existing distinct 401/403/offline messages. A second follow-up preserves coroutine cancellation while saving a sale to the offline Room queue; `QueueSaveFailurePolicyTest` covers cancellation identity and ordinary error fallback. Android build verification is pending.
