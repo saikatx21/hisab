@@ -601,7 +601,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     val report = withContext(Dispatchers.IO) {
-                        runCatching {
+                        SuspendFallbackPolicy.capture {
                             readFilteredItemReport(itemId, kind, path, selectItem)
                         }.getOrNull()
                     }
