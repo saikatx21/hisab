@@ -1399,12 +1399,13 @@ export async function reportExpenseItemRegister(db, options = {}) {
     throw new Error('expense item report total exceeds the safe integer paise range');
   }
   const { results } = await db.prepare(
-    `SELECT item_id, COALESCE(item_name, 'Unassigned') AS item_name,
+    `SELECT item_id,
+            CASE WHEN item_id IS NULL THEN 'Unassigned' ELSE MAX(item_name) END AS item_name,
             SUM(amount_paise) AS total_paise, COUNT(*) AS transaction_count
        FROM expense_transactions
       WHERE company_id = ? AND txn_date >= ? AND txn_date < ?
-      GROUP BY item_id, item_name
-      ORDER BY CASE WHEN item_id IS NULL THEN 1 ELSE 0 END, item_name COLLATE NOCASE, item_id
+      GROUP BY item_id
+      ORDER BY CASE WHEN item_id IS NULL THEN 1 ELSE 0 END, MAX(item_name) COLLATE NOCASE, item_id
       LIMIT ? OFFSET ?`
   ).bind(...binds, limit + 1, offset).all();
   const items = results.slice(0, limit).map(row => {

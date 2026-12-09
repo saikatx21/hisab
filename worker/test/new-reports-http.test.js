@@ -323,6 +323,8 @@ test('expense item report returns company-scoped saved item totals', async t => 
     const saved = await f.call(`/expense-categories/${categoryId}/transactions`, { method: 'POST', body });
     assert.equal(saved.status, 201, JSON.stringify(await saved.json()));
   }
+  f.sqlite.prepare('UPDATE expense_transactions SET item_name = ? WHERE company_id = ? AND client_ref = ?')
+    .run('Mixer Renamed', 'company-a', 'mixer-repair-2');
   const changedRetry = await f.call(`/expense-categories/${categoryId}/transactions`, {
     method: 'POST',
     body: { amount_paise: 10000, mode: 'cash', client_ref: 'mixer-repair-1', txn_date: '2026-04-10', item_id: 'foreign-expense-item' },
@@ -333,7 +335,7 @@ test('expense item report returns company-scoped saved item totals', async t => 
   const body = await report.json();
   assert.equal(report.status, 200, JSON.stringify(body));
   assert.deepEqual(body.items.map(row => [row.item_id, row.item_name, row.total_paise, row.transaction_count]), [
-    ['local-expense-item', 'Mixer', 30000, 2],
+    ['local-expense-item', 'Mixer Renamed', 30000, 2],
   ]);
   assert.equal(body.total_expense_paise, 35000);
   assert.equal(body.has_more, true);
