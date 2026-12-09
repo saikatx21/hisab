@@ -3125,6 +3125,47 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun financeError(parent: LinearLayout) = TextView(requireContext()).also { parent.addView(it) }
 
+    private fun loadOptionalFinanceItems(
+        dialog: androidx.appcompat.app.AlertDialog,
+        requestCompanyId: String?,
+        requestSessionId: String?,
+        itemPicker: Spinner,
+        retryButton: com.google.android.material.button.MaterialButton,
+        errorView: TextView,
+        unavailableMessage: Int,
+        emptyItemLabel: String,
+        onLoaded: (List<com.example.pos.data.ProductEntity>) -> Unit,
+    ) {
+        retryButton.isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            val products = try {
+                withContext(Dispatchers.IO) { PosApi.fetchProducts() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (!isAdded || !dialog.isShowing) return@launch
+            if (requestCompanyId != PosApi.currentCompanyId ||
+                requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
+            ) {
+                dialog.dismiss()
+                return@launch
+            }
+            retryButton.isEnabled = true
+            val presentation = OptionalItemPickerPolicy.present(products?.map { it.name }, emptyItemLabel)
+            errorView.text = if (presentation.retryAvailable) getString(unavailableMessage) else ""
+            retryButton.visibility = if (presentation.retryAvailable) View.VISIBLE else View.GONE
+            itemPicker.adapter = ArrayAdapter(
+                requireContext(),
+                android.R.layout.simple_spinner_dropdown_item,
+                presentation.options,
+            )
+            itemPicker.isEnabled = presentation.itemSelectionEnabled
+            products?.let(onLoaded)
+        }
+    }
+
     private fun parseFinancePaise(text: String): Long? = runCatching {
         java.math.BigDecimal(text.trim()).movePointRight(2)
             .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
@@ -3808,6 +3849,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
         })
         form.addView(itemPicker)
+        val retryItems = com.google.android.material.button.MaterialButton(requireContext()).apply {
+            setText(R.string.company_users_retry)
+            visibility = View.GONE
+        }
+        form.addView(retryItems)
+        val itemLoadError = financeError(form)
         val category = financeInput(
             form,
             getString(R.string.business_other_income_category),
@@ -3832,6 +3879,18 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val requestSessionId = PosApi.customerLookupSessionId
         val clientRef = java.util.UUID.randomUUID().toString()
         var itemOptions: List<com.example.pos.data.ProductEntity> = emptyList()
+        fun loadItems() = loadOptionalFinanceItems(
+            dialog = dialog,
+            requestCompanyId = requestCompanyId,
+            requestSessionId = requestSessionId,
+            itemPicker = itemPicker,
+            retryButton = retryItems,
+            errorView = itemLoadError,
+            unavailableMessage = R.string.other_income_items_unavailable,
+            emptyItemLabel = getString(R.string.other_income_no_item),
+            onLoaded = { itemOptions = it },
+        )
+        retryItems.setOnClickListener { loadItems() }
         dialog.setOnShowListener {
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val paise = parseFinancePaise(amount.text?.toString().orEmpty())
@@ -3878,33 +3937,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                 }
             }
-            viewLifecycleOwner.lifecycleScope.launch {
-                val products = try {
-                    withContext(Dispatchers.IO) { PosApi.fetchProducts() }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                if (!isAdded) return@launch
-                if (requestCompanyId != PosApi.currentCompanyId ||
-                    requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
-                ) {
-                    dialog.dismiss()
-                    return@launch
-                }
-                if (products == null) {
-                    error.text = getString(R.string.other_income_items_unavailable)
-                } else {
-                    itemOptions = products
-                    itemPicker.adapter = ArrayAdapter(
-                        requireContext(),
-                        android.R.layout.simple_spinner_dropdown_item,
-                        listOf(getString(R.string.other_income_no_item)) + products.map { it.name },
-                    )
-                    itemPicker.isEnabled = products.isNotEmpty()
-                }
-            }
+            loadItems()
         }
         dialog.show()
     }
@@ -3994,6 +4027,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
         })
         form.addView(itemPicker)
+        val retryItems = com.google.android.material.button.MaterialButton(requireContext()).apply {
+            setText(R.string.company_users_retry)
+            visibility = View.GONE
+        }
+        form.addView(retryItems)
+        val itemLoadError = financeError(form)
         val mode = financeModeSpinner(form)
         val chequeFields = financeChequeFields(form, mode)
         val narration = financeInput(
@@ -4013,6 +4052,18 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val requestSessionId = PosApi.customerLookupSessionId
         val clientRef = java.util.UUID.randomUUID().toString()
         var itemOptions: List<com.example.pos.data.ProductEntity> = emptyList()
+        fun loadItems() = loadOptionalFinanceItems(
+            dialog = dialog,
+            requestCompanyId = requestCompanyId,
+            requestSessionId = requestSessionId,
+            itemPicker = itemPicker,
+            retryButton = retryItems,
+            errorView = itemLoadError,
+            unavailableMessage = R.string.expense_transaction_items_unavailable,
+            emptyItemLabel = getString(R.string.expense_transaction_no_item),
+            onLoaded = { itemOptions = it },
+        )
+        retryItems.setOnClickListener { loadItems() }
         dialog.setOnShowListener {
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val paise = parseFinancePaise(amount.text?.toString().orEmpty())
@@ -4059,33 +4110,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                 }
             }
-            viewLifecycleOwner.lifecycleScope.launch {
-                val products = try {
-                    withContext(Dispatchers.IO) { PosApi.fetchProducts() }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    null
-                }
-                if (!isAdded) return@launch
-                if (requestCompanyId != PosApi.currentCompanyId ||
-                    requestSessionId != PosApi.customerLookupSessionId || !PosApi.signedIn || !PosApi.isAdmin
-                ) {
-                    dialog.dismiss()
-                    return@launch
-                }
-                if (products == null) {
-                    error.text = getString(R.string.expense_transaction_items_unavailable)
-                } else {
-                    itemOptions = products
-                    itemPicker.adapter = ArrayAdapter(
-                        requireContext(),
-                        android.R.layout.simple_spinner_dropdown_item,
-                        listOf(getString(R.string.expense_transaction_no_item)) + products.map { it.name },
-                    )
-                    itemPicker.isEnabled = products.isNotEmpty()
-                }
-            }
+            loadItems()
         }
         dialog.show()
     }
