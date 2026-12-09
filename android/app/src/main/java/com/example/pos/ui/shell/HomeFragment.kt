@@ -560,7 +560,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
-            val settings = withContext(Dispatchers.IO) { PosApi.fetchPartyReminderSettings() }
+            val settings = SuspendFallbackPolicy.capture {
+                withContext(Dispatchers.IO) { PosApi.fetchPartyReminderSettings() }
+            }.getOrNull()
             if (!isAdded || !CustomerLookupPolicy.isCurrentScope(companyId, sessionId, PosApi.currentCompanyId, PosApi.customerLookupSessionId)) return@launch
             if (settings == null) {
                 Snackbar.make(b.root, getString(R.string.party_reminder_load_failed), Snackbar.LENGTH_LONG)
@@ -615,9 +617,13 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     val saveButton = editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
                     saveButton.isEnabled = false
                     viewLifecycleOwner.lifecycleScope.launch {
-                        val result = withContext(Dispatchers.IO) {
-                            PosApi.savePartyReminderSettings(PosApi.PartyReminderSettings(enabled.isChecked, first, repeat))
-                        }
+                        val result = SuspendFallbackPolicy.capture {
+                            withContext(Dispatchers.IO) {
+                                PosApi.savePartyReminderSettings(
+                                    PosApi.PartyReminderSettings(enabled.isChecked, first, repeat),
+                                )
+                            }
+                        }.getOrNull()
                         if (!isAdded || !editor.isShowing || !CustomerLookupPolicy.isCurrentScope(companyId, sessionId, PosApi.currentCompanyId, PosApi.customerLookupSessionId)) {
                             editor.dismiss()
                             return@launch
@@ -779,14 +785,18 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
-            val available = withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+            val available = SuspendFallbackPolicy.capture {
+                withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+            }.getOrNull()
             if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
                     requestCompanyId, requestSessionId,
                     PosApi.currentCompanyId, PosApi.customerLookupSessionId,
                 )
             ) return@launch
             if (available == null) {
-                Snackbar.make(b.root, getString(R.string.party_network_party_load_failed), Snackbar.LENGTH_LONG).show()
+                Snackbar.make(b.root, getString(R.string.party_network_party_load_failed), Snackbar.LENGTH_LONG)
+                    .setAction(R.string.company_users_retry) { showInvitePartyDialog(onChanged) }
+                    .show()
                 return@launch
             }
             if (available.isEmpty()) {
@@ -861,7 +871,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 val submit = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
                 submit.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val available = withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+                    val available = SuspendFallbackPolicy.capture {
+                        withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+                    }.getOrNull()
                     if (!isAdded || !dialog.isShowing) return@launch
                     if (!CustomerLookupPolicy.isCurrentScope(
                             requestCompanyId, requestSessionId,
