@@ -3192,7 +3192,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .create()
         loading.show()
         viewLifecycleOwner.lifecycleScope.launch {
-            val orders = withContext(Dispatchers.IO) { PosApi.fetchBusinessOrders() }
+            val orders = OrderCatalogLoadPolicy.load {
+                withContext(Dispatchers.IO) { PosApi.fetchBusinessOrders() }
+            }
             if (!isAdded) return@launch
             loading.dismiss()
             if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
