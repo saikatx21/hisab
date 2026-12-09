@@ -132,7 +132,7 @@ F-97 Party Details follow-up: a thrown party-ledger read now reaches the screenâ
 
 F-97 Loan report follow-up: thrown exceptions from the loan directory and initial/paged payment history reads now reach existing Retry/error feedback; cancellation propagates. Android unit tests and signed Release assembly passed in run 48378566477.
 
-F-97 Business Order Register follow-up: a thrown order-list read now reaches the existing unavailable state and Retry action through the cancellation-safe order-read policy; lifecycle cancellation propagates. Android CI is pending.
+F-97 Business Order Register follow-up: a thrown order-list read now reaches the existing unavailable state and Retry action through the cancellation-safe order-read policy; lifecycle cancellation propagates. Android unit tests and signed Release assembly passed in run 48382021921.
 
 F-97 Party Network action follow-up: thrown revoke/create/accept errors now reach existing failure feedback and coroutine cancellation propagates. No write is automatically retried, avoiding duplicate invitations if the response was lost. Android unit tests and signed Release assembly passed in run 48380151257.
 
