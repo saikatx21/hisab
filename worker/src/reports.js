@@ -587,6 +587,96 @@ export async function reportGstRateSummary(db, options = {}) {
   };
 }
 
+/**
+ * Read-only GST transaction listing from saved document headers. Values are
+ * shown as recorded, including note eligibility flags; this is not a GST
+ * return calculation or filing payload.
+ */
+export async function reportGstTransactionRegister(db, options = {}) {
+  const companyId = options.companyId;
+  if (typeof companyId !== 'string' || !companyId) {
+    throw new Error('company scope is required for GST transactions');
+  }
+  const period = await reportPeriod(db, options);
+  const limit = options.limit ?? 100;
+  const offset = options.offset ?? 0;
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    throw new Error('limit must be an integer from 1 to 500');
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    throw new Error('offset must be a non-negative safe integer');
+  }
+  const { results } = await db.prepare(
+    `SELECT * FROM (
+       SELECT 'sale' AS document_type, s.sold_at AS document_date,
+              s.client_ref AS document_ref, s.invoice_no AS document_no,
+              p.name AS counterparty_name, s.customer_gstin AS counterparty_gstin,
+              s.place_of_supply, s.taxable_paise, s.cgst_paise, s.sgst_paise,
+              s.igst_paise, s.total_paise, NULL AS tax_adjusted,
+              NULL AS input_tax_creditable
+         FROM sales s
+         LEFT JOIN parties p ON p.id = s.party_id AND p.company_id = s.company_id
+        WHERE s.company_id = ? AND s.sold_at >= ? AND s.sold_at < ?
+       UNION ALL
+       SELECT 'purchase', p.invoice_date, CAST(p.id AS TEXT), p.supplier_inv_no,
+              p.supplier_name, p.supplier_gstin, p.supplier_state, p.taxable_paise,
+              p.cgst_paise, p.sgst_paise, p.igst_paise, p.total_paise,
+              NULL, p.input_tax_creditable
+         FROM purchases p
+        WHERE p.company_id = ? AND p.invoice_date >= ? AND p.invoice_date < ?
+       UNION ALL
+       SELECT 'credit_note', cn.note_date, cn.client_ref, cn.note_no,
+              party.name, cn.customer_gstin, cn.place_of_supply,
+              cn.taxable_paise, cn.cgst_paise, cn.sgst_paise, cn.igst_paise,
+              cn.total_paise, cn.tax_adjusted, NULL
+         FROM credit_notes cn
+         LEFT JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id
+         LEFT JOIN parties party ON party.id = s.party_id AND party.company_id = s.company_id
+        WHERE cn.company_id = ? AND cn.note_date >= ? AND cn.note_date < ?
+       UNION ALL
+       SELECT 'debit_note', dn.note_date, dn.client_ref, dn.note_no,
+              dn.original_supplier_name, dn.original_supplier_gstin,
+              dn.supplier_state, dn.taxable_paise, dn.cgst_paise,
+              dn.sgst_paise, dn.igst_paise, dn.total_paise,
+              NULL, dn.input_tax_creditable
+         FROM purchase_debit_notes dn
+        WHERE dn.company_id = ? AND dn.note_date >= ? AND dn.note_date < ?
+     ) documents
+     ORDER BY document_date DESC, document_type, document_ref DESC
+     LIMIT ? OFFSET ?`
+  ).bind(
+    companyId, period.from_utc, period.to_exclusive_utc,
+    companyId, period.from_utc, period.to_exclusive_utc,
+    companyId, period.from_utc, period.to_exclusive_utc,
+    companyId, period.from_utc, period.to_exclusive_utc,
+    limit + 1, offset,
+  ).all();
+  const safeAmount = (value, field) => {
+    const amount = Number(value ?? 0);
+    if (!Number.isSafeInteger(amount) || amount < 0) {
+      throw new Error(`GST transaction ${field} is outside the safe integer paise range`);
+    }
+    return amount;
+  };
+  return {
+    ...reportMeta(period),
+    transactions: results.slice(0, limit).map(row => ({
+      ...row,
+      taxable_paise: safeAmount(row.taxable_paise, 'taxable amount'),
+      cgst_paise: safeAmount(row.cgst_paise, 'CGST amount'),
+      sgst_paise: safeAmount(row.sgst_paise, 'SGST amount'),
+      igst_paise: safeAmount(row.igst_paise, 'IGST amount'),
+      total_paise: safeAmount(row.total_paise, 'document total'),
+      tax_adjusted: row.tax_adjusted == null ? null : Number(row.tax_adjusted),
+      input_tax_creditable: row.input_tax_creditable == null ? null : Number(row.input_tax_creditable),
+    })),
+    limit,
+    offset,
+    has_more: results.length > limit,
+    notice: 'Saved document values only; not a GST return or filing calculation.',
+  };
+}
+
 /** Company-scoped, server-aggregated net sales by India business day.
  * Credit notes reduce the day they were issued. Amounts remain integer paise
  * and clients only format/render the returned series. */

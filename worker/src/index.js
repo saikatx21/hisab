@@ -80,7 +80,7 @@ import { FORMATS, billHtml } from './bill.js';
 import { gstr1, gstr3b, GstrError, currentPeriod } from './gstr.js';
 import {
   reportTrialBalance as buildTrialBalance, reportProfitLoss, reportBalanceSheet,
-  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportGstRateSummary, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
+  reportSalesRegister, reportSalesTrend, reportPurchaseRegister, reportBillWiseProfit, reportGstRateSummary, reportGstTransactionRegister, reportItemActivity, reportItemPartyActivity, reportStockTransfers, reportStockRegister,
   reportStockIntegrity, reportCashBook, reportDayBook, InvalidReportPeriod,
   reportBankRegister, reportLoanSummary, reportExpenseSummary, reportExpenseTransactionRegister, reportExpenseItemRegister,
   reportOtherIncomeTransactionRegister, reportOtherIncomeItemRegister, reportOtherIncomeCategoryRegister,
@@ -251,6 +251,7 @@ export default {
         }) ??
         route('/reports/stock-transfers', 'GET', 'reports.view', () => reportResponse(url, env, reportStockTransfers)) ??
         route('/reports/gst-rate-summary', 'GET', 'reports.view', () => reportResponse(url, env, reportGstRateSummary)) ??
+        route('/reports/gst-transactions', 'GET', 'reports.view', () => reportGstTransactionsResponse(url, env)) ??
         route('/reports/cash-book', 'GET', 'reports.view', () => reportResponse(url, env, reportCashBook)) ??
         route('/reports/day-book', 'GET', 'reports.view', () => reportResponse(url, env, reportDayBook)) ??
         route('/reports/bank-register', 'GET', 'reports.view', () => reportResponse(url, env, reportBankRegister)) ??
@@ -9574,6 +9575,26 @@ async function restoreCompanyData(request, env, auth) {
 
 async function reportResponse(url, env, builder) {
   return json(await builder(env.DB, { ...reportOptions(url), companyId: companyIdFor(env) }));
+}
+
+async function reportGstTransactionsResponse(url, env) {
+  const rawLimit = url.searchParams.get('limit');
+  const rawOffset = url.searchParams.get('offset');
+  const limit = rawLimit === null ? 100 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) {
+    return json({ error: 'limit must be an integer from 1 to 500' }, 400);
+  }
+  if (!Number.isSafeInteger(offset) || offset < 0) {
+    return json({ error: 'offset must be a non-negative safe integer' }, 400);
+  }
+  const result = await reportGstTransactionRegister(env.DB, {
+    ...reportOptions(url),
+    companyId: companyIdFor(env),
+    limit,
+    offset,
+  });
+  return json(result);
 }
 
 async function reportExpenseTransactionsResponse(url, env) {

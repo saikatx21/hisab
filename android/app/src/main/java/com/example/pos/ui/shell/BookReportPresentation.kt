@@ -47,6 +47,7 @@ enum class BookReportKind(val titleRes: Int) {
     GSTR1(R.string.report_gstr1),
     GSTR3B(R.string.report_gstr3b),
     GST_RATE_SUMMARY(R.string.report_gst_rate_summary),
+    GST_TRANSACTIONS(R.string.report_gst_transactions),
     TDS_RECEIVABLE(R.string.report_tds_receivable),
     TDS_PAYABLE(R.string.report_tds_payable),
     TCS_RECEIVABLE(R.string.report_tcs_receivable),
@@ -87,6 +88,7 @@ enum class BookReportKind(val titleRes: Int) {
             GSTR1 -> "/reports/gstr1"
             GSTR3B -> "/reports/gstr3b"
             GST_RATE_SUMMARY -> "/reports/gst-rate-summary"
+            GST_TRANSACTIONS -> "/reports/gst-transactions"
             TDS_RECEIVABLE -> "/reports/tds-receivable"
             TDS_PAYABLE -> "/reports/tds-payable"
             TCS_RECEIVABLE -> "/reports/tcs-receivable"
@@ -110,6 +112,7 @@ enum class BookReportKind(val titleRes: Int) {
             "limit=500".takeIf { this == TDS_RECEIVABLE },
             "limit=500".takeIf { this == TDS_PAYABLE },
             "limit=500".takeIf { this == TCS_RECEIVABLE },
+            "limit=500".takeIf { this == GST_TRANSACTIONS },
             "party_id=$partyId".takeIf { this == ITEM_PARTY_ACTIVITY && partyId != null && partyId > 0 },
         ).joinToString("&")
         return if (query.isEmpty()) base else "$base?$query"
@@ -282,6 +285,7 @@ data class BookReportPresentation(
                 BookReportKind.GSTR1 -> gstr1(kind, payload)
                 BookReportKind.GSTR3B -> gstr3b(kind, payload)
                 BookReportKind.GST_RATE_SUMMARY -> gstRateSummary(kind, payload)
+                BookReportKind.GST_TRANSACTIONS -> gstTransactions(kind, payload)
                 BookReportKind.TDS_RECEIVABLE -> tdsReceivable(kind, payload)
                 BookReportKind.TDS_PAYABLE -> tdsPayable(kind, payload)
                 BookReportKind.TCS_RECEIVABLE -> tcsReceivable(kind, payload)
@@ -1685,6 +1689,89 @@ private fun gstRateSummary(
         ),
         validationIssues = emptyList(),
         isEmpty = rows.isEmpty(),
+    )
+}
+
+private fun gstTransactions(
+    kind: BookReportKind,
+    payload: Map<String, Any?>,
+): BookReportPresentation? {
+    val transactions = payload.rows("transactions") ?: return null
+    val hasMore = payload.bool("has_more") ?: return null
+    val limit = integralLong(payload["limit"]) ?: return null
+    val offset = integralLong(payload["offset"]) ?: return null
+    if (limit !in 1L..500L || offset < 0L) return null
+    val rows = transactions.map { transaction ->
+        val documentType = transaction.text("document_type") ?: return null
+        val typeLabel = when (documentType) {
+            "sale" -> R.string.report_invoice
+            "purchase" -> R.string.report_purchase_invoice
+            "credit_note" -> R.string.report_credit_note
+            "debit_note" -> R.string.report_debit_note
+            else -> return null
+        }
+        val documentDate = transaction.text("document_date")?.takeIf(String::isNotBlank) ?: return null
+        val documentNumber = transaction.text("document_no")?.takeIf(String::isNotBlank)
+            ?: transaction.text("document_ref")?.takeIf(String::isNotBlank)
+            ?: return null
+        val counterparty = transaction.text("counterparty_name")?.takeIf(String::isNotBlank)
+        val taxable = transaction.paise("taxable_paise")?.takeIf { it >= 0 } ?: return null
+        val cgst = transaction.paise("cgst_paise")?.takeIf { it >= 0 } ?: return null
+        val sgst = transaction.paise("sgst_paise")?.takeIf { it >= 0 } ?: return null
+        val igst = transaction.paise("igst_paise")?.takeIf { it >= 0 } ?: return null
+        val total = transaction.paise("total_paise")?.takeIf { it >= 0 } ?: return null
+        val eligibility = when (documentType) {
+            "credit_note" -> {
+                val adjusted = transaction.paise("tax_adjusted")?.takeIf { it in 0L..1L } ?: return null
+                ReportField(
+                    R.string.report_gst_tax_adjusted,
+                    ReportValue.Label(if (adjusted == 1L) R.string.report_saved_yes else R.string.report_saved_no),
+                )
+            }
+            "purchase", "debit_note" -> {
+                val creditable = transaction.paise("input_tax_creditable")?.takeIf { it in 0L..1L } ?: return null
+                ReportField(
+                    R.string.report_input_tax_creditable,
+                    ReportValue.Label(if (creditable == 1L) R.string.report_saved_yes else R.string.report_saved_no),
+                )
+            }
+            else -> null
+        }
+        val fields = buildList {
+            add(ReportField(
+                R.string.report_counterparty,
+                counterparty?.let(::textValue) ?: ReportValue.Label(R.string.report_counterparty_unlinked),
+            ))
+            transaction.text("counterparty_gstin")?.takeIf(String::isNotBlank)?.let {
+                add(ReportField(R.string.report_gstin, textValue(it)))
+            }
+            transaction.text("place_of_supply")?.takeIf(String::isNotBlank)?.let {
+                add(ReportField(R.string.report_place_of_supply, textValue(it)))
+            }
+            add(ReportField(R.string.report_taxable_value, ReportValue.ofPaise(taxable)))
+            add(ReportField(R.string.report_cgst, ReportValue.ofPaise(cgst)))
+            add(ReportField(R.string.report_sgst, ReportValue.ofPaise(sgst)))
+            add(ReportField(R.string.report_igst, ReportValue.ofPaise(igst)))
+            add(ReportField(R.string.report_total, ReportValue.ofPaise(total)))
+            eligibility?.let(::add)
+        }
+        ReportRow(
+            title = ReportValue.Date(documentDate),
+            metadata = listOf(ReportValue.Label(typeLabel), textValue(documentNumber)),
+            fields = fields,
+        )
+    }
+    return BookReportPresentation(
+        kind = kind,
+        period = payload.periodRange(),
+        notice = R.string.report_gst_transactions_notice,
+        metrics = emptyList(),
+        sections = if (rows.isEmpty()) emptyList() else listOf(
+            ReportSection(R.string.report_gst_transactions, rows),
+        ),
+        validationIssues = emptyList(),
+        isEmpty = rows.isEmpty(),
+        hasMore = hasMore,
     )
 }
 

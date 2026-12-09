@@ -394,3 +394,44 @@ test('the till token is denied on every new report route', async t => {
     assert.equal(r.status, 401, path);
   }
 });
+
+
+test('GST transaction register lists saved sales, purchases and return notes with tenant and period isolation', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'company-a';
+  f.sqlite.exec("INSERT OR IGNORE INTO companies (id, code, legal_name) VALUES ('company-a', 'company-a', 'Company A'), ('company-b', 'company-b', 'Company B');");
+  f.sqlite.prepare('INSERT INTO parties (id, company_id, code, name, party_type) VALUES (?, ?, ?, ?, ?)').run(11, 'company-a', 'C1', 'Customer Alpha', 'customer');
+  f.sqlite.prepare('INSERT INTO parties (id, company_id, code, name, party_type) VALUES (?, ?, ?, ?, ?)').run(12, 'company-b', 'C2', 'Other Tenant', 'customer');
+  const sale = f.sqlite.prepare(`INSERT INTO sales (client_ref, company_id, party_id, total, items, sold_at, invoice_no, place_of_supply, customer_gstin, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise) VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  sale.run('sale-a', 'company-a', 11, 118, '2026-04-10 12:00:00', 'INV-A', '27', '27ABCDE1234F1Z5', 10000, 900, 900, 0, 11800);
+  sale.run('sale-other', 'company-b', 12, 590, '2026-04-11 12:00:00', 'INV-B', '27', '27OTHER1234F1Z5', 50000, 0, 0, 9000, 59000);
+  sale.run('sale-may', 'company-a', 11, 590, '2026-05-01 12:00:00', 'INV-MAY', '27', '27ABCDE1234F1Z5', 50000, 0, 0, 9000, 59000);
+  const purchase = f.sqlite.prepare(`INSERT INTO purchases (id, company_id, party_id, supplier_name, supplier_gstin, supplier_inv_no, invoice_date, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  purchase.run(31, 'company-a', null, 'Vendor Snapshot', '27VENDOR1234F1Z5', 'V-1', '2026-04-15 12:00:00', 5000, 0, 0, 900, 5900);
+  purchase.run(32, 'company-b', null, 'Other Vendor', '27OTHER1234F1Z5', 'V-2', '2026-04-16 12:00:00', 60000, 0, 0, 10800, 70800);
+  f.sqlite.prepare(`INSERT INTO credit_notes (client_ref, company_id, note_no, note_date, sale_ref, original_invoice_date, registration, place_of_supply, customer_gstin, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, stock_return_mode, tax_adjusted) VALUES (?, ?, ?, ?, ?, ?, 'regular', ?, ?, ?, ?, ?, ?, ?, 'none', ?)`).run('cn-a', 'company-a', 'CN-A', '2026-04-20 12:00:00', 'sale-a', '2026-04-10', '27', '27ABCDE1234F1Z5', 1000, 90, 90, 0, 1180, 1);
+  f.sqlite.prepare(`INSERT INTO purchase_debit_notes (client_ref, company_id, note_no, note_date, purchase_id, original_supplier_name, original_supplier_gstin, original_invoice_date, reason, registration, supplier_state, input_tax_creditable, taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, request_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'return', 'regular', '27', 1, 500, 0, 0, 90, 590, 'fingerprint')`).run('dn-a', 'company-a', 'DN-A', '2026-04-25 12:00:00', 31, 'Vendor Snapshot', '27VENDOR1234F1Z5', '2026-04-15');
+
+  const first = await f.call('/reports/gst-transactions?from=2026-04-01&to=2026-04-30&limit=2');
+  const firstBody = await first.json();
+  assert.equal(first.status, 200, JSON.stringify(firstBody));
+  assert.deepEqual(firstBody.transactions.map(row => row.document_type), ['debit_note', 'credit_note']);
+  assert.deepEqual(firstBody.transactions.map(row => [row.document_no, row.counterparty_name, row.taxable_paise, row.igst_paise, row.tax_adjusted, row.input_tax_creditable]), [
+    ['DN-A', 'Vendor Snapshot', 500, 90, null, 1],
+    ['CN-A', 'Customer Alpha', 1000, 0, 1, null],
+  ]);
+  assert.equal(firstBody.limit, 2);
+  assert.equal(firstBody.offset, 0);
+  assert.equal(firstBody.has_more, true);
+
+  const second = await f.call('/reports/gst-transactions?from=2026-04-01&to=2026-04-30&limit=2&offset=2');
+  const secondBody = await second.json();
+  assert.deepEqual(secondBody.transactions.map(row => [row.document_type, row.taxable_paise, row.total_paise]), [
+    ['purchase', 5000, 5900], ['sale', 10000, 11800],
+  ]);
+  assert.equal(secondBody.has_more, false);
+  assert.doesNotMatch(JSON.stringify([firstBody, secondBody]), /Other Tenant|Other Vendor|INV-MAY|27OTHER/);
+
+  const invalid = await f.call('/reports/gst-transactions?limit=501');
+  assert.equal(invalid.status, 400);
+});

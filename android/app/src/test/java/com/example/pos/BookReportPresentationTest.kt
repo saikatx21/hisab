@@ -29,6 +29,7 @@ class BookReportPresentationTest {
         assertEquals("/reports/gstr1?period=042026&preflight=1", BookReportKind.GSTR1.path(ReportPeriod.FilingMonth(2026, 4), preflight = true))
         assertEquals("/reports/gstr1?period=042026", BookReportKind.SALES_HSN_SUMMARY.path(ReportPeriod.FilingMonth(2026, 4)))
         assertEquals("/reports/gst-rate-summary?from=2026-04-01&to=2026-04-30", BookReportKind.GST_RATE_SUMMARY.path(range))
+        assertEquals("/reports/gst-transactions?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.GST_TRANSACTIONS.path(range))
         assertEquals("/reports/tds-receivable?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.TDS_RECEIVABLE.path(range))
         assertEquals("/reports/tds-payable?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.TDS_PAYABLE.path(range))
         assertEquals("/reports/tcs-receivable?from=2026-04-01&to=2026-04-30&limit=500", BookReportKind.TCS_RECEIVABLE.path(range))
@@ -99,6 +100,63 @@ class BookReportPresentationTest {
                 "sale_count" to 1, "credit_note_count" to 0,
             )),
             "totals" to mapOf("taxable_paise" to 500, "total_tax_paise" to 0),
+        ))
+        assertNull(malformed)
+    }
+
+    @Test
+    fun gstTransactionRegisterPreservesSavedDocumentAmountsAndEligibilityFlags() {
+        val sale = mapOf(
+            "document_type" to "sale", "document_date" to "2026-04-10 12:00:00",
+            "document_ref" to "sale-1", "document_no" to "INV-1",
+            "counterparty_name" to "miXeD Buyer", "counterparty_gstin" to "27ABCDE1234F1Z5",
+            "place_of_supply" to "27", "taxable_paise" to 10_000, "cgst_paise" to 900,
+            "sgst_paise" to 900, "igst_paise" to 0, "total_paise" to 11_800,
+            "tax_adjusted" to null, "input_tax_creditable" to null,
+        )
+        val creditNote = mapOf(
+            "document_type" to "credit_note", "document_date" to "2026-04-20 12:00:00",
+            "document_ref" to "cn-1", "document_no" to "CN-1", "counterparty_name" to "Buyer",
+            "counterparty_gstin" to "27ABCDE1234F1Z5", "place_of_supply" to "27",
+            "taxable_paise" to 1_000, "cgst_paise" to 90, "sgst_paise" to 90,
+            "igst_paise" to 0, "total_paise" to 1_180, "tax_adjusted" to 1,
+            "input_tax_creditable" to null,
+        )
+        val purchase = mapOf(
+            "document_type" to "purchase", "document_date" to "2026-04-15 12:00:00",
+            "document_ref" to "31", "document_no" to "V-1", "counterparty_name" to "Vendor",
+            "counterparty_gstin" to "27VENDOR1234F1Z5", "place_of_supply" to "27",
+            "taxable_paise" to 5_000, "cgst_paise" to 0, "sgst_paise" to 0,
+            "igst_paise" to 900, "total_paise" to 5_900, "tax_adjusted" to null,
+            "input_tax_creditable" to 1,
+        )
+        val debitNote = mapOf(
+            "document_type" to "debit_note", "document_date" to "2026-04-25 12:00:00",
+            "document_ref" to "dn-1", "document_no" to "DN-1", "counterparty_name" to "Vendor",
+            "counterparty_gstin" to "27VENDOR1234F1Z5", "place_of_supply" to "27",
+            "taxable_paise" to 500, "cgst_paise" to 0, "sgst_paise" to 0,
+            "igst_paise" to 90, "total_paise" to 590, "tax_adjusted" to null,
+            "input_tax_creditable" to 0,
+        )
+        val report = BookReportPresentation.fromResponse(BookReportKind.GST_TRANSACTIONS, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "transactions" to listOf(debitNote, creditNote, purchase, sale),
+            "limit" to 500, "offset" to 0, "has_more" to true,
+            "notice" to "Saved document values only; not a GST return or filing calculation.",
+        ))!!
+
+        assertEquals(R.string.report_gst_transactions_notice, report.notice)
+        assertTrue(report.hasMore)
+        assertEquals(4, report.sections.single().rows.size)
+        assertEquals(ReportValue.Text("miXeD Buyer"), report.sections.single().rows.last().fields[0].value)
+        assertEquals(rupees("100.00"), report.sections.single().rows.last().fields[3].value)
+        assertEquals(ReportValue.Label(R.string.report_saved_no), report.sections.single().rows.first().fields.last().value)
+        assertEquals(ReportValue.Label(R.string.report_saved_yes), report.sections.single().rows[1].fields.last().value)
+
+        val malformed = BookReportPresentation.fromResponse(BookReportKind.GST_TRANSACTIONS, mapOf(
+            "from" to "2026-04-01", "to" to "2026-04-30",
+            "transactions" to listOf(sale + ("igst_paise" to 0.5)),
+            "limit" to 500, "offset" to 0, "has_more" to false,
         ))
         assertNull(malformed)
     }

@@ -114,6 +114,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 Triple(R.string.report_gstr1, R.string.report_gstr1_hint, BookReportKind.GSTR1),
                 Triple(R.string.report_gstr3b, R.string.report_gstr3b_hint, BookReportKind.GSTR3B),
                 Triple(R.string.report_gst_rate_summary, R.string.report_gst_rate_summary_hint, BookReportKind.GST_RATE_SUMMARY),
+                Triple(R.string.report_gst_transactions, R.string.report_gst_transactions_hint, BookReportKind.GST_TRANSACTIONS),
                 Triple(R.string.report_tds_receivable, R.string.report_tds_receivable_hint, BookReportKind.TDS_RECEIVABLE),
                 Triple(R.string.report_tds_payable, R.string.report_tds_payable_hint, BookReportKind.TDS_PAYABLE),
                 Triple(R.string.report_tcs_receivable, R.string.report_tcs_receivable_hint, BookReportKind.TCS_RECEIVABLE),
@@ -609,6 +610,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                     BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.TDS_PAYABLE,
                     BookReportKind.TCS_RECEIVABLE,
+                    BookReportKind.GST_TRANSACTIONS,
                     BookReportKind.ORDER_TRANSACTIONS,
                     BookReportKind.ORDER_ITEMS,
                 ) && report.hasMore
@@ -716,6 +718,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                     BookReportKind.TDS_RECEIVABLE,
                     BookReportKind.TDS_PAYABLE,
                     BookReportKind.TCS_RECEIVABLE,
+                    BookReportKind.GST_TRANSACTIONS,
                     BookReportKind.ORDER_TRANSACTIONS,
                     BookReportKind.ORDER_ITEMS,
                 ) || current?.hasMore != true ||
