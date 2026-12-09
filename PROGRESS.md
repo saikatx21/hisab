@@ -2,7 +2,7 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
-- F-95 inline dialog buttons (2026-12-10): moved Apply, Clear and Continue into Title Case resources and switched the dialogs to those IDs; Cancel now uses the shared resource. All Android values XML files parse with no duplicate string IDs, the focused hardcoded-button scan is clean, and git diff --check passes. Android CI is pending.
+- F-95 inline dialog buttons (2026-12-10): moved Apply, Clear and Continue into Title Case resources and switched the dialogs to those IDs; Cancel now uses the shared resource. All Android values XML files parse with no duplicate string IDs, the focused hardcoded-button scan is clean, and git diff --check passes. Android run `48397920151` passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload.
 
 - F-95 resource coverage follow-up (2026-12-10): 138 Dashboard/Party/Services resources were moved to Title Case; placeholders and saved party/item spellings are preserved. XML/duplicate-ID scans and diff check pass; LLP acronym regression is covered. Android run 48396766230 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. Dynamic/form copy audit remains open.
 - F-51 Cash In-Hand menu destination (2026-12-10): More now opens the existing Cash Book report directly from the Cash, Bank & Assets section, using the same signed-in admin visibility as the adjacent finance entries. Android run `48395630232` passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification and live D1 migrations remain pending.
