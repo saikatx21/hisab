@@ -126,6 +126,8 @@ F-97 follow-up: the item detail godown selector now rejects its location snapsho
 
 F-97 checkout follow-up: `MainActivity.loadCatalog()` now rethrows coroutine cancellation from server refresh rather than showing it as an offline/API failure. `CatalogRefreshFailurePolicyTest` covers cancellation identity and the existing distinct 401/403/offline messages. A second follow-up preserves coroutine cancellation while saving a sale to the offline Room queue; `QueueSaveFailurePolicyTest` covers cancellation identity and ordinary error fallback. Android build verification is pending.
 
+F-97 cache fallback follow-up: suspend cache reads and writes in Home, Dashboard, Books and Parties now use `SuspendFallbackPolicy.capture`, which preserves the current ordinary-error fallback while rethrowing lifecycle cancellation. `SuspendFallbackPolicyTest` covers success, failure and cancellation; Android CI verification is pending.
+
 F-95 follow-up: the latest short-label scan corrected the printer options to `58mm`/`80mm` and the sign-in hint to `6-Digit Code`. The cheque register loading/error/empty titles, register heading, pending action, clearance date/action/success, cheque dialog title, company-restore subtitle/loading/success, and invoice-numbering retry action now use Title Case. A Kotlin UI scan found no hardcoded copy beyond the brand mark and generated quantity text; the resource-label scan flagged only dynamic placeholders and full-sentence messages after the retry correction. The resource XML parses. The app-wide static/dynamic wording audit remains open.
 
 ## Existing Shortcuts and Entry Points

@@ -673,7 +673,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                         }
                         renderReport(report, cachedAt, savedSnapshot)
                     }
-                    val cached = if (scope != null) runCatching {
+                    val cached = if (scope != null) SuspendFallbackPolicy.capture {
                         withContext(Dispatchers.IO) { ReportSnapshotStore.read(context, scope, key) }
                     }.getOrNull() else null
                     if (cached != null && isAdded && scope == PosApi.customerCacheScope && PosApi.isAdmin) {
@@ -688,7 +688,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                         return@launch
                     }
                     if (body != null) {
-                        if (scope != null) runCatching {
+                        if (scope != null) SuspendFallbackPolicy.capture {
                             withContext(Dispatchers.IO) { ReportSnapshotStore.write(context, scope, key, body) }
                         }
                         display(body, System.currentTimeMillis(), savedSnapshot = false)

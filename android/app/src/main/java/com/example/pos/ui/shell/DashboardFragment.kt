@@ -101,11 +101,13 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 return@launch
             }
             val paths = dashboardPaths(range, previousRange)
-            val cached = runCatching {
+            val cached = SuspendFallbackPolicy.capture {
                 withContext(Dispatchers.IO) {
                     val dao = PosDb.get(appContext).dao()
                     val rows = paths.associateWith { dao.reportSnapshot(scope, it) }
-                    val queue = runCatching { dao.pendingCount() to dao.failedCount() }.getOrNull()
+                    val queue = SuspendFallbackPolicy.capture {
+                        dao.pendingCount() to dao.failedCount()
+                    }.getOrNull()
                     rows to queue
                 }
             }.getOrNull()
@@ -125,7 +127,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     val requests = paths.associateWith { path ->
                         async { fetchObject(path, appContext, scope) }
                     }
-                    val queue = runCatching {
+                    val queue = SuspendFallbackPolicy.capture {
                         val db = PosDb.get(appContext)
                         db.withTransaction { db.dao().pendingCount() to db.dao().failedCount() }
                     }.getOrNull()
@@ -138,7 +140,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 }
             }
             if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
-            val refreshedAt = runCatching {
+            val refreshedAt = SuspendFallbackPolicy.capture {
                 withContext(Dispatchers.IO) {
                     paths.mapNotNull { path ->
                         PosDb.get(appContext).dao().reportSnapshot(scope, path)?.cachedAtMillis
@@ -181,7 +183,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         if (scope != PosApi.customerCacheScope || !PosApi.signedIn || !PosApi.isAdmin) return null
         val body = PosApi.fetchReport(path) ?: return null
         if (scope != PosApi.customerCacheScope) return null
-        runCatching { ReportSnapshotStore.write(context, scope, path, body) }
+        SuspendFallbackPolicy.capture { ReportSnapshotStore.write(context, scope, path, body) }
         return body.toObject()
     }
 

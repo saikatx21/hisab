@@ -283,7 +283,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             try {
             val scope = PosApi.customerCacheScope
             val cached = if (scope != null) {
-                runCatching {
+                SuspendFallbackPolicy.capture {
                     withContext(Dispatchers.IO) {
                         PosDb.get(appContext).dao().companyParties(scope).map(::partyFromCache)
                     }
@@ -315,7 +315,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             } else {
                 if (scope != null && scope == PosApi.customerCacheScope) {
                     withContext(Dispatchers.IO) {
-                        runCatching {
+                        SuspendFallbackPolicy.capture {
                             PosDb.get(appContext).dao().replaceCompanyParties(
                                 scope,
                                 loaded.map { it.toCache(scope) },

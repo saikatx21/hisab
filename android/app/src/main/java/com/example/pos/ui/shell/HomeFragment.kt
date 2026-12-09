@@ -170,7 +170,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             try {
                 val context = requireContext().applicationContext
                 if (cacheScope != null && PosApi.signedIn && PosApi.isAdmin) {
-                    val cached = runCatching {
+                    val cached = SuspendFallbackPolicy.capture {
                         withContext(Dispatchers.IO) {
                             val dao = PosDb.get(context).dao()
                             CachedHomeData(
@@ -221,7 +221,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             if (!PosApi.signedIn || !PosApi.isAdmin) null
                             else PosApi.fetchReport(supplierBalancePath)
                         }
-                        val queue = runCatching {
+                        val queue = SuspendFallbackPolicy.capture {
                             PosDb.switchCatalogScope(context, PosApi.currentCompanyId)
                             val db = PosDb.get(context)
                             db.withTransaction { db.dao().pendingCount() to db.dao().failedCount() }
@@ -231,7 +231,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         val partyRows = partiesRequest.await()
                         val salesRows = sales.await()
                         if (cacheScope != null && PosApi.customerCacheScope == cacheScope) {
-                            runCatching {
+                            SuspendFallbackPolicy.capture {
                                 val db = PosDb.get(context)
                                 partyRows?.let { rows ->
                                     db.dao().replaceCompanyParties(cacheScope, rows.map { it.toCache(cacheScope) })
