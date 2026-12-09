@@ -4,7 +4,7 @@ import java.util.Locale
 import android.widget.TextView
 
 private val titleCaseAcronyms = setOf(
-    "API", "CGST", "CR", "CSV", "DD", "DR", "FA", "FIFO", "GST", "GSTIN",
+    "API", "CGST", "CR", "CSV", "DD", "DR", "FA", "FIFO", "GST", "GSTIN", "LLP",
     "GSTR", "HTTPS", "HSN", "ID", "IGST", "INV", "ITC", "JSON", "KGP", "MM",
     "OTP", "PDF", "PIN", "PNL", "POS", "QR", "SAC", "SGST", "TCS", "TDS",
     "UI", "UPI", "URL", "VPA", "VST", "WIP", "XLS", "XLSX", "FY", "YY", "YYYY",

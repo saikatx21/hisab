@@ -32,6 +32,11 @@ class DisplayTextTest {
     }
 
     @Test
+    fun limited_liability_partnership_remains_an_acronym() {
+        assertEquals("Business LLP", displayName("business llp"))
+    }
+
+    @Test
     fun names_and_words_with_digits_are_normalized_safely() {
         assertEquals("Saikat Das CSF-64", displayName("SAIKAT DAS CSF-64"))
     }

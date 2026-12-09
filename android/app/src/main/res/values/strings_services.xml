@@ -2,7 +2,7 @@
 <resources>
     <string name="more_section_services">Services</string>
     <string name="services_title">Service Workspace</string>
-    <string name="services_subtitle">Service master, projects and time capture — read-only from the ledger.</string>
+    <string name="services_subtitle">Service Master, Projects And Time Capture — Read-Only From The Ledger.</string>
 
     <string name="services_section_access">Access</string>
     <string name="services_section_catalogue">On This Device</string>
@@ -12,27 +12,27 @@
     <string name="services_section_timesheets">Timesheets</string>
 
     <string name="services_connection_title">Connect The Service Workspace</string>
-    <string name="services_connection_body">This build has no API connection. Cached service items remain visible, but server master data cannot be loaded.</string>
+    <string name="services_connection_body">This Build Has No API Connection. Cached Service Items Remain Visible, But Server Master Data Cannot Be Loaded.</string>
     <string name="services_connected_title">Service Workspace Connected</string>
-    <string name="services_connected_body">Server data is read-only here. Billing, WIP and revenue recognition remain controlled by their own posting workflows.</string>
-    <string name="services_loading">Loading service data…</string>
+    <string name="services_connected_body">Server Data Is Read-Only Here. Billing, WIP And Revenue Recognition Remain Controlled By Their Own Posting Workflows.</string>
+    <string name="services_loading">Loading Service Data…</string>
     <string name="services_cache_failed_title">Device Cache Unavailable</string>
-    <string name="services_cache_failed_body">The saved catalogue could not be read. Reopen this screen to try again; no records were changed.</string>
+    <string name="services_cache_failed_body">The Saved Catalogue Could Not Be Read. Reopen This Screen To Try Again; No Records Were Changed.</string>
     <string name="services_cache_empty_title">No Cached Services</string>
-    <string name="services_cache_empty_body">Refresh the catalogue from the Stock screen to save service items on this device.</string>
-    <string name="services_cache_item_subtitle">%1$s · saved price %2$s</string>
+    <string name="services_cache_empty_body">Refresh The Catalogue From The Stock Screen To Save Service Items On This Device.</string>
+    <string name="services_cache_item_subtitle">%1$s · Saved Price %2$s</string>
     <string name="services_load_failed_title">Could Not Load This Section</string>
-    <string name="services_load_failed_body">The server did not return this list. Check the connection or the service read permission; no accounting entry was created.</string>
+    <string name="services_load_failed_body">The Server Did Not Return This List. Check The Connection Or The Service Read Permission; No Accounting Entry Was Created.</string>
     <string name="services_server_empty_title">No Service Items Yet</string>
-    <string name="services_server_empty_body">Create a service item in the secured master-data workflow before adding rate cards or timesheets.</string>
+    <string name="services_server_empty_body">Create A Service Item In The Secured Master-Data Workflow Before Adding Rate Cards Or Timesheets.</string>
     <string name="services_basis_unassigned">Basis Not Set</string>
     <string name="services_default_tier">Default Tier</string>
     <string name="services_rate_cards_empty_title">No Rate Cards Yet</string>
-    <string name="services_rate_cards_empty_body">Date-effective service rates will appear here once they are configured.</string>
+    <string name="services_rate_cards_empty_body">Date-Effective Service Rates Will Appear Here Once They Are Configured.</string>
     <string name="services_projects_empty_title">No Projects Yet</string>
-    <string name="services_projects_empty_body">Projects and engagement budgets will appear here after they are captured.</string>
+    <string name="services_projects_empty_body">Projects And Engagement Budgets Will Appear Here After They Are Captured.</string>
     <string name="services_timesheets_empty_title">No Timesheets Yet</string>
-    <string name="services_timesheets_empty_body">Logged billable and non-billable time will appear here.</string>
+    <string name="services_timesheets_empty_body">Logged Billable And Non-Billable Time Will Appear Here.</string>
     <string name="services_budget_not_set">Budget Not Set</string>
     <string name="services_billable">Billable</string>
     <string name="services_non_billable">Non-Billable</string>
