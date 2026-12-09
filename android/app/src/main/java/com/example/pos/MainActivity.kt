@@ -329,7 +329,7 @@ class MainActivity : AppCompatActivity() {
                         .setTitle(R.string.pos_quantity_for_next_item)
                         .setView(input)
                         .setNegativeButton(R.string.close, null)
-                        .setPositiveButton("Apply", null)
+                        .setPositiveButton(R.string.action_apply, null)
                         .create()
                     dialog.setOnShowListener {
                         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -727,7 +727,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.pos_clear_sale_title)
             .setMessage(R.string.pos_clear_sale_message)
             .setNegativeButton(R.string.close, null)
-            .setPositiveButton("Clear") { _, _ ->
+            .setPositiveButton(R.string.action_clear) { _, _ ->
                 cart.clear()
                 splitPayments = emptyList()
                 pendingUpiClientRef = null
@@ -1202,8 +1202,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.pos_cheque_dialog_title)
             .setMessage(R.string.pos_cheque_secure_hint)
             .setView(form)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Continue", null)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.action_continue, null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -1302,8 +1302,8 @@ class MainActivity : AppCompatActivity() {
         .setTitle(getString(R.string.pos_split_payment_title, formatMoney(total)))
         .setMessage(R.string.pos_split_payment_message)
             .setView(scroll)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Apply", null)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.action_apply, null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

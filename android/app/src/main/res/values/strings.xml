@@ -45,6 +45,9 @@
     <string name="theme_dialog_title">Display Theme</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
+    <string name="action_apply">Apply</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_continue">Continue</string>
     <string name="theme_button_content_description">Change Display Theme</string>
     <string name="search_content_description">Search Catalog Or Scan A Code</string>
     <string name="scan_barcode_action">Scan A Barcode</string>
