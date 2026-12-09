@@ -4397,7 +4397,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             } else {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.firm_switch_dialog_title)
-                    .setMessage(getString(R.string.firm_switch_failed, "server rejected the switch"))
+                    .setMessage(getString(R.string.firm_switch_failed, "Server Rejected The Switch"))
                     .setPositiveButton(R.string.close, null)
                     .show()
             }
