@@ -33,7 +33,7 @@ jobs:
   verify:
     name: Android tests and debug build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -54,6 +54,11 @@ jobs:
           # Persist the Gradle build cache + dependencies across runs. Write the
           # cache only from the branch builds (not PRs) so forks cannot poison it.
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+
+      - name: Give Gradle Android CI a larger heap
+        run: |
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 -XX:+HeapDumpOnOutOfMemoryError' > "$HOME/.gradle/gradle.properties"
 
       - name: Install required Android SDK packages
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
@@ -90,7 +95,7 @@ jobs:
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
           gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug \
-            --no-daemon --build-cache --stacktrace --info --console=plain \
+            --no-daemon --build-cache --stacktrace --console=plain \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
 
@@ -101,8 +106,8 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:testDebugUnitTest :app:assembleRelease \
-            --no-daemon --build-cache --stacktrace --info --console=plain \
+          gradle :app:testDebugUnitTest :app:lintDebug :app:assembleRelease \
+            --no-daemon --build-cache --stacktrace --console=plain \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
 
