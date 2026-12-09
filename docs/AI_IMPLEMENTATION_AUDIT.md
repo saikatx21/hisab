@@ -136,7 +136,7 @@ F-97 Business Order Register follow-up: a thrown order-list read now reaches the
 
 F-97 non-admin Company Details follow-up: thrown profile reads now reach the existing unavailable message and same-session Retry action; lifecycle cancellation propagates through `SuspendFallbackPolicy`. Android unit tests and signed Release assembly passed in run 48383133278.
 
-F-97 admin Business Profile follow-up: a thrown business-card profile read now renders the existing unavailable card and Retry control; lifecycle cancellation propagates through `SuspendFallbackPolicy`. Android CI is pending.
+F-97 admin Business Profile follow-up: a thrown business-card profile read now renders the existing unavailable card and Retry control; lifecycle cancellation propagates through `SuspendFallbackPolicy`. Android unit tests and signed Release assembly passed in run 48384154121.
 
 F-97 Party Network action follow-up: thrown revoke/create/accept errors now reach existing failure feedback and coroutine cancellation propagates. No write is automatically retried, avoiding duplicate invitations if the response was lost. Android unit tests and signed Release assembly passed in run 48380151257.
 
