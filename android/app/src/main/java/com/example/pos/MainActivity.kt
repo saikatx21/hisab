@@ -49,6 +49,7 @@ import com.example.pos.payment.validSplitPayments
 import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.SyncWorker
 import com.example.pos.sync.catalogRefreshFailure
+import com.example.pos.sync.QueueSaveFailurePolicy
 import com.example.pos.sync.QueueRecoveryAction
 import com.example.pos.sync.failedSalesAction
 import com.example.pos.stock.StockQuantityPolicy
@@ -882,9 +883,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 pendingChequeDetails = null
             } catch (e: Exception) {
+                val message = QueueSaveFailurePolicy.userMessage(e, getString(R.string.pos_sale_rejected))
                 b.charge.isEnabled = true
                 b.charge.setText(R.string.pos_charge_sale)
-                showSaleFeedback(e.message ?: getString(R.string.pos_sale_rejected), isError = true)
+                showSaleFeedback(message, isError = true)
                 return@launch
             }
 
