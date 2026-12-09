@@ -212,7 +212,7 @@
     <string name="books_group_bank">Bank</string>
     <string name="books_group_loans_assets">Loans &amp; Assets</string>
     <string name="books_pinned_reports">Pinned Reports</string>
-    <string name="books_pin_report">PIN Report</string>
+    <string name="books_pin_report">Pin Report</string>
     <string name="books_unpin_report">Unpin Report</string>
 
     <string name="home_search_hint">Search Items Or Parties</string>
@@ -560,8 +560,8 @@
     <string name="home_device_scope">Device-Local Information Only. Company Sales, Collections And Cash Balances Require Ledger Reports.</string>
     <string name="home_sync_checking">Checking Local Sales Queue…</string>
     <string name="home_sync_clear">Sales Queue · All Recorded Or Empty</string>
-    <string name="home_sync_pending">%1$d Sale(S) Saved · Waiting To Sync</string>
-    <string name="home_sync_rejected">%1$d Rejected Sale(S) · Not Recorded</string>
+    <string name="home_sync_pending">%1$d Sale(s) Saved · Waiting To Sync</string>
+    <string name="home_sync_rejected">%1$d Rejected Sale(s) · Not Recorded</string>
     <string name="home_sync_error">Could Not Read Local Sales Status · Open Queue</string>
     <string name="home_sell_title">Start A Sale</string>
     <string name="home_sell_hint">Find Items And Charge A Customer</string>
