@@ -134,6 +134,8 @@ F-97 Loan report follow-up: thrown exceptions from the loan directory and initia
 
 F-97 Business Order Register follow-up: a thrown order-list read now reaches the existing unavailable state and Retry action through the cancellation-safe order-read policy; lifecycle cancellation propagates. Android unit tests and signed Release assembly passed in run 48382021921.
 
+F-97 non-admin Company Details follow-up: thrown profile reads now reach the existing unavailable message and same-session Retry action; lifecycle cancellation propagates through `SuspendFallbackPolicy`. Android CI is pending.
+
 F-97 Party Network action follow-up: thrown revoke/create/accept errors now reach existing failure feedback and coroutine cancellation propagates. No write is automatically retried, avoiding duplicate invitations if the response was lost. Android unit tests and signed Release assembly passed in run 48380151257.
 
 F-97 follow-up: the item detail godown selector now rejects its location snapshot and selection callbacks after the company or login session changes. Failed location snapshots and failed all-godowns detail reads expose a Retry action. `ItemDetailsPolicyTest` covers matching, changed, missing and blank company/session scope. Android verification run `48274379109` passed on `a33528d`. F-97 remains Partial pending the broader list and background-sync audit.

@@ -1504,7 +1504,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setText(R.string.close)
                 dialog.setMessage(getString(R.string.company_loading))
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val profile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+                    val profile = SuspendFallbackPolicy.capture {
+                        withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+                    }.getOrNull()
                     if (!isAdded || !dialog.isShowing || request != requestGeneration) return@launch
                     val currentSession = expectedSession == PosApi.customerLookupSessionId
                     if (profile == null || !currentSession) {
