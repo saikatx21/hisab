@@ -130,7 +130,7 @@ F-97 cache fallback follow-up: suspend cache reads and writes in Home, Dashboard
 
 F-97 party-import follow-up (2026-12-09): the best-effort Room customer-cache refresh now preserves coroutine cancellation while continuing to ignore ordinary cache-write failures. `SuspendFallbackPolicyTest` covers the shared cancellation behavior; Android run `48355080712` passed.
 
-F-97 bill-fetch cancellation (2026-12-09): till and shell print/share now use an asynchronous OkHttp request whose underlying call is cancelled with the lifecycle coroutine. Ordinary request failures retain the unavailable-bill feedback. `CancellableRequestAwaiterTest` covers success, failure and cancellation; Android CI verification is pending.
+F-97 bill-fetch cancellation (2026-12-09): till and shell print/share now use an asynchronous OkHttp request whose underlying call is cancelled with the lifecycle coroutine. Ordinary request failures retain the unavailable-bill feedback. `CancellableRequestAwaiterTest` covers success, failure and cancellation; Android run `48359019280` passed unit tests and signed Release assembly.
 
 F-95 follow-up: the latest short-label scan corrected the printer options to `58mm`/`80mm` and the sign-in hint to `6-Digit Code`. The cheque register loading/error/empty titles, register heading, pending action, clearance date/action/success, cheque dialog title, company-restore subtitle/loading/success, and invoice-numbering retry action now use Title Case. A Kotlin UI scan found no hardcoded copy beyond the brand mark and generated quantity text; the resource-label scan flagged only dynamic placeholders and full-sentence messages after the retry correction. The resource XML parses. The app-wide static/dynamic wording audit remains open.
 
