@@ -2077,7 +2077,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
             dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).isEnabled = false
             viewLifecycleOwner.lifecycleScope.launch {
-                val loaded = withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+                val loaded = SuspendFallbackPolicy.capture {
+                    withContext(Dispatchers.IO) { PosApi.fetchBusinessCardProfile() }
+                }.getOrNull()
                 if (!isAdded || !dialog.isShowing || request != profileLoadGeneration) return@launch
                 profile = loaded
                 showGstin.isChecked = profile?.showGstin == true
