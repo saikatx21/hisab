@@ -1295,7 +1295,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }), R.style.TextAppearance_Hisab_Label)
         middle.addView(kind, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         middle.addView(text(
-            if (txn.mode.isBlank()) "" else getString(R.string.home_payment_mode, displayName(txn.mode)),
+            if (txn.mode.isBlank() || txn.kind == "credit_note") "" else getString(R.string.home_payment_mode, displayName(txn.mode)),
             R.style.TextAppearance_Hisab_Label,
         ))
         content.addView(middle)
@@ -1325,6 +1325,17 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     )
                     null -> getString(R.string.home_transaction_credit_sale)
                 }
+            }
+            content.addView(text(label, R.style.TextAppearance_Hisab_Label).apply {
+                setPadding(0, 0, 0, dp(6))
+            })
+        }
+        HomeTransactionActionPolicy.creditNoteRefundStatus(txn.kind, txn.mode)?.let { status ->
+            val label = when (status) {
+                HomeTransactionActionPolicy.CreditNoteRefundStatus.CREDITED_TO_PARTY ->
+                    getString(R.string.home_credit_note_credited_to_party)
+                HomeTransactionActionPolicy.CreditNoteRefundStatus.REFUNDED ->
+                    getString(R.string.home_credit_note_refunded_via, displayName(txn.mode))
             }
             content.addView(text(label, R.style.TextAppearance_Hisab_Label).apply {
                 setPadding(0, 0, 0, dp(6))

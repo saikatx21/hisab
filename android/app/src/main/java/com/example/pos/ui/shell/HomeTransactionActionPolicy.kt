@@ -8,6 +8,16 @@ internal object HomeTransactionActionPolicy {
     enum class SaleOrderStatus { OPEN }
     enum class PaymentStatus { PAYIN_USED, PAYIN_UNUSED, PAYIN_PARTIAL, PAYOUT_USED, PAYOUT_UNUSED, PAYOUT_PARTIAL }
     enum class PurchaseStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID }
+    enum class CreditNoteRefundStatus { CREDITED_TO_PARTY, REFUNDED }
+
+    fun creditNoteRefundStatus(kind: String, refundMode: String?): CreditNoteRefundStatus? {
+        if (kind != "credit_note") return null
+        return when (refundMode) {
+            "credit" -> CreditNoteRefundStatus.CREDITED_TO_PARTY
+            "cash", "bank", "card", "upi", "cheque" -> CreditNoteRefundStatus.REFUNDED
+            else -> null
+        }
+    }
 
     fun saleOrderStatus(kind: String, status: String?): SaleOrderStatus? =
         if (kind == "sale_order" && status == "open") SaleOrderStatus.OPEN else null

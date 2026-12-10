@@ -16,6 +16,23 @@ class HomeTransactionActionPolicyTest {
     }
 
     @Test
+    fun creditNoteCardStatusUsesOnlyItsSavedRefundMode() {
+        assertEquals(
+            HomeTransactionActionPolicy.CreditNoteRefundStatus.CREDITED_TO_PARTY,
+            HomeTransactionActionPolicy.creditNoteRefundStatus("credit_note", "credit"),
+        )
+        listOf("cash", "bank", "card", "upi", "cheque").forEach { mode ->
+            assertEquals(
+                HomeTransactionActionPolicy.CreditNoteRefundStatus.REFUNDED,
+                HomeTransactionActionPolicy.creditNoteRefundStatus("credit_note", mode),
+            )
+        }
+        assertEquals(null, HomeTransactionActionPolicy.creditNoteRefundStatus("sale", "cash"))
+        assertEquals(null, HomeTransactionActionPolicy.creditNoteRefundStatus("credit_note", "unknown"))
+        assertEquals(null, HomeTransactionActionPolicy.creditNoteRefundStatus("credit_note", null))
+    }
+
+    @Test
     fun invoiceStatusRequiresAValidServerBalance() {
         assertEquals(HomeTransactionActionPolicy.InvoiceStatus.PAID, HomeTransactionActionPolicy.invoiceStatus(0L, "paid"))
         assertEquals(HomeTransactionActionPolicy.InvoiceStatus.CREDITED, HomeTransactionActionPolicy.invoiceStatus(0L, "credited"))
