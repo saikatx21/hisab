@@ -1,3 +1,4 @@
+- F-95 dynamic display follow-up: company profile legal-name heading and the saved default-location name on Item Details now use `displayName()`. The audit still preserves exact party/item master names and remains open for dynamic status/error copy. `git diff --check` and Android CI verification pending.
 - F-95 cheque bank-name input (commit 74c7b0c): apply the shared Title Case-on-blur formatter and preserve common Indian bank acronyms (SBI, HDFC, ICICI, IDFC, RBI); added a formatter regression test. This closes the cheque bank-name input gap only; the app-wide F-95 copy audit remains open. `git diff --check` passed; Android CI run 48506951852 passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload.
 # POS Hybrid — Development Progress Tracker
 

@@ -1798,7 +1798,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             retryProfile.visibility = View.GONE
             val name = displayName(data.legalName.ifBlank { "Unnamed company" })
-            title.text = name
+                title.text = displayName(name)
             logo.text = name.firstOrNull()?.uppercaseChar()?.toString() ?: "H"
             code.text = data.companyCode?.let { getString(R.string.company_code_label, it) }.orEmpty()
             companyCodeValue.text = data.companyCode?.takeIf(String::isNotBlank)

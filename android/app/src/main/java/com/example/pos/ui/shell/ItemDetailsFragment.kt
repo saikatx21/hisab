@@ -307,7 +307,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 } else {
                     "${saved.optLong("minimum_stock_qty")} ${displayName(unit)}"
                 }
-                location.text = saved.optString("item_location")
+        location.text = displayName(saved.optString("item_location"))
                     .takeUnless { saved.isNull("item_location") || it.isBlank() }
                     ?.let(::displayName)
                     ?: getString(R.string.item_details_not_set)
