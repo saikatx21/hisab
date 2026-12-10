@@ -296,9 +296,9 @@ export async function reportPartyBalances(db, options = {}) {
   }
 
   // Match partyLedger(): natural receivables/payables increase from customer
-  // invoices and correctly directed opening balances, and reduce by receipts
-  // or supplier payments. Inactive parties remain here so outstanding balances
-  // never disappear when a master is deactivated.
+  // invoices and correctly directed opening balances, and reduce by receipts,
+  // supplier payments, and credit notes posted to Sundry Debtors. Inactive
+  // parties remain here so balances never disappear when a master is deactivated.
   const { results } = await db.prepare(`
     WITH movements AS (
       SELECT id AS party_id,
@@ -315,6 +315,11 @@ export async function reportPartyBalances(db, options = {}) {
       FROM party_invoices
       WHERE company_id = ?
       UNION ALL
+      SELECT s.party_id, -cn.total_paise
+      FROM credit_notes cn
+      JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id
+      WHERE cn.company_id = ? AND s.company_id = ? AND cn.refund_mode = 'credit'
+      UNION ALL
       SELECT party_id, -amount_paise
       FROM party_transactions
       WHERE company_id = ?
@@ -330,7 +335,7 @@ export async function reportPartyBalances(db, options = {}) {
     WHERE p.company_id = ? AND p.party_type = ?
       AND COALESCE(b.outstanding_paise, 0) != 0
     ORDER BY ABS(COALESCE(b.outstanding_paise, 0)) DESC, p.name COLLATE NOCASE, p.id
-  `).bind(companyId, companyId, companyId, companyId, partyType).all();
+  `).bind(companyId, companyId, companyId, companyId, companyId, companyId, partyType).all();
 
   return { party_type: partyType, parties: results };
 }

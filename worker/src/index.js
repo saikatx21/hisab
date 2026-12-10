@@ -5303,6 +5303,16 @@ async function partyLedger(id, url, env) {
       ORDER BY invoice_date ASC, id ASC`
   ).bind(companyId, numeric).all();
 
+  // A credit note posted to Sundry Debtors reduces the customer's sub-ledger
+  // balance. Cash/bank refunds do not settle the receivable and are excluded.
+  const { results: creditNotes } = await env.DB.prepare(
+    `SELECT cn.total_paise, cn.note_date, cn.client_ref, cn.sale_ref
+       FROM credit_notes cn
+       JOIN sales s ON s.client_ref = cn.sale_ref AND s.company_id = cn.company_id
+      WHERE cn.company_id = ? AND s.party_id = ? AND cn.refund_mode = 'credit'
+      ORDER BY cn.note_date ASC, cn.client_ref ASC`
+  ).bind(companyId, numeric).all();
+
   const isCustomer = party.party_type === 'customer';
 
   // Build one chronological list of movements. "+amount" increases the party's
@@ -5334,7 +5344,19 @@ async function partyLedger(id, url, env) {
       narration: `Credit sale ${inv.sale_ref}`,
     });
   }
-  // Receipts (from a customer) and payments (to a supplier) reduce outstanding.
+  for (const note of creditNotes) {
+    movements.push({
+      type: 'credit_note',
+      date: note.note_date,
+      amount_paise: note.total_paise,
+      delta: -note.total_paise,
+      sale_ref: note.sale_ref,
+      client_ref: note.client_ref,
+      narration: `Credit note ${note.client_ref}`,
+    });
+  }
+  // Receipts, supplier payments, and debtor-crediting credit notes reduce the
+  // natural outstanding balance.
   for (const t of txns) {
     movements.push({
       type: t.kind,

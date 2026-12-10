@@ -367,6 +367,40 @@ test('a receipt settles the oldest invoice first and aging reflects each date', 
   assert.equal(led.aging['90_plus'], 0);
 });
 
+test('a credit note refunded as credit reduces the linked customer balance in ledger and report', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  await creditSale(f, id, { client_ref: 'SALE-CN-BAL001', business_date: '2026-04-10' });
+  const invoice = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-CN-BAL001');
+  const refundPaise = Math.floor(invoice.amount_paise / 2);
+  f.sqlite.prepare(
+    `INSERT INTO credit_notes (client_ref, sale_ref, original_invoice_date, note_date, registration,
+                               stock_return_mode, refund_mode, total_paise, company_id)
+     VALUES ('CN-CREDIT-BAL001', 'SALE-CN-BAL001', '2026-04-10', '2026-04-15', 'unregistered', 'none',
+             'credit', ?, 'default')`,
+  ).run(refundPaise);
+  f.sqlite.prepare(
+    `INSERT INTO credit_notes (client_ref, sale_ref, original_invoice_date, note_date, registration,
+                               stock_return_mode, refund_mode, total_paise, company_id)
+     VALUES ('CN-CASH-BAL001', 'SALE-CN-BAL001', '2026-04-10', '2026-04-16', 'unregistered', 'none',
+             'cash', 25, 'default')`,
+  ).run();
+  f.sqlite.prepare(
+    `INSERT INTO credit_notes (client_ref, sale_ref, original_invoice_date, note_date, registration,
+                               stock_return_mode, refund_mode, total_paise, company_id)
+     VALUES ('CN-FOREIGN-BAL01', 'SALE-CN-BAL001', '2026-04-10', '2026-04-16', 'unregistered', 'none',
+             'credit', ?, 'another-company')`,
+  ).run(refundPaise);
+
+  const ledger = await (await f.call(`/parties/${id}/ledger?as_of=2026-04-20`)).json();
+  assert.equal(ledger.outstanding_paise, invoice.amount_paise - refundPaise);
+  assert.equal(ledger.entries.find(entry => entry.type === 'credit_note')?.amount_paise, refundPaise);
+
+  const report = await (await f.call('/reports/party-balances?party_type=customer')).json();
+  assert.equal(report.parties.find(row => row.id === id)?.outstanding_paise, invoice.amount_paise - refundPaise);
+});
+
 test('an unpaid old invoice ages into 90_plus', async t => {
   const f = fixture(t);
   await makeParty(f);
