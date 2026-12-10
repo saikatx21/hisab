@@ -9,6 +9,47 @@ internal object HomeTransactionActionPolicy {
     enum class PaymentStatus { PAYIN_USED, PAYIN_UNUSED, PAYIN_PARTIAL, PAYOUT_USED, PAYOUT_UNUSED, PAYOUT_PARTIAL }
     enum class PurchaseStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID }
     enum class CreditNoteRefundStatus { CREDITED_TO_PARTY, REFUNDED }
+    enum class AmountLabel { BALANCE, UNUSED }
+    data class AmountSummary(val label: AmountLabel, val amountPaise: Long)
+
+    fun transactionAmountSummary(
+        kind: String,
+        paymentMode: String,
+        outstandingPaise: Long?,
+        savedInvoiceStatus: String?,
+        savedPurchaseStatus: String?,
+        savedPaymentStatus: String?,
+    ): AmountSummary? {
+        fun savedAmount(label: AmountLabel) = outstandingPaise
+            ?.takeIf { it >= 0L }
+            ?.let { AmountSummary(label, it) }
+
+        return when (kind) {
+            "sale" -> when (settlementStatus(kind, paymentMode)) {
+                SettlementStatus.PAID_AT_SALE -> AmountSummary(AmountLabel.BALANCE, 0L)
+                SettlementStatus.CREDIT_SALE -> when (invoiceStatus(outstandingPaise, savedInvoiceStatus)) {
+                    InvoiceStatus.PAID, InvoiceStatus.CREDITED -> AmountSummary(AmountLabel.BALANCE, 0L)
+                    InvoiceStatus.PARTIAL, InvoiceStatus.PARTIAL_CREDIT,
+                    InvoiceStatus.UNPAID, InvoiceStatus.OUTSTANDING -> savedAmount(AmountLabel.BALANCE)
+                    null -> null
+                }
+                null -> null
+            }
+            "purchase" -> when (purchaseStatus(kind, savedPurchaseStatus, paymentMode)) {
+                PurchaseStatus.PAID, PurchaseStatus.CREDITED -> AmountSummary(AmountLabel.BALANCE, 0L)
+                PurchaseStatus.PARTIAL, PurchaseStatus.PARTIAL_CREDIT, PurchaseStatus.UNPAID ->
+                    savedAmount(AmountLabel.BALANCE)
+                null -> null
+            }
+            "payin", "payout" -> when (paymentStatus(kind, savedPaymentStatus)) {
+                PaymentStatus.PAYIN_USED, PaymentStatus.PAYOUT_USED -> AmountSummary(AmountLabel.UNUSED, 0L)
+                PaymentStatus.PAYIN_UNUSED, PaymentStatus.PAYIN_PARTIAL,
+                PaymentStatus.PAYOUT_UNUSED, PaymentStatus.PAYOUT_PARTIAL -> savedAmount(AmountLabel.UNUSED)
+                null -> null
+            }
+            else -> null
+        }
+    }
 
     fun creditNoteRefundStatus(kind: String, refundMode: String?): CreditNoteRefundStatus? {
         if (kind != "credit_note") return null

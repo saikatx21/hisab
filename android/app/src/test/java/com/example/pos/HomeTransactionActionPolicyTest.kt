@@ -118,4 +118,55 @@ class HomeTransactionActionPolicyTest {
             HomeTransactionActionPolicy.actions("purchase", null, hasParty = false),
         )
     }
+
+    @Test
+    fun transactionAmountSummaryShowsOnlyKnownBalancesAndUnusedAmounts() {
+        val paidCashSale = HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "sale", paymentMode = "cash", outstandingPaise = null,
+            savedInvoiceStatus = null, savedPurchaseStatus = null, savedPaymentStatus = null,
+        )
+        assertEquals(HomeTransactionActionPolicy.AmountLabel.BALANCE, paidCashSale?.label)
+        assertEquals(0L, paidCashSale?.amountPaise)
+
+        val creditSale = HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "sale", paymentMode = "credit", outstandingPaise = 1250L,
+            savedInvoiceStatus = "unpaid", savedPurchaseStatus = null, savedPaymentStatus = null,
+        )
+        assertEquals(HomeTransactionActionPolicy.AmountLabel.BALANCE, creditSale?.label)
+        assertEquals(1250L, creditSale?.amountPaise)
+        assertEquals(null, HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "sale", paymentMode = "credit", outstandingPaise = null,
+            savedInvoiceStatus = "unpaid", savedPurchaseStatus = null, savedPaymentStatus = null,
+        ))
+
+        val paidPurchase = HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "purchase", paymentMode = "credit", outstandingPaise = null,
+            savedInvoiceStatus = null, savedPurchaseStatus = "paid", savedPaymentStatus = null,
+        )
+        assertEquals(HomeTransactionActionPolicy.AmountLabel.BALANCE, paidPurchase?.label)
+        assertEquals(0L, paidPurchase?.amountPaise)
+        assertEquals(null, HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "purchase", paymentMode = "credit", outstandingPaise = null,
+            savedInvoiceStatus = null, savedPurchaseStatus = "unpaid", savedPaymentStatus = null,
+        ))
+
+        val unusedPayin = HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "payin", paymentMode = "cash", outstandingPaise = 450L,
+            savedInvoiceStatus = null, savedPurchaseStatus = null, savedPaymentStatus = "unused",
+        )
+        assertEquals(HomeTransactionActionPolicy.AmountLabel.UNUSED, unusedPayin?.label)
+        assertEquals(450L, unusedPayin?.amountPaise)
+        val usedPayout = HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "payout", paymentMode = "cash", outstandingPaise = null,
+            savedInvoiceStatus = null, savedPurchaseStatus = null, savedPaymentStatus = "used",
+        )
+        assertEquals(0L, usedPayout?.amountPaise)
+
+        listOf("sale_order", "credit_note").forEach { kind ->
+            assertEquals(null, HomeTransactionActionPolicy.transactionAmountSummary(
+                kind = kind, paymentMode = "credit", outstandingPaise = 500L,
+                savedInvoiceStatus = "unpaid", savedPurchaseStatus = "unpaid", savedPaymentStatus = "unused",
+            ))
+        }
+    }
 }

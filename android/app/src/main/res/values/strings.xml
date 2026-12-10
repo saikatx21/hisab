@@ -313,6 +313,7 @@
     <string name="home_transaction_invoice_partially_credited">Partially Credited · %1$s Due</string>
     <string name="home_transaction_invoice_unpaid">Unpaid · %1$s Due</string>
     <string name="home_transaction_invoice_outstanding">Outstanding · %1$s</string>
+    <string name="home_transaction_unused">Unused</string>
     <string name="home_credit_note_refunded_via">Refunded Via %1$s</string>
     <string name="home_credit_note_credited_to_party">Credited To Party Balance</string>
     <string name="pos_payment_mode_amount_hint">%1$s Amount In ₹</string>

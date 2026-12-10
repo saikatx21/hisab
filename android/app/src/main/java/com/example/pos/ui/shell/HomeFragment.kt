@@ -1386,9 +1386,37 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 setPadding(0, 0, 0, dp(6))
             })
         }
-        val total = text(money(txn.totalPaise), R.style.TextAppearance_Hisab_Title)
-        total.gravity = Gravity.END
-        content.addView(total)
+        fun amountRow(label: String, amountPaise: Long, emphasized: Boolean) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(text(label, R.style.TextAppearance_Hisab_Label), LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                1f,
+            ))
+            row.addView(text(
+                money(amountPaise),
+                if (emphasized) R.style.TextAppearance_Hisab_Title else R.style.TextAppearance_Hisab_Label,
+            ))
+            content.addView(row)
+        }
+        amountRow(getString(R.string.report_total), txn.totalPaise, emphasized = true)
+        HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = txn.kind,
+            paymentMode = txn.mode,
+            outstandingPaise = txn.outstandingPaise,
+            savedInvoiceStatus = txn.invoiceStatus,
+            savedPurchaseStatus = txn.purchaseStatus,
+            savedPaymentStatus = txn.paymentStatus,
+        )?.let { summary ->
+            val label = when (summary.label) {
+                HomeTransactionActionPolicy.AmountLabel.BALANCE -> getString(R.string.report_balance)
+                HomeTransactionActionPolicy.AmountLabel.UNUSED -> getString(R.string.home_transaction_unused)
+            }
+            amountRow(label, summary.amountPaise, emphasized = false)
+        }
         val actions = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
