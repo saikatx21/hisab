@@ -3,7 +3,7 @@
 **Status:** Active — the user resumed this goal on 2026-12-07. Continue implementation and keep the 66-ID audit open until all supported features and shortcuts are implemented and re-verified.
 **Updated:** 2026-12-10
 
-- **Latest checkpoint (2026-12-10, HEAD 2b0a252):** F-97 UPI settings now show Retry after failed initial reads and prevent saving until settings load succeeds. Android CI #255 passed after fixing a missing `PosApi` test import; unit tests and signed Release checks passed. This branch remains at 35 Exists / 30 Partial / 1 Missing across 66 IDs; F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic reminder delivery are deferred.
+- **Latest checkpoint (2026-12-10, HEAD 517d64a):** F-95 server-owned authentication and company-delete errors now use readable Title Case, including underscore-separated API tokens; party/item names and import details remain unchanged. Regression tests pass in Android CI #256 with signed Release verification. The prior F-97 UPI settings Retry fix is also verified by CI #255. This branch remains at 35 Exists / 30 Partial / 1 Missing across 66 IDs; F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic reminder delivery are deferred.
 **Branch:** feat/p6-secure-onboarding (never push to main, master, or production).
 
 ## Current session status — authoritative (2026-12-10)
@@ -41,11 +41,11 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 #### Current work in progress
 
 - **F-95 Title Case:** resource and dialog-label changes are verified in runs 48391678981, 48396766230, 48397920151, and 48506951852. Common bank acronyms remain uppercase in cheque bank-name input. Commit 12c403a formats fixed server-owned sign-in/signup/verification errors at five UI surfaces; run 48511342809 (#251) passed tests and signed Release verification. F-95 remains Partial while the rest of dynamic error/status copy and user-data boundaries receive review; party/item master names must preserve saved spelling.
-- **F-97 recovery/scope audit:** More company profile/contact reads recover independently and discard stale company/session responses (CI #252); the null-profile retry edge case passed CI #253; UPI settings Retry passed CI #255. Party directory, Global Search, Party Details, balance drilldown, Item Details, Books refresh/profile, cheque register/clearance, bank account list/history, and stock CSV export slices are implemented and have passing recorded Android CI runs. The overall F-97 row remains Partial until every list surface is audited and verified on device.
+- **F-97 recovery/scope audit:** More company profile/contact reads recover independently and discard stale company/session responses (CI #252); the null-profile retry edge case passed CI #253; UPI settings Retry passed CI #255; server-owned error Title Case passed CI #256. Party directory, Global Search, Party Details, balance drilldown, Item Details, Books refresh/profile, cheque register/clearance, bank account list/history, and stock CSV export slices are implemented and have passing recorded Android CI runs. The overall F-97 row remains Partial until every list surface is audited and verified on device.
 - **F-55 Cheques:** local Worker cheque/ledger/HTTP regression tests pass 40/40; the full Worker suite passes 760/760 locally. Android CI 48508708725 passed unit tests, signed Release assembly, token validation, APK signature validation and artifact upload. Production D1 migrations 0054–0068 are unapplied; runtime verification remains.
 - **F-74 Discount Report:** remains pending CA confirmation of discount and GST taxable-base treatment; no saved discount snapshot exists.
 - **Deferred by user:** F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic SMS/reminder sending.
-- **Overall audit:** 35 Exists, 30 Partial, 1 Missing (66 IDs). Branch feat/p6-secure-onboarding, HEAD 2b0a252, is pushed. No public stable release has been built from these latest commits; CI APKs are verification artifacts.
+- **Overall audit:** 35 Exists, 30 Partial, 1 Missing (66 IDs). Branch feat/p6-secure-onboarding, HEAD 517d64a, is pushed. No public stable release has been built from these latest commits; CI APKs are verification artifacts.
 
 
 ## Handoff for the next AI
