@@ -4,6 +4,15 @@ package com.example.pos.ui.shell
 internal object HomeTransactionActionPolicy {
     enum class Action { OPEN_PARTY, PRINT_BILL, SHARE_BILL, OPEN_SALES_REGISTER }
     enum class SettlementStatus { PAID_AT_SALE, CREDIT_SALE }
+    enum class InvoiceStatus { PAID, CREDITED, OUTSTANDING }
+
+    fun invoiceStatus(outstandingPaise: Long?, serverStatus: String? = null): InvoiceStatus? = when {
+        serverStatus == "credited" -> InvoiceStatus.CREDITED
+        serverStatus == "paid" -> InvoiceStatus.PAID
+        outstandingPaise == null || outstandingPaise < 0L -> null
+        outstandingPaise == 0L -> InvoiceStatus.PAID
+        else -> InvoiceStatus.OUTSTANDING
+    }
 
     fun settlementStatus(kind: String, paymentMode: String): SettlementStatus? {
         if (kind != "sale") return null

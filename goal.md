@@ -8,6 +8,8 @@
 
 ## Current session status — authoritative (2026-12-10)
 
+- **Current implementation slice (2026-12-10):** F-13 now has a company-scoped `/reports/party-invoice-balances` endpoint that applies source-linked credit notes and FIFO receipts, plus Home fetch/cache/render support for Paid or Outstanding statuses. Focused Worker tests 21/21 and full Worker unit suite 762/762 pass. Android CI verification is still needed; local Gradle is unavailable. No D1 migration or journal posting changed.
+
 - **Latest verified Worker fix:** commit `2d5f1b4` includes debtor-crediting credit notes in the customer sub-ledger and party-balance report, excluding cash/bank refund modes. Regression coverage proves report/ledger agreement, company isolation, and refund-mode behavior. Focused tests pass 20/20; full Worker suite passes 761/761. Android CI #258 (`48530136819`) passed unit tests, signed Release assembly, token validation, APK signature validation, and artifact upload. No posting or schema changes.
 - **Latest implementation slice:** F-13 Home transaction cards display `Paid At Sale` from saved non-credit payment modes and `Credit Sale · Receipt Status Unavailable` for credit sales. Commit `fafbf3f`; Android CI #257 (`48526541353`) passed unit tests, signed Release assembly, token validation, APK signature validation, and artifact upload. The feature remains Partial because invoice-level receipt allocation is not available. Local diff and string-ID checks pass; local Android test/build remain unavailable because Java/Gradle are absent.
 

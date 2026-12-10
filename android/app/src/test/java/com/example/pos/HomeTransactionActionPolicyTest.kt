@@ -16,6 +16,15 @@ class HomeTransactionActionPolicyTest {
     }
 
     @Test
+    fun invoiceStatusRequiresAValidServerBalance() {
+        assertEquals(HomeTransactionActionPolicy.InvoiceStatus.PAID, HomeTransactionActionPolicy.invoiceStatus(0L, "paid"))
+        assertEquals(HomeTransactionActionPolicy.InvoiceStatus.CREDITED, HomeTransactionActionPolicy.invoiceStatus(0L, "credited"))
+        assertEquals(HomeTransactionActionPolicy.InvoiceStatus.OUTSTANDING, HomeTransactionActionPolicy.invoiceStatus(1L))
+        assertEquals(null, HomeTransactionActionPolicy.invoiceStatus(null))
+        assertEquals(null, HomeTransactionActionPolicy.invoiceStatus(-1L))
+    }
+
+    @Test
     fun syncedSaleProvidesBillActionsAndPartyNavigation() {
         assertEquals(
             listOf(

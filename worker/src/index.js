@@ -88,7 +88,7 @@ import {
   reportTdsPayableRegister,
   reportTcsReceivableRegister,
   reportFixedAssetRegister,
-  reportPartyBalances, reportPartyTradeSummary, reportPartyProfitability,
+  reportPartyBalances, reportPartyInvoiceBalances, reportPartyTradeSummary, reportPartyProfitability,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
@@ -231,6 +231,7 @@ export default {
         route('/reports/balance-sheet', 'GET', 'reports.view', () => reportResponse(url, env, reportBalanceSheet)) ??
         route('/reports/party-balances', 'GET', 'reports.view', () => reportResponse(url, env,
           (db, options) => reportPartyBalances(db, { ...options, partyType: url.searchParams.get('party_type') }))) ??
+        route('/reports/party-invoice-balances', 'GET', 'reports.view', () => reportResponse(url, env, reportPartyInvoiceBalances)) ??
         route('/reports/sales-register', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesRegister)) ??
         route('/reports/bill-wise-profit', 'GET', 'reports.view', () => reportResponse(url, env, reportBillWiseProfit)) ??
         route('/reports/sales-trend', 'GET', 'reports.view', () => reportResponse(url, env, reportSalesTrend)) ??

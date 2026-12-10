@@ -401,6 +401,58 @@ test('a credit note refunded as credit reduces the linked customer balance in le
   assert.equal(report.parties.find(row => row.id === id)?.outstanding_paise, invoice.amount_paise - refundPaise);
 });
 
+test('party invoice balances apply debtor receipts FIFO and credit notes to their source invoice', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  await creditSale(f, id, { client_ref: 'SALE-OPEN-OLD01', business_date: '2026-04-01' });
+  await creditSale(f, id, { client_ref: 'SALE-OPEN-NEW01', business_date: '2026-04-02' });
+  await creditSale(f, id, { client_ref: 'SALE-OPEN-CRED01', business_date: '2026-04-03' });
+  const oldAmount = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-OPEN-OLD01').amount_paise;
+  const newAmount = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-OPEN-NEW01').amount_paise;
+  const creditedAmount = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-OPEN-CRED01').amount_paise;
+  const notePaise = Math.floor(newAmount / 3);
+  f.sqlite.prepare(
+    `INSERT INTO credit_notes (client_ref, sale_ref, original_invoice_date, note_date, registration,
+                               stock_return_mode, refund_mode, total_paise, company_id)
+     VALUES ('CN-OPEN-NEW01', 'SALE-OPEN-NEW01', '2026-04-02', '2026-04-03', 'unregistered', 'none',
+             'credit', ?, 'default')`,
+  ).run(notePaise);
+  f.sqlite.prepare(
+    `INSERT INTO credit_notes (client_ref, sale_ref, original_invoice_date, note_date, registration,
+                               stock_return_mode, refund_mode, total_paise, company_id)
+     VALUES ('CN-OPEN-CRED01', 'SALE-OPEN-CRED01', '2026-04-03', '2026-04-05', 'unregistered', 'none',
+             'credit', ?, 'default')`,
+  ).run(creditedAmount);
+  await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: oldAmount + 50, client_ref: 'RCPT-OPEN-1', txn_date: '2026-04-04' },
+  });
+  const foreignParty = f.sqlite.prepare(
+    `INSERT INTO parties (company_id, code, name, party_type) VALUES ('other-company', 'REMOTE', 'Remote Party', 'customer')`,
+  ).run().lastInsertRowid;
+  f.sqlite.prepare(
+    `INSERT INTO party_invoices (company_id, party_id, sale_ref, amount_paise, invoice_date)
+     VALUES ('other-company', ?, 'SALE-FOREIGN-01', 9000, '2026-04-05 18:30:00')`,
+  ).run(foreignParty);
+  const response = await f.call('/reports/party-invoice-balances?from=2026-04-01&to=2026-04-30&as_of=2026-04-30');
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.invoices.length, 3, JSON.stringify(result));
+  const rows = Object.fromEntries(result.invoices.map(row => [row.sale_ref, row]));
+  assert.equal(rows['SALE-OPEN-OLD01'].outstanding_paise, 0);
+  assert.equal(rows['SALE-OPEN-OLD01'].status, 'paid');
+  assert.equal(rows['SALE-OPEN-OLD01'].paid_paise, oldAmount);
+  assert.equal(rows['SALE-OPEN-NEW01'].credit_note_paise, notePaise);
+  assert.equal(rows['SALE-OPEN-NEW01'].paid_paise, 50);
+  assert.equal(rows['SALE-OPEN-NEW01'].outstanding_paise, newAmount - notePaise - 50);
+  assert.equal(rows['SALE-OPEN-NEW01'].status, 'partial');
+  assert.equal(rows['SALE-OPEN-CRED01'].outstanding_paise, 0);
+  assert.equal(rows['SALE-OPEN-CRED01'].paid_paise, 0);
+  assert.equal(rows['SALE-OPEN-CRED01'].status, 'credited');
+  assert.equal((await f.call('/reports/party-invoice-balances?from=2026-02-31&to=2026-04-30')).status, 400);
+  assert.equal((await f.call('/reports/party-invoice-balances', { token: TOKEN })).status, 401);
+});
+
 test('an unpaid old invoice ages into 90_plus', async t => {
   const f = fixture(t);
   await makeParty(f);

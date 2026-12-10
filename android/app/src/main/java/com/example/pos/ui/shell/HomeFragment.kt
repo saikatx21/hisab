@@ -56,6 +56,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val date: String,
         val mode: String,
         val totalPaise: Long,
+        val outstandingPaise: Long?,
+        val invoiceStatus: String?,
         val saleRef: String?,
         val partyId: Int?,
         val partyName: String?,
@@ -161,10 +163,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }.let(::dateKey)
         val today = dateKey(Calendar.getInstance())
         val salesPath = "/reports/sales-register?from=$firstDay&to=$today"
+        val invoiceBalancesPath = "/reports/party-invoice-balances?from=$firstDay&to=$today&as_of=$today"
         val customerBalancePath = "/reports/party-balances?party_type=customer"
         val supplierBalancePath = "/reports/party-balances?party_type=supplier"
         viewLifecycleOwner.lifecycleScope.launch {
             var cachedSalesJson: String? = null
+            var cachedInvoiceBalancesJson: String? = null
             var cachedCustomerBalances: Map<Int, Long>? = null
             var cachedSupplierBalances: Map<Int, Long>? = null
             try {
@@ -176,17 +180,19 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             CachedHomeData(
                                 parties = dao.companyParties(cacheScope).map(::partyFromCache),
                                 sales = dao.reportSnapshot(cacheScope, salesPath)?.payload,
+                                invoiceBalances = dao.reportSnapshot(cacheScope, invoiceBalancesPath)?.payload,
                                 customers = dao.reportSnapshot(cacheScope, customerBalancePath)?.payload,
                                 suppliers = dao.reportSnapshot(cacheScope, supplierBalancePath)?.payload,
                             )
                         }
                     }.getOrNull()
                     cachedSalesJson = cached?.sales
+                    cachedInvoiceBalancesJson = cached?.invoiceBalances
                     cachedCustomerBalances = parsePartyBalances(cached?.customers)
                     cachedSupplierBalances = parsePartyBalances(cached?.suppliers)
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
                         if (cached.parties.isNotEmpty()) parties = cached.parties
-                        cachedSalesJson?.let { transactions = parseTransactions(it) }
+                        cachedSalesJson?.let { transactions = parseTransactions(it, parseInvoiceBalances(cachedInvoiceBalancesJson)) }
                         val cachedBalanceSnapshot = HomePartyBalanceCachePolicy.select(
                             freshCustomers = null,
                             freshSuppliers = null,
@@ -213,6 +219,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             SuspendFallbackPolicy.capture {
                                 if (!PosApi.signedIn || !PosApi.isAdmin) null
                                 else PosApi.fetchReport(salesPath)
+                            }.getOrNull()
+                        }
+                        val invoiceBalances = async {
+                            SuspendFallbackPolicy.capture {
+                                if (!PosApi.signedIn || !PosApi.isAdmin) null
+                                else PosApi.fetchReport(invoiceBalancesPath)
                             }.getOrNull()
                         }
                         val partiesRequest = async {
@@ -242,6 +254,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         val suppliers = supplierBalances.await()
                         val partyRows = partiesRequest.await()
                         val salesRows = sales.await()
+                        val invoiceBalanceRows = invoiceBalances.await()
                         if (cacheScope != null && PosApi.customerCacheScope == cacheScope) {
                             SuspendFallbackPolicy.capture {
                                 val db = PosDb.get(context)
@@ -249,6 +262,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                     db.dao().replaceCompanyParties(cacheScope, rows.map { it.toCache(cacheScope) })
                                 }
                                 salesRows?.let { ReportSnapshotStore.write(context, cacheScope, salesPath, it) }
+                                invoiceBalanceRows?.let { ReportSnapshotStore.write(context, cacheScope, invoiceBalancesPath, it) }
                                 customers?.let { ReportSnapshotStore.write(context, cacheScope, customerBalancePath, it) }
                                 suppliers?.let { ReportSnapshotStore.write(context, cacheScope, supplierBalancePath, it) }
                             }
@@ -256,6 +270,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         HomeData(
                             profile = profile.await(),
                             salesJson = salesRows,
+                            invoiceBalancesJson = invoiceBalanceRows,
                             parties = partyRows,
                             customerBalances = parsePartyBalances(customers),
                             supplierBalances = parsePartyBalances(suppliers),
@@ -269,7 +284,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 } ?: getString(
                     if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
                 )
-                transactions = parseTransactions(result.salesJson ?: cachedSalesJson)
+                val currentInvoiceBalances = result.invoiceBalancesJson ?: cachedInvoiceBalancesJson
+                transactions = parseTransactions(result.salesJson ?: cachedSalesJson, parseInvoiceBalances(currentInvoiceBalances))
                 transactionLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.salesJson == null && cachedSalesJson == null
                 parties = result.parties ?: parties
                 val balanceSnapshot = HomePartyBalanceCachePolicy.select(
@@ -316,6 +332,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private data class HomeData(
         val profile: PosApi.CompanyProfile?,
         val salesJson: String?,
+        val invoiceBalancesJson: String?,
         val parties: List<PosApi.Party>?,
         val customerBalances: Map<Int, Long>?,
         val supplierBalances: Map<Int, Long>?,
@@ -325,6 +342,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private data class CachedHomeData(
         val parties: List<PosApi.Party>,
         val sales: String?,
+        val invoiceBalances: String?,
         val customers: String?,
         val suppliers: String?,
     )
@@ -1217,14 +1235,23 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         ))
         content.addView(middle)
         HomeTransactionActionPolicy.settlementStatus(txn.kind, txn.mode)?.let { status ->
-            content.addView(text(
-                getString(if (status == HomeTransactionActionPolicy.SettlementStatus.PAID_AT_SALE) {
-                    R.string.home_transaction_paid_at_sale
-                } else {
-                    R.string.home_transaction_credit_sale
-                }),
-                R.style.TextAppearance_Hisab_Label,
-            ).apply { setPadding(0, 0, 0, dp(6)) })
+            val label = when (status) {
+                HomeTransactionActionPolicy.SettlementStatus.PAID_AT_SALE -> getString(R.string.home_transaction_paid_at_sale)
+                HomeTransactionActionPolicy.SettlementStatus.CREDIT_SALE -> when (
+                    HomeTransactionActionPolicy.invoiceStatus(txn.outstandingPaise, txn.invoiceStatus)
+                ) {
+                    HomeTransactionActionPolicy.InvoiceStatus.PAID -> getString(R.string.home_transaction_invoice_paid)
+                    HomeTransactionActionPolicy.InvoiceStatus.CREDITED -> getString(R.string.home_transaction_invoice_credited)
+                    HomeTransactionActionPolicy.InvoiceStatus.OUTSTANDING -> getString(
+                        R.string.home_transaction_invoice_outstanding,
+                        money(txn.outstandingPaise ?: 0L),
+                    )
+                    null -> getString(R.string.home_transaction_credit_sale)
+                }
+            }
+            content.addView(text(label, R.style.TextAppearance_Hisab_Label).apply {
+                setPadding(0, 0, 0, dp(6))
+            })
         }
         val total = text(money(txn.totalPaise), R.style.TextAppearance_Hisab_Title)
         total.gravity = Gravity.END
@@ -1392,7 +1419,24 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             .show()
     }
 
-    private fun parseTransactions(raw: String?): List<Transaction> = runCatching {
+    private data class InvoiceBalance(val outstandingPaise: Long, val status: String)
+
+    private fun parseInvoiceBalances(raw: String?): Map<String, InvoiceBalance> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val rows = runCatching { JSONObject(raw).optJSONArray("invoices") }.getOrNull() ?: return emptyMap()
+        return buildMap {
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                val ref = row.optString("sale_ref").takeUnless { it.isBlank() || it == "null" } ?: continue
+                if (row.has("outstanding_paise") && !row.isNull("outstanding_paise")) {
+                    val amount = row.optLong("outstanding_paise", -1L)
+                    if (amount >= 0L) put(ref, InvoiceBalance(amount, row.optString("status")))
+                }
+            }
+        }
+    }
+
+    private fun parseTransactions(raw: String?, invoiceBalances: Map<String, InvoiceBalance> = emptyMap()): List<Transaction> = runCatching {
         val docs = JSONObject(raw.orEmpty()).optJSONArray("documents") ?: return emptyList()
         List(docs.length()) { index ->
             val doc = docs.getJSONObject(index)
@@ -1404,6 +1448,10 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 mode = doc.optString("payment_mode").takeUnless { it == "null" }.orEmpty(),
                 totalPaise = doc.optLong("total_paise"),
                 saleRef = doc.optString("sale_ref").takeUnless { it == "null" || it.isBlank() },
+                outstandingPaise = doc.optString("sale_ref").takeIf { it.isNotBlank() && it != "null" }
+                    ?.let(invoiceBalances::get)?.outstandingPaise,
+                invoiceStatus = doc.optString("sale_ref").takeIf { it.isNotBlank() && it != "null" }
+                    ?.let(invoiceBalances::get)?.status,
                 partyId = doc.optInt("party_id").takeIf { !doc.isNull("party_id") && it > 0 },
                 partyName = doc.optString("party_name").takeUnless { it == "null" || it.isBlank() },
             )
