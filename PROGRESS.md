@@ -4,6 +4,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-07 bank-account transaction history (2026-12-10): thrown read failures now map to the existing visible Retry state; cancellation still propagates, and the loading guard resets in `finally`. `BankAccountTransactionsLoadPolicyTest` covers successful rows, empty rows, thrown failures, and cancellation. Android verification is pending.
+
 - F-97 bank-account list recovery (2026-12-10): account and payment-link reads now run independently through `SuspendFallbackPolicy.captureBoth`; an ordinary UPI/card-link failure leaves the account list visible and offers the existing Retry row. Regression tests cover the sibling failure and cancellation. Android verification is pending.
 
 - F-97 cheque register independent read recovery (2026-12-10): cheque-list and bank-account reads now fail independently, keeping loaded cheques visible if only the bank lookup fails. Added policy tests for both failure directions and cancellation. Source review is complete and `git diff --check` passes. Android run `48489577805` passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. It is a branch verification artifact; on-device runtime verification remains pending.

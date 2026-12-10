@@ -255,7 +255,9 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
                     val transactions = withContext(Dispatchers.IO) {
-                        PosApi.fetchBankAccountTransactions(account.id)
+                        BankAccountTransactionsLoadPolicy.load {
+                            PosApi.fetchBankAccountTransactions(account.id)
+                        }
                     }
                     if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
                         dialog.dismiss()
