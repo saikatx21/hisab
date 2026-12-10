@@ -1688,7 +1688,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 partyName = balance?.partyName ?: row.optString("supplier_name").takeUnless { it == "null" || it.isBlank() },
                 purchaseStatus = balance?.status,
             )
-        } } ?: emptyList()
+        }.filterNotNull() } ?: emptyList()
         (sales + orders + partyTxnCards + purchaseCards).sortedBy { it.businessDate }
     }.getOrDefault(emptyList())
 
