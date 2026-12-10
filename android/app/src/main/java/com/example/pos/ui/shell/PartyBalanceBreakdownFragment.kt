@@ -7,6 +7,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.net.PosApi
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
 import com.example.pos.ui.masterRecordName
@@ -68,6 +69,7 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
         rerenderPartyRows = null
         viewLifecycleOwner.lifecycleScope.launch {
             try {
+        val companyScope = PosApi.customerCacheScope
         val session = PosApi.customerLookupSessionId
         val report = withContext(Dispatchers.IO) {
             if (!isAllParties) {
@@ -112,7 +114,10 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
             }
         }
         if (!isAdded || generation != reportLoadGeneration) return@launch
-        if (session != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+        val isCurrentScope = CustomerLookupPolicy.isCurrentScope(
+            companyScope, session, PosApi.customerCacheScope, PosApi.customerLookupSessionId,
+        )
+        if (!isCurrentScope || !PosApi.isAdmin) {
             b.pageBody.removeAllViews()
             Sections.empty(
                 b.pageBody,
