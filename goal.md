@@ -3,10 +3,11 @@
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-11
 
-## Current checkpoint — Home transaction amount clarity (2026-12-11)
+## Current checkpoint — Home settlement status clarity (2026-12-11)
 
-- **Latest implementation:** commit `e3a3f91` labels Home transaction totals and adds a second Balance or Unused amount when the saved settlement status supports it. Unknown balances remain hidden; no values are inferred from unrelated fields.
-- **Verification:** GitHub Android verification run `48628571513` completed successfully for `e3a3f9159a05dbc0a7b4b9dfd4f182441303a3cb`. It ran Android unit tests and the signed branch build. Local Java/Gradle are unavailable. `git diff --check` passed before commit.
+- **Latest implementation:** commit `f759636` labels credit purchases `Settlement Unavailable` if the linked FIFO allocation/status is missing. It suppresses the balance rather than calling the purchase unpaid or displaying an unrelated amount. This is presentation-only; no accounting or API behavior changed.
+- **Verification:** GitHub Android verification run `48632379686` completed successfully for `f759636e12d42ce446bf6da213ed1db8a98ac857`, including Android unit tests and the signed branch build. Local Java/Gradle are unavailable. `git diff --check` passed before commit.
+- **Previous slice:** commit `e3a3f91` labels Home totals and adds Balance or Unused when saved data establishes the amount. CI run `48628571513` passed.
 - **Next action:** continue the Android F-13/F-14 and F-97 audit from `docs/AI_IMPLEMENTATION_AUDIT.md`. Keep audit totals at 36 Exists / 29 Partial / 1 Missing until each feature meets its full prompt criteria. No stable APK release until the full objective is complete.
 
 ## Previous checkpoint — party/item responsiveness and scope safety (2026-12-11)
