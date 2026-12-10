@@ -1436,6 +1436,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     private fun previewStockReconciliation(uri: Uri) {
+        val expectedCompany = PosApi.currentCompanyId
+        val expectedSession = PosApi.customerLookupSessionId
+        if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+            showImportReport(getString(R.string.stock_scope_changed))
+            return
+        }
         b.importStock.isEnabled = false
         b.catalogueStatus.setText(R.string.stock_reconcile_previewing)
         viewLifecycleOwner.lifecycleScope.launch {
@@ -1443,9 +1449,18 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 val (upload, batchRef) = withContext(Dispatchers.IO) {
                     ImportFileReader.read(requireContext(), uri) to UUID.randomUUID().toString()
                 }
-                when (val result = withContext(Dispatchers.IO) {
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@launch
+                }
+                val result = withContext(Dispatchers.IO) {
                     PosApi.reconcileStock(upload.bytes, upload.contentType, batchRef, preview = true)
-                }) {
+                }
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@launch
+                }
+                when (result) {
                     is PosApi.StockReconcileCall.Ok -> {
                         val summary = result.result.messages.joinToString("\n").ifBlank {
                             getString(R.string.stock_reconcile_no_changes)
@@ -1458,8 +1473,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                                 .setTitle(R.string.stock_reconcile_preview_title)
                                 .setMessage(summary)
                                 .setNegativeButton(R.string.close, null)
-                                .setPositiveButton(R.string.stock_reconcile_apply) { _, _ ->
-                                    applyStockReconciliation(upload, batchRef)
+                                .setPositiveButton(R.string.stock_reconcile_apply, null)
+                                .create().apply {
+                                    setOnShowListener {
+                                        getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                                            dismiss()
+                                            if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                                                b.importStock.isEnabled = true
+                                                showImportReport(getString(R.string.stock_scope_changed))
+                                                return@setOnClickListener
+                                            }
+                                            applyStockReconciliation(upload, batchRef, expectedCompany, expectedSession)
+                                        }
+                                    }
                                 }
                                 .show()
                         }
@@ -1478,14 +1504,29 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
     }
 
-    private fun applyStockReconciliation(upload: ImportFileReader.Upload, batchRef: String) {
+    private fun applyStockReconciliation(
+        upload: ImportFileReader.Upload,
+        batchRef: String,
+        expectedCompany: String?,
+        expectedSession: String?,
+    ) {
+        if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+            b.importStock.isEnabled = true
+            showImportReport(getString(R.string.stock_scope_changed))
+            return
+        }
         b.importStock.isEnabled = false
         b.catalogueStatus.setText(R.string.stock_import_working)
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                when (val result = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     PosApi.reconcileStock(upload.bytes, upload.contentType, batchRef, preview = false)
-                }) {
+                }
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@launch
+                }
+                when (result) {
                     is PosApi.StockReconcileCall.Ok -> {
                         val details = result.result.messages.joinToString("\n")
                         val summary = getString(
