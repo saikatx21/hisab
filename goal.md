@@ -3,7 +3,13 @@
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-11
 
-## Current checkpoint — party/item responsiveness and scope safety (2026-12-11)
+## Current checkpoint — Home transaction amount clarity (2026-12-11)
+
+- **Latest implementation:** commit `e3a3f91` labels Home transaction totals and adds a second Balance or Unused amount when the saved settlement status supports it. Unknown balances remain hidden; no values are inferred from unrelated fields.
+- **Verification:** GitHub Android verification run `48628571513` completed successfully for `e3a3f9159a05dbc0a7b4b9dfd4f182441303a3cb`. It ran Android unit tests and the signed branch build. Local Java/Gradle are unavailable. `git diff --check` passed before commit.
+- **Next action:** continue the Android F-13/F-14 and F-97 audit from `docs/AI_IMPLEMENTATION_AUDIT.md`. Keep audit totals at 36 Exists / 29 Partial / 1 Missing until each feature meets its full prompt criteria. No stable APK release until the full objective is complete.
+
+## Previous checkpoint — party/item responsiveness and scope safety (2026-12-11)
 
 - **Latest implementation:** commits `9cc6f2b` and `906f53f` scope-gate item creation, created-item photo upload, and stock CSV export to the initiating company/login. Stale write results no longer modify the current screen/cache, and a stock export is not shared after a scope switch. No accounting or stock valuation rules changed.
 - **Verification:** GitHub Android CI run `48623714165` passed Android unit tests, signed Release assembly, API-token check, APK signature validation and artifact upload. PR-only debug build was skipped on branch push. Local Gradle remains unavailable.
