@@ -13,7 +13,6 @@ import com.example.pos.R
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.CustomerEntity
 import com.example.pos.data.PosDb
-import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.databinding.DialogPartyCreateBinding
 import com.example.pos.databinding.DialogPartyGroupCreateBinding
 import com.example.pos.databinding.DialogPartyLedgerBinding
