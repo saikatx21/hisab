@@ -661,6 +661,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             Snackbar.make(b.root, R.string.item_import_requires_admin, Snackbar.LENGTH_LONG).show()
             return
         }
+        val expectedCompany = PosApi.currentCompanyId
+        val expectedSession = PosApi.customerLookupSessionId
+        if (!isCurrentStockScope(expectedCompany, expectedSession)) return
         val exportButton = b.stockQuickActions
         exportButton.isEnabled = false
         viewLifecycleOwner.lifecycleScope.launch {
@@ -691,6 +694,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 exportButton.isEnabled = true
             }
             if (!isAdded) return@launch
+            if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                Snackbar.make(b.root, R.string.stock_scope_changed, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
             if (csv == null) {
                 Snackbar.make(b.root, R.string.item_export_failed, Snackbar.LENGTH_INDEFINITE)
                     .setAction(R.string.company_users_retry) { exportStockItems() }
