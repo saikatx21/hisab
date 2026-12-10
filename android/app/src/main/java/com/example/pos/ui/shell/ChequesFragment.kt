@@ -43,9 +43,14 @@ class ChequesFragment : BindingFragment<com.example.pos.databinding.FragmentPage
         Sections.loading(b.pageBody, getString(R.string.cheques_loading_title), getString(R.string.cheques_loading_body))
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val (cheques, accounts) = withContext(Dispatchers.IO) {
-                    PosApi.fetchCheques(status = selectedStatus) to PosApi.fetchBankAccounts()
+                val loaded = withContext(Dispatchers.IO) {
+                    ChequeRegisterLoadPolicy.load(
+                        fetchCheques = { PosApi.fetchCheques(status = selectedStatus) },
+                        fetchAccounts = { PosApi.fetchBankAccounts() },
+                    )
                 }
+                val cheques = loaded.cheques
+                val accounts = loaded.accounts
                 if (!isAdded || request != loadGeneration) return@launch
                 b.pageBody.removeAllViews()
                 if (cheques == null) {

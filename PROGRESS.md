@@ -2,6 +2,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-97 cheque register independent read recovery (2026-12-10): cheque-list and bank-account reads now fail independently, keeping loaded cheques visible if only the bank lookup fails. Added policy tests for both failure directions and cancellation. Source review is complete and `git diff --check` passes. The Android test cannot be executed locally because Java and `android/gradlew[.bat]` are absent.
+
 - F-97 cheque-clear write recovery (2026-12-10): added a cancellation-safe request policy so an unexpected thrown error from cheque clearance reaches the existing network-error feedback. The write is not automatically retried. Added tests for one-call failure mapping and cancellation propagation; source diff check passes. Android run `48399420824` passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload.
 - F-95 inline dialog buttons (2026-12-10): moved Apply, Clear and Continue into Title Case resources and switched the dialogs to those IDs; Cancel now uses the shared resource. All Android values XML files parse with no duplicate string IDs, the focused hardcoded-button scan is clean, and git diff --check passes. Android run `48397920151` passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload.
 
