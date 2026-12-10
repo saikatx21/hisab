@@ -3,7 +3,7 @@
 **Status:** Active — the user resumed this goal on 2026-12-07. Continue implementation and keep the 66-ID audit open until all supported features and shortcuts are implemented and re-verified.
 **Updated:** 2026-12-10
 
-- **Latest checkpoint (2026-12-10, HEAD ac83aa6):** completed the F-95 Title Case source audit and updated the feature row to Exists. All Android string resources, layout text attributes and direct Kotlin UI text calls were reviewed; server-owned auth/company-delete messages have regression coverage and CI #256 passed. Party/item master names and import details retain original spelling per user direction. Audit count is now 36 Exists / 29 Partial / 1 Missing across 66 IDs. The F-97 UPI retry fix passed CI #255. F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic reminder delivery are deferred.
+- **Latest checkpoint (2026-12-10, HEAD 59cc2b2):** completed the F-95 Title Case source audit and updated the feature row to Exists. All Android string resources, layout text attributes and direct Kotlin UI text calls were reviewed; server-owned auth/company-delete messages have regression coverage and CI #256 passed. Party/item master names and import details retain original spelling per user direction. Audit count is now 36 Exists / 29 Partial / 1 Missing across 66 IDs. The F-97 UPI retry fix passed CI #255. F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic reminder delivery are deferred.
 **Branch:** feat/p6-secure-onboarding (never push to main, master, or production).
 
 ## Current session status — authoritative (2026-12-10)
@@ -45,7 +45,7 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 - **F-55 Cheques:** local Worker cheque/ledger/HTTP regression tests pass 40/40; the full Worker suite passes 760/760 locally. Android CI 48508708725 passed unit tests, signed Release assembly, token validation, APK signature validation and artifact upload. Production D1 migrations 0054–0068 are unapplied; runtime verification remains.
 - **F-74 Discount Report:** remains pending CA confirmation of discount and GST taxable-base treatment; no saved discount snapshot exists.
 - **Deferred by user:** F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic SMS/reminder sending.
-- **Overall audit:** 36 Exists, 29 Partial, 1 Missing (66 IDs). Branch feat/p6-secure-onboarding, HEAD ac83aa6, is pushed. No public stable release has been built from these latest commits; CI APKs are verification artifacts.
+- **Overall audit:** 36 Exists, 29 Partial, 1 Missing (66 IDs). Branch feat/p6-secure-onboarding, HEAD 59cc2b2, is pushed. No public stable release has been built from these latest commits; CI APKs are verification artifacts.
 
 
 ## Handoff for the next AI
