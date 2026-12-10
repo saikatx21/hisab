@@ -42,7 +42,15 @@ import org.json.JSONObject
 
 /** Item detail and master-data controls backed by the tenant-scoped catalogue. */
 class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
+    private data class EditableItemSnapshot(
+        val itemId: String,
+        val companyId: String,
+        val sessionId: String,
+        val payload: JSONObject,
+    )
+
     private var imageItemId: String? = null
+    private var editableItemSnapshot: EditableItemSnapshot? = null
     private var liveDetailsLoadGeneration = 0L
     private var stockMovementsLoadGeneration = 0L
     private var detailRefreshGeneration = 0L
@@ -290,6 +298,9 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                         )
                     }.show()
                     return@launch
+                }
+                if (requestCompanyId != null && requestSessionId != null) {
+                    editableItemSnapshot = EditableItemSnapshot(itemId, requestCompanyId, requestSessionId, saved)
                 }
                 stockValue.text = ItemDetailsPolicy.liveStockSummary(kind, saved.optString("stock", "0"), displayName(unit))
                 purchasePrice.text = if (saved.isNull("purchase_price_paise")) {
@@ -687,18 +698,34 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
 
     private fun showEdit(args: Bundle) {
         val id = args.getString(ARG_ID).orEmpty()
+        val companyId = PosApi.currentCompanyId ?: return
+        val sessionId = PosApi.currentSessionScopeId ?: return
+        val cached = editableItemSnapshot?.takeIf {
+            it.itemId == id && it.companyId == companyId && it.sessionId == sessionId
+        }
+        if (cached != null) {
+            renderEdit(args, cached.payload)
+            return
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             val saved = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(id) }
             if (!isAdded) return@launch
+            if (!CustomerLookupPolicy.isCurrentScope(
+                    companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                )
+            ) return@launch
             if (saved == null) {
                 android.widget.Toast.makeText(requireContext(), R.string.parties_network_error, android.widget.Toast.LENGTH_LONG).show()
                 return@launch
             }
+            editableItemSnapshot = EditableItemSnapshot(id, companyId, sessionId, saved)
             renderEdit(args, saved)
         }
     }
 
     private fun renderEdit(args: Bundle, saved: JSONObject) {
+        val companyId = PosApi.currentCompanyId ?: return
+        val sessionId = PosApi.currentSessionScopeId ?: return
         val content = DialogItemCreateBinding.inflate(layoutInflater)
         val id = args.getString(ARG_ID).orEmpty()
         val kind = args.getString(ARG_KIND).orEmpty()
@@ -747,8 +774,16 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             .setPositiveButton(R.string.item_save_action, null)
             .setNegativeButton(R.string.close, null)
             .create()
+        fun editScopeIsCurrent(): Boolean = dialog.isShowing &&
+            CustomerLookupPolicy.isCurrentScope(
+                companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+            )
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!editScopeIsCurrent()) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
                 val name = masterRecordName(content.itemName.text?.toString().orEmpty()).trim()
                 val category = content.itemCategory.text?.toString().orEmpty()
                 val pricePaise = parsePricePaise(content.itemPrice.text?.toString())
@@ -796,6 +831,10 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 content.itemStatus.setText(R.string.item_edit_saving)
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) { PosApi.updateItem(id, fields) }
+                    if (!isAdded || !editScopeIsCurrent()) {
+                        dialog.dismiss()
+                        return@launch
+                    }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             dialog.dismiss()
@@ -814,12 +853,22 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
 
     private fun confirmActiveChange(id: String, isActive: Boolean) {
         val activate = !isActive
+        val companyId = PosApi.currentCompanyId ?: return
+        val sessionId = PosApi.currentSessionScopeId ?: return
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(if (activate) R.string.item_active_confirm_title else R.string.item_delete_confirm_title)
             .setMessage(if (activate) R.string.item_active_confirm_message else R.string.item_delete_confirm_message)
             .setPositiveButton(if (activate) R.string.item_activate_action else R.string.item_delete_action) { _, _ ->
+                if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
+                        companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                    )
+                ) return@setPositiveButton
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) { PosApi.setItemActive(id, activate) }
+                    if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
+                            companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                        )
+                    ) return@launch
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             Sections.success(requireActivity().findViewById(android.R.id.content), getString(R.string.item_active_updated))
