@@ -4,7 +4,7 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
-- F-07 bank-account transaction history (2026-12-10): thrown read failures now map to the existing visible Retry state; cancellation still propagates, and the loading guard resets in `finally`. `BankAccountTransactionsLoadPolicyTest` covers successful rows, empty rows, thrown failures, and cancellation. Android CI run 48494753360 failed during test compilation because the empty-list test lambda lacked an explicit String type. The test now specifies `emptyList<String>()`; rerun pending.
+- F-07 bank-account transaction history (2026-12-10): thrown read failures now map to the existing visible Retry state; cancellation still propagates, and the loading guard resets in `finally`. `BankAccountTransactionsLoadPolicyTest` covers successful rows, empty rows, thrown failures, and cancellation. Android CI run 48494753360 failed during test compilation because the empty-list test lambda lacked an explicit String type. The test now specifies `emptyList<String>()`; Android run 48496083304 passed Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.
 
 - F-97 bank-account list recovery (2026-12-10): account and payment-link reads now run independently through `SuspendFallbackPolicy.captureBoth`; an ordinary UPI/card-link failure leaves the account list visible and offers the existing Retry row. Regression tests cover the sibling failure and cancellation. Android verification is pending.
 
