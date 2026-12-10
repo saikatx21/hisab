@@ -285,8 +285,10 @@
     <string name="home_filter_suppliers">Suppliers</string>
     <string name="home_document_type_sale">Sale</string>
     <string name="home_document_type_sale_order">Sales Order</string>
+    <string name="home_document_type_purchase_order">Purchase Order</string>
     <string name="home_order_reference">Order · %1$s</string>
     <string name="home_transaction_order_open">SO : Open · Pre-Tax</string>
+    <string name="home_transaction_purchase_order_open">PO : Open · Pre-Tax</string>
     <string name="home_document_type_payin">Payin</string>
     <string name="home_document_type_payout">Payout</string>
     <string name="home_payment_reference">Payment · %1$s</string>

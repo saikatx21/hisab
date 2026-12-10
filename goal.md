@@ -3,7 +3,13 @@
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-11
 
-## Current checkpoint — Home settlement status clarity (2026-12-11)
+## Current checkpoint — Home transaction coverage (2026-12-11)
+
+- **Latest local slice (not yet CI-verified):** Home's existing cached company-scoped open-order request now includes both order types (one request, no added Home fetch). It displays open Purchase Order cards with party/date/reference, `PO : Open · Pre-Tax`, and navigation to the order register. Added policy tests for open/cancelled purchase orders and their report action. No Worker/API, schema, accounting, or posting changes. F-13 stays Partial and totals remain 36 Exists / 29 Partial / 1 Missing.
+- **Verification limitation:** this Windows checkout has no `java` executable or `android/gradlew`, so Android unit tests/build cannot run locally. `git diff --check` passed. This slice still needs Android CI verification before release.
+- **Next action:** finish self-review, update the audit/progress evidence from CI, then continue the remaining Phase 6 Android gaps in F-13/F-14/F-97. Do not stage or publish unrelated user-owned files from the worktree.
+
+## Previous checkpoint — Home settlement status clarity (2026-12-11)
 
 - **Latest implementation:** commit `14e12a3` adds `all_time_open_invoices` to the existing company-scoped Worker report, calculated from FIFO allocations, with a total and up to five oldest unpaid invoices. Android Dashboard consumes the summary and labels it all-time. Existing financial-year `invoices` remain unchanged. No schema, migration, or posting changes. The commit is pushed to `feat/p6-secure-onboarding`.
 - **Verification:** Worker baseline before the change passed 763/763; targeted report tests pass 23/23 and full `npm run test:unit` passes 764/764. `node --check src/reports.js` and `git diff --check` passed. Android tests cannot run locally because Java is absent. The tag release pipeline will run Android unit tests and validate/sign the production APK. F-38 stays Partial because opening-balance amounts are still shown in the debtor tile, not invoice rows. Audit total remains 36 Exists / 29 Partial / 1 Missing.

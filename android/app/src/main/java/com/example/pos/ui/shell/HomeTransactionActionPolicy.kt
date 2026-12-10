@@ -5,7 +5,7 @@ internal object HomeTransactionActionPolicy {
     enum class Action { OPEN_PARTY, PRINT_BILL, SHARE_BILL, OPEN_SALES_REGISTER, OPEN_ORDER_REGISTER, OPEN_DAY_BOOK, OPEN_PURCHASE_REGISTER }
     enum class SettlementStatus { PAID_AT_SALE, CREDIT_SALE }
     enum class InvoiceStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID, OUTSTANDING }
-    enum class SaleOrderStatus { OPEN }
+    enum class OrderStatus { OPEN }
     enum class PaymentStatus { PAYIN_USED, PAYIN_UNUSED, PAYIN_PARTIAL, PAYOUT_USED, PAYOUT_UNUSED, PAYOUT_PARTIAL }
     enum class PurchaseStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID, SETTLEMENT_UNAVAILABLE }
     enum class CreditNoteRefundStatus { CREDITED_TO_PARTY, REFUNDED }
@@ -61,8 +61,8 @@ internal object HomeTransactionActionPolicy {
         }
     }
 
-    fun saleOrderStatus(kind: String, status: String?): SaleOrderStatus? =
-        if (kind == "sale_order" && status == "open") SaleOrderStatus.OPEN else null
+    fun orderStatus(kind: String, status: String?): OrderStatus? =
+        if ((kind == "sale_order" || kind == "purchase_order") && status == "open") OrderStatus.OPEN else null
 
     fun paymentStatus(kind: String, status: String?): PaymentStatus? = when {
         kind == "payin" && status == "used" -> PaymentStatus.PAYIN_USED
@@ -113,7 +113,7 @@ internal object HomeTransactionActionPolicy {
 
     fun actions(kind: String, saleRef: String?, hasParty: Boolean): List<Action> = buildList {
         if (hasParty) add(Action.OPEN_PARTY)
-        if (kind == "sale_order") {
+        if (kind == "sale_order" || kind == "purchase_order") {
             add(Action.OPEN_ORDER_REGISTER)
             return@buildList
         }

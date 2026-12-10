@@ -168,7 +168,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val today = dateKey(Calendar.getInstance())
         val salesPath = "/reports/sales-register?from=$firstDay&to=$today"
         val invoiceBalancesPath = "/reports/party-invoice-balances?from=$firstDay&to=$today&as_of=$today"
-        val openOrdersPath = "/reports/order-transactions?type=sale&status=open&limit=100&offset=0"
+        val openOrdersPath = "/reports/order-transactions?status=open&limit=100&offset=0"
         val purchasesPath = "/reports/purchase-register?from=$firstDay&to=$today"
         val customerBalancePath = "/reports/party-balances?party_type=customer"
         val supplierBalancePath = "/reports/party-balances?party_type=supplier"
@@ -1256,9 +1256,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             setPadding(dp(13), dp(12), dp(13), dp(12))
         }
         val top = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val title = if (txn.kind == "sale_order") {
+        val title = if (txn.kind == "sale_order" || txn.kind == "purchase_order") {
             txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_order_reference, it) }
-                ?: getString(R.string.home_document_type_sale_order)
+                ?: getString(if (txn.kind == "sale_order") R.string.home_document_type_sale_order else R.string.home_document_type_purchase_order)
         } else if (txn.kind == "payin" || txn.kind == "payout") {
             txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_payment_reference, it) }
                 ?: getString(if (txn.kind == "payin") R.string.home_document_type_payin else R.string.home_document_type_payout)
@@ -1288,6 +1288,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val kind = text(getString(when (txn.kind) {
             "sale" -> R.string.home_document_type_sale
             "sale_order" -> R.string.home_document_type_sale_order
+            "purchase_order" -> R.string.home_document_type_purchase_order
             "payin" -> R.string.home_document_type_payin
             "payout" -> R.string.home_document_type_payout
             "purchase" -> R.string.home_document_type_purchase
@@ -1341,8 +1342,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 setPadding(0, 0, 0, dp(6))
             })
         }
-        HomeTransactionActionPolicy.saleOrderStatus(txn.kind, txn.orderStatus)?.let {
-            content.addView(text(getString(R.string.home_transaction_order_open), R.style.TextAppearance_Hisab_Label).apply {
+        HomeTransactionActionPolicy.orderStatus(txn.kind, txn.orderStatus)?.let {
+            val statusLabel = if (txn.kind == "purchase_order") R.string.home_transaction_purchase_order_open else R.string.home_transaction_order_open
+            content.addView(text(getString(statusLabel), R.style.TextAppearance_Hisab_Label).apply {
                 setPadding(0, 0, 0, dp(6))
             })
         }
@@ -1659,7 +1661,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val row = rows.optJSONObject(index) ?: return@List null
             val status = row.optString("status")
             val orderType = row.optString("order_type")
-            if (HomeTransactionActionPolicy.saleOrderStatus("sale_order", status) == null || orderType != "sale") {
+            if (HomeTransactionActionPolicy.orderStatus("sale_order", status) == null || orderType != "sale") {
                 return@List null
             }
             val date = row.optString("order_date").take(10)
@@ -1671,6 +1673,29 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 mode = "",
                 totalPaise = row.optLong("subtotal_paise"),
                 outstandingPaise = row.optLong("outstanding_paise", -1L).takeIf { it >= 0L },
+                invoiceStatus = null,
+                orderStatus = status,
+                saleRef = null,
+                partyId = row.optInt("party_id").takeIf { !row.isNull("party_id") && it > 0 },
+                partyName = row.optString("party_name").takeUnless { it == "null" || it.isBlank() },
+            )
+        }.filterNotNull() } ?: emptyList()
+        val purchaseOrders = orderRows?.let { rows -> List(rows.length()) { index ->
+            val row = rows.optJSONObject(index) ?: return@List null
+            val status = row.optString("status")
+            val orderType = row.optString("order_type")
+            if (HomeTransactionActionPolicy.orderStatus("purchase_order", status) == null || orderType != "purchase") {
+                return@List null
+            }
+            val date = row.optString("order_date").take(10)
+            Transaction(
+                kind = "purchase_order",
+                number = row.optString("client_ref").takeUnless { it == "null" }.orEmpty(),
+                businessDate = date,
+                date = date.let(::displayDate),
+                mode = "",
+                totalPaise = row.optLong("subtotal_paise"),
+                outstandingPaise = null,
                 invoiceStatus = null,
                 orderStatus = status,
                 saleRef = null,
@@ -1730,7 +1755,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 purchaseStatus = balance?.status,
             )
         }.filterNotNull() } ?: emptyList()
-        (sales + orders + partyTxnCards + purchaseCards).sortedBy { it.businessDate }
+        (sales + orders + purchaseOrders + partyTxnCards + purchaseCards).sortedBy { it.businessDate }
     }.getOrDefault(emptyList())
 
     private fun money(paise: Long): String = IndianNumberPolicy.currencyFromPaise(paise)
