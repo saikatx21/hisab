@@ -4,6 +4,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-97 Global Search party scope (2026-12-10): party cache is invalidated when company/login scope changes, and stale success/error responses are discarded through the existing tested CustomerLookupPolicy. Android run 48501081278 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.
+
 - F-97 party directory refresh (2026-12-10): thrown API reads now use the cached-party failure state; response application is fenced by company cache scope and login. Existing `SuspendFallbackPolicyTest` and `CustomerLookupPolicyTest` cover failure/cancellation and tenant/login comparisons. Android run 48499769728 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.
 
 - F-97 Books report refresh (2026-12-10): thrown report-fetch failures now enter the existing cached-snapshot/Retry path instead of escaping the coroutine; lifecycle cancellation remains propagated by `SuspendFallbackPolicy`. Android run 48498004260 passed Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload.
