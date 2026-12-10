@@ -1529,6 +1529,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */
     private fun showAdjust(item: ProductEntity) {
+        val expectedCompany = PosApi.currentCompanyId ?: return
+        val expectedSession = PosApi.customerLookupSessionId
         val content = DialogStockAdjustBinding.inflate(layoutInflater)
         content.adjustItemName.text = masterRecordName(item.name)
 
@@ -1577,6 +1579,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
                 val qty = content.adjustQty.text?.toString()?.trim()?.toIntOrNull() ?: 0
                 val reason = content.adjustReason.tag as? String ?: ""
                 val costPaise = if (direction == StockAdjustPolicy.Direction.IN) {
@@ -1595,6 +1601,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
                         PosApi.addStockAdjustment(item.id, direction, qty, reason, costPaise, clientRef)
+                    }
+                    if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                        dialog.dismiss()
+                        return@launch
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
