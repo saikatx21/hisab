@@ -2,7 +2,7 @@ package com.example.pos.ui.shell
 
 /** Actions available from a Home transaction, based only on known server data. */
 internal object HomeTransactionActionPolicy {
-    enum class Action { OPEN_PARTY, PRINT_BILL, SHARE_BILL, OPEN_SALES_REGISTER, OPEN_ORDER_REGISTER, OPEN_DAY_BOOK, OPEN_PURCHASE_REGISTER }
+    enum class Action { OPEN_PARTY, PRINT_BILL, SHARE_BILL, OPEN_SALES_REGISTER, OPEN_ORDER_REGISTER, OPEN_DAY_BOOK, OPEN_PURCHASE_REGISTER, OPEN_EXPENSE_REGISTER }
     enum class SettlementStatus { PAID_AT_SALE, CREDIT_SALE }
     enum class InvoiceStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID, OUTSTANDING }
     enum class OrderStatus { OPEN }
@@ -123,6 +123,10 @@ internal object HomeTransactionActionPolicy {
         }
         if (kind == "purchase") {
             add(Action.OPEN_PURCHASE_REGISTER)
+            return@buildList
+        }
+        if (kind == "expense") {
+            add(Action.OPEN_EXPENSE_REGISTER)
             return@buildList
         }
         if (kind == "sale" && !saleRef.isNullOrBlank()) {

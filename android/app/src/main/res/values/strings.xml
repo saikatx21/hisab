@@ -299,6 +299,9 @@
     <string name="home_transaction_payout_unused">Payout : Unused (Advance)</string>
     <string name="home_transaction_payout_partial">Payout : Partially Used · %1$s Unused</string>
     <string name="home_document_type_purchase">Purchase</string>
+    <string name="home_document_type_expense">Expense</string>
+    <string name="home_expense_reference">Expense · %1$s</string>
+    <string name="home_transaction_recorded">Recorded</string>
     <string name="home_purchase_reference">Purchase · %1$s</string>
     <string name="home_transaction_purchase_paid">Purchase : Paid</string>
     <string name="home_transaction_purchase_credited">Purchase : Credited</string>

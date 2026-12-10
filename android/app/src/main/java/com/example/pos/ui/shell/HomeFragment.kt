@@ -65,6 +65,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val partyName: String?,
         val paymentStatus: String? = null,
         val purchaseStatus: String? = null,
+        val secondaryText: String? = null,
     )
     private data class QuickLink(val icon: Int, val label: Int, val action: () -> Unit)
 
@@ -171,6 +172,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val openOrdersPath = "/reports/order-transactions?status=open&limit=100&offset=0"
         val legacyOpenOrdersPath = "/reports/order-transactions?type=sale&status=open&limit=100&offset=0"
         val purchasesPath = "/reports/purchase-register?from=$firstDay&to=$today"
+        val expenseTransactionsPath = "/reports/expense-transactions?from=$firstDay&to=$today&limit=100&offset=0"
         val customerBalancePath = "/reports/party-balances?party_type=customer"
         val supplierBalancePath = "/reports/party-balances?party_type=supplier"
         viewLifecycleOwner.lifecycleScope.launch {
@@ -178,6 +180,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             var cachedInvoiceBalancesJson: String? = null
             var cachedOpenOrdersJson: String? = null
             var cachedPurchasesJson: String? = null
+            var cachedExpenseTransactionsJson: String? = null
             var cachedCustomerBalances: Map<Int, Long>? = null
             var cachedSupplierBalances: Map<Int, Long>? = null
             try {
@@ -193,6 +196,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 openOrders = dao.reportSnapshot(cacheScope, openOrdersPath)?.payload
                                     ?: dao.reportSnapshot(cacheScope, legacyOpenOrdersPath)?.payload,
                                 purchases = dao.reportSnapshot(cacheScope, purchasesPath)?.payload,
+                                expenses = dao.reportSnapshot(cacheScope, expenseTransactionsPath)?.payload,
                                 customers = dao.reportSnapshot(cacheScope, customerBalancePath)?.payload,
                                 suppliers = dao.reportSnapshot(cacheScope, supplierBalancePath)?.payload,
                             )
@@ -202,6 +206,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedInvoiceBalancesJson = cached?.invoiceBalances
                     cachedOpenOrdersJson = cached?.openOrders
                     cachedPurchasesJson = cached?.purchases
+                    cachedExpenseTransactionsJson = cached?.expenses
                     cachedCustomerBalances = parsePartyBalances(cached?.customers)
                     cachedSupplierBalances = parsePartyBalances(cached?.suppliers)
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
@@ -213,6 +218,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 cachedOpenOrdersJson,
                                 cachedInvoiceBalancesJson,
                                 cachedPurchasesJson,
+                                cachedExpenseTransactionsJson,
                             )
                         }
                         val cachedBalanceSnapshot = HomePartyBalanceCachePolicy.select(
@@ -261,6 +267,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 else PosApi.fetchReport(purchasesPath)
                             }.getOrNull()
                         }
+                        val expenses = async {
+                            SuspendFallbackPolicy.capture {
+                                if (!PosApi.signedIn || !PosApi.isAdmin) null
+                                else PosApi.fetchReport(expenseTransactionsPath)
+                            }.getOrNull()
+                        }
                         val partiesRequest = async {
                             SuspendFallbackPolicy.capture {
                                 if (!PosApi.signedIn || !PosApi.isAdmin) null
@@ -291,6 +303,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         val invoiceBalanceRows = invoiceBalances.await()
                         val openOrderRows = openOrders.await()
                         val purchaseRows = purchases.await()
+                        val expenseRows = expenses.await()
                         if (cacheScope != null && PosApi.customerCacheScope == cacheScope) {
                             SuspendFallbackPolicy.capture {
                                 val db = PosDb.get(context)
@@ -301,6 +314,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 invoiceBalanceRows?.let { ReportSnapshotStore.write(context, cacheScope, invoiceBalancesPath, it) }
                                 openOrderRows?.let { ReportSnapshotStore.write(context, cacheScope, openOrdersPath, it) }
                                 purchaseRows?.let { ReportSnapshotStore.write(context, cacheScope, purchasesPath, it) }
+                                expenseRows?.let { ReportSnapshotStore.write(context, cacheScope, expenseTransactionsPath, it) }
                                 customers?.let { ReportSnapshotStore.write(context, cacheScope, customerBalancePath, it) }
                                 suppliers?.let { ReportSnapshotStore.write(context, cacheScope, supplierBalancePath, it) }
                             }
@@ -311,6 +325,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             invoiceBalancesJson = invoiceBalanceRows,
                             openOrdersJson = openOrderRows,
                             purchasesJson = purchaseRows,
+                            expenseTransactionsJson = expenseRows,
                             parties = partyRows,
                             customerBalances = parsePartyBalances(customers),
                             supplierBalances = parsePartyBalances(suppliers),
@@ -332,6 +347,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     currentOpenOrders,
                     currentInvoiceBalances,
                     result.purchasesJson ?: cachedPurchasesJson,
+                    result.expenseTransactionsJson ?: cachedExpenseTransactionsJson,
                 )
                 transactionLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.salesJson == null && cachedSalesJson == null
                 parties = result.parties ?: parties
@@ -382,6 +398,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val invoiceBalancesJson: String?,
         val openOrdersJson: String?,
         val purchasesJson: String?,
+        val expenseTransactionsJson: String?,
         val parties: List<PosApi.Party>?,
         val customerBalances: Map<Int, Long>?,
         val supplierBalances: Map<Int, Long>?,
@@ -394,6 +411,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val invoiceBalances: String?,
         val openOrders: String?,
         val purchases: String?,
+        val expenses: String?,
         val customers: String?,
         val suppliers: String?,
     )
@@ -1197,7 +1215,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         val filtered = transactions.asReversed().filter { txn ->
             (filter == 0 || (filter == 1 && txn.kind in setOf("sale", "sale_order")) || (filter == 2 && txn.kind == "credit_note")) &&
-                listOf(txn.number, txn.date, txn.mode, txn.kind, txn.partyName.orEmpty()).any { it.contains(term, ignoreCase = true) }
+                listOf(txn.number, txn.date, txn.mode, txn.kind, txn.partyName.orEmpty(), txn.secondaryText.orEmpty())
+                    .any { it.contains(term, ignoreCase = true) }
         }.take(8)
         if (filtered.isEmpty()) {
             Sections.empty(
@@ -1267,6 +1286,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         } else if (txn.kind == "purchase") {
             txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_purchase_reference, it) }
                 ?: getString(R.string.home_document_type_purchase)
+        } else if (txn.kind == "expense") {
+            txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_expense_reference, it) }
+                ?: getString(R.string.home_document_type_expense)
         } else txn.number.takeIf(String::isNotBlank)?.let {
             getString(R.string.home_invoice_number, it)
         } ?: getString(if (txn.kind == "sale") R.string.home_document_type_sale else R.string.home_document_type_credit_note)
@@ -1277,8 +1299,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         top.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         top.addView(text(txn.date, R.style.TextAppearance_Hisab_Label))
         content.addView(top)
-        txn.partyName?.takeIf(String::isNotBlank)?.let { partyName ->
-            content.addView(text(masterRecordName(partyName), R.style.TextAppearance_Hisab_Label).apply {
+        (txn.partyName ?: txn.secondaryText)?.takeIf(String::isNotBlank)?.let { supportingText ->
+            val displayText = if (txn.partyName != null) masterRecordName(supportingText) else supportingText
+            content.addView(text(displayText, R.style.TextAppearance_Hisab_Label).apply {
                 setPadding(0, dp(5), 0, 0)
             })
         }
@@ -1291,6 +1314,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             "sale" -> R.string.home_document_type_sale
             "sale_order" -> R.string.home_document_type_sale_order
             "purchase_order" -> R.string.home_document_type_purchase_order
+            "expense" -> R.string.home_document_type_expense
             "payin" -> R.string.home_document_type_payin
             "payout" -> R.string.home_document_type_payout
             "purchase" -> R.string.home_document_type_purchase
@@ -1392,6 +1416,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 setPadding(0, 0, 0, dp(6))
             })
         }
+        if (txn.kind == "expense") {
+            content.addView(text(getString(R.string.home_transaction_recorded), R.style.TextAppearance_Hisab_Label).apply {
+                setPadding(0, 0, 0, dp(6))
+            })
+        }
         fun amountRow(label: String, amountPaise: Long, emphasized: Boolean) {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1477,6 +1506,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 HomeTransactionActionPolicy.Action.OPEN_ORDER_REGISTER -> R.string.report_order_transactions
                 HomeTransactionActionPolicy.Action.OPEN_DAY_BOOK -> R.string.home_transaction_open_day_book
                 HomeTransactionActionPolicy.Action.OPEN_PURCHASE_REGISTER -> R.string.report_purchase_register
+                HomeTransactionActionPolicy.Action.OPEN_EXPENSE_REGISTER -> R.string.report_expense_transactions
             })
         }
         MaterialAlertDialogBuilder(requireContext())
@@ -1491,6 +1521,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     HomeTransactionActionPolicy.Action.OPEN_ORDER_REGISTER -> shell.openBookReport(BookReportKind.ORDER_TRANSACTIONS)
                     HomeTransactionActionPolicy.Action.OPEN_DAY_BOOK -> shell.openBookReport(BookReportKind.DAY_BOOK)
                     HomeTransactionActionPolicy.Action.OPEN_PURCHASE_REGISTER -> shell.openBookReport(BookReportKind.PURCHASE_REGISTER)
+                    HomeTransactionActionPolicy.Action.OPEN_EXPENSE_REGISTER -> shell.openBookReport(BookReportKind.EXPENSE_TRANSACTIONS)
                 }
             }
             .setNegativeButton(R.string.cancel, null)
@@ -1637,6 +1668,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         openOrdersRaw: String? = null,
         partyTransactionsRaw: String? = null,
         purchasesRaw: String? = null,
+        expenseTransactionsRaw: String? = null,
     ): List<Transaction> = runCatching {
         val docs = JSONObject(raw.orEmpty()).optJSONArray("documents")
         val sales = docs?.let { documents -> List(documents.length()) { index ->
@@ -1757,7 +1789,29 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 purchaseStatus = balance?.status,
             )
         }.filterNotNull() } ?: emptyList()
-        (sales + orders + purchaseOrders + partyTxnCards + purchaseCards).sortedBy { it.businessDate }
+        val expenseRows = runCatching { JSONObject(expenseTransactionsRaw.orEmpty()).optJSONArray("transactions") }.getOrNull()
+        val expenseCards = expenseRows?.let { rows -> List(rows.length()) { index ->
+            val row = rows.optJSONObject(index) ?: return@List null
+            val date = row.optString("txn_date").take(10)
+            val amount = row.optLong("amount_paise", -1L)
+            if (date.isBlank() || amount < 0L) return@List null
+            Transaction(
+                kind = "expense",
+                number = row.optString("client_ref").takeUnless { it == "null" }.orEmpty(),
+                businessDate = date,
+                date = date.let(::displayDate),
+                mode = row.optString("mode").takeUnless { it == "null" }.orEmpty(),
+                totalPaise = amount,
+                outstandingPaise = null,
+                invoiceStatus = null,
+                orderStatus = null,
+                saleRef = null,
+                partyId = null,
+                partyName = null,
+                secondaryText = row.optString("category_name").takeUnless { it == "null" || it.isBlank() },
+            )
+        }.filterNotNull() } ?: emptyList()
+        (sales + orders + purchaseOrders + partyTxnCards + purchaseCards + expenseCards).sortedBy { it.businessDate }
     }.getOrDefault(emptyList())
 
     private fun money(paise: Long): String = IndianNumberPolicy.currencyFromPaise(paise)

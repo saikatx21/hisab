@@ -5,9 +5,11 @@
 
 ## Current checkpoint — Home transaction coverage (2026-12-11)
 
-- **Latest verified slice:** commits `e134658` and `c208c6b` add open Purchase Order cards to Home using the existing cached company-scoped order report, with party/date/reference, `PO : Open · Pre-Tax`, and order-register navigation. The cache reader retains compatibility with older sale-only snapshots. Policy tests cover open/cancelled statuses and report navigation. GitHub Android run `48642828579` passed the first slice; run `48644096852` completed successfully for the cache follow-up, including unit tests, signed Release assembly, signature validation and artifact upload. No Worker/API, schema, accounting, or posting changes. Audit remains 36 Exists / 29 Partial / 1 Missing; F-13 stays Partial.
-- **Verification limitation:** this Windows checkout has no `java` executable or `android/gradlew`, so Android unit tests/build cannot run locally. `git diff --check` passed before both commits.
-- **Next action:** continue the remaining Phase 6 Android gaps in F-13/F-14/F-97. Do not stage or publish unrelated user-owned files from the worktree; stable production release remains a separate tagged workflow.
+- **Current unverified slice:** Home now fetches and caches the existing company-scoped expense transaction report alongside its other Home requests, shows recorded expense date/category/amount/payment mode, and links to the Expense Transactions register. Added `OPEN_EXPENSE_REGISTER` policy coverage. No Worker/API, schema, ledger, or posting changes. Local Android tests/build are unavailable (no Java or `android/gradlew`); this slice still needs CI verification before it is called complete or included in a release. Audit remains 36 Exists / 29 Partial / 1 Missing; F-13 stays Partial.
+- **Latest verified slice:** commits `e134658` and `c208c6b` add open Purchase Order cards to Home using the existing cached company-scoped order report, with party/date/reference, `PO : Open · Pre-Tax`, and order-register navigation. The cache reader retains compatibility with older sale-only snapshots. Policy tests cover open/cancelled statuses and report navigation. GitHub Android runs `48642828579` and `48644096852` passed.
+- **Production update status:** stable `v1.1.46` is published. The current expense-card work is not part of that APK and does not trigger OTA until it is verified and included in a tagged stable release. Do not publish a stable APK before completing and rechecking the full prompt audit.
+- **Verification limitation / next action:** run `git diff --check`, review the explicit diff, then push this scoped Android slice on `feat/p6-secure-onboarding` for GitHub Android CI. Do not stage unrelated user-owned files. Continue the remaining Phase 6 Android gaps in F-13/F-14/F-97; keep the 66-feature count unchanged until each feature meets its full prompt criteria.
+
 
 ## Previous checkpoint — Home settlement status clarity (2026-12-11)
 

@@ -135,6 +135,14 @@ class HomeTransactionActionPolicyTest {
     }
 
     @Test
+    fun expenseCardOpensItsSavedTransactionRegister() {
+        assertEquals(
+            listOf(HomeTransactionActionPolicy.Action.OPEN_EXPENSE_REGISTER),
+            HomeTransactionActionPolicy.actions("expense", null, hasParty = false),
+        )
+    }
+
+    @Test
     fun transactionAmountSummaryShowsOnlyKnownBalancesAndUnusedAmounts() {
         val paidCashSale = HomeTransactionActionPolicy.transactionAmountSummary(
             kind = "sale", paymentMode = "cash", outstandingPaise = null,
