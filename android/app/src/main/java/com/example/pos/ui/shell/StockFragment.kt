@@ -1070,6 +1070,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             Snackbar.make(b.root, R.string.item_create_requires_admin, Snackbar.LENGTH_LONG).show()
             return
         }
+        val expectedCompany = PosApi.currentCompanyId
+        val expectedSession = PosApi.customerLookupSessionId
+        if (!isCurrentStockScope(expectedCompany, expectedSession)) return
         val content = DialogItemCreateBinding.inflate(layoutInflater)
         content.itemCategory.titleCaseOnBlur()
         pendingCreateItemPhoto = null
@@ -1129,6 +1132,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 }
                 content.itemStatus.visibility = View.VISIBLE
                 content.itemStatus.setText(R.string.item_create_working)
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    dialog.dismiss()
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@setOnClickListener
+                }
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
                         PosApi.createItem(
@@ -1155,6 +1163,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             },
                         )
                     }
+                    if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                        pendingCreateItemPhoto = null
+                        createItemPhotoStatus = null
+                        dialog.dismiss()
+                        return@launch
+                    }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             val photo = pendingCreateItemPhoto
@@ -1164,7 +1178,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             Sections.success(b.root, getString(R.string.item_create_success))
                             resetCatalogueFilters()
                             refreshCatalog()
-                            if (photo != null) uploadCreatedItemPhoto(id, photo)
+                            if (photo != null) uploadCreatedItemPhoto(id, photo, expectedCompany, expectedSession)
                         }
                         is PosApi.WriteResult.NotSignedIn ->
                             content.itemStatus.text = getString(R.string.item_create_requires_admin)
@@ -1180,20 +1194,26 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         dialog.show()
     }
 
-    private fun uploadCreatedItemPhoto(itemId: String, uri: Uri) {
+    private fun uploadCreatedItemPhoto(
+        itemId: String,
+        uri: Uri,
+        expectedCompany: String?,
+        expectedSession: String?,
+    ) {
+        if (!isCurrentStockScope(expectedCompany, expectedSession)) return
         val appContext = requireContext().applicationContext
         Snackbar.make(b.root, R.string.item_image_uploading, Snackbar.LENGTH_LONG).show()
         viewLifecycleOwner.lifecycleScope.launch {
             val bytes = withContext(Dispatchers.IO) {
                 ItemPhotoProcessor.downscaleJpeg(appContext.contentResolver, uri)
             }
-            if (!isAdded) return@launch
+            if (!isAdded || !isCurrentStockScope(expectedCompany, expectedSession)) return@launch
             if (bytes == null) {
                 Snackbar.make(b.root, R.string.item_image_upload_failed, Snackbar.LENGTH_LONG).show()
                 return@launch
             }
             val result = withContext(Dispatchers.IO) { PosApi.uploadItemImage(itemId, bytes) }
-            if (!isAdded) return@launch
+            if (!isAdded || !isCurrentStockScope(expectedCompany, expectedSession)) return@launch
             when (result) {
                 is PosApi.WriteResult.Ok -> {
                     withContext(Dispatchers.IO) {
