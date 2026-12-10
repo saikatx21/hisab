@@ -455,8 +455,16 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
 
     private fun loadCompanyProfile() {
         if (!PosApi.signedIn) return
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
-            companyProfile = withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+            val loaded = SuspendFallbackPolicy.capture {
+                withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() }
+            }.getOrNull()
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                return@launch
+            }
+            companyProfile = loaded
         }
     }
 
