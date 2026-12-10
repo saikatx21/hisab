@@ -13,6 +13,13 @@ class PartyGroupPolicyTest {
         assertTrue(body.contains("Retail \\\"customers\\\""))
     }
 
+    @Test fun delayedEditorGroupsApplyOnlyToVisibleMatchingCompanySession() {
+        assertTrue(PartyGroupPolicy.canApplyEditorGroups(true, "company-a", "session-a", "company-a", "session-a"))
+        assertTrue(!PartyGroupPolicy.canApplyEditorGroups(false, "company-a", "session-a", "company-a", "session-a"))
+        assertTrue(!PartyGroupPolicy.canApplyEditorGroups(true, "company-a", "session-a", "company-b", "session-a"))
+        assertTrue(!PartyGroupPolicy.canApplyEditorGroups(true, "company-a", "session-a", "company-a", "session-b"))
+    }
+
     @Test fun invalidGroupFieldsAreRejected() {
         assertTrue(PartyGroupPolicy.validate("", "", "") != null)
         assertTrue(PartyGroupPolicy.validate("x".repeat(101), "", "") != null)

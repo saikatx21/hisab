@@ -2,6 +2,20 @@ package com.example.pos.party
 
 /** Pure validation/body construction for party-group administration. */
 object PartyGroupPolicy {
+    /** A delayed group read may update an editor only while its company and login remain active. */
+    fun canApplyEditorGroups(
+        editorVisible: Boolean,
+        selectedCompany: String?,
+        selectedSession: String?,
+        currentCompany: String?,
+        currentSession: String?,
+    ): Boolean = editorVisible && CustomerLookupPolicy.isCurrentScope(
+        selectedCompany,
+        selectedSession,
+        currentCompany,
+        currentSession,
+    )
+
     fun validate(name: String, label: String, description: String): String? {
         if (name.trim().isEmpty() || name.trim().length > 100) {
             return "group name is required (1-100 chars)"

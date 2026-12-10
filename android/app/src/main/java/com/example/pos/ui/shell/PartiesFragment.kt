@@ -649,16 +649,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     private fun showEdit(party: PosApi.Party, onPartyUpdated: (PosApi.Party) -> Unit) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
-            if (!isAdded) return@launch
-            showEditDialog(party, groups, onPartyUpdated)
-        }
+        // Party groups are optional metadata. Open the editor without waiting for
+        // their network read so core party edits remain responsive on slow links.
+        showEditDialog(party, onPartyUpdated)
     }
 
     private fun showEditDialog(
         party: PosApi.Party,
-        groups: List<PosApi.PartyGroup>?,
         onPartyUpdated: (PosApi.Party) -> Unit,
     ) {
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
@@ -674,25 +671,31 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         content.partyGstin.setText(party.gstin.orEmpty())
         content.partyPhone.setText(party.phone.orEmpty())
         var selectedGroupId = party.groupId
-        val groupLabels = buildList {
-            add(getString(R.string.party_group_none))
-            groups.orEmpty().forEach { add(displayName(it.name)) }
-        }
-        content.partyGroup.setAdapter(
-            ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, groupLabels)
-        )
-        val selectedGroupIndex = groups.orEmpty().indexOfFirst { it.id == party.groupId }
-        content.partyGroup.setText(
-            if (selectedGroupIndex >= 0) groupLabels[selectedGroupIndex + 1]
-            else groupLabels.first(),
-            false,
-        )
+        var availableGroups: List<PosApi.PartyGroup>? = null
+        content.partyGroup.setText(getString(R.string.party_group_loading), false)
+        content.partyGroup.isEnabled = false
         content.partyGroup.setOnItemClickListener { _, _, position, _ ->
-            selectedGroupId = groups.orEmpty().getOrNull(position - 1)?.id
+            selectedGroupId = availableGroups?.getOrNull(position - 1)?.id
         }
-        if (groups == null) {
-            // Keep the current group unchanged when the auxiliary groups read
-            // is unavailable; editing the core party fields remains possible.
+        fun bindPartyGroups(groups: List<PosApi.PartyGroup>) {
+            availableGroups = groups
+            val groupLabels = buildList {
+                add(getString(R.string.party_group_none))
+                groups.forEach { add(displayName(it.name)) }
+            }
+            content.partyGroup.setAdapter(
+                ArrayAdapter(requireContext(), android.R.layout.simple_dropdown_item_1line, groupLabels)
+            )
+            val selectedGroupIndex = groups.indexOfFirst { it.id == selectedGroupId }
+            content.partyGroup.setText(
+                if (selectedGroupIndex >= 0) groupLabels[selectedGroupIndex + 1]
+                else groupLabels.first(),
+                false,
+            )
+            content.partyGroup.isEnabled = true
+        }
+        fun showGroupsUnavailable() {
+            content.partyGroup.setText(getString(R.string.party_group_select_hint), false)
             content.partyGroup.isEnabled = false
         }
         content.partyType.addOnButtonCheckedListener { _, checkedId, isChecked ->
@@ -779,6 +782,25 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
         }
         dialog.show()
+
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.currentSessionScopeId
+        viewLifecycleOwner.lifecycleScope.launch {
+            val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
+            if (!isAdded || !dialog.isShowing) return@launch
+            if (!PartyGroupPolicy.canApplyEditorGroups(
+                    editorVisible = dialog.isShowing,
+                    selectedCompany = companyId,
+                    selectedSession = sessionId,
+                    currentCompany = PosApi.currentCompanyId,
+                    currentSession = PosApi.currentSessionScopeId,
+                )
+            ) {
+                dialog.dismiss()
+                return@launch
+            }
+            if (groups == null) showGroupsUnavailable() else bindPartyGroups(groups)
+        }
     }
 
     private fun showTransaction(party: PosApi.Party) {

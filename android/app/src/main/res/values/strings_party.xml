@@ -52,6 +52,7 @@
     <string name="party_group_name_hint">Group Name</string>
     <string name="party_group_label_hint">Label (Optional)</string>
     <string name="party_group_description_hint">Description (Optional)</string>
+    <string name="party_group_loading">Loading Party Groups…</string>
     <string name="party_group_select_hint">Party Group (Optional)</string>
     <string name="party_group_none">No Group</string>
     <string name="party_group_create_action">Create Group</string>
