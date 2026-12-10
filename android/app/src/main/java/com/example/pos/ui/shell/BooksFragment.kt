@@ -696,7 +696,9 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                         display(cached.payload, cached.cachedAtMillis, savedSnapshot = true)
                     }
 
-                    val body = withContext(Dispatchers.IO) { PosApi.fetchReport(key) }
+                    val body = SuspendFallbackPolicy.capture {
+                        withContext(Dispatchers.IO) { PosApi.fetchReport(key) }
+                    }.getOrNull()
                     if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
                         scope != PosApi.customerCacheScope
                     ) {
