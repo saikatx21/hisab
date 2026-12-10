@@ -4338,6 +4338,7 @@ and a commit would bundle unrelated, unreviewed staged work. Do not use `git add
 
 ### Open Compliance Questions
 
+- F-74 Discount Report cannot be accurate from current records: `sale_lines` stores price/taxable/tax values but no applied discount or original-price snapshot, while `products.sale_discount` is only catalog metadata. Historical discount totals cannot be reconstructed from current item settings. Before adding fields that affect invoice taxable value and ledger posting, obtain CA confirmation on per-line vs invoice discount and applicable GST taxable-base treatment.
 - Confirm audit-rule applicability and retention with a CA before enabling the audit migration: its seven-year
   setting conflicts with the specification's eight-year Companies Act requirement. No retention decision was made.
 - The draft's "MCA compliant" / "immutable" labels are not verified compliance evidence.
