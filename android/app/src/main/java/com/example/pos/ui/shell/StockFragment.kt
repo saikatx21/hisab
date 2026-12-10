@@ -29,10 +29,11 @@ import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.databinding.DialogStockAdjustBinding
 import com.example.pos.databinding.FragmentStockBinding
 import com.example.pos.net.PosApi
+import com.example.pos.stock.StockCatalogRefreshPolicy
 import com.example.pos.stock.StockAdjustPolicy
-import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.stock.StockItemExportLoadPolicy
 import com.example.pos.stock.StockItemExportPolicy
+import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.ui.displayName
 import com.example.pos.ui.masterRecordName
@@ -714,57 +715,117 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.catalogueStatus.setText(R.string.stock_refreshing)
         val generation = ++catalogRefreshGeneration
         val includeInactive = isShowingInactive
+        val expectedCompany = PosApi.currentCompanyId
+        val expectedSession = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
+            var locationTask: kotlinx.coroutines.Deferred<PosApi.ItemLocationStockSnapshot?>? = null
+            var locationTaskCollected = false
             try {
-                val (fresh, locationSnapshot) = coroutineScope {
-                    val products = async(Dispatchers.IO) {
-                        PosApi.fetchProducts(includeInactive = includeInactive)
+                locationTask = if (includeInactive) null else viewLifecycleOwner.lifecycleScope.async(Dispatchers.IO) {
+                    try {
+                        PosApi.fetchItemLocationStockSnapshot()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
                     }
-                    val locations = async(Dispatchers.IO) {
-                        if (includeInactive) null
-                        else try {
-                            PosApi.fetchItemLocationStockSnapshot()
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
-                        }
-                    }
-                    products.await() to locations.await()
                 }
-                if (generation == catalogRefreshGeneration && includeInactive == isShowingInactive) {
-                    val (displayCatalog, queueHasPendingSales) = if (!includeInactive) {
-                        withContext(Dispatchers.IO) {
-                            val dao = PosDb.get(requireContext()).dao()
-                            val replaced = dao.replaceCatalogWhenSalesQueueIsClear(fresh)
-                            (if (replaced) fresh else dao.products()) to !replaced
-                        }
-                    } else {
-                        fresh to false
+                val fresh = withContext(Dispatchers.IO) {
+                    PosApi.fetchProducts(includeInactive = includeInactive)
+                }
+                if (!isCurrentCatalogRefresh(generation, includeInactive, expectedCompany, expectedSession)) {
+                    return@launch
+                }
+
+                val (displayCatalog, queueHasPendingSales) = if (!includeInactive) {
+                    withContext(Dispatchers.IO) {
+                        val dao = PosDb.get(requireContext()).dao()
+                        val replaced = dao.replaceCatalogWhenSalesQueueIsClear(fresh)
+                        (if (replaced) fresh else dao.products()) to !replaced
                     }
-                    if (!includeInactive) {
-                        locationStockCompanyId = PosApi.currentCompanyId
-                        locationStockSnapshot = locationSnapshot
-                        stockByLocationAndItem = locationSnapshot?.items.orEmpty().associate { stock ->
-                            (stock.locationId to stock.itemId) to stock.quantityMilli
-                        }
-                        if (queueHasPendingSales) {
-                            selectedLocationId = null
-                            locationStockSnapshot = null
-                            stockByLocationAndItem = emptyMap()
-                        }
-                        if (selectedLocationId !in locationSnapshot?.locations.orEmpty().map { it.id }) {
-                            selectedLocationId = null
+                } else {
+                    fresh to false
+                }
+                val timing = StockCatalogRefreshPolicy.locationSnapshotTiming(selectedLocationId, includeInactive)
+                if (timing == StockCatalogRefreshPolicy.LocationSnapshotTiming.WAIT) {
+                    b.catalogueLocation.isEnabled = false
+                    b.catalogueLocation.setText(R.string.stock_location_loading)
+                }
+                val locationSnapshot = if (
+                    timing == StockCatalogRefreshPolicy.LocationSnapshotTiming.WAIT && !queueHasPendingSales
+                ) {
+                    locationTask?.await().also { locationTaskCollected = true }
+                } else {
+                    null
+                }
+
+                if (!isCurrentCatalogRefresh(generation, includeInactive, expectedCompany, expectedSession)) {
+                    return@launch
+                }
+                if (!includeInactive) {
+                    locationStockCompanyId = expectedCompany
+                    if (queueHasPendingSales) {
+                        selectedLocationId = null
+                        locationStockSnapshot = null
+                        stockByLocationAndItem = emptyMap()
+                    } else if (timing == StockCatalogRefreshPolicy.LocationSnapshotTiming.WAIT) {
+                        applyLocationSnapshot(locationSnapshot)
+                        locationTaskCollected = true
+                    } else if (timing == StockCatalogRefreshPolicy.LocationSnapshotTiming.BACKGROUND) {
+                        b.catalogueLocation.isEnabled = false
+                        b.catalogueLocation.setText(R.string.stock_location_loading)
+                        val pendingLocationTask = locationTask
+                        if (pendingLocationTask != null) {
+                            locationTaskCollected = true
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                try {
+                                    val refreshedLocations = pendingLocationTask.await()
+                                    if (!isCurrentCatalogRefresh(generation, includeInactive, expectedCompany, expectedSession)) {
+                                        return@launch
+                                    }
+                                    val pendingSales = withContext(Dispatchers.IO) {
+                                        PosDb.get(requireContext()).dao().pendingCount() > 0
+                                    }
+                                    if (pendingSales) {
+                                        selectedLocationId = null
+                                        locationStockSnapshot = null
+                                        stockByLocationAndItem = emptyMap()
+                                    } else {
+                                        applyLocationSnapshot(refreshedLocations)
+                                    }
+                                    updateLocationButton()
+                                    render()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    if (isCurrentCatalogRefresh(generation, includeInactive, expectedCompany, expectedSession)) {
+                                        locationStockSnapshot = null
+                                        stockByLocationAndItem = emptyMap()
+                                        updateLocationButton()
+                                    }
+                                } finally {
+                                    if (view != null && generation == catalogRefreshGeneration) {
+                                        b.catalogueLocation.isEnabled = true
+                                    }
+                                }
+                            }
+                        } else {
+                            b.catalogueLocation.isEnabled = true
+                            updateLocationButton()
                         }
                     }
-                    if (generation == catalogRefreshGeneration) {
-                        catalog = displayCatalog
-                        loaded = true
-                        render()
-                        if (showSuccess) {
-                            Sections.success(b.root, getString(R.string.stock_refresh_success))
-                        }
+                    if (queueHasPendingSales) {
+                        b.catalogueLocation.isEnabled = true
                     }
+                    if (timing == StockCatalogRefreshPolicy.LocationSnapshotTiming.WAIT) {
+                        b.catalogueLocation.isEnabled = true
+                    }
+                }
+                catalog = displayCatalog
+                loaded = true
+                render()
+                if (showSuccess) {
+                    Sections.success(b.root, getString(R.string.stock_refresh_success))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -782,10 +843,29 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         .show()
                 }
             } finally {
+                if (!locationTaskCollected) locationTask?.cancel()
                 if (generation == catalogRefreshGeneration) {
                     finishPullToRefresh()
                 }
             }
+        }
+    }
+
+    private fun isCurrentCatalogRefresh(
+        generation: Long,
+        includeInactive: Boolean,
+        expectedCompany: String?,
+        expectedSession: String?,
+    ): Boolean = view != null && generation == catalogRefreshGeneration && includeInactive == isShowingInactive &&
+        expectedCompany == PosApi.currentCompanyId && expectedSession == PosApi.customerLookupSessionId
+
+    private fun applyLocationSnapshot(snapshot: PosApi.ItemLocationStockSnapshot?) {
+        locationStockSnapshot = snapshot
+        stockByLocationAndItem = snapshot?.items.orEmpty().associate { stock ->
+            (stock.locationId to stock.itemId) to stock.quantityMilli
+        }
+        if (selectedLocationId !in snapshot?.locations.orEmpty().map { it.id }) {
+            selectedLocationId = null
         }
     }
 
