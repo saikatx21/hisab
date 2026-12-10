@@ -5,6 +5,10 @@
 
 ## Current checkpoint — party/item responsiveness and scope safety (2026-12-10)
 
+- **Latest implementation (2026-12-11 local):** commit `5a49738` prevents the stock-in/out adjustment dialog from submitting after a company/login switch and discards its response if the active scope changes while the request is in flight. Existing adjustment validation, amounts, idempotency reference, and ledger posting remain unchanged.
+- **Verification:** GitHub Android CI run `48617323322` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload. The PR-only debug build was skipped on branch push. No stable release was published; full feature completion is still outstanding.
+- **Next action:** continue the Android-only F-97 stale-scope/error-recovery audit in the remaining screens and background work; update this goal/progress/audit after each verified slice. Current feature count remains 36 Exists / 29 Partial / 1 Missing.
+
 - **Latest implementation:** commit `050e811` scopes the inactive-item fetch and bulk item activate/deactivate/delete sequence to the company/login that initiated it. Stale responses are discarded and later mutation batches stop after a scope switch; already accepted server writes are not rolled back. No ledger, stock valuation, tax, or schema behavior changed.
 - **Verification:** GitHub Android CI run `48615243893` passed Android unit tests, signed Release assembly, token check, APK signature validation, and artifact upload. The PR-only debug assembly was skipped on this branch push. `git diff --cached --check` passed before commit; local Gradle is unavailable.
 - **Next action:** continue the Android-only F-97 failure/scope audit from `docs/AI_IMPLEMENTATION_AUDIT.md`; update this goal and `PROGRESS.md` per verified slice. Keep the overall audit at 36 Exists / 29 Partial / 1 Missing until feature-level criteria are fully satisfied. No stable release or Worker deploy until the full goal is complete.

@@ -138,6 +138,8 @@ F-97 Loan report follow-up: thrown exceptions from the loan directory and initia
 
 F-97 Business Order Register follow-up: a thrown order-list read now reaches the existing unavailable state and Retry action through the cancellation-safe order-read policy; lifecycle cancellation propagates. Android unit tests and signed Release assembly passed in run 48382021921.
 
+F-97 Stock adjustment scope follow-up (2026-12-11 local, commit `5a49738`): the stock adjustment dialog checks the captured company/login before posting and discards the response if that scope changes while the request is in flight. Existing voucher posting and validation are unchanged. Android CI run `48617323322` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload.
+
 F-97 Stock scope-safety follow-up (2026-12-10, commit `050e811`): inactive-item refreshes are fenced to the company/login that initiated the request. Bulk activate/deactivate/soft-delete starts no later batch after a scope change and discards stale outcomes before touching the current catalogue UI. Requests already accepted by the server are not rolled back. Android CI run `48615243893` passed Android unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload. F-97 remains Partial; broad error/recovery coverage is not complete.
 
 F-97 non-admin Company Details follow-up: thrown profile reads now reach the existing unavailable message and same-session Retry action; lifecycle cancellation propagates through `SuspendFallbackPolicy`. Android unit tests and signed Release assembly passed in run 48383133278.
