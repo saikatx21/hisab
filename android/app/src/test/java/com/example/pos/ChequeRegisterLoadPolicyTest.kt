@@ -6,6 +6,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
 
@@ -50,6 +51,6 @@ class ChequeRegisterLoadPolicyTest {
             error
         }
 
-        assertSame(cancellation, thrown)
+        assertTrue("load cancellation should propagate", thrown is CancellationException)
     }
 }

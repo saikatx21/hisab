@@ -1,5 +1,7 @@
 # POS Hybrid — Development Progress Tracker
 
+- F-97 bank-account list recovery (2026-12-10): account and payment-link reads run independently; the directory remains visible if only the optional UPI/card-link read fails. CI runs 48490866884 and 48492437977 each had the same two failing assertions: they required exact CancellationException object identity; 312 other Android tests passed. The committed identity-preserving helper attempt did not fix coroutine-scope wrapping. Current worktree restores the simple cancellation-safe helper and checks for CancellationException propagation instead. Diff check passes; Android rerun is pending. No local Java/Gradle/wrapper is available.
+
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
 - F-97 bank-account list recovery (2026-12-10): account and payment-link reads now run independently through `SuspendFallbackPolicy.captureBoth`; an ordinary UPI/card-link failure leaves the account list visible and offers the existing Retry row. Regression tests cover the sibling failure and cancellation. Android verification is pending.
