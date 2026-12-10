@@ -821,6 +821,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private fun showTransaction(party: PosApi.Party) {
         val isCustomer = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire
         val kind = if (isCustomer) PartyTransactionPolicy.Kind.RECEIPT else PartyTransactionPolicy.Kind.PAYMENT
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.currentSessionScopeId
         val content = DialogPartyTransactionBinding.inflate(layoutInflater)
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         var mode = PartyTransactionPolicy.Mode.CASH
@@ -852,8 +854,16 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .setPositiveButton(R.string.parties_post_transaction, null)
             .setNegativeButton(R.string.close, null)
             .create()
+        fun transactionScopeIsCurrent(): Boolean = dialog.isShowing &&
+            CustomerLookupPolicy.isCurrentScope(
+                companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+            )
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!transactionScopeIsCurrent()) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
                 val amount = content.partyTransactionAmount.text?.toString().orEmpty()
                 val date = content.partyTransactionDate.text?.toString().orEmpty()
                 val narration = content.partyTransactionNarration.text?.toString().orEmpty()
@@ -892,6 +902,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             PosApi.recordPartyPayment(party.id, mode, amountPaise, date, clientRef, narration, cheque)
                         }
                     }
+                    if (!isAdded || !transactionScopeIsCurrent()) {
+                        dialog.dismiss()
+                        return@launch
+                    }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             Sections.success(b.root, getString(R.string.parties_transaction_posted))
@@ -926,6 +940,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     private fun importCsv(uri: Uri, partyType: String, openingBalanceDir: String) {
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.currentSessionScopeId
         val progress = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.party_import)
             .setMessage(R.string.party_import_preview_working)
@@ -938,13 +954,25 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     val upload = ImportFileReader.read(requireContext(), uri)
                     upload
                 }
+                if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
+                        companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                    )
+                ) return@launch
                 val result = withContext(Dispatchers.IO) {
-                    PosApi.previewParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
+                    if (!CustomerLookupPolicy.isCurrentScope(
+                            companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                        )
+                    ) PosApi.PartyImportResult.NotSignedIn
+                    else PosApi.previewParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
                 }
                 progress.dismiss()
+                if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
+                        companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                    )
+                ) return@launch
                 when (result) {
                     is PosApi.PartyImportResult.Preview -> showPartyImportPreview(
-                        result, upload, partyType, openingBalanceDir,
+                        result, upload, partyType, openingBalanceDir, companyId, sessionId,
                     )
                     is PosApi.PartyImportResult.Ok -> showImportReport(getString(R.string.party_import_preview_failed))
                     PosApi.PartyImportResult.NotSignedIn ->
@@ -962,7 +990,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 throw e
             } catch (e: Exception) {
                 progress.dismiss()
-                showImportReport(e.message ?: getString(R.string.party_import_empty))
+                if (isAdded && CustomerLookupPolicy.isCurrentScope(
+                        companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                    )
+                ) showImportReport(e.message ?: getString(R.string.party_import_empty))
             } finally {
                 progress.dismiss()
             }
@@ -974,6 +1005,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         upload: ImportFileReader.Upload,
         partyType: String,
         openingBalanceDir: String,
+        companyId: String?,
+        sessionId: String?,
     ) {
         val lines = buildList {
             add(getString(R.string.party_import_preview_counts, preview.newRows, preview.updatedRows, preview.issues.size))
@@ -994,8 +1027,15 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled =
                 preview.newRows + preview.updatedRows > 0
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!CustomerLookupPolicy.isCurrentScope(
+                        companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                    )
+                ) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
                 dialog.dismiss()
-                importPartiesConfirmed(upload, partyType, openingBalanceDir)
+                importPartiesConfirmed(upload, partyType, openingBalanceDir, companyId, sessionId)
             }
         }
         dialog.show()
@@ -1005,7 +1045,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         upload: ImportFileReader.Upload,
         partyType: String,
         openingBalanceDir: String,
+        companyId: String?,
+        sessionId: String?,
     ) {
+        if (!CustomerLookupPolicy.isCurrentScope(
+                companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+            )
+        ) return
         val progress = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.party_import)
             .setMessage(R.string.party_import_working)
@@ -1015,14 +1061,22 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    PosApi.importParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
+                    if (!CustomerLookupPolicy.isCurrentScope(
+                            companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                        )
+                    ) PosApi.PartyImportResult.NotSignedIn
+                    else PosApi.importParties(upload.bytes, upload.contentType, partyType, openingBalanceDir)
                 }
                 progress.dismiss()
+                if (!isAdded || !CustomerLookupPolicy.isCurrentScope(
+                        companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                    )
+                ) return@launch
                 when (result) {
                     is PosApi.PartyImportResult.Ok -> {
                         searchQuery = ""
                         selectedType = null
-                        launch { refreshImportedCustomerCache() }
+                        launch { refreshImportedCustomerCache(companyId, sessionId) }
                         val message = getString(
                             R.string.party_import_success,
                             result.created,
@@ -1054,7 +1108,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 throw e
             } catch (e: Exception) {
                 progress.dismiss()
-                showImportReport(e.message ?: getString(R.string.party_import_empty))
+                if (isAdded && CustomerLookupPolicy.isCurrentScope(
+                        companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                    )
+                ) showImportReport(e.message ?: getString(R.string.party_import_empty))
             } finally {
                 progress.dismiss()
             }
@@ -1062,7 +1119,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     }
 
     /** Keep the POS's offline customer list aligned with customers just imported. */
-    private suspend fun refreshImportedCustomerCache() {
+    private suspend fun refreshImportedCustomerCache(expectedCompanyId: String?, expectedSessionId: String?) {
+        if (!CustomerLookupPolicy.isCurrentScope(
+                expectedCompanyId, expectedSessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+            )
+        ) return
         val scope = PosApi.customerCacheScope ?: return
         val sessionId = PosApi.customerLookupSessionId ?: return
         val result = SuspendFallbackPolicy.capture {
@@ -1070,7 +1131,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         }.getOrNull() ?: return
         if (result !is PosApi.CustomerLookupResult.Loaded ||
             result.sessionId != sessionId ||
-            scope != PosApi.customerCacheScope
+            scope != PosApi.customerCacheScope ||
+            !CustomerLookupPolicy.isCurrentScope(
+                expectedCompanyId, expectedSessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+            )
         ) return
 
         SuspendFallbackPolicy.capture {
