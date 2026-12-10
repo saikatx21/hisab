@@ -3,7 +3,11 @@
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-11
 
-## Current checkpoint — party/item responsiveness and scope safety (2026-12-10)
+## Current checkpoint — party/item responsiveness and scope safety (2026-12-11)
+
+- **Latest implementation (2026-12-11 local):** commit `cef0c75` scopes the stock reconciliation preview and apply flow to its initiating company/login. A stale preview cannot be applied after switching scope, and responses are discarded before reporting or refreshing the current catalogue. Stock ledger posting behavior is unchanged.
+- **Verification:** GitHub Android CI run `48620884663` passed Android unit tests, signed Release assembly, API-token check, APK signature validation and artifact upload. Branch CI does not publish a stable release.
+- **Next action:** continue the Android-only F-97 stale-scope/error recovery review in item creation and image upload, then complete remaining stock mutation paths. Audit totals remain 36 Exists / 29 Partial / 1 Missing.
 
 - **Latest implementation (2026-12-11 local):** commit `f1df839` scopes the item bulk import preview and confirm/apply flow to the company/login that initiated it. Stale previews are rejected, and stale import responses do not refresh or report into a newly selected company. New UI feedback asks the user to restart the import after a scope change. Import matching, stock reconciliation, and server posting rules are unchanged.
 - **Verification:** GitHub Android CI run `48618979943` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload. The PR-only debug build was skipped on branch push. `git diff --cached --check` passed before commit; local Gradle is unavailable.
