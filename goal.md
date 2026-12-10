@@ -8,6 +8,8 @@
 
 ## Current session status — authoritative (2026-12-10)
 
+- **F-14 open sale-order Home feed (in progress):** Home now requests/caches the open sale-order report and merges open orders into the transaction list, labels their amounts pre-tax and provides the Order Transaction Report action. Policy regression test is added; Android verification remains pending. Payout/payin is still open because current receipt/payment data cannot safely be attributed to individual documents.
+
 - **F-14 Home invoice status follow-up (commit 2086907, 2026-12-10):** credit-sale cards distinguish Paid, Credited, Partially Paid, Partially Credited, and Unpaid from the company-scoped invoice-balance report. Worker checks pass 21/21 focused and 762/762 full; Android CI #260 passed tests and signed Release validation. Payout/payin and sale-order feed coverage remain.
 
 - **F-13 invoice settlement status (commit aec6762, 2026-12-10):** company-scoped invoice-balance API with India business-date filtering, source-linked credit-note handling, FIFO receipt allocation, and Home Paid/Credited/Outstanding labels. Focused Worker tests 21/21 and full Worker unit tests 762/762 pass. Android CI #259 passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload. F-13 remains Partial.

@@ -58,4 +58,15 @@ class HomeTransactionActionPolicyTest {
             HomeTransactionActionPolicy.actions("sale", null, hasParty = false),
         )
     }
+
+    @Test
+    fun openSaleOrderHasItsOwnStatusAndReportAction() {
+        assertEquals(HomeTransactionActionPolicy.SaleOrderStatus.OPEN, HomeTransactionActionPolicy.saleOrderStatus("sale_order", "open"))
+        assertEquals(null, HomeTransactionActionPolicy.saleOrderStatus("sale_order", "cancelled"))
+        assertEquals(null, HomeTransactionActionPolicy.saleOrderStatus("sale", "open"))
+        assertEquals(
+            listOf(HomeTransactionActionPolicy.Action.OPEN_PARTY, HomeTransactionActionPolicy.Action.OPEN_ORDER_REGISTER),
+            HomeTransactionActionPolicy.actions("sale_order", null, hasParty = true),
+        )
+    }
 }
