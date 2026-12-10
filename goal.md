@@ -5,10 +5,9 @@
 
 ## Current checkpoint — Home transaction coverage (2026-12-11)
 
-- **Latest local follow-up (not yet CI-verified):** cache reads fall back to the former sale-only report key, preserving offline sale orders saved by older app versions after the new combined open-order query is introduced.
-- **Latest verified slice:** commit `e134658` adds open Purchase Order cards to Home using the existing cached company-scoped order report, with party/date/reference, `PO : Open · Pre-Tax`, and order-register navigation. Policy coverage checks open/cancelled status and report action. GitHub Android verification run `48642828579` succeeded. No Worker/API, schema, accounting, or posting changes. Audit remains 36 Exists / 29 Partial / 1 Missing; F-13 stays Partial.
-- **Verification limitation:** this Windows checkout has no `java` executable or `android/gradlew`, so Android unit tests/build cannot run locally. `git diff --check` passed on the first slice; follow-up needs its own CI run.
-- **Next action:** finish self-review, push and verify the offline-cache fallback, then continue the remaining Phase 6 Android gaps in F-13/F-14/F-97. Do not stage or publish unrelated user-owned files from the worktree.
+- **Latest verified slice:** commits `e134658` and `c208c6b` add open Purchase Order cards to Home using the existing cached company-scoped order report, with party/date/reference, `PO : Open · Pre-Tax`, and order-register navigation. The cache reader retains compatibility with older sale-only snapshots. Policy tests cover open/cancelled statuses and report navigation. GitHub Android run `48642828579` passed the first slice; run `48644096852` completed successfully for the cache follow-up, including unit tests, signed Release assembly, signature validation and artifact upload. No Worker/API, schema, accounting, or posting changes. Audit remains 36 Exists / 29 Partial / 1 Missing; F-13 stays Partial.
+- **Verification limitation:** this Windows checkout has no `java` executable or `android/gradlew`, so Android unit tests/build cannot run locally. `git diff --check` passed before both commits.
+- **Next action:** continue the remaining Phase 6 Android gaps in F-13/F-14/F-97. Do not stage or publish unrelated user-owned files from the worktree; stable production release remains a separate tagged workflow.
 
 ## Previous checkpoint — Home settlement status clarity (2026-12-11)
 
