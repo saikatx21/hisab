@@ -43,6 +43,38 @@ class SuspendFallbackPolicyTest {
     }
 
     @Test
+    fun `independent reads preserve successful sibling results when one fails`() = runBlocking {
+        var accountReads = 0
+        var paymentLinkReads = 0
+
+        val (accounts, links) = SuspendFallbackPolicy.captureBoth(
+            first = { accountReads++; listOf("account-1") },
+            second = { paymentLinkReads++; throw IllegalStateException("links unavailable") },
+        )
+
+        assertEquals(listOf("account-1"), accounts.getOrNull())
+        assertNull(links.getOrNull())
+        assertEquals(1, accountReads)
+        assertEquals(1, paymentLinkReads)
+    }
+
+    @Test
+    fun `cancellation from either independent read propagates`() = runBlocking {
+        val cancellation = CancellationException("screen stopped")
+        val thrown = try {
+            SuspendFallbackPolicy.captureBoth(
+                first = { "accounts" },
+                second = { throw cancellation },
+            )
+            null
+        } catch (error: CancellationException) {
+            error
+        }
+
+        assertSame(cancellation, thrown)
+    }
+
+    @Test
     fun `cancellation propagates instead of becoming a fallback result`() = runBlocking {
         val cancellation = CancellationException("screen stopped")
         val thrown = try {

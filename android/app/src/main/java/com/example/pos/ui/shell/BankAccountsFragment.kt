@@ -46,9 +46,14 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         )
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val (accounts, links) = withContext(Dispatchers.IO) {
-                    PosApi.fetchBankAccounts() to PosApi.fetchBankPaymentLinks()
+                val (accountsResult, linksResult) = withContext(Dispatchers.IO) {
+                    SuspendFallbackPolicy.captureBoth(
+                        first = { PosApi.fetchBankAccounts() },
+                        second = { PosApi.fetchBankPaymentLinks() },
+                    )
                 }
+                val accounts = accountsResult.getOrNull()
+                val links = linksResult.getOrNull()
                 if (!isAdded || request != loadGeneration) return@launch
                 b.pageBody.removeAllViews()
                 if (accounts == null) {

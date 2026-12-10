@@ -1,6 +1,8 @@
 package com.example.pos.ui.shell
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 
 /** Convert ordinary suspend-call failures to a Result without swallowing cancellation. */
 object SuspendFallbackPolicy {
@@ -10,5 +12,14 @@ object SuspendFallbackPolicy {
         throw cancelled
     } catch (error: Exception) {
         Result.failure(error)
+    }
+
+    suspend fun <A, B> captureBoth(
+        first: suspend () -> A,
+        second: suspend () -> B,
+    ): Pair<Result<A>, Result<B>> = coroutineScope {
+        val firstRead = async { capture(first) }
+        val secondRead = async { capture(second) }
+        firstRead.await() to secondRead.await()
     }
 }

@@ -11,8 +11,7 @@ internal object ChequeRegisterLoadPolicy {
         fetchCheques: suspend () -> C?,
         fetchAccounts: suspend () -> A?,
     ): ChequeRegisterLoad<C, A> {
-        val cheques = SuspendFallbackPolicy.capture(fetchCheques).getOrNull()
-        val accounts = SuspendFallbackPolicy.capture(fetchAccounts).getOrNull()
-        return ChequeRegisterLoad(cheques, accounts)
+        val (chequeResult, accountResult) = SuspendFallbackPolicy.captureBoth(fetchCheques, fetchAccounts)
+        return ChequeRegisterLoad(chequeResult.getOrNull(), accountResult.getOrNull())
     }
 }
