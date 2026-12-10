@@ -3,10 +3,12 @@
 **Status:** Active — the user resumed this goal on 2026-12-07. Continue implementation and keep the 66-ID audit open until all supported features and shortcuts are implemented and re-verified.
 **Updated:** 2026-12-10
 
-- **Latest checkpoint (2026-12-10, HEAD 9421b75):** completed the F-95 Title Case source audit and updated the feature row to Exists. All Android string resources, layout text attributes and direct Kotlin UI text calls were reviewed; server-owned auth/company-delete messages have regression coverage and CI #256 passed. Party/item master names and import details retain original spelling per user direction. Audit count is now 36 Exists / 29 Partial / 1 Missing across 66 IDs. The F-97 UPI retry fix passed CI #255. F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic reminder delivery are deferred.
+- **Latest checkpoint (2026-12-10, HEAD 3d0b3b5):** completed the F-95 Title Case source audit and updated the feature row to Exists. All Android string resources, layout text attributes and direct Kotlin UI text calls were reviewed; server-owned auth/company-delete messages have regression coverage and CI #256 passed. Party/item master names and import details retain original spelling per user direction. Audit count is now 36 Exists / 29 Partial / 1 Missing across 66 IDs. The F-97 UPI retry fix passed CI #255. F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic reminder delivery are deferred.
 **Branch:** feat/p6-secure-onboarding (never push to main, master, or production).
 
 ## Current session status — authoritative (2026-12-10)
+
+- **Current deployment evidence:** Worker unit tests pass 760/760. Read-only Wrangler D1 migration listing confirms 0054–0068 remain unapplied remotely; no production migration was applied. These migrations back existing party-network, cheque, orders, restore, expense, and other-income features, so their live operation remains unverified.
 
 - **Audit total:** 36 Exists, 29 Partial, 1 Missing (66 IDs). “Exists” means implementation is present, not that every requirement is complete. F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic SMS/reminder delivery are deferred by the user.
 - **Verified completed slices in recent work:** F-51 Cash In-Hand shortcut (CI 48395630232); F-95 Title Case resources and dialog labels (CI 48391678981, 48396766230, 48397920151); F-97 cheque-clear error recovery (CI 48399420824); F-97 cheque-register independent reads (CI 48489577805); F-97 bank-account list recovery (CI 48493050887); F-97 bank-account transaction-history recovery (CI 48496083304); F-97 optional Books PDF company-profile read (CI 48497378233); and F-97 Books report refresh fallback (CI 48498004260). These are verified implementation slices, not completion of every broader feature ID. Branch CI passed Android unit tests, signed Release assembly, API-token validation, APK signature validation, and artifact upload for the listed runs.
@@ -18,7 +20,7 @@
 - **F-74 Discount Report:** remains blocked pending CA confirmation of discount and GST taxable-base treatment. Discounts are not captured as immutable transaction snapshots, so a truthful report cannot be inferred from catalog discount metadata.
 - **Cheque feature status:** F-55 remains Partial, not complete. Worker ledger-backed cheque recording/listing/clearance and several Android entry modes exist. Remaining Android transaction coverage, on-device runtime verification, and unapplied D1 migrations 0054–0068 remain. No migrations have been applied.
 - **Gradle optimization:** existing build cache, configuration cache, parallel execution, incremental compilation, and CI Gradle caching were reviewed and are enabled; no additional optimization change was necessary. Local timing was unavailable because Java/Gradle wrapper is unavailable here.
-- **Overall goal and release:** Android feature/shortcut audit and stable release work remain active. No public stable release was built from the latest commits. Current branch is feat/p6-secure-onboarding, HEAD 9421b75, pushed to origin. Continue closing supported Partial/Missing rows and shortcuts, then re-verify the full objective.
+- **Overall goal and release:** Android feature/shortcut audit and stable release work remain active. No public stable release was built from the latest commits. Current branch is feat/p6-secure-onboarding, HEAD 3d0b3b5, pushed to origin. Continue closing supported Partial/Missing rows and shortcuts, then re-verify the full objective.
 
 ## Objective and scope
 
@@ -45,7 +47,7 @@ Finish the 66 feature IDs in designs/final/AI_IMPLEMENTATION_PROMPT.md in the na
 - **F-55 Cheques:** local Worker cheque/ledger/HTTP regression tests pass 40/40; the full Worker suite passes 760/760 locally. Android CI 48508708725 passed unit tests, signed Release assembly, token validation, APK signature validation and artifact upload. Production D1 migrations 0054–0068 are unapplied; runtime verification remains.
 - **F-74 Discount Report:** remains pending CA confirmation of discount and GST taxable-base treatment; no saved discount snapshot exists.
 - **Deferred by user:** F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic SMS/reminder sending.
-- **Overall audit:** 36 Exists, 29 Partial, 1 Missing (66 IDs). Branch feat/p6-secure-onboarding, HEAD 9421b75, is pushed. No public stable release has been built from these latest commits; CI APKs are verification artifacts.
+- **Overall audit:** 36 Exists, 29 Partial, 1 Missing (66 IDs). Branch feat/p6-secure-onboarding, HEAD 3d0b3b5, is pushed. No public stable release has been built from these latest commits; CI APKs are verification artifacts.
 
 
 ## Handoff for the next AI
