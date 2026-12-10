@@ -1,6 +1,6 @@
 # POS Hybrid — Development Progress Tracker
 
-- F-97 bank-account list recovery (2026-12-10): account and payment-link reads run independently; the directory remains visible if only the optional UPI/card-link read fails. CI runs 48490866884 and 48492437977 each had the same two failing assertions: they required exact CancellationException object identity; 312 other Android tests passed. The committed identity-preserving helper attempt did not fix coroutine-scope wrapping. Current worktree restores the simple cancellation-safe helper and checks for CancellationException propagation instead. Diff check passes; Android rerun is pending. No local Java/Gradle/wrapper is available.
+- F-97 bank-account list recovery (2026-12-10): account and payment-link reads run independently; the directory remains visible if only the optional UPI/card-link read fails. CI runs 48490866884 and 48492437977 exposed two assertions requiring exact CancellationException object identity; 312 other Android tests passed each time. Commit 358d7ae changed the tests to assert CancellationException propagation rather than object identity. Android run 48493050887 passed all 314 unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending; no local Java/Gradle/wrapper is available.
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
