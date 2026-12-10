@@ -90,6 +90,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     private var merchantUpiVpa: String? = null
     private var companyProfile: PosApi.CompanyProfile? = null
     private var companyPhone: String? = null
+    private var companyProfileLoadGeneration = 0L
     private var deviceSnapshotBinding: ViewDashboardSnapshotBinding? = null
     private var deviceSnapshotGeneration = 0L
     private var pendingCompanyExport: ByteArray? = null
@@ -2562,19 +2563,27 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             companyPhone = null
             return
         }
+        val request = ++companyProfileLoadGeneration
         val requestedCompanyId = PosApi.currentCompanyId
         val requestedUsername = PosApi.currentUsername
+        val requestedSessionId = PosApi.currentSessionScopeId
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                PosApi.fetchCompanyProfile() to
-                    PosApi.fetchCompanyContactPhone()
-            }
+            val (profileResult, phoneResult) = SuspendFallbackPolicy.captureBoth(
+                first = { withContext(Dispatchers.IO) { PosApi.fetchCompanyProfile() } },
+                second = { withContext(Dispatchers.IO) { PosApi.fetchCompanyContactPhone() } },
+            )
             if (!isAdded || !PosApi.signedIn || requestedCompanyId != PosApi.currentCompanyId ||
-                requestedUsername != PosApi.currentUsername
+                requestedUsername != PosApi.currentUsername || requestedSessionId != PosApi.currentSessionScopeId ||
+                request != companyProfileLoadGeneration
             ) return@launch
-            companyProfile = result.first
-            companyPhone = result.second
+            companyProfile = profileResult.getOrNull()
+            companyPhone = phoneResult.getOrNull()
             render()
+            if (profileResult.isFailure || phoneResult.isFailure) {
+                Snackbar.make(b.root, R.string.company_unavailable, Snackbar.LENGTH_INDEFINITE)
+                    .setAction(R.string.company_users_retry) { loadCompanyProfile() }
+                    .show()
+            }
         }
     }
 

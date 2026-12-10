@@ -60,6 +60,17 @@ class SuspendFallbackPolicyTest {
     }
 
     @Test
+    fun `a failed profile read does not suppress a successful contact read`() = runBlocking {
+        val (profile, phone) = SuspendFallbackPolicy.captureBoth(
+            first = { throw IllegalStateException("profile unavailable") },
+            second = { "+911234567890" },
+        )
+
+        assertNull(profile.getOrNull())
+        assertEquals("+911234567890", phone.getOrNull())
+    }
+
+    @Test
     fun `cancellation from either independent read propagates`() = runBlocking {
         val cancellation = CancellationException("screen stopped")
         val thrown = try {
