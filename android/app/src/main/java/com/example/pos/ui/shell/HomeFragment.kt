@@ -169,6 +169,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val salesPath = "/reports/sales-register?from=$firstDay&to=$today"
         val invoiceBalancesPath = "/reports/party-invoice-balances?from=$firstDay&to=$today&as_of=$today"
         val openOrdersPath = "/reports/order-transactions?status=open&limit=100&offset=0"
+        val legacyOpenOrdersPath = "/reports/order-transactions?type=sale&status=open&limit=100&offset=0"
         val purchasesPath = "/reports/purchase-register?from=$firstDay&to=$today"
         val customerBalancePath = "/reports/party-balances?party_type=customer"
         val supplierBalancePath = "/reports/party-balances?party_type=supplier"
@@ -189,7 +190,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 parties = dao.companyParties(cacheScope).map(::partyFromCache),
                                 sales = dao.reportSnapshot(cacheScope, salesPath)?.payload,
                                 invoiceBalances = dao.reportSnapshot(cacheScope, invoiceBalancesPath)?.payload,
-                                openOrders = dao.reportSnapshot(cacheScope, openOrdersPath)?.payload,
+                                openOrders = dao.reportSnapshot(cacheScope, openOrdersPath)?.payload
+                                    ?: dao.reportSnapshot(cacheScope, legacyOpenOrdersPath)?.payload,
                                 purchases = dao.reportSnapshot(cacheScope, purchasesPath)?.payload,
                                 customers = dao.reportSnapshot(cacheScope, customerBalancePath)?.payload,
                                 suppliers = dao.reportSnapshot(cacheScope, supplierBalancePath)?.payload,

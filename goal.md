@@ -5,9 +5,10 @@
 
 ## Current checkpoint — Home transaction coverage (2026-12-11)
 
-- **Latest local slice (not yet CI-verified):** Home's existing cached company-scoped open-order request now includes both order types (one request, no added Home fetch). It displays open Purchase Order cards with party/date/reference, `PO : Open · Pre-Tax`, and navigation to the order register. Added policy tests for open/cancelled purchase orders and their report action. No Worker/API, schema, accounting, or posting changes. F-13 stays Partial and totals remain 36 Exists / 29 Partial / 1 Missing.
-- **Verification limitation:** this Windows checkout has no `java` executable or `android/gradlew`, so Android unit tests/build cannot run locally. `git diff --check` passed. This slice still needs Android CI verification before release.
-- **Next action:** finish self-review, update the audit/progress evidence from CI, then continue the remaining Phase 6 Android gaps in F-13/F-14/F-97. Do not stage or publish unrelated user-owned files from the worktree.
+- **Latest local follow-up (not yet CI-verified):** cache reads fall back to the former sale-only report key, preserving offline sale orders saved by older app versions after the new combined open-order query is introduced.
+- **Latest verified slice:** commit `e134658` adds open Purchase Order cards to Home using the existing cached company-scoped order report, with party/date/reference, `PO : Open · Pre-Tax`, and order-register navigation. Policy coverage checks open/cancelled status and report action. GitHub Android verification run `48642828579` succeeded. No Worker/API, schema, accounting, or posting changes. Audit remains 36 Exists / 29 Partial / 1 Missing; F-13 stays Partial.
+- **Verification limitation:** this Windows checkout has no `java` executable or `android/gradlew`, so Android unit tests/build cannot run locally. `git diff --check` passed on the first slice; follow-up needs its own CI run.
+- **Next action:** finish self-review, push and verify the offline-cache fallback, then continue the remaining Phase 6 Android gaps in F-13/F-14/F-97. Do not stage or publish unrelated user-owned files from the worktree.
 
 ## Previous checkpoint — Home settlement status clarity (2026-12-11)
 
