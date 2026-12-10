@@ -439,6 +439,10 @@ test('party invoice balances apply debtor receipts FIFO and credit notes to thei
     `INSERT INTO parties (company_id, code, name, party_type) VALUES ('other-company', 'REMOTE', 'Remote Party', 'customer')`,
   ).run().lastInsertRowid;
   f.sqlite.prepare(
+    `INSERT INTO party_transactions (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+     VALUES ('other-company', ?, 'receipt', 'cash', 9000, '2026-04-08', 'RCPT-FOREIGN-1', 'V-REMOTE')`,
+  ).run(foreignParty);
+  f.sqlite.prepare(
     `INSERT INTO party_invoices (company_id, party_id, sale_ref, amount_paise, invoice_date)
      VALUES ('other-company', ?, 'SALE-FOREIGN-01', 9000, '2026-04-05 18:30:00')`,
   ).run(foreignParty);
@@ -460,8 +464,80 @@ test('party invoice balances apply debtor receipts FIFO and credit notes to thei
   assert.equal(rows['SALE-OPEN-PARTC01'].paid_paise, 0);
   assert.ok(rows['SALE-OPEN-PARTC01'].outstanding_paise > 0);
   assert.equal(rows['SALE-OPEN-PARTC01'].status, 'partial_credit');
+  assert.deepEqual(result.transactions.map(row => [row.client_ref, row.status, row.used_paise, row.unused_paise]), [
+    ['RCPT-OPEN-1', 'used', oldAmount + 50, 0],
+  ]);
   assert.equal((await f.call('/reports/party-invoice-balances?from=2026-02-31&to=2026-04-30')).status, 400);
   assert.equal((await f.call('/reports/party-invoice-balances', { token: TOKEN })).status, 401);
+});
+
+test('party invoice balance report exposes FIFO-used payins and completed payouts for Home', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'CUST', name: 'Customer' });
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const customerId = partyId(f, 'CUST');
+  const supplierId = partyId(f, 'SUP');
+  const purchaseResponse = await f.call('/purchases', {
+    method: 'POST', body: {
+      party_id: supplierId, supplier_name: 'Supplier', supplier_inv_no: 'SUP-HOME-1',
+      payment_mode: 'credit', business_date: '2026-04-10',
+      lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 10000 }],
+    },
+  });
+  assert.equal(purchaseResponse.status, 201, await purchaseResponse.text());
+  const purchase = f.sqlite.prepare('SELECT id, party_id, company_id, invoice_date, payment_mode, total_paise FROM purchases WHERE supplier_inv_no = ?').get('SUP-HOME-1');
+  assert.equal(purchase.party_id, supplierId, JSON.stringify(purchase));
+  const linkedPurchases = f.sqlite.prepare(`
+    SELECT p.id, p.company_id, p.invoice_date, p.party_id, p.payment_mode, pt.party_type
+    FROM purchases p JOIN parties pt ON pt.id = p.party_id AND pt.company_id = p.company_id AND pt.party_type = 'supplier'
+    WHERE p.company_id = 'default'
+  `).all();
+  assert.equal(linkedPurchases.length, 1, JSON.stringify({ purchase, linkedPurchases }));
+  const secondPurchaseResponse = await f.call('/purchases', {
+    method: 'POST', body: {
+      party_id: supplierId, supplier_name: 'Supplier', supplier_inv_no: 'SUP-HOME-2',
+      payment_mode: 'credit', business_date: '2026-04-11',
+      lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 20000 }],
+    },
+  });
+  assert.equal(secondPurchaseResponse.status, 201, await secondPurchaseResponse.text());
+  const secondPurchase = f.sqlite.prepare('SELECT id, total_paise FROM purchases WHERE supplier_inv_no = ?').get('SUP-HOME-2');
+  const remotePartyInsert = f.sqlite.prepare(
+    `INSERT INTO parties (company_id, code, name, party_type) VALUES ('another-company', 'REMOTE-SUP', 'Remote Supplier', 'supplier')`,
+  ).run();
+  const remotePurchase = f.sqlite.prepare(
+    `INSERT INTO purchases (company_id, party_id, supplier_name, supplier_inv_no, invoice_date, total_paise, payment_mode)
+     VALUES ('another-company', ?, 'Remote Supplier', 'REMOTE-PURCHASE', '2026-04-09', 9000, 'credit')`,
+  ).run(remotePartyInsert.lastInsertRowid);
+  await f.call(`/parties/${customerId}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 1250, client_ref: 'RCPT-HOME-1', txn_date: '2026-04-12' },
+  });
+  await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: purchase.total_paise + 200, client_ref: 'PAY-HOME-1', txn_date: '2026-04-13' },
+  });
+  await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: secondPurchase.total_paise - 200 + 100, client_ref: 'PAY-HOME-2', txn_date: '2026-04-14' },
+  });
+  await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: 75, client_ref: 'PAY-HOME-3', txn_date: '2026-04-15' },
+  });
+
+  const response = await f.call('/reports/party-invoice-balances?from=1970-01-01&to=2099-12-31&as_of=2099-12-31');
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.deepEqual(result.transactions.map(row => [row.kind, row.status, row.used_paise, row.unused_paise]), [
+    ['receipt', 'unused', 0, 1250],
+    ['payment', 'used', purchase.total_paise + 200, 0],
+    ['payment', 'partially_used', secondPurchase.total_paise - 200, 100],
+    ['payment', 'unused', 0, 75],
+  ]);
+  assert.deepEqual(result.transactions.map(row => row.party_name), ['Customer', 'Supplier', 'Supplier', 'Supplier']);
+  assert.deepEqual(result.purchases.map(row => [row.purchase_id, row.party_name, row.status, row.paid_paise, row.outstanding_paise]), [
+    [purchase.id, 'Supplier', 'paid', purchase.total_paise, 0],
+    [secondPurchase.id, 'Supplier', 'paid', secondPurchase.total_paise, 0],
+  ], JSON.stringify(result));
+  assert.ok(result.purchases.every(row => row.purchase_id !== remotePurchase.lastInsertRowid), 'purchase balances must stay company-scoped');
+  assert.deepEqual(result.transactions.map(row => row.transaction_date), ['2026-04-12', '2026-04-13', '2026-04-14', '2026-04-15']);
 });
 
 test('an unpaid old invoice ages into 90_plus', async t => {

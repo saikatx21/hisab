@@ -69,4 +69,36 @@ class HomeTransactionActionPolicyTest {
             HomeTransactionActionPolicy.actions("sale_order", null, hasParty = true),
         )
     }
+
+    @Test
+    fun payinAndPayoutStatusesReflectSavedFifoAllocation() {
+        assertEquals(HomeTransactionActionPolicy.PaymentStatus.PAYOUT_USED, HomeTransactionActionPolicy.paymentStatus("payout", "used"))
+        assertEquals(HomeTransactionActionPolicy.PaymentStatus.PAYIN_USED, HomeTransactionActionPolicy.paymentStatus("payin", "used"))
+        assertEquals(HomeTransactionActionPolicy.PaymentStatus.PAYIN_UNUSED, HomeTransactionActionPolicy.paymentStatus("payin", "unused"))
+        assertEquals(HomeTransactionActionPolicy.PaymentStatus.PAYIN_PARTIAL, HomeTransactionActionPolicy.paymentStatus("payin", "partially_used"))
+        assertEquals(HomeTransactionActionPolicy.PaymentStatus.PAYOUT_UNUSED, HomeTransactionActionPolicy.paymentStatus("payout", "unused"))
+        assertEquals(HomeTransactionActionPolicy.PaymentStatus.PAYOUT_PARTIAL, HomeTransactionActionPolicy.paymentStatus("payout", "partially_used"))
+        assertEquals(null, HomeTransactionActionPolicy.paymentStatus("sale", "used"))
+        assertEquals(
+            listOf(HomeTransactionActionPolicy.Action.OPEN_PARTY, HomeTransactionActionPolicy.Action.OPEN_DAY_BOOK),
+            HomeTransactionActionPolicy.actions("payin", null, hasParty = true),
+        )
+    }
+
+    @Test
+    fun purchaseSettlementStatusComesFromServerAndOpensPurchaseRegister() {
+        assertEquals(HomeTransactionActionPolicy.PurchaseStatus.PAID, HomeTransactionActionPolicy.purchaseStatus("purchase", "paid"))
+        assertEquals(HomeTransactionActionPolicy.PurchaseStatus.CREDITED, HomeTransactionActionPolicy.purchaseStatus("purchase", "credited"))
+        assertEquals(HomeTransactionActionPolicy.PurchaseStatus.PARTIAL, HomeTransactionActionPolicy.purchaseStatus("purchase", "partial"))
+        assertEquals(HomeTransactionActionPolicy.PurchaseStatus.PARTIAL_CREDIT, HomeTransactionActionPolicy.purchaseStatus("purchase", "partial_credit"))
+        assertEquals(HomeTransactionActionPolicy.PurchaseStatus.UNPAID, HomeTransactionActionPolicy.purchaseStatus("purchase", "unpaid"))
+        assertEquals(null, HomeTransactionActionPolicy.purchaseStatus("purchase", "unknown"))
+        assertEquals(HomeTransactionActionPolicy.PurchaseStatus.PAID, HomeTransactionActionPolicy.purchaseStatus("purchase", null, "cash"))
+        assertEquals(null, HomeTransactionActionPolicy.purchaseStatus("purchase", null, "credit"))
+        assertEquals(null, HomeTransactionActionPolicy.purchaseStatus("sale", "paid"))
+        assertEquals(
+            listOf(HomeTransactionActionPolicy.Action.OPEN_PURCHASE_REGISTER),
+            HomeTransactionActionPolicy.actions("purchase", null, hasParty = false),
+        )
+    }
 }

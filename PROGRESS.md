@@ -19,6 +19,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- **Resumed F-14 FIFO settlement continuation (2026-12-10):** the user resumed the paused 66-feature Android goal and asked to keep pace. The Worker party-invoice-balance report now exposes supplier payout usage against linked credit purchases FIFO, including partly used and unused overpayments; Home combines purchase-register rows with server settlement status. Verification: `node --check src/reports.js`; `cd worker && node --test test/party-ledger-http.test.js` (22/22); `cd worker && npm run test:unit` (763/763); targeted `git diff --check` passed. Android verification remains pending because `android/gradlew` and system Gradle are absent. F-14 remains Partial because unlinked credit purchases cannot be safely matched to payouts. No Worker deploy, migration, stable release, commit or push in this continuation yet.
+
 - F-97 Item Details recovery/scope (2026-12-10): thrown live inventory reads now reach the existing Retry feedback; live inventory and stock movement reports are discarded if company/login changes. Android run 48504494506 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.
 
 - F-97 Party balance drill-down scope (2026-12-10): balance report responses are now fenced by captured company and login IDs; the existing retry state remains unchanged. Android run 48503179322 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.

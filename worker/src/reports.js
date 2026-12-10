@@ -349,8 +349,8 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
   if (companyId == null) throw new InvalidReportPeriod('companyId is required');
 
   const { results: parties } = await db.prepare(`
-    SELECT id, code, name, opening_balance_paise, opening_balance_dir, opening_balance_as_on
-    FROM parties WHERE company_id = ? AND party_type = 'customer'
+    SELECT id, code, name, party_type, opening_balance_paise, opening_balance_dir, opening_balance_as_on
+    FROM parties WHERE company_id = ? AND party_type IN ('customer', 'supplier')
   `).bind(companyId).all();
   const { results: invoices } = await db.prepare(`
     SELECT pi.party_id, pi.sale_ref, pi.invoice_date, pi.amount_paise
@@ -359,11 +359,13 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
     WHERE pi.company_id = ? AND pi.invoice_date < ?
     ORDER BY pi.party_id, pi.invoice_date, pi.id
   `).bind(companyId, asOfPeriod.to_exclusive).all();
-  const { results: receipts } = await db.prepare(`
-    SELECT party_id, amount_paise, txn_date, id
-    FROM party_transactions
-    WHERE company_id = ? AND kind = 'receipt' AND txn_date < ?
-    ORDER BY party_id, txn_date, id
+  const { results: partyTransactions } = await db.prepare(`
+    SELECT t.id, t.party_id, p.name AS party_name, p.party_type, t.kind, t.mode,
+           t.amount_paise, t.txn_date, t.narration, t.client_ref, t.voucher_ref
+    FROM party_transactions t
+    JOIN parties p ON p.id = t.party_id AND p.company_id = t.company_id
+    WHERE t.company_id = ? AND t.txn_date < ?
+    ORDER BY t.party_id, t.txn_date, t.id
   `).bind(companyId, asOfPeriod.to_exclusive).all();
   const { results: notes } = await db.prepare(`
     SELECT s.party_id, cn.sale_ref, cn.total_paise, cn.note_date, cn.client_ref
@@ -374,35 +376,80 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
     ORDER BY s.party_id, cn.note_date, cn.client_ref
   `).bind(companyId, asOfPeriod.to_exclusive).all();
 
-  const byParty = new Map(parties.map(p => [p.id, { party: p, invoices: [], receipts: [], notes: [] }]));
+  const { results: purchases } = await db.prepare(`
+    SELECT p.id AS purchase_id, p.party_id, p.supplier_name, p.supplier_inv_no,
+           p.invoice_date, p.total_paise, p.payment_mode, pt.name AS party_name
+    FROM purchases p
+    JOIN parties pt ON pt.id = p.party_id AND pt.company_id = p.company_id AND pt.party_type = 'supplier'
+    WHERE p.company_id = ? AND p.invoice_date < ?
+    ORDER BY p.party_id, p.invoice_date, p.id
+  `).bind(companyId, asOfPeriod.to_exclusive).all();
+  const { results: debitNotes } = await db.prepare(`
+    SELECT dn.purchase_id, dn.total_paise, dn.note_date, dn.client_ref
+    FROM purchase_debit_notes dn
+    JOIN purchases p ON p.id = dn.purchase_id AND p.company_id = dn.company_id
+    JOIN parties pt ON pt.id = p.party_id AND pt.company_id = p.company_id AND pt.party_type = 'supplier'
+    WHERE dn.company_id = ? AND p.payment_mode = 'credit' AND dn.note_date < ?
+    ORDER BY p.party_id, dn.note_date, dn.client_ref
+  `).bind(companyId, asOfPeriod.to_exclusive).all();
+
+  const byParty = new Map(parties.map(p => [p.id, { party: p, invoices: [], receipts: [], notes: [], transactions: [], purchases: [], debitNotes: [] }]));
   for (const inv of invoices) byParty.get(inv.party_id)?.invoices.push({ ...inv, remaining: Number(inv.amount_paise) });
-  for (const receipt of receipts) byParty.get(receipt.party_id)?.receipts.push(receipt);
+  for (const purchase of purchases) {
+    if (purchase.payment_mode === 'credit') {
+      byParty.get(purchase.party_id)?.purchases.push({ ...purchase, remaining: Number(purchase.total_paise) });
+    } else {
+      byParty.get(purchase.party_id)?.purchases.push({ ...purchase, remaining: 0 });
+    }
+  }
+  for (const txn of partyTransactions) {
+    const bucket = byParty.get(txn.party_id);
+    if (!bucket) continue;
+    bucket.transactions.push(txn);
+    if (txn.kind === 'receipt') bucket.receipts.push(txn);
+  }
   for (const note of notes) byParty.get(note.party_id)?.notes.push(note);
+  for (const note of debitNotes) {
+    const purchase = purchases.find(row => row.purchase_id === note.purchase_id);
+    if (purchase) byParty.get(purchase.party_id)?.debitNotes.push(note);
+  }
   const result = [];
-  for (const { party, invoices: partyInvoices, receipts: partyReceipts, notes: partyNotes } of byParty.values()) {
+  const resultPurchases = [];
+  const receiptUsage = new Map();
+  const paymentUsage = new Map();
+  const resultTransactions = [];
+  for (const { party, invoices: partyInvoices, receipts: partyReceipts, notes: partyNotes, transactions: partyTxns, purchases: partyPurchases, debitNotes: partyDebitNotes } of byParty.values()) {
     let availableCredit = 0;
+    const creditSources = [];
     let openingDebitRemaining = party.opening_balance_dir === 'dr'
       && (!party.opening_balance_as_on || party.opening_balance_as_on <= asOf)
       ? Number(party.opening_balance_paise ?? 0) : 0;
     // A customer opening credit is available to settle the oldest invoices.
     if (party.opening_balance_dir === 'cr' && (!party.opening_balance_as_on || party.opening_balance_as_on <= asOf)) {
-      availableCredit += Number(party.opening_balance_paise ?? 0);
+      const openingCredit = Number(party.opening_balance_paise ?? 0);
+      availableCredit += openingCredit;
+      if (openingCredit > 0) creditSources.push({ kind: 'opening', remaining: openingCredit });
     }
     const linkedNotes = new Map();
     for (const note of partyNotes) {
       const amount = Number(note.total_paise);
       const linked = partyInvoices.find(inv => inv.sale_ref === note.sale_ref);
+      let applied = 0;
       if (linked) {
-        const applied = Math.min(linked.remaining, amount);
+        applied = Math.min(linked.remaining, amount);
         linked.remaining -= applied;
         linkedNotes.set(note.sale_ref, (linkedNotes.get(note.sale_ref) ?? 0) + applied);
         availableCredit += amount - applied;
       } else availableCredit += amount;
+      if (amount > applied) creditSources.push({ kind: 'credit_note', remaining: amount - applied });
     }
     const credits = [
       ...partyReceipts.filter(r => r.txn_date <= asOf).map(r => ({ date: r.txn_date, id: r.id, amount: Number(r.amount_paise) })),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
-    for (const credit of credits) availableCredit += credit.amount;
+    for (const credit of credits) {
+      availableCredit += credit.amount;
+      creditSources.push({ kind: 'receipt', receiptId: credit.id, remaining: credit.amount });
+    }
     const debits = [
       ...(openingDebitRemaining > 0 ? [{ opening: true, date: party.opening_balance_as_on ?? '', remaining: openingDebitRemaining }] : []),
       ...partyInvoices.map(inv => ({ invoice: inv, date: inv.invoice_date, remaining: inv.remaining })),
@@ -412,6 +459,17 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
       const applied = Math.min(debit.remaining, availableCredit);
       debit.remaining -= applied;
       availableCredit -= applied;
+      let toAllocate = applied;
+      for (const source of creditSources) {
+        if (toAllocate === 0) break;
+        if (source.remaining === 0) continue;
+        const sourceApplied = Math.min(source.remaining, toAllocate);
+        source.remaining -= sourceApplied;
+        toAllocate -= sourceApplied;
+        if (source.kind === 'receipt') {
+          receiptUsage.set(source.receiptId, (receiptUsage.get(source.receiptId) ?? 0) + sourceApplied);
+        }
+      }
       if (debit.opening) openingDebitRemaining = debit.remaining;
       else if (debit.invoice) debit.invoice.remaining = debit.remaining;
     }
@@ -432,9 +490,115 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
           : paid > 0 ? 'partial' : noteApplied > 0 ? 'partial_credit' : 'unpaid',
       });
     }
+
+    const purchaseNoteApplied = new Map();
+    const purchaseCredits = [];
+    const isSupplier = party.party_type === 'supplier';
+    let supplierAvailableCredit = isSupplier && party.opening_balance_dir === 'dr'
+      && (!party.opening_balance_as_on || party.opening_balance_as_on <= asOf)
+      ? Number(party.opening_balance_paise ?? 0) : 0;
+    if (supplierAvailableCredit > 0) {
+      purchaseCredits.push({ kind: 'advance', remaining: supplierAvailableCredit });
+    }
+    if (isSupplier) {
+      for (const note of partyDebitNotes) {
+        const purchase = partyPurchases.find(row => row.purchase_id === note.purchase_id);
+        if (!purchase || purchase.payment_mode !== 'credit') continue;
+        const amount = Number(note.total_paise);
+        const applied = Math.min(purchase.remaining, amount);
+        purchase.remaining -= applied;
+        purchaseNoteApplied.set(purchase.purchase_id, (purchaseNoteApplied.get(purchase.purchase_id) ?? 0) + applied);
+        const excess = amount - applied;
+        supplierAvailableCredit += excess;
+        if (excess > 0) purchaseCredits.push({ kind: 'debit_note', remaining: excess });
+      }
+      const payouts = partyTxns
+        .filter(txn => txn.kind === 'payment' && txn.txn_date <= asOf)
+        .sort((a, b) => a.txn_date.localeCompare(b.txn_date) || a.id - b.id);
+      for (const payout of payouts) {
+        const amount = Number(payout.amount_paise);
+        supplierAvailableCredit += amount;
+        purchaseCredits.push({ kind: 'payment', paymentId: payout.id, remaining: amount });
+      }
+      const payablePurchases = partyPurchases
+        .filter(purchase => purchase.payment_mode === 'credit')
+        .sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.purchase_id - b.purchase_id);
+      for (const purchase of payablePurchases) {
+        if (supplierAvailableCredit <= 0) break;
+        const applied = Math.min(purchase.remaining, supplierAvailableCredit);
+        purchase.remaining -= applied;
+        supplierAvailableCredit -= applied;
+        let toAllocate = applied;
+        for (const source of purchaseCredits) {
+          if (toAllocate === 0) break;
+          if (source.remaining === 0) continue;
+          const sourceApplied = Math.min(source.remaining, toAllocate);
+          source.remaining -= sourceApplied;
+          toAllocate -= sourceApplied;
+          if (source.kind === 'payment') {
+            paymentUsage.set(source.paymentId, (paymentUsage.get(source.paymentId) ?? 0) + sourceApplied);
+          }
+        }
+      }
+    }
+    for (const purchase of partyPurchases) {
+      const purchaseInstant = new Date(`${String(purchase.invoice_date).replace(' ', 'T')}Z`);
+      purchaseInstant.setUTCMinutes(purchaseInstant.getUTCMinutes() + IST_MINUTES);
+      const purchaseDate = dateOnly(purchaseInstant);
+      if (purchaseDate < period.from || purchaseDate > period.to) continue;
+      const amount = Number(purchase.total_paise);
+      const debitNoteApplied = purchaseNoteApplied.get(purchase.purchase_id) ?? 0;
+      const paid = purchase.payment_mode === 'credit' ? amount - debitNoteApplied - purchase.remaining : amount;
+      const outstanding = purchase.payment_mode === 'credit' ? purchase.remaining : 0;
+      resultPurchases.push({
+        purchase_id: purchase.purchase_id,
+        supplier_inv_no: purchase.supplier_inv_no,
+        party_id: party.id,
+        party_name: party.name,
+        supplier_name: purchase.supplier_name,
+        purchase_date: purchaseDate,
+        payment_mode: purchase.payment_mode,
+        amount_paise: amount,
+        debit_note_paise: debitNoteApplied,
+        paid_paise: paid,
+        outstanding_paise: outstanding,
+        status: outstanding === 0
+          ? (debitNoteApplied === amount && paid === 0 ? 'credited' : 'paid')
+          : paid > 0 ? 'partial' : debitNoteApplied > 0 ? 'partial_credit' : 'unpaid',
+      });
+    }
+    for (const txn of partyTxns) {
+      const txnInstant = new Date(`${String(txn.txn_date).replace(' ', 'T')}Z`);
+      txnInstant.setUTCMinutes(txnInstant.getUTCMinutes() + IST_MINUTES);
+      const txnDate = dateOnly(txnInstant);
+      if (txnDate < period.from || txnDate > period.to) continue;
+      const amount = Number(txn.amount_paise);
+      const used = txn.kind === 'receipt'
+        ? (receiptUsage.get(txn.id) ?? 0)
+        : txn.kind === 'payment' ? (paymentUsage.get(txn.id) ?? 0) : amount;
+      const unused = amount - used;
+      resultTransactions.push({
+        transaction_id: txn.id,
+        client_ref: txn.client_ref,
+        voucher_ref: txn.voucher_ref,
+        party_id: party.id,
+        party_name: txn.party_name,
+        party_type: txn.party_type,
+        kind: txn.kind,
+        mode: txn.mode,
+        transaction_date: txnDate,
+        narration: txn.narration,
+        amount_paise: amount,
+        used_paise: used,
+        unused_paise: unused,
+        status: unused === 0 ? 'used' : used === 0 ? 'unused' : 'partially_used',
+      });
+    }
   }
   result.sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.sale_ref.localeCompare(b.sale_ref));
-  return { from: period.from, to: period.to, as_of: asOf, timezone: period.timezone, invoices: result };
+  resultPurchases.sort((a, b) => a.purchase_date.localeCompare(b.purchase_date) || a.purchase_id - b.purchase_id);
+  resultTransactions.sort((a, b) => a.transaction_date.localeCompare(b.transaction_date) || a.transaction_id - b.transaction_id);
+  return { from: period.from, to: period.to, as_of: asOf, timezone: period.timezone, invoices: result, purchases: resultPurchases, transactions: resultTransactions };
 }
 
 export async function reportSalesRegister(db, options = {}) {

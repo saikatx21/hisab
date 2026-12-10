@@ -1,7 +1,16 @@
 # Current Goal — Hisab Android Prompt Implementation
 
-**Status:** Active — the user resumed this goal on 2026-12-07. Continue implementation and keep the 66-ID audit open until all supported features and shortcuts are implemented and re-verified.
+**Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-10
+
+## Current checkpoint — F-14 FIFO settlement work (2026-12-10)
+
+- **Audit progress:** 36 Exists / 29 Partial / 1 Missing across 66 IDs (about 54.5% marked Exists; this is an audit status count, not a claim that all requirements inside those IDs are complete). F-40 Online Store, F-25 Loyalty, F-60 licensing and automatic reminder delivery remain deferred by user direction.
+- **Current feature focus:** F-14 Home transaction meanings. Previously verified slices include credit-sale settlement status, open sale-order cards, Payin/Payout rows and reminder to continue with customer receipt FIFO plus supplier payout FIFO. User chose FIFO for customer receipts and supplier payouts.
+- **Work completed in this continuation:** supplier payout use is now allocated against linked credit purchases in FIFO order, and the report returns used/unused status and paise amounts for payins and payouts. Home now combines all purchase-register rows with server settlement data, shows linked purchase paid/credited/partial/unpaid status and due amount, marks immediate-settlement modes Paid, and leaves unlinked credit purchases unclassified. Added payout-status policy coverage and a cross-company purchase regression.
+- **Verification:** `node --check src/reports.js` passed; `node --test test/party-ledger-http.test.js` passed 22/22; full `npm run test:unit` passed 763/763; targeted `git diff --check` passed. Android local verification is unavailable: Java exists, but system Gradle and `android/gradlew` are missing. Android CI is still required for the Kotlin/resource changes.
+- **Next action:** finish reviewing and update the F-14 audit/architecture/progress notes, then run Android branch CI for the focused source changes. Do not deploy a Worker or create a stable release for this partial slice.
+- **Worktree:** branch `feat/p6-secure-onboarding`, HEAD `2ce43c1` before this continuation's changes. Many unrelated tracked and untracked user files remain; preserve them, never stage broadly, and never include `otpserver.env`, logs, samples or `worker/fixup-0025-0027.sql`.
 
 - **Latest verified code checkpoint (2026-12-10, commit 517d64a; audit/docs updates are pushed):** completed the F-95 Title Case source audit and updated the feature row to Exists. All Android string resources, layout text attributes and direct Kotlin UI text calls were reviewed; server-owned auth/company-delete messages have regression coverage and CI #256 passed. Party/item master names and import details retain original spelling per user direction. Audit count is now 36 Exists / 29 Partial / 1 Missing across 66 IDs. The F-97 UPI retry fix passed CI #255. F-40 Online Store, F-25 Loyalty, F-60 licensing, and automatic reminder delivery are deferred.
 **Branch:** feat/p6-secure-onboarding (never push to main, master, or production).
