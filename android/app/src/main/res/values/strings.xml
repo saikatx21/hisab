@@ -289,6 +289,9 @@
     <string name="home_transaction_credit_sale">Credit Sale · Receipt Status Unavailable</string>
     <string name="home_transaction_invoice_paid">Invoice Paid</string>
     <string name="home_transaction_invoice_credited">Invoice Credited</string>
+    <string name="home_transaction_invoice_partially_paid">Partially Paid · %1$s Due</string>
+    <string name="home_transaction_invoice_partially_credited">Partially Credited · %1$s Due</string>
+    <string name="home_transaction_invoice_unpaid">Unpaid · %1$s Due</string>
     <string name="home_transaction_invoice_outstanding">Outstanding · %1$s</string>
     <string name="pos_payment_mode_amount_hint">%1$s Amount In ₹</string>
     <string name="home_balance_get">You’ll Get</string>

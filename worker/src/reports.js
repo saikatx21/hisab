@@ -429,7 +429,7 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
         outstanding_paise: inv.remaining,
         status: inv.remaining === 0
           ? (noteApplied === Number(inv.amount_paise) && paid === 0 ? 'credited' : 'paid')
-          : paid > 0 || noteApplied > 0 ? 'partial' : 'unpaid',
+          : paid > 0 ? 'partial' : noteApplied > 0 ? 'partial_credit' : 'unpaid',
       });
     }
   }

@@ -19,6 +19,9 @@ class HomeTransactionActionPolicyTest {
     fun invoiceStatusRequiresAValidServerBalance() {
         assertEquals(HomeTransactionActionPolicy.InvoiceStatus.PAID, HomeTransactionActionPolicy.invoiceStatus(0L, "paid"))
         assertEquals(HomeTransactionActionPolicy.InvoiceStatus.CREDITED, HomeTransactionActionPolicy.invoiceStatus(0L, "credited"))
+        assertEquals(HomeTransactionActionPolicy.InvoiceStatus.PARTIAL, HomeTransactionActionPolicy.invoiceStatus(10L, "partial"))
+        assertEquals(HomeTransactionActionPolicy.InvoiceStatus.PARTIAL_CREDIT, HomeTransactionActionPolicy.invoiceStatus(10L, "partial_credit"))
+        assertEquals(HomeTransactionActionPolicy.InvoiceStatus.UNPAID, HomeTransactionActionPolicy.invoiceStatus(10L, "unpaid"))
         assertEquals(HomeTransactionActionPolicy.InvoiceStatus.OUTSTANDING, HomeTransactionActionPolicy.invoiceStatus(1L))
         assertEquals(null, HomeTransactionActionPolicy.invoiceStatus(null))
         assertEquals(null, HomeTransactionActionPolicy.invoiceStatus(-1L))

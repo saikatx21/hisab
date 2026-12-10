@@ -408,9 +408,11 @@ test('party invoice balances apply debtor receipts FIFO and credit notes to thei
   await creditSale(f, id, { client_ref: 'SALE-OPEN-OLD01', business_date: '2026-04-01' });
   await creditSale(f, id, { client_ref: 'SALE-OPEN-NEW01', business_date: '2026-04-02' });
   await creditSale(f, id, { client_ref: 'SALE-OPEN-CRED01', business_date: '2026-04-03' });
+  await creditSale(f, id, { client_ref: 'SALE-OPEN-PARTC01', business_date: '2026-04-04' });
   const oldAmount = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-OPEN-OLD01').amount_paise;
   const newAmount = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-OPEN-NEW01').amount_paise;
   const creditedAmount = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-OPEN-CRED01').amount_paise;
+  const partialCreditAmount = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-OPEN-PARTC01').amount_paise;
   const notePaise = Math.floor(newAmount / 3);
   f.sqlite.prepare(
     `INSERT INTO credit_notes (client_ref, sale_ref, original_invoice_date, note_date, registration,
@@ -424,6 +426,12 @@ test('party invoice balances apply debtor receipts FIFO and credit notes to thei
      VALUES ('CN-OPEN-CRED01', 'SALE-OPEN-CRED01', '2026-04-03', '2026-04-05', 'unregistered', 'none',
              'credit', ?, 'default')`,
   ).run(creditedAmount);
+  f.sqlite.prepare(
+    `INSERT INTO credit_notes (client_ref, sale_ref, original_invoice_date, note_date, registration,
+                               stock_return_mode, refund_mode, total_paise, company_id)
+     VALUES ('CN-OPEN-PARTC01', 'SALE-OPEN-PARTC01', '2026-04-04', '2026-04-06', 'unregistered', 'none',
+             'credit', ?, 'default')`,
+  ).run(Math.floor(partialCreditAmount / 4));
   await f.call(`/parties/${id}/receipts`, {
     method: 'POST', body: { mode: 'cash', amount_paise: oldAmount + 50, client_ref: 'RCPT-OPEN-1', txn_date: '2026-04-04' },
   });
@@ -437,7 +445,7 @@ test('party invoice balances apply debtor receipts FIFO and credit notes to thei
   const response = await f.call('/reports/party-invoice-balances?from=2026-04-01&to=2026-04-30&as_of=2026-04-30');
   assert.equal(response.status, 200, await response.clone().text());
   const result = await response.json();
-  assert.equal(result.invoices.length, 3, JSON.stringify(result));
+  assert.equal(result.invoices.length, 4, JSON.stringify(result));
   const rows = Object.fromEntries(result.invoices.map(row => [row.sale_ref, row]));
   assert.equal(rows['SALE-OPEN-OLD01'].outstanding_paise, 0);
   assert.equal(rows['SALE-OPEN-OLD01'].status, 'paid');
@@ -449,6 +457,9 @@ test('party invoice balances apply debtor receipts FIFO and credit notes to thei
   assert.equal(rows['SALE-OPEN-CRED01'].outstanding_paise, 0);
   assert.equal(rows['SALE-OPEN-CRED01'].paid_paise, 0);
   assert.equal(rows['SALE-OPEN-CRED01'].status, 'credited');
+  assert.equal(rows['SALE-OPEN-PARTC01'].paid_paise, 0);
+  assert.ok(rows['SALE-OPEN-PARTC01'].outstanding_paise > 0);
+  assert.equal(rows['SALE-OPEN-PARTC01'].status, 'partial_credit');
   assert.equal((await f.call('/reports/party-invoice-balances?from=2026-02-31&to=2026-04-30')).status, 400);
   assert.equal((await f.call('/reports/party-invoice-balances', { token: TOKEN })).status, 401);
 });

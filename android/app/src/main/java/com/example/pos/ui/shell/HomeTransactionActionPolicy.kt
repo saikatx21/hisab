@@ -4,11 +4,14 @@ package com.example.pos.ui.shell
 internal object HomeTransactionActionPolicy {
     enum class Action { OPEN_PARTY, PRINT_BILL, SHARE_BILL, OPEN_SALES_REGISTER }
     enum class SettlementStatus { PAID_AT_SALE, CREDIT_SALE }
-    enum class InvoiceStatus { PAID, CREDITED, OUTSTANDING }
+    enum class InvoiceStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID, OUTSTANDING }
 
     fun invoiceStatus(outstandingPaise: Long?, serverStatus: String? = null): InvoiceStatus? = when {
         serverStatus == "credited" -> InvoiceStatus.CREDITED
         serverStatus == "paid" -> InvoiceStatus.PAID
+        serverStatus == "partial" -> InvoiceStatus.PARTIAL
+        serverStatus == "partial_credit" -> InvoiceStatus.PARTIAL_CREDIT
+        serverStatus == "unpaid" -> InvoiceStatus.UNPAID
         outstandingPaise == null || outstandingPaise < 0L -> null
         outstandingPaise == 0L -> InvoiceStatus.PAID
         else -> InvoiceStatus.OUTSTANDING

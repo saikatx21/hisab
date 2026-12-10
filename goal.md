@@ -8,6 +8,8 @@
 
 ## Current session status — authoritative (2026-12-10)
 
+- **F-14 Home invoice status follow-up (2026-12-10):** credit-sale cards distinguish Paid, Credited, Partially Paid, Partially Credited, and Unpaid from the company-scoped invoice-balance report. Worker checks pass 21/21 focused and 762/762 full; Android CI is pending. Payout/payin and sale-order feed coverage remain.
+
 - **F-13 invoice settlement status (commit aec6762, 2026-12-10):** company-scoped invoice-balance API with India business-date filtering, source-linked credit-note handling, FIFO receipt allocation, and Home Paid/Credited/Outstanding labels. Focused Worker tests 21/21 and full Worker unit tests 762/762 pass. Android CI #259 passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload. F-13 remains Partial.
 
 

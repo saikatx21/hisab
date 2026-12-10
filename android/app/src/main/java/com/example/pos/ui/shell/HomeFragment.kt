@@ -1242,6 +1242,18 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 ) {
                     HomeTransactionActionPolicy.InvoiceStatus.PAID -> getString(R.string.home_transaction_invoice_paid)
                     HomeTransactionActionPolicy.InvoiceStatus.CREDITED -> getString(R.string.home_transaction_invoice_credited)
+                    HomeTransactionActionPolicy.InvoiceStatus.PARTIAL -> getString(
+                        R.string.home_transaction_invoice_partially_paid,
+                        money(txn.outstandingPaise ?: 0L),
+                    )
+                    HomeTransactionActionPolicy.InvoiceStatus.PARTIAL_CREDIT -> getString(
+                        R.string.home_transaction_invoice_partially_credited,
+                        money(txn.outstandingPaise ?: 0L),
+                    )
+                    HomeTransactionActionPolicy.InvoiceStatus.UNPAID -> getString(
+                        R.string.home_transaction_invoice_unpaid,
+                        money(txn.outstandingPaise ?: 0L),
+                    )
                     HomeTransactionActionPolicy.InvoiceStatus.OUTSTANDING -> getString(
                         R.string.home_transaction_invoice_outstanding,
                         money(txn.outstandingPaise ?: 0L),
