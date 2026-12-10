@@ -10,6 +10,7 @@ import com.example.pos.data.ProductEntity
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.ViewGlobalSearchBinding
 import com.example.pos.net.PosApi
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.party.PartyPolicy
 import com.example.pos.search.GlobalSearchPolicy
 import com.example.pos.ui.displayName
@@ -37,6 +38,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
     private var itemsLoading = false
     private var partiesLoading = false
     private var partyDataSessionId: String? = null
+    private var partyDataCompanyScope: String? = null
     private var loadGeneration = 0L
     private var loadJob: Job? = null
 
@@ -68,11 +70,13 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
         loadJob?.cancel()
         val request = ++loadGeneration
         val requestSessionId = PosApi.customerLookupSessionId
+        val requestCompanyScope = PosApi.customerCacheScope
         partiesAccessible = PosApi.signedIn && PosApi.isAdmin
-        if (partyDataSessionId != requestSessionId) {
+        if (partyDataSessionId != requestSessionId || partyDataCompanyScope != requestCompanyScope) {
             parties = emptyList()
             partiesLoadFailed = false
             partyDataSessionId = requestSessionId
+            partyDataCompanyScope = requestCompanyScope
         }
         itemsLoading = true
         partiesLoading = partiesAccessible
@@ -80,10 +84,11 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
         loadJob = viewLifecycleOwner.lifecycleScope.launch {
             try {
                 partiesAccessible = PosApi.signedIn && PosApi.isAdmin
-                if (partyDataSessionId != requestSessionId) {
+                if (partyDataSessionId != requestSessionId || partyDataCompanyScope != requestCompanyScope) {
                     parties = emptyList()
                     partiesLoadFailed = false
                     partyDataSessionId = requestSessionId
+                    partyDataCompanyScope = requestCompanyScope
                 }
                 try {
                     items = withContext(Dispatchers.IO) { PosDb.get(requireContext()).dao().products() }
@@ -100,7 +105,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                 } else {
                     try {
                         val loadedParties = withContext(Dispatchers.IO) { PosApi.fetchParties() }
-                        if (requestSessionId == PosApi.customerLookupSessionId) {
+                        if (isCurrentPartyScope(requestCompanyScope, requestSessionId)) {
                             if (loadedParties == null) {
                                 partiesLoadFailed = true
                             } else {
@@ -112,17 +117,19 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                             partiesAccessible = PosApi.signedIn && PosApi.isAdmin
                             partiesLoadFailed = partiesAccessible
                             partyDataSessionId = PosApi.customerLookupSessionId
+                            partyDataCompanyScope = PosApi.customerCacheScope
                         }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        if (requestSessionId == PosApi.customerLookupSessionId) {
+                        if (isCurrentPartyScope(requestCompanyScope, requestSessionId)) {
                             partiesLoadFailed = true
                         } else {
                             parties = emptyList()
                             partiesAccessible = PosApi.signedIn && PosApi.isAdmin
                             partiesLoadFailed = partiesAccessible
                             partyDataSessionId = PosApi.customerLookupSessionId
+                            partyDataCompanyScope = PosApi.customerCacheScope
                         }
                     }
                 }
@@ -140,6 +147,11 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
             if (isAdded && request == loadGeneration) render()
         }
     }
+
+    private fun isCurrentPartyScope(companyScope: String?, sessionId: String?): Boolean =
+        CustomerLookupPolicy.isCurrentScope(
+            companyScope, sessionId, PosApi.customerCacheScope, PosApi.customerLookupSessionId,
+        ) && PosApi.signedIn && PosApi.isAdmin
 
     /** Keeps the search box (child 0) and rebuilds the result sections below it. */
     private fun render() {
