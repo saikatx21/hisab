@@ -5,6 +5,7 @@ import android.view.View
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.net.PosApi
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.party.PartyDetailsPolicy
 import com.example.pos.party.PartyTransactionPolicy
@@ -48,13 +49,18 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         val statement = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
         Sections.loading(statement, getString(R.string.loading_title), getString(R.string.parties_details_loading))
         val requestSessionId = PosApi.customerLookupSessionId
+        val requestCompanyScope = PosApi.customerCacheScope
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val ledger = SuspendFallbackPolicy.capture {
                     withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(partyId) }
                 }.getOrNull()
                 if (!isAdded || generation != ledgerLoadGeneration) return@launch
-                if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+                val isCurrentScope = CustomerLookupPolicy.isCurrentScope(
+                    requestCompanyScope, requestSessionId,
+                    PosApi.customerCacheScope, PosApi.customerLookupSessionId,
+                )
+                if (!isCurrentScope || !PosApi.isAdmin) {
                     b.pageBody.removeAllViews()
                     val access = Sections.section(b.pageBody, getString(R.string.parties_section_access))
                     Sections.empty(access, R.drawable.ic_lock, getString(R.string.signin_required_title), getString(R.string.parties_requires_admin))
