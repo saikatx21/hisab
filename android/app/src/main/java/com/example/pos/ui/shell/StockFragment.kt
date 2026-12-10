@@ -29,6 +29,7 @@ import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.databinding.DialogStockAdjustBinding
 import com.example.pos.databinding.FragmentStockBinding
 import com.example.pos.net.PosApi
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.stock.StockCatalogRefreshPolicy
 import com.example.pos.stock.StockAdjustPolicy
 import com.example.pos.stock.StockItemExportLoadPolicy
@@ -937,6 +938,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         b.viewInactiveItems.isEnabled = false
         val generation = ++catalogRefreshGeneration
+        val expectedCompany = PosApi.currentCompanyId
+        val expectedSession = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
             val items = try {
                 withContext(Dispatchers.IO) { PosApi.fetchProducts(includeInactive = true) }
@@ -947,7 +950,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             }
             if (!isAdded) return@launch
             b.viewInactiveItems.isEnabled = true
-            if (generation != catalogRefreshGeneration) return@launch
+            if (!isCurrentCatalogRefresh(generation, false, expectedCompany, expectedSession) ||
+                !isCurrentStockScope(expectedCompany, expectedSession)
+            ) return@launch
             if (items == null) {
                 Snackbar.make(b.root, R.string.stock_refresh_failed, Snackbar.LENGTH_INDEFINITE)
                     .setAction(R.string.company_users_retry) { showInactiveItems() }
@@ -983,6 +988,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun applySelectedAvailability(active: Boolean, delete: Boolean = false) {
         if (selectedItemIds.isEmpty()) return
         val ids = selectedItemIds.toList()
+        val expectedCompany = PosApi.currentCompanyId
+        val expectedSession = PosApi.customerLookupSessionId
         val changedIds = linkedSetOf<String>()
         val progress = MaterialAlertDialogBuilder(requireContext())
             .setMessage(R.string.item_bulk_working)
@@ -995,15 +1002,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             try {
                 // Small batches keep many selected items from taking one full
                 // network round trip each, while avoiding an unbounded request burst.
-                val outcomes = ids.chunked(4).flatMap { batch ->
-                    coroutineScope {
-                        batch.map { id ->
+                val outcomes = mutableListOf<Pair<String, PosApi.WriteResult>>()
+                for (batch in ids.chunked(4)) {
+                    if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) break
+                    outcomes += coroutineScope {
+                        batch.mapNotNull { id ->
                             async(Dispatchers.IO) {
+                                if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) return@async null
                                 id to (if (delete) PosApi.deleteItem(id) else PosApi.setItemActive(id, active))
                             }
-                        }.awaitAll()
+                        }.awaitAll().filterNotNull()
                     }
                 }
+                if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) return@launch
                 outcomes.forEach { (id, result) ->
                     when (result) {
                         is PosApi.WriteResult.Ok -> { succeeded++; changedIds += id }
@@ -1015,6 +1026,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             } finally {
                 progress.dismiss()
             }
+            if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) return@launch
             selectedItemIds = emptySet()
             adapter.clearSelection()
             if (succeeded > 0) {
@@ -1027,6 +1039,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
         }
     }
+
+    private fun isCurrentBulkAvailabilityScope(
+        expectedCompany: String?,
+        expectedSession: String?,
+    ): Boolean = view != null && isCurrentStockScope(expectedCompany, expectedSession)
+
+    private fun isCurrentStockScope(expectedCompany: String?, expectedSession: String?): Boolean =
+        CustomerLookupPolicy.isCurrentScope(
+            expectedCompany,
+            expectedSession,
+            PosApi.currentCompanyId,
+            PosApi.customerLookupSessionId,
+        )
 
     private fun confirmSelectedDelete() {
         if (selectedItemIds.isEmpty()) return
