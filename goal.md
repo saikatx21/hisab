@@ -8,7 +8,7 @@
 
 ## Current session status — authoritative (2026-12-10)
 
-- **F-14 open sale-order Home feed (in progress):** Home now requests/caches the open sale-order report and merges open orders into the transaction list, labels their amounts pre-tax and provides the Order Transaction Report action. Policy regression test is added; Android verification remains pending. Payout/payin is still open because current receipt/payment data cannot safely be attributed to individual documents.
+- **F-14 open sale-order Home feed (commit `5f1de64`, fix `cade094`):** Home requests/caches the open sale-order report and merges open orders into the transaction list, labels their amounts pre-tax and provides the Order Transaction Report action. Added policy regression coverage. Android CI run `48538928070` passed. Payout/payin is still open because current receipt/payment data cannot safely be attributed to individual documents.
 
 - **F-14 Home invoice status follow-up (commit 2086907, 2026-12-10):** credit-sale cards distinguish Paid, Credited, Partially Paid, Partially Credited, and Unpaid from the company-scoped invoice-balance report. Worker checks pass 21/21 focused and 762/762 full; Android CI #260 passed tests and signed Release validation. Payout/payin and sale-order feed coverage remain.
 
