@@ -37,6 +37,11 @@ class DisplayTextTest {
     }
 
     @Test
+    fun common_indian_bank_acronyms_remain_uppercase() {
+        assertEquals("SBI HDFC ICICI IDFC RBI Bank", displayName("sbi hdfc icici idfc rbi bank"))
+    }
+
+    @Test
     fun names_and_words_with_digits_are_normalized_safely() {
         assertEquals("Saikat Das CSF-64", displayName("SAIKAT DAS CSF-64"))
     }

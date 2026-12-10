@@ -8,6 +8,7 @@ private val titleCaseAcronyms = setOf(
     "GSTR", "HTTPS", "HSN", "ID", "IGST", "INV", "ITC", "JSON", "KGP", "MM",
     "OTP", "PDF", "PIN", "PNL", "POS", "QR", "SAC", "SGST", "TCS", "TDS",
     "UI", "UPI", "URL", "VPA", "VST", "WIP", "XLS", "XLSX", "FY", "YY", "YYYY",
+    "HDFC", "ICICI", "IDFC", "RBI", "SBI",
     "P&L",
 )
 

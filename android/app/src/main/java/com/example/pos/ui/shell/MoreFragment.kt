@@ -3092,6 +3092,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val number = financeInput(container, getString(R.string.pos_cheque_number), InputType.TYPE_CLASS_NUMBER)
         number.filters = arrayOf(InputFilter.LengthFilter(20))
         val bank = financeInput(container, getString(R.string.pos_cheque_bank), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        bank.titleCaseOnBlur()
         bank.filters = arrayOf(InputFilter.LengthFilter(100))
         val date = financeInput(container, getString(R.string.pos_cheque_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
             .apply { setText(currentIsoDate()) }
