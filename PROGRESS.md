@@ -4,6 +4,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-97 party directory refresh (2026-12-10): thrown API reads now use the cached-party failure state; response application is fenced by company cache scope and login. Existing `SuspendFallbackPolicyTest` and `CustomerLookupPolicyTest` cover failure/cancellation and tenant/login comparisons. Android verification is pending.
+
 - F-97 Books report refresh (2026-12-10): thrown report-fetch failures now enter the existing cached-snapshot/Retry path instead of escaping the coroutine; lifecycle cancellation remains propagated by `SuspendFallbackPolicy`. Android run 48498004260 passed Android unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload.
 
 - F-97 Books PDF profile read (2026-12-10): optional company-profile fetch for PDF attribution now maps thrown failures to the existing no-company-name fallback, propagates cancellation, and discards responses if the company/login scope changed. Android run 48497378233 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.

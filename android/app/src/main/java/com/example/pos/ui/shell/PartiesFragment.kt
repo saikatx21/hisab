@@ -13,6 +13,7 @@ import com.example.pos.R
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.CustomerEntity
 import com.example.pos.data.PosDb
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.databinding.DialogPartyCreateBinding
 import com.example.pos.databinding.DialogPartyGroupCreateBinding
 import com.example.pos.databinding.DialogPartyLedgerBinding
@@ -297,9 +298,14 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
 
             // SQLite gives an immediate first frame; the authoritative server
             // list replaces it only after a successful, same-company response.
-            val loaded = withContext(Dispatchers.IO) { PosApi.fetchParties() }
+            val loaded = SuspendFallbackPolicy.capture {
+                withContext(Dispatchers.IO) { PosApi.fetchParties() }
+            }.getOrNull()
             if (!isAdded) return@launch
-            if (requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+            if (!CustomerLookupPolicy.isCurrentScope(
+                    scope, requestSessionId, PosApi.customerCacheScope, PosApi.customerLookupSessionId,
+                ) || !PosApi.isAdmin
+            ) {
                 render()
                 return@launch
             }
