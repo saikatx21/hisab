@@ -400,6 +400,7 @@
     <string name="stock_import_success">Added Stock For %1$d Of %2$d Rows; %3$d Rows Need Attention.</string>
     <string name="stock_import_failed">Could Not Import Stock: %1$s</string>
     <string name="stock_import_failed_network">Network Error. No Stock Was Changed.</string>
+    <string name="stock_scope_changed">The Active Company Or Sign-In Changed. Please Start The Import Again.</string>
     <string name="stock_import_format">Use The Item Sheet Layout: Product ID, Item Code, Item Name, HSN, Sale Price, Purchase Price, Discount Type, Sale Discount, Opening Stock Quantity, Minimum Stock Quantity, Item Location, Tax Rate And Tax Inclusive. Product ID Is The Hisab Item ID And Is Optional When Item Code Identifies An Existing Item. Opening Stock Quantity Is The Counted Final Quantity, Not The Amount To Add. Purchase Price Is Rupees Per Unit And Values An Increase. Decreases Use FIFO. The App Previews Changes Before Posting. Unknown Items Are Reported; Reconciliation Does Not Create Catalogue Items.</string>
     <string name="stock_reconcile_previewing">Checking Current Stock And Preparing A Preview…</string>
     <string name="stock_reconcile_preview_title">Review Stock Count Changes</string>

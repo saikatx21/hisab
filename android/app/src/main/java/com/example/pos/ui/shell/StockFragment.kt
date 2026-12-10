@@ -1259,6 +1259,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     private fun importCsv(uri: Uri, reconcileExistingStock: Boolean) {
+        val expectedCompany = PosApi.currentCompanyId
+        val expectedSession = PosApi.customerLookupSessionId
+        if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+            showImportReport(getString(R.string.stock_scope_changed))
+            return
+        }
         b.importItems.isEnabled = false
         Snackbar.make(b.root, R.string.item_import_working, Snackbar.LENGTH_SHORT).show()
         viewLifecycleOwner.lifecycleScope.launch {
@@ -1267,12 +1273,21 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 val upload = withContext(Dispatchers.IO) {
                     ImportFileReader.read(requireContext(), uri)
                 }
-                when (val result = withContext(Dispatchers.IO) {
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@launch
+                }
+                val result = withContext(Dispatchers.IO) {
                     PosApi.importItems(upload.bytes, upload.contentType, reconcileExistingStock, preview = true)
-                }) {
+                }
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@launch
+                }
+                when (result) {
                     is PosApi.ItemImportResult.Preview -> {
                         awaitingPreviewDecision = true
-                        showItemImportPreview(result, upload, reconcileExistingStock)
+                        showItemImportPreview(result, upload, reconcileExistingStock, expectedCompany, expectedSession)
                     }
                     is PosApi.ItemImportResult.Ok -> showImportReport(getString(R.string.item_import_preview_failed))
                     PosApi.ItemImportResult.NotSignedIn ->
@@ -1297,6 +1312,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         preview: PosApi.ItemImportResult.Preview,
         upload: ImportFileReader.Upload,
         reconcileExistingStock: Boolean,
+        expectedCompany: String?,
+        expectedSession: String?,
     ) {
         val details = buildList {
             add(getString(R.string.item_import_preview_counts, preview.newRows, preview.updatedRows, preview.issues.size))
@@ -1319,7 +1336,12 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             button.isEnabled = preview.newRows + preview.updatedRows > 0
             button.setOnClickListener {
                 dialog.dismiss()
-                applyItemImport(upload, reconcileExistingStock)
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    b.importItems.isEnabled = true
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@setOnClickListener
+                }
+                applyItemImport(upload, reconcileExistingStock, expectedCompany, expectedSession)
             }
             dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
                 dialog.dismiss()
@@ -1329,7 +1351,17 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         dialog.show()
     }
 
-    private fun applyItemImport(upload: ImportFileReader.Upload, reconcileExistingStock: Boolean) {
+    private fun applyItemImport(
+        upload: ImportFileReader.Upload,
+        reconcileExistingStock: Boolean,
+        expectedCompany: String?,
+        expectedSession: String?,
+    ) {
+        if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+            b.importItems.isEnabled = true
+            showImportReport(getString(R.string.stock_scope_changed))
+            return
+        }
         b.importItems.isEnabled = false
         val progress = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.item_import)
@@ -1339,9 +1371,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         progress.show()
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                when (val result = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
                     PosApi.importItems(upload.bytes, upload.contentType, reconcileExistingStock)
-                }) {
+                }
+                if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                    showImportReport(getString(R.string.stock_scope_changed))
+                    return@launch
+                }
+                when (result) {
                     is PosApi.ItemImportResult.Ok -> {
                         val message = getString(
                             R.string.item_import_success,
