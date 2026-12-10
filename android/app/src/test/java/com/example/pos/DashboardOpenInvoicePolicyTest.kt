@@ -7,6 +7,14 @@ import org.junit.Test
 
 class DashboardOpenInvoicePolicyTest {
     @Test
+    fun reportUsesCompanyConfiguredFinancialYearAndCurrentAsOfDate() {
+        assertEquals(
+            "/reports/party-invoice-balances?as_of=2026-12-10",
+            DashboardOpenInvoicePolicy.reportPath("2026-12-10"),
+        )
+    }
+
+    @Test
     fun snapshotKeepsOnlyOutstandingInvoicesAndTotalsAllReturnedRowsExactly() {
         val rows = (1..6).map { index ->
             mapOf<String, Any?>(

@@ -180,7 +180,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         "/reports/stock",
         "/reports/stock?filter=low_stock",
         DashboardOpenSaleOrderPolicy.REPORT_PATH,
-        "/reports/party-invoice-balances?from=${range.first}&to=${range.second}&as_of=${range.second}",
+        DashboardOpenInvoicePolicy.reportPath(range.second),
     )
 
     private suspend fun fetchObject(path: String, context: android.content.Context, scope: String): JSONObject? {

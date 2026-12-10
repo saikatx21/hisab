@@ -16,6 +16,7 @@ data class DashboardOpenInvoiceSnapshot(
 
 object DashboardOpenInvoicePolicy {
     const val LIMIT = 5
+    fun reportPath(asOf: String): String = "/reports/party-invoice-balances?as_of=$asOf"
 
     fun snapshot(rows: List<Map<String, Any?>>?): DashboardOpenInvoiceSnapshot? {
         rows ?: return null
