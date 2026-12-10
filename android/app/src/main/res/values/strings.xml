@@ -301,6 +301,8 @@
     <string name="home_document_type_purchase">Purchase</string>
     <string name="home_document_type_expense">Expense</string>
     <string name="home_expense_reference">Expense · %1$s</string>
+    <string name="home_document_type_other_income">Other Income</string>
+    <string name="home_other_income_reference">Other Income · %1$s</string>
     <string name="home_transaction_recorded">Recorded</string>
     <string name="home_purchase_reference">Purchase · %1$s</string>
     <string name="home_transaction_purchase_paid">Purchase : Paid</string>

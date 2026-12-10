@@ -143,6 +143,14 @@ class HomeTransactionActionPolicyTest {
     }
 
     @Test
+    fun otherIncomeCardOpensItsSavedTransactionRegister() {
+        assertEquals(
+            listOf(HomeTransactionActionPolicy.Action.OPEN_OTHER_INCOME_REGISTER),
+            HomeTransactionActionPolicy.actions("other_income", null, hasParty = false),
+        )
+    }
+
+    @Test
     fun transactionAmountSummaryShowsOnlyKnownBalancesAndUnusedAmounts() {
         val paidCashSale = HomeTransactionActionPolicy.transactionAmountSummary(
             kind = "sale", paymentMode = "cash", outstandingPaise = null,
