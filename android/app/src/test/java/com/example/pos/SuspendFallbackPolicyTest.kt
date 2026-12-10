@@ -2,6 +2,7 @@ package com.example.pos
 
 import com.example.pos.ui.shell.SuspendFallbackPolicy
 import com.example.pos.ui.shell.companyProfileReadNeedsRetry
+import com.example.pos.ui.shell.merchantUpiReadNeedsRetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -77,6 +78,17 @@ class SuspendFallbackPolicyTest {
             companyProfileReadNeedsRetry(
                 profile = Result.success(null),
                 phone = Result.success(null),
+            ),
+        )
+    }
+
+    @Test
+    fun `UPI settings retry is required for null or failed reads only`() {
+        assertTrue(merchantUpiReadNeedsRetry(Result.success(null)))
+        assertTrue(merchantUpiReadNeedsRetry(Result.failure(IllegalStateException("network unavailable"))))
+        assertTrue(
+            !merchantUpiReadNeedsRetry(
+                Result.success(PosApi.MerchantUpi("shop@bank", "Payee Name")),
             ),
         )
     }

@@ -240,6 +240,7 @@
     <string name="business_upi_requires_signin">Sign In As An Owner Or Admin To Set The UPI VPA.</string>
     <string name="business_upi_invalid">Enter A Valid UPI VPA Like Name@Bank.</string>
     <string name="business_upi_saved">UPI Collection Updated.</string>
+    <string name="business_upi_load_failed">UPI Details Could Not Be Loaded.</string>
     <string name="business_upi_save_failed">Could Not Save. The Server Rejected The VPA Or You Are Not Signed In As Owner/Admin.</string>
     <string name="save">Save</string>
 </resources>

@@ -71,6 +71,9 @@ internal fun companyProfileReadNeedsRetry(
     phone: Result<String?>,
 ): Boolean = profile.isFailure || profile.getOrNull() == null || phone.isFailure
 
+internal fun merchantUpiReadNeedsRetry(result: Result<PosApi.MerchantUpi?>): Boolean =
+    result.isFailure || result.getOrNull() == null
+
 /** Menu hub for company, reports, utilities, settings, and app information. */
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
@@ -2618,22 +2621,58 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         val content = DialogUpiSettingsBinding.inflate(layoutInflater)
         content.upiName.titleCaseOnBlur()
-        // Pre-fill from the server's current value.
-        viewLifecycleOwner.lifecycleScope.launch {
-            val current = withContext(Dispatchers.IO) { PosApi.fetchMerchantUpi() }
-            if (current != null) {
-                content.upiVpa.setText(current.vpa)
-                content.upiName.setText(displayName(current.name))
-            }
-        }
+        val requestedCompanyId = PosApi.currentCompanyId
+        val requestedSessionId = PosApi.currentSessionScopeId
+        var loadGeneration = 0L
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.business_upi_dialog_title)
             .setView(content.root)
             .setPositiveButton(R.string.save, null) // set below to keep open on error
             .setNegativeButton(R.string.close, null)
             .create()
+        lateinit var loadMerchantUpi: () -> Unit
+        loadMerchantUpi = {
+            val request = ++loadGeneration
+            content.upiRetry.isEnabled = false
+            content.upiRetry.visibility = View.GONE
+            content.upiStatus.visibility = View.GONE
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+            viewLifecycleOwner.lifecycleScope.launch {
+                val result = SuspendFallbackPolicy.capture {
+                    withContext(Dispatchers.IO) { PosApi.fetchMerchantUpi() }
+                }
+                if (!isAdded || !dialog.isShowing || request != loadGeneration) return@launch
+                if (requestedCompanyId != PosApi.currentCompanyId ||
+                    requestedSessionId != PosApi.currentSessionScopeId || !PosApi.signedIn || !PosApi.isAdmin
+                ) {
+                    dialog.dismiss()
+                    return@launch
+                }
+                if (merchantUpiReadNeedsRetry(result)) {
+                    content.upiStatus.setText(R.string.business_upi_load_failed)
+                    content.upiStatus.visibility = View.VISIBLE
+                    content.upiRetry.visibility = View.VISIBLE
+                    content.upiRetry.isEnabled = true
+                } else {
+                    result.getOrNull()?.let { current ->
+                        content.upiVpa.setText(current.vpa)
+                        content.upiName.setText(displayName(current.name))
+                    }
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                }
+            }
+        }
+        content.upiRetry.setOnClickListener { loadMerchantUpi() }
         dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val saveButton = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            saveButton.isEnabled = false
+            saveButton.setOnClickListener {
+                if (requestedCompanyId != PosApi.currentCompanyId ||
+                    requestedSessionId != PosApi.currentSessionScopeId || !PosApi.signedIn || !PosApi.isAdmin
+                ) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
                 val vpa = content.upiVpa.text?.toString()?.trim().orEmpty()
                 val name = displayName(content.upiName.text?.toString().orEmpty()).trim()
                 if (!vpaShape.matches(vpa)) {
@@ -2656,6 +2695,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
         }
         dialog.show()
+        loadMerchantUpi()
     }
 
     // --- F44: firm switching ---------------------------------------------

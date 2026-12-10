@@ -44,4 +44,11 @@
         android:layout_marginTop="8dp"
         android:visibility="gone"
         android:textAppearance="@style/TextAppearance.Hisab.Label" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/upi_retry"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:text="@string/company_users_retry" />
 </LinearLayout>
