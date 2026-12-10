@@ -66,6 +66,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+internal fun companyProfileReadNeedsRetry(
+    profile: Result<PosApi.CompanyProfile?>,
+    phone: Result<String?>,
+): Boolean = profile.isFailure || profile.getOrNull() == null || phone.isFailure
+
 /** Menu hub for company, reports, utilities, settings, and app information. */
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
@@ -2579,7 +2584,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             companyProfile = profileResult.getOrNull()
             companyPhone = phoneResult.getOrNull()
             render()
-            if (profileResult.isFailure || phoneResult.isFailure) {
+            if (companyProfileReadNeedsRetry(profileResult, phoneResult)) {
                 Snackbar.make(b.root, R.string.company_unavailable, Snackbar.LENGTH_INDEFINITE)
                     .setAction(R.string.company_users_retry) { loadCompanyProfile() }
                     .show()

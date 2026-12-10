@@ -1,6 +1,7 @@
 package com.example.pos
 
 import com.example.pos.ui.shell.SuspendFallbackPolicy
+import com.example.pos.ui.shell.companyProfileReadNeedsRetry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -68,6 +69,16 @@ class SuspendFallbackPolicyTest {
 
         assertNull(profile.getOrNull())
         assertEquals("+911234567890", phone.getOrNull())
+    }
+
+    @Test
+    fun `missing profile response keeps retry visible even when optional contact read succeeds`() {
+        assertTrue(
+            companyProfileReadNeedsRetry(
+                profile = Result.success(null),
+                phone = Result.success(null),
+            ),
+        )
     }
 
     @Test
