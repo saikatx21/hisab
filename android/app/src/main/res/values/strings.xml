@@ -303,6 +303,7 @@
     <string name="home_transaction_purchase_partial">Purchase : Partially Paid · %1$s Due</string>
     <string name="home_transaction_purchase_partial_credit">Purchase : Partially Credited · %1$s Due</string>
     <string name="home_transaction_purchase_unpaid">Purchase : Unpaid · %1$s Due</string>
+    <string name="home_transaction_purchase_settlement_unavailable">Purchase : Settlement Unavailable</string>
     <string name="home_document_type_credit_note">Credit Note</string>
     <string name="home_payment_mode">Payment · %1$s</string>
     <string name="home_transaction_paid_at_sale">Paid At Sale</string>

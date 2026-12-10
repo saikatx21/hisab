@@ -111,7 +111,11 @@ class HomeTransactionActionPolicyTest {
         assertEquals(HomeTransactionActionPolicy.PurchaseStatus.UNPAID, HomeTransactionActionPolicy.purchaseStatus("purchase", "unpaid"))
         assertEquals(null, HomeTransactionActionPolicy.purchaseStatus("purchase", "unknown"))
         assertEquals(HomeTransactionActionPolicy.PurchaseStatus.PAID, HomeTransactionActionPolicy.purchaseStatus("purchase", null, "cash"))
-        assertEquals(null, HomeTransactionActionPolicy.purchaseStatus("purchase", null, "credit"))
+        assertEquals(null, HomeTransactionActionPolicy.purchaseStatus("purchase", null))
+        assertEquals(
+            HomeTransactionActionPolicy.PurchaseStatus.SETTLEMENT_UNAVAILABLE,
+            HomeTransactionActionPolicy.purchaseStatus("purchase", null, "credit"),
+        )
         assertEquals(null, HomeTransactionActionPolicy.purchaseStatus("sale", "paid"))
         assertEquals(
             listOf(HomeTransactionActionPolicy.Action.OPEN_PURCHASE_REGISTER),
@@ -148,6 +152,10 @@ class HomeTransactionActionPolicyTest {
         assertEquals(null, HomeTransactionActionPolicy.transactionAmountSummary(
             kind = "purchase", paymentMode = "credit", outstandingPaise = null,
             savedInvoiceStatus = null, savedPurchaseStatus = "unpaid", savedPaymentStatus = null,
+        ))
+        assertEquals(null, HomeTransactionActionPolicy.transactionAmountSummary(
+            kind = "purchase", paymentMode = "credit", outstandingPaise = 900L,
+            savedInvoiceStatus = null, savedPurchaseStatus = null, savedPaymentStatus = null,
         ))
 
         val unusedPayin = HomeTransactionActionPolicy.transactionAmountSummary(

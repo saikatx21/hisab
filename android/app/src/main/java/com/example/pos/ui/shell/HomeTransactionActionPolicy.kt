@@ -7,7 +7,7 @@ internal object HomeTransactionActionPolicy {
     enum class InvoiceStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID, OUTSTANDING }
     enum class SaleOrderStatus { OPEN }
     enum class PaymentStatus { PAYIN_USED, PAYIN_UNUSED, PAYIN_PARTIAL, PAYOUT_USED, PAYOUT_UNUSED, PAYOUT_PARTIAL }
-    enum class PurchaseStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID }
+    enum class PurchaseStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID, SETTLEMENT_UNAVAILABLE }
     enum class CreditNoteRefundStatus { CREDITED_TO_PARTY, REFUNDED }
     enum class AmountLabel { BALANCE, UNUSED }
     data class AmountSummary(val label: AmountLabel, val amountPaise: Long)
@@ -39,6 +39,7 @@ internal object HomeTransactionActionPolicy {
                 PurchaseStatus.PAID, PurchaseStatus.CREDITED -> AmountSummary(AmountLabel.BALANCE, 0L)
                 PurchaseStatus.PARTIAL, PurchaseStatus.PARTIAL_CREDIT, PurchaseStatus.UNPAID ->
                     savedAmount(AmountLabel.BALANCE)
+                PurchaseStatus.SETTLEMENT_UNAVAILABLE -> null
                 null -> null
             }
             "payin", "payout" -> when (paymentStatus(kind, savedPaymentStatus)) {
@@ -81,7 +82,11 @@ internal object HomeTransactionActionPolicy {
             "partial" -> PurchaseStatus.PARTIAL
             "partial_credit" -> PurchaseStatus.PARTIAL_CREDIT
             "unpaid" -> PurchaseStatus.UNPAID
-            null -> if (paymentMode != null && paymentMode in setOf("cash", "bank", "upi", "card", "cheque", "split")) PurchaseStatus.PAID else null
+            null -> when {
+                paymentMode == "credit" -> PurchaseStatus.SETTLEMENT_UNAVAILABLE
+                paymentMode != null && paymentMode in setOf("cash", "bank", "upi", "card", "cheque", "split") -> PurchaseStatus.PAID
+                else -> null
+            }
             else -> null
         }
     }

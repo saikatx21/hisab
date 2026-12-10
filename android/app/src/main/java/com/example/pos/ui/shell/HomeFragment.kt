@@ -1381,6 +1381,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     R.string.home_transaction_purchase_unpaid,
                     money(txn.outstandingPaise ?: 0L),
                 )
+                HomeTransactionActionPolicy.PurchaseStatus.SETTLEMENT_UNAVAILABLE ->
+                    getString(R.string.home_transaction_purchase_settlement_unavailable)
             }
             content.addView(text(label, R.style.TextAppearance_Hisab_Label).apply {
                 setPadding(0, 0, 0, dp(6))
