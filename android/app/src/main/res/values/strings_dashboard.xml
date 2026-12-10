@@ -76,4 +76,13 @@
     <string name="dashboard_open_sale_orders_unavailable_title">Open Sale Orders Unavailable</string>
     <string name="dashboard_open_sale_orders_unavailable_body">Could Not Load Open Sale Orders. Refresh Dashboard To Try Again.</string>
     <string name="dashboard_open_sale_orders_view_all">View Orders</string>
+    <string name="dashboard_open_sales_invoices">Unpaid Sales Invoices</string>
+    <string name="dashboard_open_sales_invoices_total">Outstanding This Month</string>
+    <string name="dashboard_open_sales_invoices_period_note">Open Credit Invoices Dated This Month</string>
+    <string name="dashboard_open_sales_invoice_details">Invoice Date %1$s</string>
+    <string name="dashboard_open_sales_invoices_view_all">View Sales Register</string>
+    <string name="dashboard_no_open_sales_invoices_title">No Unpaid Invoices This Month</string>
+    <string name="dashboard_no_open_sales_invoices_body">Unpaid Credit Invoices Dated This Month Will Appear Here.</string>
+    <string name="dashboard_open_sales_invoices_unavailable_title">Unpaid Invoices Unavailable</string>
+    <string name="dashboard_open_sales_invoices_unavailable_body">Could Not Load Invoice Balances. Refresh Dashboard To Try Again.</string>
 </resources>

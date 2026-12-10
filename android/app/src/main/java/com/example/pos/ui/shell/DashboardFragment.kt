@@ -137,10 +137,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     }.getOrNull()
                     val fresh = requests.mapValues { (_, request) -> request.await() }
                     val resolved = paths.associateWith { path -> fresh[path] ?: cachedPayloads[path] }
-                    // Open sale orders are an optional add-on route; a rollout
-                    // where the Worker has not deployed orders must not mark
-                    // the existing Dashboard reports as stale.
-                    dashboardData(paths, resolved, queue) to paths.dropLast(1).all { fresh[it] != null }
+                    // Orders and invoice balances are optional add-on routes;
+                    // either may be absent during a staggered Worker rollout.
+                    dashboardData(paths, resolved, queue) to paths.dropLast(2).all { fresh[it] != null }
                 }
             }
             if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
@@ -181,6 +180,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         "/reports/stock",
         "/reports/stock?filter=low_stock",
         DashboardOpenSaleOrderPolicy.REPORT_PATH,
+        "/reports/party-invoice-balances?from=${range.first}&to=${range.second}&as_of=${range.second}",
     )
 
     private suspend fun fetchObject(path: String, context: android.content.Context, scope: String): JSONObject? {
@@ -209,6 +209,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         pendingSales = queue?.first,
         rejectedSales = queue?.second,
         openSaleOrders = payloads[paths[10]],
+        openSalesInvoices = payloads[paths[11]],
     )
 
     private fun openSaleOrderSnapshot(payload: JSONObject?): DashboardOpenSaleOrderSnapshot? {
@@ -226,6 +227,21 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             )
         }
         return DashboardOpenSaleOrderPolicy.snapshot(normalizedRows, payload.opt("has_more"))
+    }
+
+    private fun openSalesInvoiceSnapshot(payload: JSONObject?): DashboardOpenInvoiceSnapshot? {
+        payload ?: return null
+        val rows = payload.optJSONArray("invoices") ?: return null
+        val normalizedRows = mutableListOf<Map<String, Any?>>()
+        for (index in 0 until rows.length()) {
+            val row = rows.optJSONObject(index) ?: return null
+            normalizedRows += mapOf(
+                "party_name" to row.opt("party_name"),
+                "invoice_date" to row.opt("invoice_date"),
+                "outstanding_paise" to row.opt("outstanding_paise"),
+            )
+        }
+        return DashboardOpenInvoicePolicy.snapshot(normalizedRows)
     }
 
     private fun String.toObject(): JSONObject? = runCatching { JSONObject(this) }.getOrNull()
@@ -442,6 +458,53 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                         getString(R.string.dashboard_open_sale_orders_view_all),
                         getString(R.string.dashboard_open_sale_orders_pre_tax_note),
                     ) { shell.openBookReport(BookReportKind.ORDER_TRANSACTIONS) }
+                }
+            }
+        }
+
+        val openInvoicesSection = Sections.section(b.pageBody, getString(R.string.dashboard_open_sales_invoices))
+        val openInvoiceSnapshot = openSalesInvoiceSnapshot(data.openSalesInvoices)
+        when {
+            openInvoiceSnapshot == null -> Sections.empty(
+                openInvoicesSection,
+                R.drawable.ic_info,
+                getString(R.string.dashboard_open_sales_invoices_unavailable_title),
+                getString(R.string.dashboard_open_sales_invoices_unavailable_body),
+            )
+            openInvoiceSnapshot.invoices.isEmpty() -> Sections.empty(
+                openInvoicesSection,
+                R.drawable.ic_nav_sell,
+                getString(R.string.dashboard_no_open_sales_invoices_title),
+                getString(R.string.dashboard_no_open_sales_invoices_body),
+            )
+            else -> {
+                Sections.row(
+                    openInvoicesSection,
+                    R.drawable.ic_nav_books,
+                    getString(R.string.dashboard_open_sales_invoices_total),
+                    getString(R.string.dashboard_open_sales_invoices_period_note),
+                    trailing = formatPaise(openInvoiceSnapshot.totalOutstandingPaise),
+                    onClick = { shell.openBookReport(BookReportKind.SALES_REGISTER) },
+                )
+                openInvoiceSnapshot.invoices.forEach { invoice ->
+                    Sections.row(
+                        openInvoicesSection,
+                        R.drawable.ic_nav_sell,
+                        invoice.partyName,
+                        getString(
+                            R.string.dashboard_open_sales_invoice_details,
+                            IndianDatePolicy.display(invoice.invoiceDate),
+                        ),
+                        trailing = formatPaise(invoice.outstandingPaise),
+                    ) { shell.openBookReport(BookReportKind.SALES_REGISTER) }
+                }
+                if (openInvoiceSnapshot.hasMore) {
+                    Sections.row(
+                        openInvoicesSection,
+                        R.drawable.ic_nav_books,
+                        getString(R.string.dashboard_open_sales_invoices_view_all),
+                        getString(R.string.dashboard_open_sales_invoices_period_note),
+                    ) { shell.openBookReport(BookReportKind.SALES_REGISTER) }
                 }
             }
         }
@@ -697,6 +760,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         val pendingSales: Int?,
         val rejectedSales: Int?,
         val openSaleOrders: JSONObject?,
+        val openSalesInvoices: JSONObject?,
     )
 
     private fun JSONArray.findDate(date: String): JSONObject? =
