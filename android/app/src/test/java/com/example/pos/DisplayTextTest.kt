@@ -45,4 +45,10 @@ class DisplayTextTest {
     fun names_and_words_with_digits_are_normalized_safely() {
         assertEquals("Saikat Das CSF-64", displayName("SAIKAT DAS CSF-64"))
     }
+
+    @Test
+    fun server_auth_validation_copy_uses_title_case_and_keeps_codes() {
+        assertEquals("Username Must Be 3-32 Characters", displayName("username must be 3-32 characters"))
+        assertEquals("Invalid OTP 2FA Code", displayName("invalid OTP 2FA code"))
+    }
 }

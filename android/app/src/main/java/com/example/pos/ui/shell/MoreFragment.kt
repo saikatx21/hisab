@@ -821,7 +821,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             showSecondFactor(result)
                         }
                         PosApi.LoginResult.Failed -> {
-                            val message = PosApi.lastLoginError
+                            val message = PosApi.lastLoginError?.let(::displayName)
                                 ?: getString(R.string.login_failed)
                             content.loginStatus.setText(message)
                         }
@@ -886,7 +886,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         input.hint = getString(R.string.second_factor_email_hint)
                         status.setText(R.string.second_factor_email_sent)
                     } else {
-                        status.setText(PosApi.lastLoginError ?: getString(R.string.login_failed))
+                        status.setText(PosApi.lastLoginError?.let(::displayName) ?: getString(R.string.login_failed))
                     }
                 }
             }
@@ -1017,7 +1017,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 viewLifecycleOwner.lifecycleScope.launch {
                     val codes = withContext(Dispatchers.IO) { PosApi.confirmTotp(code) }
                     if (codes == null) {
-                        status.setText(PosApi.lastLoginError ?: getString(R.string.second_factor_totp_invalid))
+                        status.setText(PosApi.lastLoginError?.let(::displayName) ?: getString(R.string.second_factor_totp_invalid))
                     } else {
                         dialog.dismiss()
                         val recoveryContext = requireContext()
@@ -1225,7 +1225,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 viewLifecycleOwner.lifecycleScope.launch {
                     val token = withContext(Dispatchers.IO) { PosApi.signupVerify(challengeId, code) }
                     if (token == null) {
-                        status.setText(PosApi.lastLoginError ?: getString(R.string.second_factor_email_invalid))
+                        status.setText(PosApi.lastLoginError?.let(::displayName) ?: getString(R.string.second_factor_email_invalid))
                     } else {
                         dialog.dismiss()
                         showSignupIdentity(token)
@@ -1320,7 +1320,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         )
                     }
                     if (session == null) {
-                        status.setText(PosApi.lastLoginError ?: getString(R.string.signup_failed))
+                        status.setText(PosApi.lastLoginError?.let(::displayName) ?: getString(R.string.signup_failed))
                     } else {
                         Sections.success(b.root, getString(R.string.login_success, session.username))
                         dialog.dismiss()
