@@ -6,6 +6,16 @@ import org.junit.Test
 
 class HomeTransactionActionPolicyTest {
     @Test
+    fun settlementStatusUsesOnlySavedSalePaymentMode() {
+        listOf("cash", "bank", "upi", "card", "cheque", "split").forEach { mode ->
+            assertEquals(HomeTransactionActionPolicy.SettlementStatus.PAID_AT_SALE, HomeTransactionActionPolicy.settlementStatus("sale", mode))
+        }
+        assertEquals(HomeTransactionActionPolicy.SettlementStatus.CREDIT_SALE, HomeTransactionActionPolicy.settlementStatus("sale", "credit"))
+        assertEquals(null, HomeTransactionActionPolicy.settlementStatus("sale", ""))
+        assertEquals(null, HomeTransactionActionPolicy.settlementStatus("credit_note", "cash"))
+    }
+
+    @Test
     fun syncedSaleProvidesBillActionsAndPartyNavigation() {
         assertEquals(
             listOf(

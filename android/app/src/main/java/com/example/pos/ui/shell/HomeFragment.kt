@@ -1216,6 +1216,16 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             R.style.TextAppearance_Hisab_Label,
         ))
         content.addView(middle)
+        HomeTransactionActionPolicy.settlementStatus(txn.kind, txn.mode)?.let { status ->
+            content.addView(text(
+                getString(if (status == HomeTransactionActionPolicy.SettlementStatus.PAID_AT_SALE) {
+                    R.string.home_transaction_paid_at_sale
+                } else {
+                    R.string.home_transaction_credit_sale
+                }),
+                R.style.TextAppearance_Hisab_Label,
+            ).apply { setPadding(0, 0, 0, dp(6)) })
+        }
         val total = text(money(txn.totalPaise), R.style.TextAppearance_Hisab_Title)
         total.gravity = Gravity.END
         content.addView(total)

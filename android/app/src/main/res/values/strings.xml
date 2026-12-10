@@ -285,6 +285,8 @@
     <string name="home_document_type_sale">Sale</string>
     <string name="home_document_type_credit_note">Credit Note</string>
     <string name="home_payment_mode">Payment · %1$s</string>
+    <string name="home_transaction_paid_at_sale">Paid At Sale</string>
+    <string name="home_transaction_credit_sale">Credit Sale · Receipt Status Unavailable</string>
     <string name="pos_payment_mode_amount_hint">%1$s Amount In ₹</string>
     <string name="home_balance_get">You’ll Get</string>
     <string name="home_balance_give">You’ll Give</string>
