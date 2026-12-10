@@ -8,7 +8,7 @@
 
 ## Current session status — authoritative (2026-12-10)
 
-- **Latest implementation slice, pending CI:** F-13 Home transaction cards display `Paid At Sale` from saved non-credit payment modes and `Credit Sale · Receipt Status Unavailable` for credit sales. Added `HomeTransactionActionPolicyTest` coverage and updated the architecture/audit maps. Local diff and string-ID checks pass; Android test/build have not run because Java and Gradle are unavailable. Do not count this slice as verified until branch CI passes.
+- **Latest implementation slice:** F-13 Home transaction cards display `Paid At Sale` from saved non-credit payment modes and `Credit Sale · Receipt Status Unavailable` for credit sales. Commit `fafbf3f`; Android CI #257 (`48526541353`) passed unit tests, signed Release assembly, token validation, APK signature validation, and artifact upload. The feature remains Partial because invoice-level receipt allocation is not available. Local diff and string-ID checks pass; local Android test/build remain unavailable because Java/Gradle are absent.
 
 - **Current deployment evidence:** Worker unit tests pass 760/760. Read-only Wrangler D1 migration listing confirms 0054–0068 remain unapplied remotely; no production migration was applied. These migrations back existing party-network, cheque, orders, restore, expense, and other-income features, so their live operation remains unverified.
 
