@@ -1,5 +1,7 @@
 package com.example.pos
 
+import com.example.pos.net.PosApi
+
 import com.example.pos.ui.shell.SuspendFallbackPolicy
 import com.example.pos.ui.shell.companyProfileReadNeedsRetry
 import com.example.pos.ui.shell.merchantUpiReadNeedsRetry
