@@ -7,7 +7,7 @@ internal object HomeTransactionActionPolicy {
     enum class InvoiceStatus { PAID, CREDITED, PARTIAL, PARTIAL_CREDIT, UNPAID, OUTSTANDING }
     enum class SaleOrderStatus { OPEN }
 
-    fun saleOrderStatus(kind: String, status: String): SaleOrderStatus? =
+    fun saleOrderStatus(kind: String, status: String?): SaleOrderStatus? =
         if (kind == "sale_order" && status == "open") SaleOrderStatus.OPEN else null
 
     fun invoiceStatus(outstandingPaise: Long?, serverStatus: String? = null): InvoiceStatus? = when {
