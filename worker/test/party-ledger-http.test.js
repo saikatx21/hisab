@@ -471,6 +471,45 @@ test('party invoice balances apply debtor receipts FIFO and credit notes to thei
   assert.equal((await f.call('/reports/party-invoice-balances', { token: TOKEN })).status, 401);
 });
 
+test('all-time unpaid invoice summary includes older financial years and caps the oldest list', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'CUST', name: 'Customer' });
+  const id = partyId(f, 'CUST');
+  const refs = [
+    ['SALE-HIST-0001', '2024-04-01'],
+    ['SALE-HIST-0002', '2024-05-01'],
+    ['SALE-HIST-0003', '2024-06-01'],
+    ['SALE-HIST-0004', '2024-07-01'],
+    ['SALE-HIST-0005', '2024-08-01'],
+    ['SALE-HIST-0006', '2024-09-01'],
+    ['SALE-CURRENT-01', '2026-04-02'],
+  ];
+  for (const [client_ref, business_date] of refs) {
+    const response = await creditSale(f, id, { client_ref, business_date });
+    assert.equal(response.status, 201, await response.text());
+  }
+  const foreignParty = f.sqlite.prepare(
+    `INSERT INTO parties (company_id, code, name, party_type) VALUES ('other-company', 'REMOTE', 'Remote Party', 'customer')`,
+  ).run().lastInsertRowid;
+  f.sqlite.prepare(
+    `INSERT INTO party_invoices (company_id, party_id, sale_ref, amount_paise, invoice_date)
+     VALUES ('other-company', ?, 'SALE-FOREIGN-OLD', 9000, '2024-03-31 18:30:00')`,
+  ).run(foreignParty);
+
+  const response = await f.call('/reports/party-invoice-balances?from=2026-04-01&to=2026-04-30&as_of=2026-04-30');
+  assert.equal(response.status, 200, await response.clone().text());
+  const report = await response.json();
+  const summary = report.all_time_open_invoices;
+  assert.ok(summary, 'report includes the additive all-time open-invoice summary');
+  assert.equal(report.invoices.length, 1, 'existing invoice rows retain financial-year filtering');
+  assert.equal(summary.total_outstanding_paise,
+    f.sqlite.prepare('SELECT SUM(amount_paise) AS total FROM party_invoices WHERE company_id = ?').get('default').total);
+  assert.deepEqual(summary.invoices.map(row => row.sale_ref), refs.slice(0, 5).map(([ref]) => ref));
+  assert.equal(summary.invoices.length, 5);
+  assert.equal(summary.has_more, true);
+  assert.ok(summary.invoices.every(row => row.party_id === id && row.outstanding_paise > 0));
+});
+
 test('party invoice balance report exposes FIFO-used payins and completed payouts for Home', async t => {
   const f = fixture(t);
   await makeParty(f, { code: 'CUST', name: 'Customer' });

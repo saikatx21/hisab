@@ -231,7 +231,8 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
 
     private fun openSalesInvoiceSnapshot(payload: JSONObject?): DashboardOpenInvoiceSnapshot? {
         payload ?: return null
-        val rows = payload.optJSONArray("invoices") ?: return null
+        val summary = payload.optJSONObject("all_time_open_invoices") ?: return null
+        val rows = summary.optJSONArray("invoices") ?: return null
         val normalizedRows = mutableListOf<Map<String, Any?>>()
         for (index in 0 until rows.length()) {
             val row = rows.optJSONObject(index) ?: return null
@@ -241,7 +242,11 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 "outstanding_paise" to row.opt("outstanding_paise"),
             )
         }
-        return DashboardOpenInvoicePolicy.snapshot(normalizedRows)
+        return DashboardOpenInvoicePolicy.allTimeSnapshot(
+            normalizedRows,
+            summary.opt("total_outstanding_paise"),
+            summary.opt("has_more"),
+        )
     }
 
     private fun String.toObject(): JSONObject? = runCatching { JSONObject(this) }.getOrNull()

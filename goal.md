@@ -5,6 +5,11 @@
 
 ## Current checkpoint — Home settlement status clarity (2026-12-11)
 
+- **Current implementation in progress:** F-38 adds `all_time_open_invoices` to the existing company-scoped Worker report, calculated from the existing FIFO allocations, with a total and up to five oldest unpaid invoices. Android Dashboard consumes this summary and labels it all-time. Existing financial-year `invoices` remain unchanged. No schema, migration, or posting changes.
+- **Verification so far:** Worker baseline before the change passed 763/763; the new focused report regression passes 23/23. `node --check src/reports.js` and `git diff --check` passed. Android unit/Release CI is still required; local Gradle was not run.
+- **Next action:** review the exact diff, run `npm run test:unit`, run Android CI by pushing the explicit feature files to `feat/p6-secure-onboarding`, and update this handoff with CI evidence. F-38 stays Partial because opening-balance amounts are still shown in the debtor tile, not invoice rows. Audit total remains 36 Exists / 29 Partial / 1 Missing.
+- **Worker docs retrieval:** Cloudflare Workers Best Practices and the latest `@cloudflare/workers-types` `5.20261209.1` were retrieved on 2026-12-11. This JavaScript-only report change does not use Worker platform APIs or bindings.
+
 - **Latest implementation:** commit `f759636` labels credit purchases `Settlement Unavailable` if the linked FIFO allocation/status is missing. It suppresses the balance rather than calling the purchase unpaid or displaying an unrelated amount. This is presentation-only; no accounting or API behavior changed.
 - **Verification:** GitHub Android verification run `48632379686` completed successfully for `f759636e12d42ce446bf6da213ed1db8a98ac857`, including Android unit tests and the signed branch build. Local Java/Gradle are unavailable. `git diff --check` passed before commit.
 - **Previous slice:** commit `e3a3f91` labels Home totals and adds Balance or Unused when saved data establishes the amount. CI run `48628571513` passed.

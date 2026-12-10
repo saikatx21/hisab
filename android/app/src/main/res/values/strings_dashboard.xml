@@ -76,13 +76,13 @@
     <string name="dashboard_open_sale_orders_unavailable_title">Open Sale Orders Unavailable</string>
     <string name="dashboard_open_sale_orders_unavailable_body">Could Not Load Open Sale Orders. Refresh Dashboard To Try Again.</string>
     <string name="dashboard_open_sale_orders_view_all">View Orders</string>
-    <string name="dashboard_open_sales_invoices">Outstanding Sales Invoices This Financial Year</string>
-    <string name="dashboard_open_sales_invoices_total">Outstanding This Financial Year</string>
-    <string name="dashboard_open_sales_invoices_period_note">Credit Invoices Dated This Financial Year</string>
+    <string name="dashboard_open_sales_invoices">Outstanding Sales Invoices</string>
+    <string name="dashboard_open_sales_invoices_total">Outstanding Total</string>
+    <string name="dashboard_open_sales_invoices_period_note">All-time unpaid credit invoices</string>
     <string name="dashboard_open_sales_invoice_details">Invoice Date %1$s</string>
     <string name="dashboard_open_sales_invoices_view_all">View Sales Register</string>
-    <string name="dashboard_no_open_sales_invoices_title">No Unpaid Invoices This Financial Year</string>
-    <string name="dashboard_no_open_sales_invoices_body">Unpaid Credit Invoices Dated This Financial Year Will Appear Here.</string>
+    <string name="dashboard_no_open_sales_invoices_title">No Unpaid Invoices</string>
+    <string name="dashboard_no_open_sales_invoices_body">Unpaid Credit Invoices Will Appear Here.</string>
     <string name="dashboard_open_sales_invoices_unavailable_title">Unpaid Invoices Unavailable</string>
     <string name="dashboard_open_sales_invoices_unavailable_body">Could Not Load Invoice Balances. Refresh Dashboard To Try Again.</string>
 </resources>

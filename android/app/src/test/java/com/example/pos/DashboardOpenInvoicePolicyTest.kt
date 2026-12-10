@@ -45,4 +45,28 @@ class DashboardOpenInvoicePolicyTest {
             mapOf("party_name" to "Customer", "invoice_date" to "yesterday", "outstanding_paise" to 1L),
         )))
     }
+
+    @Test
+    fun allTimeSnapshotUsesServerTotalAndOldestOpenRows() {
+        val rows = listOf(
+            mapOf<String, Any?>("party_name" to "Older", "invoice_date" to "2025-03-31", "outstanding_paise" to 300L),
+            mapOf<String, Any?>("party_name" to "Newer", "invoice_date" to "2026-04-01", "outstanding_paise" to 200L),
+        )
+
+        val snapshot = DashboardOpenInvoicePolicy.allTimeSnapshot(rows, 1_000L, true)
+
+        assertEquals(1_000L, snapshot?.totalOutstandingPaise)
+        assertEquals(true, snapshot?.hasMore)
+        assertEquals("Older", snapshot?.invoices?.first()?.partyName)
+    }
+
+    @Test
+    fun allTimeSnapshotRejectsInvalidTotal() {
+        assertNull(DashboardOpenInvoicePolicy.allTimeSnapshot(emptyList(), -1L, false))
+        assertNull(DashboardOpenInvoicePolicy.allTimeSnapshot(
+            listOf(mapOf("party_name" to "Customer", "invoice_date" to "2026-12-01", "outstanding_paise" to 100L)),
+            100L,
+            true,
+        ))
+    }
 }

@@ -418,6 +418,9 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
   const receiptUsage = new Map();
   const paymentUsage = new Map();
   const resultTransactions = [];
+  const allTimeOpenInvoices = [];
+  let allTimeOutstandingPaise = 0;
+  let allTimeOpenInvoiceCount = 0;
   for (const { party, invoices: partyInvoices, receipts: partyReceipts, notes: partyNotes, transactions: partyTxns, purchases: partyPurchases, debitNotes: partyDebitNotes } of byParty.values()) {
     let availableCredit = 0;
     const creditSources = [];
@@ -477,9 +480,22 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
       const invoiceInstant = new Date(`${String(inv.invoice_date).replace(' ', 'T')}Z`);
       invoiceInstant.setUTCMinutes(invoiceInstant.getUTCMinutes() + IST_MINUTES);
       const invoiceDate = dateOnly(invoiceInstant);
-      if (invoiceDate < period.from || invoiceDate > period.to) continue;
       const noteApplied = linkedNotes.get(inv.sale_ref) ?? 0;
       const paid = Number(inv.amount_paise) - noteApplied - inv.remaining;
+      if (inv.remaining > 0) {
+        if (!Number.isSafeInteger(inv.remaining) || !Number.isSafeInteger(allTimeOutstandingPaise + inv.remaining)) {
+          throw new Error('all-time invoice outstanding exceeds the safe integer paise range');
+        }
+        allTimeOutstandingPaise += inv.remaining;
+        allTimeOpenInvoiceCount += 1;
+        allTimeOpenInvoices.push({
+          sale_ref: inv.sale_ref, party_id: party.id, party_code: party.code, party_name: party.name,
+          invoice_date: invoiceDate, outstanding_paise: inv.remaining,
+        });
+        allTimeOpenInvoices.sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.sale_ref.localeCompare(b.sale_ref));
+        if (allTimeOpenInvoices.length > 5) allTimeOpenInvoices.pop();
+      }
+      if (invoiceDate < period.from || invoiceDate > period.to) continue;
       result.push({
         sale_ref: inv.sale_ref, party_id: party.id, party_code: party.code, party_name: party.name,
         invoice_date: invoiceDate, amount_paise: Number(inv.amount_paise),
@@ -598,7 +614,16 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
   result.sort((a, b) => a.invoice_date.localeCompare(b.invoice_date) || a.sale_ref.localeCompare(b.sale_ref));
   resultPurchases.sort((a, b) => a.purchase_date.localeCompare(b.purchase_date) || a.purchase_id - b.purchase_id);
   resultTransactions.sort((a, b) => a.transaction_date.localeCompare(b.transaction_date) || a.transaction_id - b.transaction_id);
-  return { from: period.from, to: period.to, as_of: asOf, timezone: period.timezone, invoices: result, purchases: resultPurchases, transactions: resultTransactions };
+  return {
+    from: period.from, to: period.to, as_of: asOf, timezone: period.timezone,
+    invoices: result,
+    all_time_open_invoices: {
+      total_outstanding_paise: allTimeOutstandingPaise,
+      invoices: allTimeOpenInvoices,
+      has_more: allTimeOpenInvoiceCount > 5,
+    },
+    purchases: resultPurchases, transactions: resultTransactions,
+  };
 }
 
 export async function reportSalesRegister(db, options = {}) {
