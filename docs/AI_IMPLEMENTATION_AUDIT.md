@@ -138,6 +138,10 @@ F-97 Loan report follow-up: thrown exceptions from the loan directory and initia
 
 F-97 Business Order Register follow-up: a thrown order-list read now reaches the existing unavailable state and Retry action through the cancellation-safe order-read policy; lifecycle cancellation propagates. Android unit tests and signed Release assembly passed in run 48382021921.
 
+F-97 Stock item export scope follow-up (2026-12-11 local, commit `906f53f`): the stock CSV is shared only if its company/login is still active after the report read. Android CI run `48623714165` passed unit tests, signed Release assembly, token check, APK signature validation, and artifact upload.
+
+F-97 Item create and image scope follow-up (2026-12-11 local, commit `9cc6f2b`): item creation is prevented after its initiating company/login changes; stale write outcomes are discarded before changing the UI. The associated photo upload carries the same scope and is dropped after a change. GitHub Android CI run `48622483342` passed unit tests, signed Release assembly, token check, APK signature validation, and artifact upload.
+
 F-97 Stock reconciliation scope follow-up (2026-12-11 local, commit `cef0c75`): the stock-count preview/apply flow is tied to the initiating company/login. A stale preview cannot be confirmed; stale results do not display or refresh the newly selected company's catalogue. Existing reconciliation endpoint and ledger posting behavior are unchanged. Android CI run `48620884663` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload.
 
 F-97 Item bulk-import scope follow-up (2026-12-11 local, commit `f1df839`): item import preview/confirmation/apply is tied to the initiating company/login. A stale preview cannot be confirmed; stale apply outcomes do not show messages or refresh the newly selected company's catalogue. The UI asks the user to restart the import. Matching, stock reconciliation, and server posting logic are unchanged. Android CI run `48618979943` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload.

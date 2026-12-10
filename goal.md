@@ -5,6 +5,10 @@
 
 ## Current checkpoint — party/item responsiveness and scope safety (2026-12-11)
 
+- **Latest implementation:** commits `9cc6f2b` and `906f53f` scope-gate item creation, created-item photo upload, and stock CSV export to the initiating company/login. Stale write results no longer modify the current screen/cache, and a stock export is not shared after a scope switch. No accounting or stock valuation rules changed.
+- **Verification:** GitHub Android CI run `48623714165` passed Android unit tests, signed Release assembly, API-token check, APK signature validation and artifact upload. PR-only debug build was skipped on branch push. Local Gradle remains unavailable.
+- **Next action:** continue the Android-only F-97 audit through remaining stock and report actions, then review unresolved Partial/Missing rows. Keep totals at 36 Exists / 29 Partial / 1 Missing; stable release remains after the full implementation objective.
+
 - **Latest implementation (2026-12-11 local):** commit `cef0c75` scopes the stock reconciliation preview and apply flow to its initiating company/login. A stale preview cannot be applied after switching scope, and responses are discarded before reporting or refreshing the current catalogue. Stock ledger posting behavior is unchanged.
 - **Verification:** GitHub Android CI run `48620884663` passed Android unit tests, signed Release assembly, API-token check, APK signature validation and artifact upload. Branch CI does not publish a stable release.
 - **Next action:** continue the Android-only F-97 stale-scope/error recovery review in item creation and image upload, then complete remaining stock mutation paths. Audit totals remain 36 Exists / 29 Partial / 1 Missing.
