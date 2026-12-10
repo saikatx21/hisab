@@ -18,6 +18,7 @@ import com.example.pos.data.PosDb
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.net.PosApi
+import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.item.ItemDetailsPolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.item.ItemActivityReportPolicy
@@ -251,6 +252,8 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         onFinished: (() -> Unit)? = null,
     ) {
         val request = ++liveDetailsLoadGeneration
+        val requestCompanyId = PosApi.currentCompanyId
+        val requestSessionId = PosApi.currentSessionScopeId
         if (!PosApi.configured || !PosApi.signedIn) {
             listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
                 .forEach { it.setText(R.string.item_details_live_unavailable) }
@@ -259,8 +262,20 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         }
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val saved = withContext(Dispatchers.IO) { PosApi.fetchItemDetails(itemId) }
+                val saved = SuspendFallbackPolicy.capture {
+                    withContext(Dispatchers.IO) { PosApi.fetchItemDetails(itemId) }
+                }.getOrNull()
                 if (!isAdded) return@launch
+                if (request != liveDetailsLoadGeneration) return@launch
+                val isCurrentScope = CustomerLookupPolicy.isCurrentScope(
+                    requestCompanyId, requestSessionId,
+                    PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+                )
+                if (!isCurrentScope) {
+                    listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
+                        .forEach { it.setText(R.string.item_details_live_unavailable) }
+                    return@launch
+                }
                 if (saved == null) {
                     listOf(stockValue, purchasePrice, carryingValue, reorderLevel, location)
                         .forEach { it.setText(R.string.item_details_live_unavailable) }
@@ -310,7 +325,8 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         onFinished: (() -> Unit)? = null,
     ) {
         val request = ++stockMovementsLoadGeneration
-        val sessionId = PosApi.customerLookupSessionId
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.currentSessionScopeId
         container.removeAllViews()
         Sections.loading(
             container,
@@ -340,7 +356,10 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 }
             }
             if (!isAdded || request != stockMovementsLoadGeneration) return@launch
-            if (sessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin) {
+            val isCurrentScope = CustomerLookupPolicy.isCurrentScope(
+                companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+            )
+            if (!isCurrentScope || !PosApi.isAdmin) {
                 container.removeAllViews()
                 Sections.empty(
                     container,

@@ -4,6 +4,8 @@
 
 ## Current resume card — AI implementation prompt feature audit and rollout — 2026-12-10
 
+- F-97 Item Details recovery/scope (2026-12-10): thrown live inventory reads now reach the existing Retry feedback; live inventory and stock movement reports are discarded if company/login changes. Android verification is pending.
+
 - F-97 Party balance drill-down scope (2026-12-10): balance report responses are now fenced by captured company and login IDs; the existing retry state remains unchanged. Android run 48503179322 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.
 
 - F-97 Party Details statement scope (2026-12-10): the server ledger response is now fenced by captured company and login IDs with the existing CustomerLookupPolicy; thrown errors still use the visible retry state. Android run 48502246609 passed unit tests, signed Release assembly, API-token validation, APK signature validation and artifact upload. On-device verification remains pending.
