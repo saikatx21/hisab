@@ -1,11 +1,18 @@
 package com.example.pos
 
 import com.example.pos.ui.displayName
+import com.example.pos.ui.serverErrorDisplayName
 import com.example.pos.ui.masterRecordName
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DisplayTextTest {
+    @Test
+    fun server_error_codes_are_presented_as_readable_title_case() {
+        assertEquals("Current Password Is Required", serverErrorDisplayName("current_password is required"))
+        assertEquals("Company Code Does Not Match", serverErrorDisplayName("company code does not match"))
+    }
+
     @Test
     fun party_and_item_names_keep_their_saved_spelling() {
         assertEquals("iPhone PART-7", masterRecordName("iPhone PART-7"))

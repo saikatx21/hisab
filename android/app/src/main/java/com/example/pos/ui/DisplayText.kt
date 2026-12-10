@@ -27,6 +27,9 @@ fun displayName(value: String): String = value
     .filter(String::isNotEmpty)
     .joinToString(" ", transform = ::titleCaseToken)
 
+/** Formats server-owned error tokens for readable, Title Case UI messages. */
+fun serverErrorDisplayName(value: String): String = displayName(value.replace('_', ' '))
+
 /** Apply the shared name casing when an editable field loses focus. */
 fun TextView.titleCaseOnBlur() {
     setOnFocusChangeListener { _, hasFocus ->
