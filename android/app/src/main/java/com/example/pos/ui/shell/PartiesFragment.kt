@@ -658,6 +658,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         party: PosApi.Party,
         onPartyUpdated: (PosApi.Party) -> Unit,
     ) {
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.currentSessionScopeId
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
         var type = if (party.partyType == PartyPolicy.PartyType.SUPPLIER.wire) {
             PartyPolicy.PartyType.SUPPLIER
@@ -711,8 +713,19 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .setNeutralButton(R.string.party_delete_action, null)
             .setNegativeButton(R.string.close, null)
             .create()
+        fun editorScopeIsCurrent(): Boolean = PartyGroupPolicy.canApplyEditorResult(
+            editorVisible = dialog.isShowing,
+            selectedCompany = companyId,
+            selectedSession = sessionId,
+            currentCompany = PosApi.currentCompanyId,
+            currentSession = PosApi.currentSessionScopeId,
+        )
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!editorScopeIsCurrent()) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
                 val code = content.partyCode.text?.toString().orEmpty()
                 val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
@@ -728,6 +741,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
                         PosApi.updateParty(party.id, code, name, type, gstin, phone, selectedGroupId)
+                    }
+                    if (!isAdded || !editorScopeIsCurrent()) {
+                        dialog.dismiss()
+                        return@launch
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
@@ -758,9 +775,17 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     .setTitle(R.string.party_delete_confirm_title)
                     .setMessage(R.string.party_delete_confirm_message)
                     .setPositiveButton(R.string.party_delete_action) { _, _ ->
+                        if (!editorScopeIsCurrent()) {
+                            dialog.dismiss()
+                            return@setPositiveButton
+                        }
                         viewLifecycleOwner.lifecycleScope.launch {
                             val result = withContext(Dispatchers.IO) {
                                 PosApi.deactivateParty(party.id)
+                            }
+                            if (!isAdded || !editorScopeIsCurrent()) {
+                                dialog.dismiss()
+                                return@launch
                             }
                             when (result) {
                                 is PosApi.WriteResult.Ok -> {
@@ -783,19 +808,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         }
         dialog.show()
 
-        val companyId = PosApi.currentCompanyId
-        val sessionId = PosApi.currentSessionScopeId
         viewLifecycleOwner.lifecycleScope.launch {
             val groups = withContext(Dispatchers.IO) { PosApi.fetchPartyGroups() }
-            if (!isAdded || !dialog.isShowing) return@launch
-            if (!PartyGroupPolicy.canApplyEditorGroups(
-                    editorVisible = dialog.isShowing,
-                    selectedCompany = companyId,
-                    selectedSession = sessionId,
-                    currentCompany = PosApi.currentCompanyId,
-                    currentSession = PosApi.currentSessionScopeId,
-                )
-            ) {
+            if (!isAdded || !editorScopeIsCurrent()) {
                 dialog.dismiss()
                 return@launch
             }

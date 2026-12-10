@@ -2,8 +2,8 @@ package com.example.pos.party
 
 /** Pure validation/body construction for party-group administration. */
 object PartyGroupPolicy {
-    /** A delayed group read may update an editor only while its company and login remain active. */
-    fun canApplyEditorGroups(
+    /** A delayed editor read/write may apply only while its company and login remain active. */
+    fun canApplyEditorResult(
         editorVisible: Boolean,
         selectedCompany: String?,
         selectedSession: String?,
