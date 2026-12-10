@@ -17,7 +17,7 @@ class BankAccountTransactionsLoadPolicyTest {
 
     @Test
     fun emptyTransactionResponseRemainsEmpty() = runBlocking {
-        assertEquals(emptyList<String>(), BankAccountTransactionsLoadPolicy.load { emptyList() })
+        assertEquals(emptyList<String>(), BankAccountTransactionsLoadPolicy.load { emptyList<String>() })
     }
 
     @Test
