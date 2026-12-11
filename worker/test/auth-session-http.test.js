@@ -435,6 +435,16 @@ test('device unlock cannot refresh expired, revoked or legacy sessions', async t
   const revoked = await f.call('/auth/refresh', { method: 'POST', token: activeToken, body: {} });
   assert.equal(revoked.status, 401);
 
+  const disabledSession = await login(f, {
+    company_code: 'refresh-denied', username: 'owner', password: 'hunter2hunter',
+  });
+  const disabledToken = (await disabledSession.json()).token;
+  f.sqlite.prepare('UPDATE auth_users SET is_active = 0 WHERE id = ?').run(session.user.id);
+  const disabled = await f.call('/auth/refresh', {
+    method: 'POST', token: disabledToken, body: {},
+  });
+  assert.equal(disabled.status, 401);
+
   const legacy = await f.call('/auth/refresh', { method: 'POST', token: ADMIN, body: {} });
   assert.equal(legacy.status, 401);
 });
