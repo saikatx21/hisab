@@ -22,6 +22,13 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        return when (val outcome = ReportRefreshWorkPolicy.capture { refreshCompanySnapshots() }) {
+            is ReportRefreshWorkPolicy.Outcome.Success -> outcome.value
+            ReportRefreshWorkPolicy.Outcome.Retry -> Result.retry()
+        }
+    }
+
+    private suspend fun refreshCompanySnapshots(): Result {
         PosApi.restoreSession(applicationContext)
         if (!PosApi.signedIn || !PosApi.isAdmin) return Result.success()
         val scope = PosApi.customerCacheScope ?: return Result.success()
