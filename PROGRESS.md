@@ -2,7 +2,7 @@
 
 - Worker authentication was expiring every login after 12 hours. `worker/src/userauth.js` now issues 30-day sessions; a regression test proves validity at day 20 and expiry after day 30. Focused auth tests pass 24/24; Worker unit suite passes 765/765; syntax and scoped whitespace checks pass. No migration or response-shape change.
 - Commit `a686b5d` is pushed to `feat/p6-secure-onboarding`. Wrangler dry-run passed; production `pos-api` deployment version `06e05f39-f2df-42b0-bcbe-df9c706d7c00` is live. Anonymous `/auth/me` correctly returns 401. No migration or APK update.
-- Old sessions retain their stored 12-hour expiration, so sign in once after deployment to receive a new 30-day session. New sessions expire after 30 days of inactivity.
+- Old sessions retain their stored 12-hour expiration, so sign in once after deployment to receive a new session. New sessions expire 30 days after sign-in, whether active or idle.
 - Keep the unrelated uncommitted Home debit-note changes separate. Branch is `feat/p6-secure-onboarding`; preserve unrelated user files and stage only reviewed paths.
 - Full audit remains 36 Exists / 29 Partial / 1 Missing. Stable release remains deferred until all 66 prompt items are implemented and verified.
 
