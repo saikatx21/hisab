@@ -1,6 +1,7 @@
 package com.example.pos.ui.shell
 
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -391,16 +392,26 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 balances = balanceSnapshot?.byPartyId.orEmpty()
                 balancesAvailable = balanceSnapshot != null
                 partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.parties == null && parties.isEmpty()
-                b.homeSyncStatus.contentDescription = result.queue?.let { (pending, failed) ->
-                    getString(
-                        when {
-                            failed > 0 -> R.string.home_sync_rejected
-                            pending > 0 -> R.string.home_sync_pending
-                            else -> R.string.home_sync_clear
-                        },
-                        if (failed > 0) failed else pending,
-                    )
-                } ?: getString(R.string.sync_status_content_description)
+                val syncSummary = HomeSyncStatusPolicy.fromCounts(
+                    pending = result.queue?.first,
+                    failed = result.queue?.second,
+                )
+                val (syncLabel, syncTint) = when (syncSummary.state) {
+                    HomeSyncStatusPolicy.State.CLEAR -> getString(R.string.home_sync_clear) to R.color.color_success
+                    HomeSyncStatusPolicy.State.PENDING -> getString(
+                        R.string.home_sync_pending,
+                        syncSummary.count,
+                    ) to R.color.color_pending
+                    HomeSyncStatusPolicy.State.FAILED -> getString(
+                        R.string.home_sync_rejected,
+                        syncSummary.count,
+                    ) to R.color.color_danger
+                    HomeSyncStatusPolicy.State.UNAVAILABLE -> getString(R.string.home_sync_error) to R.color.color_pending
+                }
+                b.homeSyncStatus.contentDescription = syncLabel
+                b.homeSyncStatus.setIconTint(
+                    ColorStateList.valueOf(ContextCompat.getColor(requireContext(), syncTint)),
+                )
                 renderContent()
             } catch (error: CancellationException) {
                 throw error

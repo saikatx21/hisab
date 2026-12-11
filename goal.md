@@ -5,6 +5,8 @@
 
 ## Current checkpoint — Worker inactivity logout (2026-12-12)
 
+- F-97 Home sync status follow-up (2026-12-12): Home now gives clear, pending, rejected, and unreadable local sales-queue states distinct semantic icon colors and matching accessibility descriptions. `HomeSyncStatusPolicyTest` covers unavailable/invalid values and precedence/counts. Local Android tests are unavailable because Java and Gradle are absent; CI verification is pending. No backend, ledger, or schema changes.
+
 - Root cause confirmed: Worker sessions originally had a fixed 12-hour expiry. The prior fix extended new sessions to 30 days; older sessions retain their original saved expiry.
 - New follow-up: Android previously only hid its local lock overlay after device authentication and did not contact the Worker. Added `POST /auth/refresh`, which extends the same active named-user session another 30 days after successful device credential unlock in either the main POS or shell activity. The endpoint rejects expired, revoked, disabled-user, and legacy sessions; it does not change the token value or require a schema migration.
 - Regression tests first failed as expected because `/auth/refresh` returned 404. After implementation, `worker/test/auth-session-http.test.js` passes 26/26 and `npm run test:unit` passes 767/767. `node --check worker/src/index.js`, `node --check worker/src/userauth.js`, and `git diff --check` pass.

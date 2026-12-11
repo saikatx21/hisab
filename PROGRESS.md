@@ -1,5 +1,7 @@
 ## Current resume card — Worker inactivity logout fix + 66-feature Android audit (2026-12-12)
 
+- F-97 Home sync status follow-up (2026-12-12): the Home queue icon now visibly distinguishes clear, waiting, rejected, and unreadable local queue states using existing theme-aware semantic colors; its accessibility label announces the same state and count. Added `HomeSyncStatusPolicyTest` for null/invalid reads and the state precedence/count rules. `git diff --check` passes. Local Android compilation/tests cannot run here (no Java or Gradle); queue CI verification is the next gate. No Worker, ledger, schema, or migration change.
+
 - Worker authentication was expiring every login after 12 hours. `worker/src/userauth.js` now issues 30-day sessions; a regression test proves validity at day 20 and expiry after day 30. Focused auth tests pass 24/24; Worker unit suite passes 765/765; syntax and scoped whitespace checks pass. No migration or response-shape change.
 - Commit `a686b5d` is pushed to `feat/p6-secure-onboarding`. Wrangler dry-run passed; production `pos-api` deployment version `06e05f39-f2df-42b0-bcbe-df9c706d7c00` is live. Anonymous `/auth/me` correctly returns 401. No migration or APK update.
 - Old sessions retain their stored 12-hour expiration, so sign in once after deployment to receive a new session. New sessions expire 30 days after sign-in, whether active or idle.

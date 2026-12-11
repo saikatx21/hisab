@@ -126,6 +126,10 @@ Tests mirror these features in `worker/test/`: auth/company/security (`auth-*`, 
 - `web/index.html`, `app.js`, `config.js`, `bill.js`: browser POS client; `admin.html`/`admin.js`: browser admin; `reports.html`/`reports.js`/`reports-print.css`: browser reports and print-to-PDF layout.
 - `Indian-BookKeeping-Software-Functional-Spec.md`: product behavior; `PROGRESS.md` and `RESUME-HERE.md`: current work/checkpoint context; `ROADMAP.md`: program roadmap.
 
+## Home sync-state feedback
+
+`android/.../ui/shell/HomeSyncStatusPolicy.kt` maps Room pending/failed counts to a stable local queue state. `HomeFragment.kt` presents the state with theme-aware icon tint and matching accessibility text; `android/app/src/test/java/com/example/pos/HomeSyncStatusPolicyTest.kt` covers clear, pending, rejected, invalid, and unreadable counts.
+
 ## How to extend this map
 
 For a feature change, update the relevant row with every changed entry point, domain module, UI surface, migration, and regression test. For a new feature, add a row and update the module/persistence indexes as needed. For a removed or moved feature, remove or correct its old paths. Keep paths repo-relative and verify them with `rg --files`; never list secret values or sample customer rows.
