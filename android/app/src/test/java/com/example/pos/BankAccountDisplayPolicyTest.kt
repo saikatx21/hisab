@@ -26,4 +26,14 @@ class BankAccountDisplayPolicyTest {
         assertFalse(BankAccountDisplayPolicy.isCurrentScope("company-a", "session-a", "company-b", "session-a"))
         assertFalse(BankAccountDisplayPolicy.isCurrentScope("company-a", "session-a", "company-a", "session-b"))
     }
+
+    @Test fun `payment link updates require admin access and the captured company and login`() {
+        assertTrue(BankAccountDisplayPolicy.mayUpdatePaymentLinks(true, true, "company-a", "session-a", "company-a", "session-a"))
+        assertFalse(BankAccountDisplayPolicy.mayUpdatePaymentLinks(false, true, "company-a", "session-a", "company-a", "session-a"))
+        assertFalse(BankAccountDisplayPolicy.mayUpdatePaymentLinks(true, false, "company-a", "session-a", "company-a", "session-a"))
+        assertFalse(BankAccountDisplayPolicy.mayUpdatePaymentLinks(true, true, null, "session-a", null, "session-a"))
+        assertFalse(BankAccountDisplayPolicy.mayUpdatePaymentLinks(true, true, "company-a", null, "company-a", null))
+        assertFalse(BankAccountDisplayPolicy.mayUpdatePaymentLinks(true, true, "company-a", "session-a", "company-b", "session-a"))
+        assertFalse(BankAccountDisplayPolicy.mayUpdatePaymentLinks(true, true, "company-a", "session-a", "company-a", "session-b"))
+    }
 }

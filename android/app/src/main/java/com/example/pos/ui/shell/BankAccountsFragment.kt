@@ -129,7 +129,7 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                                 getString(if (mode == "upi") R.string.bank_accounts_link_upi else R.string.bank_accounts_link_card),
                                 getString(R.string.bank_accounts_link_hint),
                                 label,
-                                onClick = { showPaymentLinkPicker(mode, accounts) },
+                                onClick = { showPaymentLinkPicker(mode, accounts, companyId, sessionId) },
                             )
                         }
                     }
@@ -204,8 +204,18 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         dialog.show()
     }
 
-    private fun showPaymentLinkPicker(mode: String, accounts: List<PosApi.BankAccount>) {
+    private fun showPaymentLinkPicker(
+        mode: String,
+        accounts: List<PosApi.BankAccount>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
+        if (!mayUpdatePaymentLinks(companyId, sessionId)) {
+            loadAccounts()
+            showWriteError(getString(R.string.bank_accounts_scope_changed))
+            return
+        }
         val active = accounts.filter { it.active }
         val items = listOf(getString(R.string.bank_accounts_not_linked)) + active.map { displayName(it.accountName) }
         val current = if (mode == "upi") upiBankAccountId else cardBankAccountId
@@ -216,10 +226,32 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                 val chosenId = active.getOrNull(which - 1)?.id
                 val newUpi = if (mode == "upi") chosenId else upiBankAccountId
                 val newCard = if (mode == "card") chosenId else cardBankAccountId
+                if (!mayUpdatePaymentLinks(companyId, sessionId)) {
+                    dialog.dismiss()
+                    loadAccounts()
+                    showWriteError(getString(R.string.bank_accounts_scope_changed))
+                    return@setSingleChoiceItems
+                }
                 dialog.dismiss()
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) { PosApi.updateBankPaymentLinks(newUpi, newCard) }
+                    val result = withContext(Dispatchers.IO) {
+                        if (mayUpdatePaymentLinks(companyId, sessionId)) {
+                            PosApi.updateBankPaymentLinks(newUpi, newCard)
+                        } else {
+                            null
+                        }
+                    }
                     if (!isAdded) return@launch
+                    if (!mayUpdatePaymentLinks(companyId, sessionId)) {
+                        loadAccounts()
+                        showWriteError(getString(R.string.bank_accounts_scope_changed))
+                        return@launch
+                    }
+                    if (result == null) {
+                        loadAccounts()
+                        showWriteError(getString(R.string.bank_accounts_scope_changed))
+                        return@launch
+                    }
                     when (result) {
                         PosApi.WriteResult.Ok -> {
                             upiBankAccountId = newUpi
@@ -336,6 +368,16 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             .setPositiveButton(R.string.close, null)
             .show()
     }
+
+    private fun mayUpdatePaymentLinks(companyId: String?, sessionId: String?): Boolean =
+        BankAccountDisplayPolicy.mayUpdatePaymentLinks(
+            signedIn = PosApi.signedIn,
+            isAdmin = PosApi.isAdmin,
+            capturedCompanyId = companyId,
+            capturedSessionId = sessionId,
+            currentCompanyId = PosApi.currentCompanyId,
+            currentSessionId = PosApi.customerLookupSessionId,
+        )
 
     private fun buttonLayout() = LinearLayout.LayoutParams(
         LinearLayout.LayoutParams.MATCH_PARENT,

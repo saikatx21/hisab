@@ -8,6 +8,16 @@ object BankAccountDisplayPolicy {
         currentSessionId: String?,
     ): Boolean = capturedCompanyId == currentCompanyId && capturedSessionId == currentSessionId
 
+    fun mayUpdatePaymentLinks(
+        signedIn: Boolean,
+        isAdmin: Boolean,
+        capturedCompanyId: String?,
+        capturedSessionId: String?,
+        currentCompanyId: String?,
+        currentSessionId: String?,
+    ): Boolean = signedIn && isAdmin && !capturedCompanyId.isNullOrBlank() && !capturedSessionId.isNullOrBlank() &&
+        isCurrentScope(capturedCompanyId, capturedSessionId, currentCompanyId, currentSessionId)
+
     fun maskAccountNumber(value: String?): String? {
         val digits = value.orEmpty().filter { it.isDigit() }
         if (digits.isEmpty()) return null

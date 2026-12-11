@@ -1254,6 +1254,7 @@
     <string name="bank_accounts_link_card">Card Deposits</string>
     <string name="bank_accounts_link_hint">Choose The Account That Receives These Sales</string>
     <string name="bank_accounts_link_error">Payment Destination Settings Could Not Be Loaded. Refresh And Try Again.</string>
+    <string name="bank_accounts_scope_changed">The Active Company Or Sign-In Changed. Refresh Accounts Before Updating Payment Links.</string>
     <string name="bank_accounts_not_linked">Not Linked</string>
     <string name="bank_accounts_link_saved">Payment Method Linked</string>
     <string name="bank_accounts_transactions_error">Could Not Load Account Transactions</string>
