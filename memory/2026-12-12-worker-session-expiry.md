@@ -5,4 +5,5 @@
 - **Fix:** New sessions now expire after 30 days. Expiry, revocation, disabled-user, role, and tenant checks remain active. No migration or API response-shape change was made.
 - **Regression test:** `worker/test/auth-session-http.test.js` checks a new session's lifetime, resolution at day 20, and rejection at day 31.
 - **Evidence:** Focused auth HTTP suite passes 24/24; `npm run test:unit` passes 765/765; `node --check worker/src/userauth.js` and scoped `git diff --check` pass.
-- **Status:** DONE_WITH_CONCERNS — code is verified but not deployed. Explicit production approval is required before Wrangler deployment. Already-expired tokens will need one sign-in after deployment.
+- **Deployment:** commit `a686b5d` was pushed to `feat/p6-secure-onboarding`; Wrangler dry-run passed; production `pos-api` deployed as version `06e05f39-f2df-42b0-bcbe-df9c706d7c00`. Anonymous `/auth/me` returned the expected 401 after deployment.
+- **Status:** DONE — implementation, regression tests, push, and production deployment are complete. Existing tokens keep their stored 12-hour expiry; sign in once after deployment to mint a new 30-day session. No APK update is needed.

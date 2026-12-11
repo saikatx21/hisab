@@ -8,7 +8,8 @@
 - Root cause confirmed: `worker/src/userauth.js` issued a fixed 12-hour session. Android restores the encrypted token but has no refresh endpoint, so the Worker rejected it after long inactivity and authenticated data reads failed.
 - Changed the session lifetime to 30 days. Revocation, disabled-user checks, roles, and tenant scope remain enforced. No API shape, schema, or migration changed. Existing sessions keep their already stored expiry; if one has expired, the user must sign in once after the Worker fix is deployed.
 - Regression test `worker/test/auth-session-http.test.js` checks the 30-day expiry, acceptance at day 20, and rejection after day 30. Focused test passes 24/24; `npm run test:unit` passes 765/765; `node --check worker/src/userauth.js` and scoped `git diff --check` pass.
-- This code is not deployed to production yet. The longer server session lifetime is an auth policy change; deploy only after the user explicitly approves production deployment. It does not require an Android APK update.
+- Commit `a686b5d` was pushed to `feat/p6-secure-onboarding`. Wrangler dry-run passed, then production `pos-api` was deployed as version `06e05f39-f2df-42b0-bcbe-df9c706d7c00`. Anonymous `GET /auth/me` returned the expected 401. No migration was applied and no APK update is needed.
+- Sessions already issued before deployment keep their saved 12-hour expiry. Sign in once after deployment to receive a new 30-day session; future sessions expire after 30 days of inactivity.
 - The unrelated in-progress Home debit-note slice remains uncommitted in `HomeFragment.kt`, `HomeTransactionActionPolicy.kt`, `strings.xml`, its Android policy test, and `docs/ARCHITECTURE_MAP.md`; do not stage it with this Worker fix.
 - Full prompt audit remains 36 Exists / 29 Partial / 1 Missing. Do not publish a stable APK until the full 66-feature audit is complete and verified.
 
