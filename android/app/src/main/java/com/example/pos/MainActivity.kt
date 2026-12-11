@@ -123,6 +123,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Cart state, keyed by product id, in insertion order. */
     private val cart = linkedMapOf<String, CartLine>()
+    /** Identity of the login/company that created the current checkout draft. */
+    private var cartCompanyId: String? = null
+    private var cartSessionScopeId: String? = null
 
     private var catalog: List<ProductEntity> = emptyList()
     private var catalogLoading = false
@@ -510,11 +513,15 @@ class MainActivity : AppCompatActivity() {
             return@launch
         }
         catalogLoading = true
+        val requestedCompanyId = PosApi.currentCompanyId
+        val requestedSessionId = PosApi.currentSessionScopeId
+        serverCatalogLoaded = false
+        updatePaymentControls()
         b.catalogLoadingIndicator.isVisible = catalog.isEmpty()
         try {
             val cachedCatalog = try {
                 withContext(Dispatchers.IO) {
-                    PosDb.switchCatalogScope(this@MainActivity, PosApi.currentCompanyId)
+                    PosDb.switchCatalogScope(this@MainActivity, requestedCompanyId)
                 }
                 dao.products()
             } catch (e: Exception) {
@@ -527,6 +534,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 emptyList()
             }
+            if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
             catalog = cachedCatalog
             // A recreated Activity can restore a sale before Room has returned the
             // cache. Keep those snapshot products available for the cart and tiles.
@@ -543,12 +551,14 @@ class MainActivity : AppCompatActivity() {
 
             try {
                 val fresh = withContext(Dispatchers.IO) { PosApi.fetchProducts() }
+                if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
                 serverCatalogLoaded = true
                 // Replace rather than upsert: an item deactivated on the server must
                 // disappear from this device, or its tile keeps working offline and
                 // every sale of it is rejected at sync.
                 if (cart.isEmpty()) {
                     dao.replaceCatalog(fresh)
+                    if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
                     catalog = fresh
                 } else {
                     // Never reprice a live checkout after a refresh. The cart holds
@@ -560,6 +570,7 @@ class MainActivity : AppCompatActivity() {
                 // must not change the amount already shown to a customer.
                 if (cart.isEmpty()) {
                     withContext(Dispatchers.IO) { PosApi.fetchShop() }?.let {
+                        if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
                         priceMode = it.priceMode
                         roundOff = it.roundOff
                         registration = it.registration
@@ -575,6 +586,7 @@ class MainActivity : AppCompatActivity() {
                 )
             } catch (e: Exception) {
                 CatalogLoadFailurePolicy.rethrowCancellation(e)
+                if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
                 serverCatalogLoaded = false
                 // Keep the cached catalog, but distinguish setup/auth failures from
                 // an unavailable server so an operator is not told that offline mode
@@ -697,6 +709,11 @@ class MainActivity : AppCompatActivity() {
     // -----------------------------------------------------------------------
 
     private fun addToCart(p: ProductEntity, qty: Int = 1) {
+        if (cart.isNotEmpty() && !cartScopeIsCurrent()) {
+            showSaleFeedback(getString(R.string.pos_cart_scope_changed), isError = true)
+            return
+        }
+        if (cart.isEmpty()) captureCartScope()
         val line = cart.getOrPut(p.id) { CartLine(p, 0) }
         val want = line.qty + qty
         val limit = availableOf(p)
@@ -713,6 +730,7 @@ class MainActivity : AppCompatActivity() {
             clearSaleFeedback()
             line.qty = want
         }
+        clearCartScopeIfEmpty()
 
         cartView.lastId = p.id
         renderCart()
@@ -731,6 +749,7 @@ class MainActivity : AppCompatActivity() {
             qty <= 0 -> {
                 cart.remove(line.product.id)
                 if (cartView.lastId == line.product.id) cartView.lastId = null
+                clearCartScopeIfEmpty()
             }
             qty > availableOf(line.product) -> {
                 showSaleFeedback(
@@ -759,11 +778,13 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.action_clear) { _, _ ->
                 cart.clear()
+                clearCartScope()
                 splitPayments = emptyList()
                 pendingUpiClientRef = null
                 pendingUpiFingerprint = null
                 clearCreditCustomer()
                 cartView.lastId = null
+                clearSaleFeedback()
                 renderCart()
                 showItemSelection()
             }
@@ -793,6 +814,9 @@ class MainActivity : AppCompatActivity() {
         b.reviewSale.isEnabled = lines.isNotEmpty()
         b.charge.isEnabled = lines.isNotEmpty()
         b.charge.setText(R.string.pos_charge_sale)
+        if (lines.isNotEmpty() && !cartScopeIsCurrent()) {
+            showSaleFeedback(getString(R.string.pos_cart_scope_changed), isError = true)
+        }
         updatePaymentControls()
     }
 
@@ -802,6 +826,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun charge(upiPaymentConfirmed: Boolean = false) {
         if (cart.isEmpty()) return
+        if (!cartScopeIsCurrent()) {
+            showSaleFeedback(getString(R.string.pos_cart_scope_changed), isError = true)
+            updatePaymentControls()
+            return
+        }
         if (!PosApi.configured || !serverCatalogLoaded) {
             showSaleFeedback(getString(R.string.pos_connect_before_charge), isError = true)
             return
@@ -922,6 +951,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             cart.clear()
+            clearCartScope()
             splitPayments = emptyList()
             clearCreditCustomer()
             cartView.lastId = null
@@ -1044,7 +1074,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
-        b.charge.isEnabled = serverCatalogLoaded && cart.isNotEmpty() &&
+        b.charge.isEnabled = serverCatalogLoaded && cart.isNotEmpty() && cartScopeIsCurrent() &&
             (!isSplit || validSplitPayments(splitPayments, total)) &&
             CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId) == null
     }
@@ -1054,6 +1084,35 @@ class MainActivity : AppCompatActivity() {
         selectedCustomerName = null
         selectedCustomerSessionId = null
     }
+
+    private fun captureCartScope() {
+        cartCompanyId = PosApi.currentCompanyId
+        cartSessionScopeId = PosApi.currentPosDraftScopeId
+    }
+
+    private fun clearCartScope() {
+        cartCompanyId = null
+        cartSessionScopeId = null
+    }
+
+    private fun clearCartScopeIfEmpty() {
+        if (cart.isEmpty()) clearCartScope()
+    }
+
+    private fun cartScopeIsCurrent(): Boolean = CustomerLookupPolicy.isUnchangedScope(
+        cartCompanyId,
+        cartSessionScopeId,
+        PosApi.currentCompanyId,
+        PosApi.currentPosDraftScopeId,
+    )
+
+    private fun catalogRequestIsCurrent(companyId: String?, sessionId: String?): Boolean =
+        CustomerLookupPolicy.isUnchangedScope(
+            companyId,
+            sessionId,
+            PosApi.currentCompanyId,
+            PosApi.currentSessionScopeId,
+        )
 
     private fun discardStaleCreditCustomer() {
         if (!CustomerLookupPolicy.isCurrentSession(selectedCustomerSessionId, PosApi.customerLookupSessionId)) {
@@ -1462,6 +1521,8 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_CUSTOMER_NAME, selectedCustomerName)
         outState.putString(KEY_CUSTOMER_SESSION, selectedCustomerSessionId)
         outState.putString(KEY_CART, cartSnapshot())
+        outState.putString(KEY_CART_COMPANY, cartCompanyId)
+        outState.putString(KEY_CART_SESSION, cartSessionScopeId)
         outState.putInt(KEY_ADD_QUANTITY, nextAddQuantity)
         outState.putBoolean(KEY_REVIEWING_SALE, isReviewingSale)
         outState.putString(KEY_PENDING_UPI_CLIENT_REF, pendingUpiClientRef)
@@ -1482,6 +1543,10 @@ class MainActivity : AppCompatActivity() {
         lastRef = state.getString(KEY_LAST_REF)
         lastInvoiceNo = state.getString(KEY_LAST_INVOICE)
         state.getString(KEY_CART)?.let(::restoreCart)
+        if (cart.isNotEmpty()) {
+            cartCompanyId = state.getString(KEY_CART_COMPANY)
+            cartSessionScopeId = state.getString(KEY_CART_SESSION)
+        }
         pendingUpiClientRef = state.getString(KEY_PENDING_UPI_CLIENT_REF)
         pendingUpiFingerprint = state.getString(KEY_PENDING_UPI_FINGERPRINT)
         val paymentDraft = restorePaymentDraft(
@@ -1573,6 +1638,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_CUSTOMER_NAME = "credit_customer_name"
         private const val KEY_CUSTOMER_SESSION = "credit_customer_login_scope"
         private const val KEY_CART = "cart_snapshot"
+        private const val KEY_CART_COMPANY = "cart_company_scope"
+        private const val KEY_CART_SESSION = "cart_session_scope"
         private const val KEY_ADD_QUANTITY = "next_add_quantity"
         private const val KEY_REVIEWING_SALE = "reviewing_sale"
         private const val KEY_PENDING_UPI_CLIENT_REF = "pending_upi_client_ref"

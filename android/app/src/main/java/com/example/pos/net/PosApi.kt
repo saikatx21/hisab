@@ -111,6 +111,10 @@ object PosApi {
     val currentSessionScopeId: String?
         get() = session?.lookupId
 
+    /** Stable local identity for saved checkout drafts across Activity/process restore. */
+    val currentPosDraftScopeId: String?
+        get() = SessionAuthPolicy.posDraftScopeId(session)
+
     /** Server-authoritative company scope for the current account. */
     val currentCompanyId: String? get() = session?.companyId
 

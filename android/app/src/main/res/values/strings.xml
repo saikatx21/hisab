@@ -615,6 +615,7 @@
     <string name="pos_catalog_cache_load_failed">Saved Catalogue Could Not Be Loaded. Tap Refresh To Retry.</string>
     <string name="pos_stock_limit">Only %1$s %2$s Available. Quantity Is Limited To Current Stock.</string>
     <string name="pos_connect_before_charge">Connect To The Server Before Charging.</string>
+    <string name="pos_cart_scope_changed">Your Login Or Company Changed During This Checkout. Clear This Sale Before Starting A New One.</string>
     <string name="pos_sale_posting">Posting Sale…</string>
     <string name="pos_sale_posted">Sale Posted · %1$s Recorded On The Server.</string>
     <string name="pos_credit_sale_posted">Credit Sale Posted · %1$s.</string>

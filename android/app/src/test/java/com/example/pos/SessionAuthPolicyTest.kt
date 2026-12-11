@@ -9,6 +9,24 @@ import org.junit.Test
 
 class SessionAuthPolicyTest {
 
+    @Test fun posDraftScopeSurvivesRestoreButChangesWithUserOrCompany() {
+        val firstLogin = SessionAuthPolicy.Session(
+            token = "token-a", userId = 7, username = "owner", role = "owner",
+            displayName = "Owner", companyId = "company-a", lookupId = "login-a",
+        )
+        val restoredLogin = firstLogin.copy(token = "token-b", lookupId = "login-b")
+        val anotherUser = firstLogin.copy(userId = 8)
+        val anotherCompany = firstLogin.copy(companyId = "company-b")
+
+        assertEquals(
+            SessionAuthPolicy.posDraftScopeId(firstLogin),
+            SessionAuthPolicy.posDraftScopeId(restoredLogin),
+        )
+        assertTrue(SessionAuthPolicy.posDraftScopeId(firstLogin) != SessionAuthPolicy.posDraftScopeId(anotherUser))
+        assertTrue(SessionAuthPolicy.posDraftScopeId(firstLogin) != SessionAuthPolicy.posDraftScopeId(anotherCompany))
+        assertNull(SessionAuthPolicy.posDraftScopeId(null))
+    }
+
     @Test fun buildsCredentialsBody() {
         val body = SessionAuthPolicy.credentialsBody("owner", "s3cret-pass")
         assertTrue(body.contains("\"username\":\"owner\""))

@@ -3,6 +3,13 @@
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-12
 
+## In-progress checkpoint — POS company/login scope (2026-12-12)
+
+- Began an uncommitted Android guard in `MainActivity.kt`: the active cart draft captures its company and stable user/company identity, a stale draft cannot be charged or extended after a scope change, cart scope survives Activity recreation, and async catalogue reads are discarded if their initiating session is no longer current. Added user-facing clear-and-restart feedback. `PosApi.kt` exposes a non-secret stable draft identity so the same user's saved draft remains recoverable after session restore.
+- A regression case was added to `SessionAuthPolicyTest` to verify that the draft identity survives token/session restore while changing for another user or company. Preliminary checks: `git diff --check` passed and `strings.xml` parses. WSL has Java 17, but no system `gradle`, Kotlin compiler or `android/gradlew`; Android compilation/CI has not yet verified this work.
+- Review uncovered a separate offline-queue tenant risk: `SaleEntity` does not persist the originating company/user, while `SyncWorker` uploads queued rows using the currently active session. An additive Room migration and sync-scope policy are needed to close that fully. Approval was requested because the repository instructions require approval for schema changes; no migration has been made.
+- This cart/catalogue slice can be branch-verified independently; do not count it as complete or publish a stable release until Android CI passes and the separate queue-scope gap is resolved. The latest production release is still `v1.1.47`; branch artifacts do not publish OTA metadata.
+
 ## Current checkpoint — Home transaction coverage (2026-12-12)
 
 - **F-97 cancellation sweep:** reviewed Android production `Exception` handlers across POS, sync workers, Shell/list loaders, and support policies. All coroutine handlers either explicitly rethrow `CancellationException` or route through a tested policy that rethrows it. The remaining broad catches are synchronous cryptography/intent handling or OkHttp callback error delivery, not coroutine cancellation handlers. No further code change was indicated; F-97 remains Partial pending its full screen-state and on-device review.

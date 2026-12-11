@@ -34,6 +34,10 @@ object SessionAuthPolicy {
         val lookupId: String = java.util.UUID.randomUUID().toString(),
     )
 
+    /** Stable non-secret owner/tenant scope for restoring an unsent POS draft. */
+    fun posDraftScopeId(session: Session?): String? =
+        session?.let { "${it.companyId}:${it.userId}" }
+
     /** JSON-escape a string value (quotes, backslash, control chars). */
     private fun esc(s: String): String {
         val sb = StringBuilder()
