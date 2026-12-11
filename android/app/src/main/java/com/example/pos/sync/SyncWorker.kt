@@ -26,6 +26,13 @@ class SyncWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
+        return when (val outcome = WorkerRetryPolicy.capture { drainQueue() }) {
+            is WorkerRetryPolicy.Outcome.Success -> outcome.value
+            WorkerRetryPolicy.Outcome.Retry -> Result.retry()
+        }
+    }
+
+    private suspend fun drainQueue(): Result {
         if (!PosApi.configured) return Result.success()   // nothing to sync to
 
         val dao = PosDb.get(applicationContext).dao()

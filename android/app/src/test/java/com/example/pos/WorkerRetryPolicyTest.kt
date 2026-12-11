@@ -1,26 +1,26 @@
 package com.example.pos
 
-import com.example.pos.sync.ReportRefreshWorkPolicy
+import com.example.pos.sync.WorkerRetryPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 
-class ReportRefreshWorkPolicyTest {
+class WorkerRetryPolicyTest {
     @Test
-    fun successfulRefreshKeepsItsWorkResult() = runBlocking {
+    fun successfulWorkKeepsItsResult() = runBlocking {
         assertEquals(
-            ReportRefreshWorkPolicy.Outcome.Success("refreshed"),
-            ReportRefreshWorkPolicy.capture { "refreshed" },
+            WorkerRetryPolicy.Outcome.Success("refreshed"),
+            WorkerRetryPolicy.capture { "refreshed" },
         )
     }
 
     @Test
-    fun ordinaryRefreshFailureRequestsRetry() = runBlocking {
+    fun ordinaryWorkFailureRequestsRetry() = runBlocking {
         assertEquals(
-            ReportRefreshWorkPolicy.Outcome.Retry,
-            ReportRefreshWorkPolicy.capture<String> { throw IllegalStateException("cache unavailable") },
+            WorkerRetryPolicy.Outcome.Retry,
+            WorkerRetryPolicy.capture<String> { throw IllegalStateException("cache unavailable") },
         )
     }
 
@@ -28,7 +28,7 @@ class ReportRefreshWorkPolicyTest {
     fun cancellationPropagatesWithoutBecomingRetry() = runBlocking {
         val cancellation = CancellationException("worker stopped")
         val thrown = try {
-            ReportRefreshWorkPolicy.capture<String> { throw cancellation }
+            WorkerRetryPolicy.capture<String> { throw cancellation }
             null
         } catch (error: CancellationException) {
             error

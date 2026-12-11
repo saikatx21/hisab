@@ -22,9 +22,9 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
-        return when (val outcome = ReportRefreshWorkPolicy.capture { refreshCompanySnapshots() }) {
-            is ReportRefreshWorkPolicy.Outcome.Success -> outcome.value
-            ReportRefreshWorkPolicy.Outcome.Retry -> Result.retry()
+        return when (val outcome = WorkerRetryPolicy.capture { refreshCompanySnapshots() }) {
+            is WorkerRetryPolicy.Outcome.Success -> outcome.value
+            WorkerRetryPolicy.Outcome.Retry -> Result.retry()
         }
     }
 

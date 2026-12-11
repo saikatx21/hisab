@@ -5,6 +5,9 @@
 
 ## Current checkpoint — Home transaction coverage (2026-12-11)
 
+- **Current unverified slice:** `SyncWorker` now uses the cancellation-safe `WorkerRetryPolicy` around the full offline queue drain, so local database failures while loading or updating the queue request WorkManager retry. Tests are renamed to cover the shared worker policy. Android CI is pending. No ledger posting, API, or schema behavior changes.
+
+
 - **Latest verified slice:** F-97 adds a top-level retry guard to the periodic `ReportRefreshWorker`: ordinary database/cache exceptions request WorkManager retry while cancellation propagates; endpoint network retry behavior remains unchanged. `ReportRefreshWorkPolicyTest` covers success, ordinary failure, and cancellation. GitHub Android CI run `48833146722` passed Android unit tests, signed Release assembly, API-token authentication check, APK signature validation, and artifact upload (`hisab-288-signed-release`, 3,663,591 bytes). This is a branch artifact only, not a stable GitHub Release or OTA publication. No server, schema, or accounting changes; audit remains 36 Exists / 29 Partial / 1 Missing.
 - **Latest verified slice:** commit `3ddf3ac` adds Home cards for Other Income from the existing company-scoped transaction report, stores the response in the same per-company cache, shows saved date/amount/mode/narration/reference, and opens the existing register. `HomeTransactionActionPolicyTest` covers the register action. No Worker/API, schema, ledger, or posting changes. `git diff --check` passed; GitHub Android CI run `48651082562` passed unit tests, signed Release assembly, API-token check, signature validation and artifact upload. F-13 remains Partial; audit remains 36 Exists / 29 Partial / 1 Missing.
 
