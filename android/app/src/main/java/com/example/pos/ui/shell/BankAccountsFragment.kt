@@ -38,6 +38,8 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
 
     private fun loadAccounts() {
         val request = ++loadGeneration
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
         b.pageBody.removeAllViews()
         Sections.loading(
             b.pageBody,
@@ -55,6 +57,16 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                 val accounts = accountsResult.getOrNull()
                 val links = linksResult.getOrNull()
                 if (!isAdded || request != loadGeneration) return@launch
+                if (!BankAccountDisplayPolicy.isCurrentScope(
+                        companyId,
+                        sessionId,
+                        PosApi.currentCompanyId,
+                        PosApi.customerLookupSessionId,
+                    )
+                ) {
+                    loadAccounts()
+                    return@launch
+                }
                 b.pageBody.removeAllViews()
                 if (accounts == null) {
                     showLoadError()
