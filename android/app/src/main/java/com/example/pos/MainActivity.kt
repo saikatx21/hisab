@@ -574,6 +574,7 @@ class MainActivity : AppCompatActivity() {
                     else "Connected · catalogue refreshed · sale prices held"
                 )
             } catch (e: Exception) {
+                CatalogLoadFailurePolicy.rethrowCancellation(e)
                 serverCatalogLoaded = false
                 // Keep the cached catalog, but distinguish setup/auth failures from
                 // an unavailable server so an operator is not told that offline mode

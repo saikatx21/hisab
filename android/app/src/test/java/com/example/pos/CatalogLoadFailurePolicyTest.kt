@@ -26,4 +26,17 @@ class CatalogLoadFailurePolicyTest {
 
         assertSame(cancellation, thrown)
     }
+
+    @Test
+    fun serverRefreshCancellationPropagatesInsteadOfShowingOfflineStatus() {
+        val cancellation = CancellationException("screen stopped")
+        val thrown = try {
+            CatalogLoadFailurePolicy.rethrowCancellation(cancellation)
+            null
+        } catch (error: CancellationException) {
+            error
+        }
+
+        assertSame(cancellation, thrown)
+    }
 }
