@@ -43,4 +43,12 @@ class CustomerLookupPolicyTest {
         assertFalse(CustomerLookupPolicy.isCurrentScope("company-a", "login-a", null, "login-a"))
         assertFalse(CustomerLookupPolicy.isCurrentScope("company-a", "login-a", "company-a", null))
     }
+
+    @Test fun partyRestoreRequiresAdminAndTheCapturedCompanyAndLogin() {
+        assertTrue(CustomerLookupPolicy.mayRestoreParty(true, true, "company-a", "login-a", "company-a", "login-a"))
+        assertFalse(CustomerLookupPolicy.mayRestoreParty(false, true, "company-a", "login-a", "company-a", "login-a"))
+        assertFalse(CustomerLookupPolicy.mayRestoreParty(true, false, "company-a", "login-a", "company-a", "login-a"))
+        assertFalse(CustomerLookupPolicy.mayRestoreParty(true, true, "company-a", "login-a", "company-b", "login-a"))
+        assertFalse(CustomerLookupPolicy.mayRestoreParty(true, true, "company-a", "login-a", "company-a", "login-b"))
+    }
 }

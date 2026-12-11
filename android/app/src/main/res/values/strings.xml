@@ -1128,6 +1128,7 @@
     <string name="recycle_bin_load_failed">Could Not Load Deactivated Parties.</string>
     <string name="recycle_bin_empty">Nothing In The Recycle Bin.</string>
     <string name="recycle_bin_restore_action">Restore</string>
+    <string name="recycle_bin_scope_changed">The Active Company Or Sign-In Changed. Reopen The Recycle Bin Before Restoring.</string>
     <string name="recycle_bin_restoring">Restoring…</string>
     <string name="recycle_bin_restored">Party Restored.</string>
     <string name="recycle_bin_restore_failed">Could Not Restore: %1$s</string>

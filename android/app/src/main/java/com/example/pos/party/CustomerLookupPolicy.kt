@@ -32,4 +32,15 @@ object CustomerLookupPolicy {
     ): Boolean =
         !selectedCompany.isNullOrBlank() && selectedCompany == currentCompany &&
             isCurrentSession(selectedSession, currentSession)
+
+    /** UI guard for a Recycle Bin restore; server authorization remains authoritative. */
+    fun mayRestoreParty(
+        signedIn: Boolean,
+        isAdmin: Boolean,
+        selectedCompany: String?,
+        selectedSession: String?,
+        currentCompany: String?,
+        currentSession: String?,
+    ): Boolean = signedIn && isAdmin &&
+        isCurrentScope(selectedCompany, selectedSession, currentCompany, currentSession)
 }

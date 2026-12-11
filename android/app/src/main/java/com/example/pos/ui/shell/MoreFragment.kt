@@ -4828,7 +4828,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         inactive.isEmpty() -> showMessage(R.string.recycle_bin_empty)
                         else -> inactive.forEach { party ->
                             Sections.row(rows, R.drawable.ic_people, masterRecordName(party.name), party.code) {
-                                confirmRestoreParty(party) { loadInactiveParties() }
+                                confirmRestoreParty(
+                                    party = party,
+                                    companyId = requestCompanyId,
+                                    sessionId = requestSessionId,
+                                    onScopeChanged = { dialog.dismiss() },
+                                    onRestored = { loadInactiveParties() },
+                                )
                             }
                         }
                     }
@@ -4860,12 +4866,36 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     fun openRecycleBin() = showRecycleBin()
 
-    private fun confirmRestoreParty(party: PosApi.Party, onRestored: () -> Unit = {}) {
+    private fun confirmRestoreParty(
+        party: PosApi.Party,
+        companyId: String?,
+        sessionId: String?,
+        onScopeChanged: () -> Unit,
+        onRestored: () -> Unit,
+    ) {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(masterRecordName(party.name))
             .setPositiveButton(R.string.recycle_bin_restore_action) { _, _ ->
+                if (!isRecycleBinRestoreScope(companyId, sessionId)) {
+                    onScopeChanged()
+                    Toast.makeText(requireContext(), R.string.recycle_bin_scope_changed, Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
                 viewLifecycleOwner.lifecycleScope.launch {
+                    if (!isAdded || !isRecycleBinRestoreScope(companyId, sessionId)) {
+                        if (isAdded) {
+                            onScopeChanged()
+                            Toast.makeText(requireContext(), R.string.recycle_bin_scope_changed, Toast.LENGTH_SHORT).show()
+                        }
+                        return@launch
+                    }
                     val result = withContext(Dispatchers.IO) { PosApi.restoreParty(party.id) }
+                    if (!isAdded) return@launch
+                    if (!isRecycleBinRestoreScope(companyId, sessionId)) {
+                        onScopeChanged()
+                        Toast.makeText(requireContext(), R.string.recycle_bin_scope_changed, Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             Sections.success(b.root, getString(R.string.recycle_bin_restored))
@@ -4883,6 +4913,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setNegativeButton(R.string.close, null)
             .show()
     }
+
+    private fun isRecycleBinRestoreScope(companyId: String?, sessionId: String?): Boolean =
+        CustomerLookupPolicy.mayRestoreParty(
+            signedIn = PosApi.signedIn,
+            isAdmin = PosApi.isAdmin,
+            selectedCompany = companyId,
+            selectedSession = sessionId,
+            currentCompany = PosApi.currentCompanyId,
+            currentSession = PosApi.customerLookupSessionId,
+        )
 
     private fun showPartyAccess() {
         val content = DialogPartyAccessBinding.inflate(layoutInflater)
