@@ -571,24 +571,43 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun prepareCompanyExport() {
         val context = requireContext()
+        val requestCompany = PosApi.currentCompanyId
+        val requestSession = PosApi.customerLookupSessionId
         viewLifecycleOwner.lifecycleScope.launch {
             val queueState = withContext(Dispatchers.IO) {
-                val dao = PosDb.get(context).dao()
-                dao.pendingCount() to dao.failedCount()
+                SuspendFallbackPolicy.capture {
+                    val dao = PosDb.get(context).dao()
+                    dao.pendingCount() to dao.failedCount()
+                }
+            }.getOrNull()
+            if (!isAdded) return@launch
+            if (requestCompany != PosApi.currentCompanyId || requestSession != PosApi.customerLookupSessionId) {
+                prepareCompanyExport()
+                return@launch
             }
             when (companyExportBlockReason(
                 signedIn = PosApi.signedIn,
                 isAdmin = PosApi.isAdmin,
-                pendingSales = queueState.first,
-                failedSales = queueState.second,
+                pendingSales = queueState?.first,
+                failedSales = queueState?.second,
             )) {
                 CompanyExportBlockReason.SIGN_IN_REQUIRED -> showCompanyExportMessage(R.string.company_export_signin_required)
                 CompanyExportBlockReason.ADMIN_REQUIRED -> showCompanyExportMessage(R.string.company_export_admin_required)
+                CompanyExportBlockReason.QUEUE_STATUS_UNAVAILABLE -> showCompanyExportQueueReadError()
                 CompanyExportBlockReason.PENDING_SALES -> showCompanyExportMessage(R.string.company_export_pending_sales)
                 CompanyExportBlockReason.FAILED_SALES -> showCompanyExportMessage(R.string.company_export_failed_sales)
                 null -> chooseCompanyExportFormat()
             }
         }
+    }
+
+    private fun showCompanyExportQueueReadError() {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.company_export_title)
+            .setMessage(R.string.company_export_queue_check_failed)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.company_users_retry) { _, _ -> prepareCompanyExport() }
+            .show()
     }
 
     private fun chooseCompanyRestore() {

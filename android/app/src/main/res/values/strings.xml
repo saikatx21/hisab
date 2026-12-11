@@ -1173,6 +1173,7 @@
     <string name="company_export_admin_required">Only The Company Owner Or An Administrator Can Export Company Data.</string>
     <string name="company_export_pending_sales">There Are Sales Waiting To Sync On This Device. Sync Them Before Creating A Complete Backup.</string>
     <string name="company_export_failed_sales">This Device Has Rejected Sales That Need Review. Resolve Them Before Exporting A Complete Backup.</string>
+    <string name="company_export_queue_check_failed">Could Not Check This Device’s Sales Queue. Retry Before Exporting A Complete Backup.</string>
     <string name="company_export_download_failed">Could Not Retrieve The Company Backup. Check The Connection And Sign-In, Then Try Again.</string>
     <string name="company_export_save_failed">Could Not Save The Backup To That Location. Choose Another Location And Try Again.</string>
     <string name="company_export_saved">Company Backup Saved.</string>

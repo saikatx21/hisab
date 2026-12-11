@@ -17,4 +17,9 @@ class CompanyExportPolicyTest {
         assertEquals(CompanyExportBlockReason.PENDING_SALES, companyExportBlockReason(true, true, 2, 0))
         assertNull(companyExportBlockReason(true, true, 0, 0))
     }
+
+    @Test fun exportIsBlockedWhenLocalQueueStatusCannotBeRead() {
+        assertEquals(CompanyExportBlockReason.QUEUE_STATUS_UNAVAILABLE, companyExportBlockReason(true, true, null, 0))
+        assertEquals(CompanyExportBlockReason.QUEUE_STATUS_UNAVAILABLE, companyExportBlockReason(true, true, 0, null))
+    }
 }
