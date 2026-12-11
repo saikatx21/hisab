@@ -20,7 +20,7 @@ class SyncQueueLoadPolicyTest {
     fun pendingReadFailureShowsRetry() {
         assertTrue(
             SyncQueueLoadPolicy.shouldShowRetry(
-                Result.failure(IllegalStateException("pending rows unavailable")),
+                Result.failure<List<String>>(IllegalStateException("pending rows unavailable")),
                 Result.success(emptyList<String>()),
             ),
         )
@@ -31,7 +31,7 @@ class SyncQueueLoadPolicyTest {
         assertTrue(
             SyncQueueLoadPolicy.shouldShowRetry(
                 Result.success(emptyList<String>()),
-                Result.failure(IllegalStateException("failed rows unavailable")),
+                Result.failure<List<String>>(IllegalStateException("failed rows unavailable")),
             ),
         )
     }
