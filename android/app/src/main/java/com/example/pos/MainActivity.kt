@@ -50,6 +50,7 @@ import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.CatalogLoadFailurePolicy
 import com.example.pos.sync.QueueRecoveryAction
 import com.example.pos.sync.QueueSaveFailurePolicy
+import com.example.pos.sync.SyncQueueLoadPolicy
 import com.example.pos.sync.SyncWorker
 import com.example.pos.sync.catalogRefreshFailure
 import com.example.pos.sync.failedSalesAction
@@ -616,8 +617,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun showSyncQueue() {
         lifecycleScope.launch {
-            val pending = withContext(Dispatchers.IO) { dao.pendingSales() }
-            val failed = withContext(Dispatchers.IO) { dao.failedSales() }
+            val (pendingResult, failedResult) = SuspendFallbackPolicy.captureBoth(
+                first = { withContext(Dispatchers.IO) { dao.pendingSales() } },
+                second = { withContext(Dispatchers.IO) { dao.failedSales() } },
+            )
+            if (SyncQueueLoadPolicy.shouldShowRetry(pendingResult, failedResult)) {
+                if (!isFinishing && !isDestroyed) {
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle(R.string.sync_queue_title)
+                        .setMessage(R.string.sync_queue_load_failed)
+                        .setNegativeButton(R.string.close, null)
+                        .setPositiveButton(R.string.sync_queue_refresh) { _, _ -> showSyncQueue() }
+                        .show()
+                }
+                return@launch
+            }
+            val pending = pendingResult.getOrThrow()
+            val failed = failedResult.getOrThrow()
             val recovery = failedSalesAction(failed.size, PosApi.configured)
             val message = buildString {
                 if (pending.isEmpty() && failed.isEmpty()) {

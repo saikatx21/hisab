@@ -63,6 +63,8 @@
     <string name="more_sync_share_on">On</string>
     <string name="more_sync_share_off">Off</string>
     <string name="more_sync_share_status">Sync Status: %1$s · Phone Number: %2$s</string>
+    <string name="sync_queue_load_failed">Unable To Load Local Queue Status. No Sales Were Changed. Retry To Check Again.</string>
+    <string name="sync_queue_refresh">Refresh Queue</string>
     <string name="sync_queue_empty">No Sales Are Waiting For Sync Or Need Attention.</string>
     <string name="sync_queue_pending_heading">Awaiting Sync: %1$d</string>
     <string name="sync_queue_failed_heading">Needs Attention: %1$d</string>
