@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.js';
+import { resolveSession } from '../src/userauth.js';
 
 const TOKEN = 'test-token';
 const ADMIN = 'admin-token-x';
@@ -368,6 +369,22 @@ test('login issues a usable session token; /auth/me reflects the identity', asyn
   assert.equal(meBody.username, 'founder');
   assert.equal(meBody.auth_type, 'session');
   assert.deepEqual(meBody.permissions, ['admin.all']);
+});
+
+test('login sessions remain valid for 30 days of app inactivity', async t => {
+  const f = fixture(t);
+  await register(f, { username: 'founder', password: 'hunter2hunter' });
+  const lr = await login(f, { username: 'founder', password: 'hunter2hunter' });
+  const body = await lr.json();
+  assert.equal(lr.status, 200, JSON.stringify(body));
+
+  const now = Date.now();
+  const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+  const issuedLifetimeMs = Date.parse(body.expires_at) - now;
+  assert.ok(issuedLifetimeMs > thirtyDaysMs - 5_000, `expected about 30 days, got ${issuedLifetimeMs}ms`);
+  assert.ok(issuedLifetimeMs <= thirtyDaysMs, `session expiry exceeds 30 days: ${issuedLifetimeMs}ms`);
+  assert.ok(await resolveSession(f.env.DB, body.token, now + 20 * 24 * 60 * 60 * 1000));
+  assert.equal(await resolveSession(f.env.DB, body.token, now + 31 * 24 * 60 * 60 * 1000), null);
 });
 
 test('default company login bridges one historical entity-scoped owner', async t => {

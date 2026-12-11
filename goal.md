@@ -3,6 +3,15 @@
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-12
 
+## Current checkpoint — Worker inactivity logout (2026-12-12)
+
+- Root cause confirmed: `worker/src/userauth.js` issued a fixed 12-hour session. Android restores the encrypted token but has no refresh endpoint, so the Worker rejected it after long inactivity and authenticated data reads failed.
+- Changed the session lifetime to 30 days. Revocation, disabled-user checks, roles, and tenant scope remain enforced. No API shape, schema, or migration changed. Existing sessions keep their already stored expiry; if one has expired, the user must sign in once after the Worker fix is deployed.
+- Regression test `worker/test/auth-session-http.test.js` checks the 30-day expiry, acceptance at day 20, and rejection after day 30. Focused test passes 24/24; `npm run test:unit` passes 765/765; `node --check worker/src/userauth.js` and scoped `git diff --check` pass.
+- This code is not deployed to production yet. The longer server session lifetime is an auth policy change; deploy only after the user explicitly approves production deployment. It does not require an Android APK update.
+- The unrelated in-progress Home debit-note slice remains uncommitted in `HomeFragment.kt`, `HomeTransactionActionPolicy.kt`, `strings.xml`, its Android policy test, and `docs/ARCHITECTURE_MAP.md`; do not stage it with this Worker fix.
+- Full prompt audit remains 36 Exists / 29 Partial / 1 Missing. Do not publish a stable APK until the full 66-feature audit is complete and verified.
+
 ## In-progress checkpoint — POS company/login scope (2026-12-12)
 
 - Commit `1b72c25` adds an Android guard in `MainActivity.kt`: the active cart draft captures its company and stable user/company identity, a stale draft cannot be charged or extended after a scope change, cart scope survives Activity recreation, and async catalogue reads are discarded if their initiating session is no longer current. Added user-facing clear-and-restart feedback. `PosApi.kt` exposes a non-secret stable draft identity so the same user's saved draft remains recoverable after session restore.

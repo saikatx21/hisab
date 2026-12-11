@@ -169,7 +169,7 @@ export async function hashSessionToken(token) {
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
-const SESSION_TTL_HOURS = 12;
+const SESSION_TTL_HOURS = 24 * 30;
 
 /**
  * Create a user. The FIRST user of a company is forced to 'owner' regardless of
