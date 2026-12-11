@@ -440,6 +440,23 @@ object PosApi {
         lastLoginError = null
     }
 
+    /** Extend the signed-in Worker session after the device credential unlock succeeds. */
+    fun refreshSessionAfterDeviceUnlock(): Boolean {
+        if (!configured) return false
+        val token = sessionToken ?: return false
+        val req = Request.Builder()
+            .url("$BASE/auth/refresh")
+            .header("Authorization", "Bearer $token")
+            .post("{}".toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { response ->
+                response.isSuccessful && JSONObject(response.body?.string().orEmpty())
+                    .optString("expires_at").isNotBlank()
+            }
+        }.getOrDefault(false)
+    }
+
     /** Revoke the current session server-side and clear it locally. */
     fun logout(): Boolean {
         val t = sessionToken ?: return true

@@ -106,7 +106,12 @@ class MainActivity : AppCompatActivity() {
     private val unlockLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        if (::inactivityLock.isInitialized) inactivityLock.onUnlockResult(result.resultCode)
+        if (::inactivityLock.isInitialized) {
+            inactivityLock.onUnlockResult(result.resultCode)
+            if (result.resultCode == RESULT_OK) {
+                lifecycleScope.launch(Dispatchers.IO) { PosApi.refreshSessionAfterDeviceUnlock() }
+            }
+        }
     }
     // Barcode scanning (F10). IntentIntegrator owns the camera permission
     // request and the whole scan UI; we only read the decoded text back.

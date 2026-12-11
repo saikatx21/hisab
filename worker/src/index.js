@@ -93,7 +93,7 @@ import {
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
   createUser, createCompanyAndOwner, findCompanyByCode,
-  authenticateLogin, createSession, resolveSession, revokeSession,
+  authenticateLogin, createSession, resolveSession, renewSession, revokeSession,
   linkCompany, listLinkedCompanies, switchCompany,
   verifyPassword, hashPassword, validateUsername, validatePassword, hashSessionToken, ROLES,
   AuthError,
@@ -289,6 +289,7 @@ export default {
          route('/auth/totp/start', 'POST', null, () => authTotpStart(request, env, auth)) ??
          route('/auth/totp/confirm', 'POST', null, () => authTotpConfirm(request, env, auth)) ??
          route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
+         route('/auth/refresh', 'POST', null, () => authRefresh(request, env, auth)) ??
          route('/auth/me', 'GET', null, () => authMe(auth)) ??
          route('/company/users', 'GET', 'admin.all', () => listCompanyUsers(env)) ??
          route('/company/users', 'POST', 'admin.all', () => createCompanyUser(request, env, auth)) ??
@@ -1347,6 +1348,17 @@ async function authLogout(request, env, auth) {
   const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const revoked = await revokeSession(env.DB, bearer);
   return json({ revoked });
+}
+
+/** Extend the caller's active named-user session after device unlock. */
+async function authRefresh(request, env, auth) {
+  if (!auth || auth.authType !== 'session') {
+    return json({ error: 'a session token is required' }, 401);
+  }
+  const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+  const expiresAt = await renewSession(env.DB, bearer);
+  if (!expiresAt) return json({ error: 'session expired or revoked; sign in again' }, 401);
+  return json({ expires_at: expiresAt });
 }
 
 /** Return the authenticated identity. Works for session and legacy auth. */

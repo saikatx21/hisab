@@ -5,12 +5,12 @@
 
 ## Current checkpoint — Worker inactivity logout (2026-12-12)
 
-- Root cause confirmed: `worker/src/userauth.js` issued a fixed 12-hour session. Android restores the encrypted token but has no refresh endpoint, so the Worker rejected it after long inactivity and authenticated data reads failed.
-- Changed the session lifetime to 30 days. Revocation, disabled-user checks, roles, and tenant scope remain enforced. No API shape, schema, or migration changed. Existing sessions keep their already stored expiry; if one has expired, the user must sign in once after the Worker fix is deployed.
-- Regression test `worker/test/auth-session-http.test.js` checks the 30-day expiry, acceptance at day 20, and rejection after day 30. Focused test passes 24/24; `npm run test:unit` passes 765/765; `node --check worker/src/userauth.js` and scoped `git diff --check` pass.
-- Commit `a686b5d` was pushed to `feat/p6-secure-onboarding`. Wrangler dry-run passed, then production `pos-api` was deployed as version `06e05f39-f2df-42b0-bcbe-df9c706d7c00`. Anonymous `GET /auth/me` returned the expected 401. No migration was applied and no APK update is needed.
-- Sessions already issued before deployment keep their saved 12-hour expiry. Sign in once after deployment to receive a new session that expires 30 days after sign-in, whether active or idle.
-- The unrelated in-progress Home debit-note slice remains uncommitted in `HomeFragment.kt`, `HomeTransactionActionPolicy.kt`, `strings.xml`, its Android policy test, and `docs/ARCHITECTURE_MAP.md`; do not stage it with this Worker fix.
+- Root cause confirmed: Worker sessions originally had a fixed 12-hour expiry. The prior fix extended new sessions to 30 days; older sessions retain their original saved expiry.
+- New follow-up: Android previously only hid its local lock overlay after device authentication and did not contact the Worker. Added `POST /auth/refresh`, which extends the same active named-user session another 30 days after successful device credential unlock in either the main POS or shell activity. The endpoint rejects expired, revoked, disabled-user, and legacy sessions; it does not change the token value or require a schema migration.
+- Regression tests first failed as expected because `/auth/refresh` returned 404. After implementation, `worker/test/auth-session-http.test.js` passes 26/26 and `npm run test:unit` passes 767/767. `node --check worker/src/index.js`, `node --check worker/src/userauth.js`, and `git diff --check` pass.
+- This follow-up is not yet committed, deployed, or Android-CI verified. Android build tools are not installed in this local workspace; push the reviewed feature-branch commit to trigger CI, then deploy `pos-api` after dry-run. No APK update is required for the Worker-only behavior, but the client hook requires a new app build.
+- The previous session-lifetime commit `a686b5d` is already pushed and deployed as Worker version `06e05f39-f2df-42b0-bcbe-df9c706d7c00`. Existing active sessions must be refreshed by successful device unlock after the new endpoint is deployed. If a session has already expired, sign-in is still required because device fingerprint alone is not server authentication.
+- Home debit-note cards are already committed as `662bb5e`; Android CI run `48869831636` completed successfully. Keep that slice separate from the session-refresh commit.
 - Full prompt audit remains 36 Exists / 29 Partial / 1 Missing. Do not publish a stable APK until the full 66-feature audit is complete and verified.
 
 ## In-progress checkpoint — POS company/login scope (2026-12-12)

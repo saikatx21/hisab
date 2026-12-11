@@ -345,6 +345,27 @@ export async function resolveSession(db, token, nowMs = Date.now()) {
   };
 }
 
+/** Extend a still-valid session after the device user unlocks the app. */
+export async function renewSession(db, token, nowMs = Date.now()) {
+  if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
+  const tokenHash = await hashSessionToken(token);
+  const expiresAt = new Date(nowMs + SESSION_TTL_HOURS * 3600 * 1000).toISOString();
+  const now = new Date(nowMs).toISOString();
+  const result = await db.prepare(
+    `UPDATE auth_sessions
+        SET expires_at = ?
+      WHERE token_hash = ?
+        AND revoked_at IS NULL
+        AND expires_at > ?
+        AND EXISTS (
+          SELECT 1 FROM auth_users u
+           WHERE u.id = auth_sessions.user_id AND u.is_active = 1
+        )`,
+  ).bind(expiresAt, tokenHash, now).run();
+  const changes = Number(result?.meta?.changes ?? result?.changes ?? 0);
+  return changes === 1 ? expiresAt : null;
+}
+
 /** Revoke a session by its raw token. Idempotent. */
 export async function revokeSession(db, token, nowMs = Date.now()) {
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return false;

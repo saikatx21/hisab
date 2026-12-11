@@ -387,6 +387,58 @@ test('login sessions remain valid for 30 days of app inactivity', async t => {
   assert.equal(await resolveSession(f.env.DB, body.token, now + 31 * 24 * 60 * 60 * 1000), null);
 });
 
+test('device unlock refresh extends a valid session by 30 days without changing its token', async t => {
+  const f = fixture(t);
+  const created = await createCompany(f, {
+    company_code: 'refresh-shop', legal_name: 'Refresh Shop',
+    username: 'owner', password: 'hunter2hunter',
+  });
+  const session = await created.json();
+  const now = Date.now();
+  f.sqlite.prepare('UPDATE auth_sessions SET expires_at = ? WHERE user_id = ?').run(
+    new Date(now + 24 * 60 * 60 * 1000).toISOString(), session.user.id,
+  );
+
+  const refreshed = await f.call('/auth/refresh', { method: 'POST', token: session.token, body: {} });
+  const body = await refreshed.json();
+  assert.equal(refreshed.status, 200, JSON.stringify(body));
+  const expectedExpiry = Date.parse(body.expires_at);
+  assert.ok(expectedExpiry > now + 29 * 24 * 60 * 60 * 1000);
+  assert.ok(expectedExpiry <= now + 30 * 24 * 60 * 60 * 1000 + 5_000);
+  assert.equal(
+    f.sqlite.prepare('SELECT expires_at FROM auth_sessions WHERE user_id = ?').get(session.user.id).expires_at,
+    body.expires_at,
+  );
+  assert.equal((await f.call('/auth/me', { token: session.token })).status, 200);
+});
+
+test('device unlock cannot refresh expired, revoked or legacy sessions', async t => {
+  const f = fixture(t);
+  const created = await createCompany(f, {
+    company_code: 'refresh-denied', legal_name: 'Refresh Denied',
+    username: 'owner', password: 'hunter2hunter',
+  });
+  const session = await created.json();
+  f.sqlite.prepare('UPDATE auth_sessions SET expires_at = ? WHERE user_id = ?').run(
+    new Date(Date.now() - 1_000).toISOString(), session.user.id,
+  );
+
+  const expired = await f.call('/auth/refresh', { method: 'POST', token: session.token, body: {} });
+  assert.equal(expired.status, 401);
+
+  const activeSession = await login(f, {
+    company_code: 'refresh-denied', username: 'owner', password: 'hunter2hunter',
+  });
+  const activeToken = (await activeSession.json()).token;
+  const loggedOut = await f.call('/auth/logout', { method: 'POST', token: activeToken });
+  assert.equal(loggedOut.status, 200);
+  const revoked = await f.call('/auth/refresh', { method: 'POST', token: activeToken, body: {} });
+  assert.equal(revoked.status, 401);
+
+  const legacy = await f.call('/auth/refresh', { method: 'POST', token: ADMIN, body: {} });
+  assert.equal(legacy.status, 401);
+});
+
 test('default company login bridges one historical entity-scoped owner', async t => {
   const f = fixture(t, { companyId: 'legacy-entity-id' });
   await register(f, { username: 'legacy-owner', password: 'hunter2hunter' });
