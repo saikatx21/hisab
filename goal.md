@@ -5,7 +5,7 @@
 
 ## Current checkpoint — Home transaction coverage (2026-12-11)
 
-- **Current unverified slice:** POS startup now handles local catalogue/scope-read exceptions with a visible Refresh retry message, clears prior-scope cached rows, preserves cart lines, and disables server-backed checkout until refresh, and propagates cancellation. `CatalogLoadFailurePolicyTest` covers retry classification and cancellation. Android CI pending; no posting or schema changes.
+- **Latest verified slice:** POS startup now catches ordinary Room/scope-read failures, clears any prior-scope catalogue from memory, preserves cart lines, disables charging until server refresh, and shows a visible Refresh retry message; coroutine cancellation propagates. `CatalogLoadFailurePolicyTest` covers retry classification and cancellation. GitHub Android CI run `48837570570` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload (`hisab-290-signed-release`, 3,665,237 bytes). This is a branch artifact, not a stable release or OTA publication. No posting or schema changes; audit remains 36 Exists / 29 Partial / 1 Missing.
 
 - **Latest verified slice:** `SyncWorker` and `ReportRefreshWorker` use the shared cancellation-safe `WorkerRetryPolicy`; unexpected database/cache exceptions request WorkManager retry. Android CI run `48835117031` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload (`hisab-289-signed-release`, 3,663,802 bytes). The earlier report-worker slice also passed run `48833146722`. No ledger posting, API, or schema behavior changes. Audit remains 36 Exists / 29 Partial / 1 Missing.
 
