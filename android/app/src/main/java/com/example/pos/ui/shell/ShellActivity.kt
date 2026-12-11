@@ -65,7 +65,6 @@ class ShellActivity : AppCompatActivity() {
         if (::inactivityLock.isInitialized) {
             inactivityLock.onUnlockResult(result.resultCode)
             if (result.resultCode == RESULT_OK) {
-                lifecycleScope.launch(Dispatchers.IO) { PosApi.refreshSessionAfterDeviceUnlock() }
                 checkForUpdate()
             }
         }
@@ -173,6 +172,7 @@ class ShellActivity : AppCompatActivity() {
         if (PosApi.signedIn && PosApi.isAdmin) ReportRefreshWorker.schedule(this)
         openingTill = false
         inactivityLock.onResume()
+        lifecycleScope.launch(Dispatchers.IO) { PosApi.refreshSessionOnForeground() }
         cleanupInstalledUpdateApk()
         if (!inactivityLock.isLocked) checkForUpdate()
         refreshShellCompanyHeader()

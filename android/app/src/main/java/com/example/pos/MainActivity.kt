@@ -108,9 +108,6 @@ class MainActivity : AppCompatActivity() {
     ) { result ->
         if (::inactivityLock.isInitialized) {
             inactivityLock.onUnlockResult(result.resultCode)
-            if (result.resultCode == RESULT_OK) {
-                lifecycleScope.launch(Dispatchers.IO) { PosApi.refreshSessionAfterDeviceUnlock() }
-            }
         }
     }
     // Barcode scanning (F10). IntentIntegrator owns the camera permission
@@ -1458,6 +1455,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         inactivityLock.onResume()
+        lifecycleScope.launch(Dispatchers.IO) { PosApi.refreshSessionOnForeground() }
         updatePaymentControls()
         // Sync may have finished while backgrounded; refresh the counts.
         lifecycleScope.launch { refreshSyncStatus() }

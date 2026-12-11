@@ -2,6 +2,7 @@ package com.example.pos.net
 
 import android.content.Context
 import com.example.pos.BuildConfig
+import com.example.pos.auth.SessionRefreshPolicy
 import com.example.pos.data.ProductEntity
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.data.SaleEntity
@@ -456,6 +457,30 @@ object PosApi {
             }
         }.getOrDefault(false)
     }
+
+    /** Renew on app foreground, including phone-level fingerprint unlocks. */
+    fun refreshSessionOnForeground(): Boolean {
+        if (!configured || sessionToken == null) return false
+        val now = System.currentTimeMillis()
+        synchronized(sessionRefreshLock) {
+            if (!SessionRefreshPolicy.shouldAttempt(
+                    now,
+                    sessionRefreshLastSuccessAtMs,
+                    sessionRefreshLastAttemptAtMs,
+                )
+            ) return false
+            sessionRefreshLastAttemptAtMs = now
+        }
+        val refreshed = refreshSessionAfterDeviceUnlock()
+        if (refreshed) synchronized(sessionRefreshLock) {
+            sessionRefreshLastSuccessAtMs = System.currentTimeMillis()
+        }
+        return refreshed
+    }
+
+    private val sessionRefreshLock = Any()
+    private var sessionRefreshLastSuccessAtMs = 0L
+    private var sessionRefreshLastAttemptAtMs = 0L
 
     /** Revoke the current session server-side and clear it locally. */
     fun logout(): Boolean {
