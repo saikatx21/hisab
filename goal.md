@@ -1,11 +1,11 @@
 # Current Goal — Hisab Android Prompt Implementation
 
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
-**Updated:** 2026-12-11
+**Updated:** 2026-12-12
 
-## Current checkpoint — Home transaction coverage (2026-12-11)
+## Current checkpoint — Home transaction coverage (2026-12-12)
 
-- **Current unverified slice:** Local Sales Queue now captures pending/failed Room reads independently; failures show persistent Refresh feedback and do not modify queued sales. Cancellation propagates through the existing suspend policy. `SyncQueueLoadPolicyTest` covers both read failures and success. Android CI pending; audit totals remain 36 Exists / 29 Partial / 1 Missing.
+- **Latest verified slice:** Local Sales Queue captures pending/failed Room reads independently; failures show persistent Refresh feedback and do not modify queued sales. Cancellation propagates through the existing suspend policy. `SyncQueueLoadPolicyTest` covers both read failures and success. Commit `2dba8d0` fixes explicit Kotlin result types in the tests; GitHub Android CI run `48844800298` passed unit tests and signed Release assembly in 4m20s and uploaded one branch artifact. This is not a stable release or OTA publication. Audit totals remain 36 Exists / 29 Partial / 1 Missing.
 
 - **Latest verified slice:** POS startup now catches ordinary Room/scope-read failures, clears any prior-scope catalogue from memory, preserves cart lines, disables charging until server refresh, and shows a visible Refresh retry message; coroutine cancellation propagates. `CatalogLoadFailurePolicyTest` covers retry classification and cancellation. GitHub Android CI run `48837570570` passed unit tests, signed Release assembly, API-token check, APK signature validation, and artifact upload (`hisab-290-signed-release`, 3,665,237 bytes). This is a branch artifact, not a stable release or OTA publication. No posting or schema changes; audit remains 36 Exists / 29 Partial / 1 Missing.
 
@@ -19,6 +19,7 @@
 - **Latest verified slice:** commits `e134658` and `c208c6b` add open Purchase Order cards to Home using the existing cached company-scoped order report, with party/date/reference, `PO : Open · Pre-Tax`, and order-register navigation. The cache reader retains compatibility with older sale-only snapshots. Policy tests cover open/cancelled statuses and report navigation. GitHub Android runs `48642828579` and `48644096852` passed.
 - **Production update status:** stable `v1.1.47` is published and contains the Home expense-card slice. APK: `https://github.com/saikatx21/hisab/releases/download/v1.1.47/hisab-v1.1.47-release.apk`. The full prompt audit is still active; 36 of 66 rows are Exists, 29 Partial, 1 Missing.
 - **Next action:** continue the remaining Phase 6 Android gaps in F-13/F-14/F-97. Do not stage unrelated user-owned files. Keep the 66-feature count unchanged until each feature meets its full prompt criteria.
+- **Resume detail:** continue the F-97 empty/loading/error and scope-safety audit on remaining Android lists/actions; first inspect the next concrete path in the current code, add a focused regression test, and verify with Android CI. Keep stable production release deferred until the full 66-feature objective is satisfied.
 
 
 ## Previous checkpoint — Home settlement status clarity (2026-12-11)
