@@ -2,9 +2,23 @@ package com.example.pos
 
 import com.example.pos.ui.shell.HomeTransactionActionPolicy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HomeTransactionActionPolicyTest {
+
+    @Test
+    fun transactionFiltersExposeSalesCreditNotesAndSupplierReturns() {
+        assertTrue(HomeTransactionActionPolicy.matchesFilter("sale", 0))
+        assertTrue(HomeTransactionActionPolicy.matchesFilter("debit_note", 0))
+        assertTrue(HomeTransactionActionPolicy.matchesFilter("sale_order", 1))
+        assertFalse(HomeTransactionActionPolicy.matchesFilter("debit_note", 1))
+        assertTrue(HomeTransactionActionPolicy.matchesFilter("credit_note", 2))
+        assertTrue(HomeTransactionActionPolicy.matchesFilter("debit_note", 3))
+        assertFalse(HomeTransactionActionPolicy.matchesFilter("credit_note", 3))
+        assertFalse(HomeTransactionActionPolicy.matchesFilter("debit_note", 4))
+    }
     @Test
     fun settlementStatusUsesOnlySavedSalePaymentMode() {
         listOf("cash", "bank", "upi", "card", "cheque", "split").forEach { mode ->
@@ -65,6 +79,21 @@ class HomeTransactionActionPolicyTest {
                 HomeTransactionActionPolicy.Action.OPEN_SALES_REGISTER,
             ),
             HomeTransactionActionPolicy.actions("credit_note", "sale-1", hasParty = true),
+        )
+    }
+
+    @Test
+    fun supplierDebitNoteOpensItsSourceRegisterWithoutInventingPartyNavigation() {
+        assertEquals(
+            listOf(HomeTransactionActionPolicy.Action.OPEN_GST_TRANSACTION_REGISTER),
+            HomeTransactionActionPolicy.actions("debit_note", null, hasParty = false),
+        )
+        assertEquals(
+            listOf(
+                HomeTransactionActionPolicy.Action.OPEN_PARTY,
+                HomeTransactionActionPolicy.Action.OPEN_GST_TRANSACTION_REGISTER,
+            ),
+            HomeTransactionActionPolicy.actions("debit_note", null, hasParty = true),
         )
     }
 

@@ -283,6 +283,7 @@
     <string name="home_filter_all">All</string>
     <string name="home_filter_sales">Sales</string>
     <string name="home_filter_credit_notes">Credit Notes</string>
+    <string name="home_filter_purchase_returns">Purchase Returns</string>
     <string name="home_filter_customers">Customers</string>
     <string name="home_filter_suppliers">Suppliers</string>
     <string name="home_document_type_sale">Sale</string>
