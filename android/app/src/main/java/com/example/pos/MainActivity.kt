@@ -47,10 +47,11 @@ import com.example.pos.payment.restorePaymentDraft
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.payment.validSplitPayments
 import com.example.pos.security.InactivityLockController
+import com.example.pos.sync.CatalogLoadFailurePolicy
+import com.example.pos.sync.QueueRecoveryAction
+import com.example.pos.sync.QueueSaveFailurePolicy
 import com.example.pos.sync.SyncWorker
 import com.example.pos.sync.catalogRefreshFailure
-import com.example.pos.sync.QueueSaveFailurePolicy
-import com.example.pos.sync.QueueRecoveryAction
 import com.example.pos.sync.failedSalesAction
 import com.example.pos.stock.StockQuantityPolicy
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -510,10 +511,22 @@ class MainActivity : AppCompatActivity() {
         catalogLoading = true
         b.catalogLoadingIndicator.isVisible = catalog.isEmpty()
         try {
-            withContext(Dispatchers.IO) {
-                PosDb.switchCatalogScope(this@MainActivity, PosApi.currentCompanyId)
+            val cachedCatalog = try {
+                withContext(Dispatchers.IO) {
+                    PosDb.switchCatalogScope(this@MainActivity, PosApi.currentCompanyId)
+                }
+                dao.products()
+            } catch (e: Exception) {
+                if (CatalogLoadFailurePolicy.shouldShowRetry(e)) {
+                    serverCatalogLoaded = false
+                    catalog = emptyList()
+                    renderCart()
+                    status(getString(R.string.pos_catalog_cache_load_failed))
+                    return@launch
+                }
+                emptyList()
             }
-            catalog = dao.products()
+            catalog = cachedCatalog
             // A recreated Activity can restore a sale before Room has returned the
             // cache. Keep those snapshot products available for the cart and tiles.
             catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }

@@ -610,6 +610,7 @@
     <string name="home_sell_hint">Find Items And Charge A Customer</string>
     <string name="home_daily_tools">Other Daily Tools</string>
     <string name="pos_no_item_found">No Matching Item For “%1$s”. Check The Name/Code Or Scan The Label.</string>
+    <string name="pos_catalog_cache_load_failed">Saved Catalogue Could Not Be Loaded. Tap Refresh To Retry.</string>
     <string name="pos_stock_limit">Only %1$s %2$s Available. Quantity Is Limited To Current Stock.</string>
     <string name="pos_connect_before_charge">Connect To The Server Before Charging.</string>
     <string name="pos_sale_posting">Posting Sale…</string>
