@@ -1,5 +1,7 @@
 # Current Goal — Hisab Android Prompt Implementation
 
+- F-07 Books report refresh recovery (2026-12-12): commit 947730b validates the report before saving a snapshot; an invalid refresh preserves the last valid report and exposes Retry. Android CI run 48952525620 passed unit tests, signed branch APK assembly, API-token/signature checks, and artifact upload. The wider F-07 screen-state audit and 66-feature audit remain active; no stable release was produced.
+
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
 **Updated:** 2026-12-12
 
