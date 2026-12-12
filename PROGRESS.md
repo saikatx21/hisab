@@ -1,4 +1,6 @@
-## Current resume card — F-97 Home transaction recovery + 66-feature Android audit (2026-12-12)
+## Current resume card — F-97 Home balance recovery + 66-feature Android audit (2026-12-12)
+
+- F-97 Home debtor/creditor payload integrity (2026-12-12): commit `7beb073` rejects incomplete, duplicate-ID, non-integer, or unsafe balance rows instead of turning them into zero or caching partial data. Negative balances and a valid empty party list remain accepted. Failed reads retain the valid paired cache and expose Retry. `HomePartyBalancePayloadPolicyTest` covers incomplete/duplicate/invalid IDs, negative values, empty rows, and exact safe JSON integers. Android CI `48955144579` passed unit tests, signed Release assembly, token/API validation, APK signature validation, and artifact upload (`hisab-309-signed-release`). Branch verification artifact only; the audit remains 36 Exists / 29 Partial / 1 Missing with no stable release.
 
 - F-97 Home transaction feeds (2026-12-12): commit `5d5cf14` validates each Home report envelope, retains valid cached feeds per endpoint, avoids overwriting snapshots with malformed payloads, and shows Retry when any source refresh fails; valid empty arrays remain successful. Worker response shapes were checked against `worker/src/reports.js` and `worker/src/index.js`. Android CI run `48954316584` passed unit tests, signed Release assembly, API-token validation, APK signature validation, and artifact upload. Branch artifact only; full audit remains 36 Exists / 29 Partial / 1 Missing, no stable release.
 
