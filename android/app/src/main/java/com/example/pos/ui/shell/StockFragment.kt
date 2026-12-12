@@ -55,6 +55,12 @@ import kotlinx.coroutines.withContext
 /** Reads the existing device cache, not the admin-only stock valuation report. */
 class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding::inflate) {
 
+    private data class StockAdjustmentAttemptKey(
+        val companyId: String,
+        val sessionId: String?,
+        val itemId: String,
+    )
+
     private var catalog: List<ProductEntity> = emptyList()
     private var isShowingInactive = false
     private var selectedItemIds: Set<String> = emptySet()
@@ -67,6 +73,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private var catalogRefreshGeneration = 0L
     private var pendingCreateItemPhoto: Uri? = null
     private var createItemPhotoStatus: TextView? = null
+    private val unresolvedStockAdjustmentAttempts = mutableMapOf<
+        StockAdjustmentAttemptKey,
+        StockAdjustmentRetryPolicy.Request,
+    >()
     private val adapter = CatalogAdapter(::showDetails, ::onSelectionChanged) {
         PosApi.signedIn && PosApi.canWriteInventory
     }
@@ -1652,12 +1662,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     private fun showAdjust(item: ProductEntity) {
         val expectedCompany = PosApi.currentCompanyId ?: return
         val expectedSession = PosApi.customerLookupSessionId
+        val attemptKey = StockAdjustmentAttemptKey(expectedCompany, expectedSession, item.id)
         val content = DialogStockAdjustBinding.inflate(layoutInflater)
         content.adjustItemName.text = masterRecordName(item.name)
-        var unresolvedAttempt: StockAdjustmentRetryPolicy.Request? = null
+        var unresolvedAttempt = unresolvedStockAdjustmentAttempts[attemptKey]
 
-        var direction = StockAdjustPolicy.Direction.IN
-        content.adjustIn.isChecked = true
+        var direction = unresolvedAttempt?.direction ?: StockAdjustPolicy.Direction.IN
+        content.adjustIn.isChecked = direction == StockAdjustPolicy.Direction.IN
+        content.adjustOut.isChecked = direction == StockAdjustPolicy.Direction.OUT
 
         fun reasonLabel(code: String): String = getString(
             when (code) {
@@ -1692,6 +1704,19 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             applyDirection()
         }
         applyDirection()
+        unresolvedAttempt?.let { attempt ->
+            content.adjustQty.setText(attempt.quantity.toString())
+            content.adjustReason.setText(reasonLabel(attempt.reason), false)
+            content.adjustReason.tag = attempt.reason
+            attempt.costPaise?.let { costPaise ->
+                content.adjustCost.setText(
+                    java.math.BigDecimal.valueOf(costPaise.toLong(), 2)
+                        .stripTrailingZeros().toPlainString(),
+                )
+            }
+            content.adjustStatus.visibility = View.VISIBLE
+            content.adjustStatus.setText(R.string.adjust_network_uncertain)
+        }
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.adjust_dialog_title)
@@ -1756,6 +1781,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
                             unresolvedAttempt = null
+                            unresolvedStockAdjustmentAttempts.remove(attemptKey)
                             Sections.success(b.root, getString(R.string.adjust_success))
                             dialog.dismiss()
                             resetCatalogueFilters()
@@ -1765,6 +1791,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             content.adjustStatus.setText(R.string.adjust_not_signed_in)
                         is PosApi.WriteResult.NetworkError -> {
                             unresolvedAttempt = attempt
+                            unresolvedStockAdjustmentAttempts[attemptKey] = attempt
                             content.adjustStatus.setText(R.string.adjust_network_uncertain)
                         }
                         is PosApi.WriteResult.Rejected ->
