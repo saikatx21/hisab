@@ -82,6 +82,15 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private var loadGeneration = 0L
     private var resettingSearchForTabChange = false
     private var partyStatementPickerShowing = false
+    private val transactionSourceArrays = listOf(
+        listOf("documents"),
+        listOf("transactions"),
+        listOf("invoices", "purchases", "transactions"),
+        listOf("orders"),
+        listOf("purchases"),
+        listOf("transactions"),
+        listOf("transactions"),
+    )
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -220,17 +229,37 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedSupplierBalances = parsePartyBalances(cached?.suppliers)
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
                         if (cached.parties.isNotEmpty()) parties = cached.parties
-                        if (cachedSalesJson != null || cachedGstTransactionsJson != null) {
+                        val cachedSources = listOf(
+                            cachedSalesJson,
+                            cachedGstTransactionsJson,
+                            cachedInvoiceBalancesJson,
+                            cachedOpenOrdersJson,
+                            cachedPurchasesJson,
+                            cachedExpenseTransactionsJson,
+                            cachedOtherIncomeTransactionsJson,
+                        )
+                        val cachedOrigins = HomeTransactionSourcePolicy.resolve(
+                            cachedSources.mapIndexed { index, raw ->
+                                HomeTransactionSourcePolicy.Availability(
+                                    freshValid = false,
+                                    cachedValid = hasReportArrays(raw, transactionSourceArrays[index]),
+                                )
+                            },
+                        ).origins
+                        val usableCachedSources = cachedSources.mapIndexed { index, raw ->
+                            raw.takeIf { cachedOrigins[index] == HomeTransactionSourcePolicy.Origin.CACHE }
+                        }
+                        if (usableCachedSources[0] != null || usableCachedSources[1] != null) {
                             val cachedTransactionState = HomeTransactionLoadPolicy.resolve(
                                 parsedTransactions = parseTransactions(
-                                    cachedSalesJson,
-                                    parseInvoiceBalances(cachedInvoiceBalancesJson),
-                                    cachedOpenOrdersJson,
-                                    cachedInvoiceBalancesJson,
-                                    cachedPurchasesJson,
-                                    cachedExpenseTransactionsJson,
-                                    cachedOtherIncomeTransactionsJson,
-                                    cachedGstTransactionsJson,
+                                    usableCachedSources[0],
+                                    parseInvoiceBalances(usableCachedSources[2]),
+                                    usableCachedSources[3],
+                                    usableCachedSources[2],
+                                    usableCachedSources[4],
+                                    usableCachedSources[5],
+                                    usableCachedSources[6],
+                                    usableCachedSources[1],
                                 ),
                                 previousTransactions = transactions,
                                 showFailureOnInvalidPayload = PosApi.signedIn && PosApi.isAdmin && cachedSalesJson != null,
@@ -340,13 +369,20 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 partyRows?.let { rows ->
                                     db.dao().replaceCompanyParties(cacheScope, rows.map { it.toCache(cacheScope) })
                                 }
-                                salesRows?.let { ReportSnapshotStore.write(context, cacheScope, salesPath, it) }
-                                gstTransactionRows?.let { ReportSnapshotStore.write(context, cacheScope, gstTransactionsPath, it) }
-                                invoiceBalanceRows?.let { ReportSnapshotStore.write(context, cacheScope, invoiceBalancesPath, it) }
-                                openOrderRows?.let { ReportSnapshotStore.write(context, cacheScope, openOrdersPath, it) }
-                                purchaseRows?.let { ReportSnapshotStore.write(context, cacheScope, purchasesPath, it) }
-                                expenseRows?.let { ReportSnapshotStore.write(context, cacheScope, expenseTransactionsPath, it) }
-                                otherIncomeRows?.let { ReportSnapshotStore.write(context, cacheScope, otherIncomeTransactionsPath, it) }
+                                salesRows?.takeIf { hasReportArrays(it, transactionSourceArrays[0]) }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, salesPath, it) }
+                                gstTransactionRows?.takeIf { hasReportArrays(it, transactionSourceArrays[1]) }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, gstTransactionsPath, it) }
+                                invoiceBalanceRows?.takeIf { hasReportArrays(it, transactionSourceArrays[2]) }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, invoiceBalancesPath, it) }
+                                openOrderRows?.takeIf { hasReportArrays(it, transactionSourceArrays[3]) }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, openOrdersPath, it) }
+                                purchaseRows?.takeIf { hasReportArrays(it, transactionSourceArrays[4]) }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, purchasesPath, it) }
+                                expenseRows?.takeIf { hasReportArrays(it, transactionSourceArrays[5]) }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, expenseTransactionsPath, it) }
+                                otherIncomeRows?.takeIf { hasReportArrays(it, transactionSourceArrays[6]) }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, otherIncomeTransactionsPath, it) }
                                 customers?.let { ReportSnapshotStore.write(context, cacheScope, customerBalancePath, it) }
                                 suppliers?.let { ReportSnapshotStore.write(context, cacheScope, supplierBalancePath, it) }
                             }
@@ -373,18 +409,48 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 } ?: getString(
                     if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
                 )
-                val currentInvoiceBalances = result.invoiceBalancesJson ?: cachedInvoiceBalancesJson
-                val currentOpenOrders = result.openOrdersJson ?: cachedOpenOrdersJson
-                val currentGstTransactions = result.gstTransactionsJson ?: cachedGstTransactionsJson
+                val freshTransactionSources = listOf(
+                    result.salesJson,
+                    result.gstTransactionsJson,
+                    result.invoiceBalancesJson,
+                    result.openOrdersJson,
+                    result.purchasesJson,
+                    result.expenseTransactionsJson,
+                    result.otherIncomeTransactionsJson,
+                )
+                val cachedTransactionSources = listOf(
+                    cachedSalesJson,
+                    cachedGstTransactionsJson,
+                    cachedInvoiceBalancesJson,
+                    cachedOpenOrdersJson,
+                    cachedPurchasesJson,
+                    cachedExpenseTransactionsJson,
+                    cachedOtherIncomeTransactionsJson,
+                )
+                val sourceState = HomeTransactionSourcePolicy.resolve(
+                    freshTransactionSources.indices.map { index ->
+                        HomeTransactionSourcePolicy.Availability(
+                            freshValid = hasReportArrays(freshTransactionSources[index], transactionSourceArrays[index]),
+                            cachedValid = hasReportArrays(cachedTransactionSources[index], transactionSourceArrays[index]),
+                        )
+                    },
+                )
+                val currentTransactionSources = freshTransactionSources.indices.map { index ->
+                    when (sourceState.origins[index]) {
+                        HomeTransactionSourcePolicy.Origin.FRESH -> freshTransactionSources[index]
+                        HomeTransactionSourcePolicy.Origin.CACHE -> cachedTransactionSources[index]
+                        HomeTransactionSourcePolicy.Origin.UNAVAILABLE -> null
+                    }
+                }
                 val parsedTransactions = parseTransactions(
-                    result.salesJson ?: cachedSalesJson,
-                    parseInvoiceBalances(currentInvoiceBalances),
-                    currentOpenOrders,
-                    currentInvoiceBalances,
-                    result.purchasesJson ?: cachedPurchasesJson,
-                    result.expenseTransactionsJson ?: cachedExpenseTransactionsJson,
-                    result.otherIncomeTransactionsJson ?: cachedOtherIncomeTransactionsJson,
-                    currentGstTransactions,
+                    currentTransactionSources[0],
+                    parseInvoiceBalances(currentTransactionSources[2]),
+                    currentTransactionSources[3],
+                    currentTransactionSources[2],
+                    currentTransactionSources[4],
+                    currentTransactionSources[5],
+                    currentTransactionSources[6],
+                    currentTransactionSources[1],
                 )
                 val transactionState = HomeTransactionLoadPolicy.resolve(
                     parsedTransactions = parsedTransactions,
@@ -394,7 +460,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 )
                 transactions = transactionState.transactions
                 transactionLoadFailed = transactionState.failed ||
-                    (PosApi.signedIn && PosApi.isAdmin && result.salesJson == null && cachedSalesJson == null)
+                    (PosApi.signedIn && PosApi.isAdmin && sourceState.refreshFailed)
                 val partyState = HomePartyLoadPolicy.resolve(result.parties, parties)
                 parties = partyState.parties
                 partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && partyState.failed
@@ -1758,6 +1824,14 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 }
             }
         }
+    }
+
+    private fun hasReportArrays(raw: String?, requiredArrays: List<String>): Boolean {
+        if (raw.isNullOrBlank()) return false
+        return runCatching {
+            val payload = JSONObject(raw)
+            requiredArrays.all { payload.optJSONArray(it) != null }
+        }.getOrDefault(false)
     }
 
     private fun parseTransactions(
