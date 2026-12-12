@@ -125,6 +125,28 @@
                     android:maxLines="1" />
             </com.google.android.material.textfield.TextInputLayout>
 
+            <ImageButton
+                android:id="@+id/catalogue_filter_action"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/stock_filter_content_description"
+                android:padding="12dp"
+                android:src="@drawable/ic_filter"
+                app:tint="?attr/colorOnSurface" />
+
+            <ImageButton
+                android:id="@+id/catalogue_more_action"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginStart="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/stock_more_actions"
+                android:padding="12dp"
+                android:src="@drawable/ic_nav_more"
+                app:tint="?attr/colorOnSurface" />
+
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
@@ -239,17 +261,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/view_inactive_items"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="14dp"
-            android:layout_marginTop="4dp"
-            android:text="@string/item_view_inactive"
-            android:textAllCaps="false"
-            android:visibility="gone" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -339,6 +350,7 @@
             <com.google.android.material.button.MaterialButton android:id="@+id/import_items" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/item_import" />
         </LinearLayout>
     </LinearLayout>
+    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <LinearLayout
         android:id="@+id/stock_reports_group"
@@ -367,10 +379,13 @@
             <TextView
                 android:id="@+id/stock_reports_shortcut"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
+                android:layout_height="48dp"
+                android:layout_marginEnd="4dp"
                 android:clickable="true"
                 android:focusable="true"
-                android:padding="8dp"
+                android:gravity="center"
+                android:minWidth="88dp"
+                android:paddingHorizontal="12dp"
                 android:text="@string/stock_reports_see_all"
                 android:textColor="?attr/colorPrimary"
                 android:textStyle="bold" />
@@ -387,5 +402,4 @@
             app:icon="@drawable/ic_add"
             app:iconGravity="textStart" />
     </LinearLayout>
-    </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 </FrameLayout>

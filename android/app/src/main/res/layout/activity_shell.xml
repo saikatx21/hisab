@@ -49,6 +49,16 @@
         </LinearLayout>
 
         <ImageButton
+            android:id="@+id/shell_sync_status"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/sync_status_content_description"
+            android:padding="12dp"
+            android:src="@drawable/ic_cloud"
+            app:tint="?attr/colorOnSurface" />
+
+        <ImageButton
             android:id="@+id/shell_settings"
             android:layout_width="48dp"
             android:layout_height="48dp"

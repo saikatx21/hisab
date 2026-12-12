@@ -108,14 +108,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             if (activeTab == R.id.home_tab_parties) shell.openParties(create = true)
             else shell.navigateTo(ShellDestination.SELL)
         }
-        b.homeSyncStatus.setOnClickListener { shell.openSalesQueue() }
-        b.homeSettings.setOnClickListener { shell.navigateTo(ShellDestination.MORE) }
-        b.companyIdentity.apply {
-            isClickable = true
-            isFocusable = true
-            contentDescription = getString(R.string.home_company_profile_content_description)
-            setOnClickListener { shell.openCompanyProfile() }
-        }
         b.homeSearch.setText("")
         b.homeSearch.doAfterTextChanged {
             if (!resettingSearchForTabChange) renderContent()
@@ -170,9 +162,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             partyLoadFailed = false
             renderContent()
         }
-        b.companyIdentity.text = getString(
-            if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
-        )
         val firstDay = Calendar.getInstance().apply {
             set(Calendar.DAY_OF_MONTH, 1)
         }.let(::dateKey)
@@ -406,11 +395,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     }
                 }
                 if (!isAdded || request != loadGeneration || cacheScope != PosApi.customerCacheScope) return@launch
-                b.companyIdentity.text = result.profile?.let {
-                    displayName(it.legalName.ifBlank { getString(R.string.company_title) })
-                } ?: getString(
-                    if (PosApi.signedIn) R.string.home_company_loading else R.string.home_company_signed_out,
-                )
                 val freshTransactionSources = listOf(
                     result.salesJson,
                     result.gstTransactionsJson,
@@ -492,10 +476,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     ) to R.color.color_danger
                     HomeSyncStatusPolicy.State.UNAVAILABLE -> getString(R.string.home_sync_error) to R.color.color_pending
                 }
-                b.homeSyncStatus.contentDescription = syncLabel
-                b.homeSyncStatus.setIconTint(
-                    ColorStateList.valueOf(ContextCompat.getColor(requireContext(), syncTint)),
-                )
+                shell.updateShellSyncStatus(syncLabel, syncTint)
                 renderContent()
             } catch (error: CancellationException) {
                 throw error

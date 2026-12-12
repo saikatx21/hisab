@@ -10,6 +10,7 @@ import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.GridLayout
 import android.widget.ImageView
+import android.widget.PopupMenu
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -127,14 +128,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         selectedItemIds = emptySet()
         adapter.clearSelection()
         loaded = false
+        b.header.root.isGone = true
         b.header.headerTitle.isGone = true
         b.header.headerSubtitle.isGone = true
         b.header.headerContent.isGone = true
         b.header.headerMarker.isGone = true
-        b.header.catalogueFilter.isVisible = true
-        b.header.headerSettings.isVisible = true
+        b.header.catalogueFilter.isGone = true
+        b.header.headerSettings.isGone = true
         b.header.headerMore.isGone = true
-        b.header.headerSettings.setOnClickListener { shell.navigateTo(ShellDestination.MORE) }
         b.catalogueList.layoutManager = LinearLayoutManager(requireContext())
         b.catalogueList.adapter = adapter
         configurePullToRefresh(b.catalogueRefresh) { refreshCatalog(showSuccess = false) }
@@ -147,13 +148,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             adapter.clearSelection()
             render()
         }
-        b.header.catalogueFilter.setOnClickListener {
+        b.catalogueFilterAction.setOnClickListener {
             if (b.filters.checkedChipId == R.id.filter_products || b.filters.checkedChipId == R.id.filter_units) {
                 showProductStockFilter()
             } else {
                 Snackbar.make(b.root, R.string.stock_filter_products_only, Snackbar.LENGTH_SHORT).show()
             }
         }
+        b.catalogueMoreAction.setOnClickListener { showCatalogueMenu() }
         b.catalogueGroupBack.setOnClickListener {
             selectedBrowseValue = null
             render()
@@ -166,8 +168,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         b.stockLinkItemTools.setOnClickListener { showItemReports() }
         b.stockLinkImport.setOnClickListener { b.importItems.performClick() }
-        b.viewInactiveItems.setOnClickListener { showInactiveItems() }
-        b.viewInactiveItems.setText(R.string.item_view_inactive)
         b.selectionActive.setOnClickListener { applySelectedAvailability(isShowingInactive) }
         b.selectionDelete.setOnClickListener { confirmSelectedDelete() }
         b.selectionCancel.setOnClickListener { adapter.clearSelection() }
@@ -201,7 +201,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     override fun onResume() {
         super.onResume()
-        b.viewInactiveItems.isVisible = PosApi.canWriteInventory
         loaded = false
         loading(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
         if (locationStockCompanyId != PosApi.currentCompanyId) {
@@ -635,28 +634,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     /** One-touch report shortcuts reuse the existing server-backed Books reports. */
     private fun showItemReports() {
-        val context = requireContext()
-        val content = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(20, 0, 20, 0)
-        }
-        lateinit var dialog: androidx.appcompat.app.AlertDialog
-        val rows = Sections.section(content, getString(R.string.books_group_items_stock))
-        StockReportShortcutPolicy.entries().forEach { entry ->
-            Sections.row(rows, R.drawable.ic_nav_books, getString(entry.title), getString(entry.hint)) {
-                dialog.dismiss()
-                (activity as? ShellActivity)?.openBookReport(entry.report)
-            }
-        }
-        dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.stock_item_reports_title)
-            .setView(ScrollView(context).apply {
-                configureThinVerticalScrollbar(this)
-                addView(content)
-            })
-            .setNegativeButton(R.string.close, null)
-            .create()
-        dialog.show()
+        // Reports have their own full-screen, scrollable Books workspace. Opening
+        // that destination keeps long report names and monetary values readable.
+        (activity as? ShellActivity)?.navigateTo(ShellDestination.BOOKS)
     }
 
     /** Executes only after the Stock destination is attached by a launcher shortcut. */
@@ -922,38 +902,31 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
     }
 
     private fun showDetails(item: ProductEntity) {
-        val quantity = when {
-            item.kind == "service" -> getString(R.string.item_non_stock)
-            item.stockMilli == null -> getString(R.string.item_stock_unknown)
-                else -> getString(R.string.item_cached_quantity, StockQuantityPolicy.decimalText(item.stockMilli), displayName(item.unit))
-        }
-        val details = buildString {
-            append(getString(R.string.item_detail_id, item.id)).append("\n\n")
-            append(getString(R.string.item_detail_price, cachedPrice(item))).append("\n")
-            append(getString(when (item.priceMode) {
-                "inclusive" -> R.string.item_price_inclusive
-                "exclusive" -> R.string.item_price_exclusive
-                else -> R.string.item_price_shop_default
-            })).append("\n")
-            append(getString(R.string.item_detail_stock, quantity)).append("\n")
-            if (item.taxCode.isNotBlank()) append(getString(R.string.item_detail_tax_code, item.taxCode)).append("\n")
-            item.barcode?.let { append(getString(R.string.item_detail_barcode, it)).append("\n") }
-            append("\n").append(getString(R.string.stock_cache_scope))
-        }
-        val builder = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(masterRecordName(item.name))
-            .setMessage(details)
-            .setPositiveButton(R.string.item_view_details) { _, _ ->
-                (activity as? ShellActivity)?.openItemDetails(item)
+        (activity as? ShellActivity)?.openItemDetails(item)
+    }
+
+    private fun showCatalogueMenu() {
+        val popup = PopupMenu(requireContext(), b.catalogueMoreAction)
+        val markId = 1
+        val showId = 2
+        val deleteId = 3
+        popup.menu.add(0, markId, 0, getString(
+            if (isShowingInactive) R.string.item_bulk_mark_active else R.string.item_bulk_mark_inactive,
+        )).isEnabled = selectedItemIds.isNotEmpty() && PosApi.canWriteInventory
+        popup.menu.add(0, deleteId, 1, getString(R.string.item_bulk_delete))
+            .isEnabled = selectedItemIds.isNotEmpty() && PosApi.canWriteInventory
+        popup.menu.add(0, showId, 2, getString(
+            if (isShowingInactive) R.string.stock_show_active_items else R.string.stock_show_inactive_items,
+        )).isEnabled = PosApi.canWriteInventory
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                markId -> { applySelectedAvailability(isShowingInactive); true }
+                deleteId -> { confirmSelectedDelete(); true }
+                showId -> { showInactiveItems(); true }
+                else -> false
             }
-            .setNegativeButton(R.string.close, null)
-        // Adjust stock is a real ledger-posting write, so it is offered only for
-        // a good (a service holds no stock) and only to a signed-in admin — the
-        // same boundary the server enforces (inventory.write via admin.all).
-        if (item.kind == "good" && PosApi.configured && PosApi.signedIn && PosApi.canWriteInventory) {
-            builder.setNeutralButton(R.string.stock_adjust_action) { _, _ -> showAdjust(item) }
         }
-        builder.show().window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        popup.show()
     }
 
     private fun showInactiveItems() {
@@ -965,11 +938,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             isShowingInactive = false
             selectedItemIds = emptySet()
             adapter.clearSelection()
-            b.viewInactiveItems.setText(R.string.item_view_inactive)
+            b.catalogueMoreAction.isEnabled = true
             refreshCatalog(showSuccess = false)
             return
         }
-        b.viewInactiveItems.isEnabled = false
+        b.catalogueMoreAction.isEnabled = false
         val generation = ++catalogRefreshGeneration
         val expectedCompany = PosApi.currentCompanyId
         val expectedSession = PosApi.customerLookupSessionId
@@ -982,7 +955,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 null
             }
             if (!isAdded) return@launch
-            b.viewInactiveItems.isEnabled = true
+            b.catalogueMoreAction.isEnabled = true
             if (!isCurrentCatalogRefresh(generation, false, expectedCompany, expectedSession) ||
                 !isCurrentStockScope(expectedCompany, expectedSession)
             ) return@launch
@@ -997,7 +970,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             resetCatalogueFilters()
             selectedItemIds = emptySet()
             adapter.clearSelection()
-            b.viewInactiveItems.setText(R.string.item_view_active)
             render()
         }
     }

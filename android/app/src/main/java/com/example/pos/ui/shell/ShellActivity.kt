@@ -50,6 +50,7 @@ class ShellActivity : AppCompatActivity() {
     private lateinit var shellCompanyProfile: View
     private lateinit var shellCompanyName: TextView
     private lateinit var shellCompanyMark: TextView
+    private lateinit var shellSyncStatus: android.widget.ImageButton
     private lateinit var inactivityLock: InactivityLockController
     private var companyHeaderRequestGeneration = 0L
     private var companyHeaderRequestInFlight = false
@@ -108,7 +109,9 @@ class ShellActivity : AppCompatActivity() {
         shellCompanyProfile = findViewById(R.id.shell_company_profile)
         shellCompanyName = findViewById(R.id.shell_company_name)
         shellCompanyMark = findViewById(R.id.shell_company_mark)
+        shellSyncStatus = findViewById(R.id.shell_sync_status)
         shellCompanyProfile.setOnClickListener { openCompanyProfile() }
+        shellSyncStatus.setOnClickListener { openSalesQueue() }
         findViewById<View>(R.id.shell_settings).setOnClickListener { navigateTo(ShellDestination.MORE) }
         tabPrimaryAction.setOnClickListener { openTill() }
         nav.setOnItemSelectedListener { item ->
@@ -290,6 +293,14 @@ class ShellActivity : AppCompatActivity() {
             )
         ) return
         if (::shellCompanyName.isInitialized) setShellCompanyName(name)
+    }
+
+    fun updateShellSyncStatus(label: String, tintResource: Int) {
+        if (!::shellSyncStatus.isInitialized) return
+        shellSyncStatus.contentDescription = label
+        shellSyncStatus.imageTintList = android.content.res.ColorStateList.valueOf(
+            androidx.core.content.ContextCompat.getColor(this, tintResource),
+        )
     }
 
     fun openTransactionSettings() {
