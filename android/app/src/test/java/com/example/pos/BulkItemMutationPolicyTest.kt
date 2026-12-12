@@ -33,6 +33,7 @@ class BulkItemMutationPolicyTest {
             error
         }
 
-        assertTrue(thrown === cancellation)
+        assertTrue(thrown is CancellationException)
+        assertEquals("screen stopped", thrown?.message)
     }
 }
