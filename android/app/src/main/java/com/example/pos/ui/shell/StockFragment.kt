@@ -353,13 +353,25 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     updateLocationButton()
                     return@launch
                 }
-                val hasPendingSales = withContext(Dispatchers.IO) {
-                    PosDb.get(requireContext()).dao().pendingCount() > 0
+                val pendingSalesCount = withContext(Dispatchers.IO) {
+                    SuspendFallbackPolicy.capture {
+                        PosDb.get(requireContext()).dao().pendingCount()
+                    }.getOrNull()
                 }
-                if (hasPendingSales) {
-                    updateLocationButton()
-                    Snackbar.make(b.root, R.string.stock_location_pending_sales, Snackbar.LENGTH_LONG).show()
-                    return@launch
+                when (StockCatalogRefreshPolicy.pendingQueueState(pendingSalesCount)) {
+                    StockCatalogRefreshPolicy.PendingQueueState.UNAVAILABLE -> {
+                        updateLocationButton()
+                        Snackbar.make(b.root, R.string.stock_location_unavailable, Snackbar.LENGTH_INDEFINITE)
+                            .setAction(R.string.company_users_retry) { showLocationPickerForSyncedStock() }
+                            .show()
+                        return@launch
+                    }
+                    StockCatalogRefreshPolicy.PendingQueueState.HAS_PENDING_SALES -> {
+                        updateLocationButton()
+                        Snackbar.make(b.root, R.string.stock_location_pending_sales, Snackbar.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    StockCatalogRefreshPolicy.PendingQueueState.CLEAR -> Unit
                 }
                 if (loadedSnapshot == null) {
                     updateLocationButton()
@@ -810,6 +822,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                                         locationStockSnapshot = null
                                         stockByLocationAndItem = emptyMap()
                                         updateLocationButton()
+                                        Snackbar.make(b.root, R.string.stock_location_unavailable, Snackbar.LENGTH_INDEFINITE)
+                                            .setAction(R.string.company_users_retry) { showLocationPickerForSyncedStock() }
+                                            .show()
                                     }
                                 } finally {
                                     if (view != null && generation == catalogRefreshGeneration) {

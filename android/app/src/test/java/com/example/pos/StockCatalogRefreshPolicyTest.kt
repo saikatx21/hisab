@@ -28,4 +28,12 @@ class StockCatalogRefreshPolicyTest {
             StockCatalogRefreshPolicy.locationSnapshotTiming(selectedLocationId = null, includeInactive = true),
         )
     }
+
+    @Test
+    fun locationPickerRequiresAReadableEmptySalesQueue() {
+        assertEquals(StockCatalogRefreshPolicy.PendingQueueState.CLEAR, StockCatalogRefreshPolicy.pendingQueueState(0))
+        assertEquals(StockCatalogRefreshPolicy.PendingQueueState.HAS_PENDING_SALES, StockCatalogRefreshPolicy.pendingQueueState(1))
+        assertEquals(StockCatalogRefreshPolicy.PendingQueueState.UNAVAILABLE, StockCatalogRefreshPolicy.pendingQueueState(null))
+        assertEquals(StockCatalogRefreshPolicy.PendingQueueState.UNAVAILABLE, StockCatalogRefreshPolicy.pendingQueueState(-1))
+    }
 }
