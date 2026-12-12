@@ -2,7 +2,7 @@
 
 **Canvas:** No Design canvas tool was available; HTML artboards are the live design record. Open `designs/round-1/pos-directions-index.html` (serve from the repository root with a local static server if needed).
 **Design system:** Locked in `design-system.md`; prototype tokens in `design-tokens.css`.
-**Current round:** Round 9 · align Android, browser clients, tokens, and preview with designs/theme-round-7/theme.md; preserve behavior and existing theme modes.
+**Current round:** Round 13 · variations of A · Quiet Ledger; selection pending. Existing Navi type, Hisab theme choices, and authentication behavior remain fixed.
 **UX handoff:** `design-brief.md` and `ux-brief.md` (approved).
 
 ## Round 1 · Directions
@@ -120,3 +120,21 @@ The initial handoff was too generic and did not reflect the source map's detaile
 - Implemented the approved Navi/Fresh Finance language in the real Android and browser clients: theme-adaptive primary actions and icon surfaces, quieter section cards, sentence-case section headings, larger shared list rows, clearer page headers and navigation, a compact Home company header, and denser POS item cards.
 - Added `web/hisab-design.css` and loaded it from POS, Admin, and Reports. It brings the bundled Navi fonts, responsive page spacing, consistent forms/buttons, tables, report metrics, focus states, and mobile item tiles into the real browser pages.
 - No API, data, role, accounting, stock, payment, or offline behavior changed. XML parsing and `git diff --check` passed. Android build is queued for GitHub CI; the local machine has no Java/Gradle. Next: inspect the CI result, then publish a versioned production release if it passes.
+
+
+## Round 12 · Login and 2FA directions (approval pending)
+
+Preview: [`designs/login-auth-preview/index.html`](designs/login-auth-preview/index.html). Three directions are shown, each with sign-in, OTP verification, and authenticator setup screens:
+
+- A · Quiet Ledger — calm, focused form hierarchy.
+- B · Secure Workspace — navy brand frame around the form.
+- C · Guided Steps — explicit progress through sign-in and verification.
+
+After the user requested segmented OTP inputs and motion, all verification/setup artboards now use six visible code boxes with a focused-cell state. Screen content enters with short staggered fades/translations; the active cell has a brief focus pulse. `prefers-reduced-motion` disables the animation. These are preview-only visuals; preserve one paste/autofill-compatible code input in the eventual native screen. The user later selected A; the three in-direction variations are recorded in Round 13. No authentication screen code has changed.
+
+
+## Round 13 · A1 · Clear Focus (approved)
+
+The user selected A1 · Clear Focus and approved implementation. The live preview is designs/login-auth-preview/a-variations.html. Its successful OTP path fuses the six digits into a capsule, lands on Verify, stamps the button, then routes directly to Home; there is no verification-success screen. Invalid digits stay inside their boxes, the boxes tilt left-to-right, and the inline error remains visible. The login artboard has a light, quiet form with one restrained liquid sweep; no heavy banner, orbs, or decorative tile animation. Dark mode and reduced-motion support remain.
+
+Native Android now mirrors the key behavior: six visible code cells backed by one paste-compatible input, a recovery-code switch, inline invalid-code feedback with a domino shake, a short verified button stamp, and Home navigation after successful challenge or password-only login. Existing Worker auth APIs, challenge factors, company-scoped cache switching, and session rules are unchanged. The full-app Home/Stock corrections recorded in the current PROGRESS.md resume card are included in the same pending release scope. Remote CI/release verification remains pending because this workstation has no Java or Gradle installation.

@@ -843,7 +843,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         is PosApi.LoginResult.SignedIn -> {
                             Sections.success(b.root, getString(R.string.login_success, result.session.username))
                             dialog.dismiss()
-                            onCompanyChanged(result.session.companyId)
+                            onCompanyChanged(result.session.companyId, navigateHomeOnCompletion = true)
                         }
                         is PosApi.LoginResult.Challenge -> {
                             dialog.dismiss()
@@ -874,28 +874,76 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     private fun showSecondFactor(challenge: PosApi.LoginResult.Challenge) {
         val context = requireContext()
         var current = challenge
-        val input = TextInputLayout(context).apply {
+        var recoveryMode = false
+        val codeField = TextInputEditText(context).apply {
             hint = getString(
-                if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) {
-                    R.string.second_factor_email_hint
-                } else {
-                    R.string.second_factor_totp_hint
-                },
+                if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_hint
+                else R.string.second_factor_totp_hint,
             )
-        }
-        val field = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            filters = arrayOf(InputFilter.LengthFilter(12))
+            filters = arrayOf(InputFilter.LengthFilter(6))
             isSingleLine = true
             minHeight = context.dp(52)
+            contentDescription = getString(R.string.second_factor_hint)
         }
-        input.addView(field)
+        val codeCells = (0 until 6).map { index ->
+            TextView(context).apply {
+                gravity = android.view.Gravity.CENTER
+                textSize = 20f
+                setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, "colorOnSurface"))
+                contentDescription = getString(R.string.second_factor_hint)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = context.dp(12).toFloat()
+                    setColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorSurface, "colorSurface"))
+                    setStroke(context.dp(1), MaterialColors.getColor(context, com.google.android.material.R.attr.colorOutline, "colorOutline"))
+                }
+                layoutParams = LinearLayout.LayoutParams(0, context.dp(52), 1f).apply {
+                    if (index > 0) marginStart = context.dp(6)
+                }
+            }
+        }
+        val cellRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER
+            codeCells.forEach { addView(it) }
+            contentDescription = getString(R.string.second_factor_hint)
+        }
+        val codeFrame = FrameLayout(context).apply {
+            addView(cellRow, FrameLayout.LayoutParams(-1, context.dp(52)))
+            addView(codeField, FrameLayout.LayoutParams(-1, context.dp(52)))
+        }
+        codeField.setTextColor(android.graphics.Color.TRANSPARENT)
+        codeField.setHintTextColor(android.graphics.Color.TRANSPARENT)
+        codeField.background = null
+        codeField.doAfterTextChanged { editable ->
+            val digits = editable?.toString().orEmpty().filter(Char::isDigit).take(6)
+            codeCells.forEachIndexed { index, cell -> cell.text = digits.getOrNull(index)?.toString().orEmpty() }
+        }
+        val recoveryInput = TextInputLayout(context).apply { hint = getString(R.string.second_factor_recovery_hint) }
+        val recoveryField = TextInputEditText(context).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(48))
+            isSingleLine = true
+        }
+        recoveryInput.addView(recoveryField)
+        recoveryInput.visibility = View.GONE
+        val modeButton = TextView(context).apply {
+            setText(R.string.second_factor_use_recovery)
+            setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorPrimary, "colorPrimary"))
+            setPadding(context.dp(4), context.dp(10), context.dp(4), context.dp(10))
+            isClickable = true
+            isFocusable = true
+        }
         val status = securityStatus(context)
         val body = dialogSecurityTile(
             context,
             getString(R.string.second_factor_tile_heading),
             getString(R.string.second_factor_tile_description),
-            input,
+            codeFrame,
+            recoveryInput,
+            modeButton,
             status,
         )
         val dialog = MaterialAlertDialogBuilder(context)
@@ -904,6 +952,15 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setPositiveButton(R.string.login_action, null)
             .setNegativeButton(R.string.close, null)
             .create()
+        modeButton.setOnClickListener {
+            recoveryMode = !recoveryMode
+            codeFrame.visibility = if (recoveryMode) View.GONE else View.VISIBLE
+            recoveryInput.visibility = if (recoveryMode) View.VISIBLE else View.GONE
+            codeField.text?.clear()
+            recoveryField.text?.clear()
+            modeButton.setText(if (recoveryMode) R.string.second_factor_use_code else R.string.second_factor_use_recovery)
+            if (recoveryMode) recoveryField.requestFocus() else codeField.requestFocus()
+        }
         if (challenge.factor == SessionAuthPolicy.LoginFactor.TOTP) {
             dialog.setButton(android.app.AlertDialog.BUTTON_NEUTRAL, getString(R.string.second_factor_email_action)) { _, _ ->
                 viewLifecycleOwner.lifecycleScope.launch {
@@ -912,7 +969,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         current = PosApi.LoginResult.Challenge(
                             next, SessionAuthPolicy.LoginFactor.EMAIL, listOf("email_otp"),
                         )
-                        input.hint = getString(R.string.second_factor_email_hint)
+                        codeField.text?.clear()
+                        codeField.hint = getString(R.string.second_factor_email_hint)
                         status.setText(R.string.second_factor_email_sent)
                     } else {
                         status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.login_failed))
@@ -921,39 +979,60 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
         }
         dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val raw = field.text?.toString()?.trim().orEmpty()
-                val sixDigit = SessionAuthPolicy.verificationCode(raw)
-                if (sixDigit == null && raw.length < 6) {
+            val submit = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            submit.setOnClickListener {
+                val raw = if (recoveryMode) recoveryField.text?.toString()?.trim().orEmpty()
+                    else codeField.text?.toString()?.trim().orEmpty()
+                val sixDigit = if (recoveryMode) null else SessionAuthPolicy.verificationCode(raw)
+                if ((!recoveryMode && sixDigit == null) || (recoveryMode && raw.isBlank())) {
                     status.setText(
-                        if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) {
-                            R.string.second_factor_email_invalid
-                        } else {
-                            R.string.second_factor_totp_invalid
-                        },
+                        if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_invalid
+                        else R.string.second_factor_totp_invalid,
                     )
+                    if (!recoveryMode) codeCells.forEachIndexed { index, cell ->
+                        cell.animate().setStartDelay(index * 45L).rotation(-7f).translationY(context.dp(7).toFloat())
+                            .setDuration(105).withEndAction {
+                                cell.animate().rotation(0f).translationY(0f).setStartDelay(0).setDuration(130).start()
+                            }.start()
+                    }
                     return@setOnClickListener
                 }
+                submit.isEnabled = false
                 status.setText(R.string.login_in_progress)
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val session = withContext(Dispatchers.IO) {
-                        if (sixDigit != null) PosApi.verifyLogin(current.challengeId, sixDigit)
-                        else PosApi.verifyRecovery(current.challengeId, raw)
+                val animating = if (recoveryMode) recoveryInput else codeFrame
+                animating.animate().scaleX(0.82f).scaleY(0.88f).setDuration(150).withEndAction {
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val session = withContext(Dispatchers.IO) {
+                            if (sixDigit != null) PosApi.verifyLogin(current.challengeId, sixDigit)
+                            else PosApi.verifyRecovery(current.challengeId, raw)
+                        }
+                        if (session == null) {
+                            animating.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                            submit.isEnabled = true
+                            status.setText(
+                                if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_invalid
+                                else R.string.second_factor_totp_invalid,
+                            )
+                            if (!recoveryMode) codeCells.forEachIndexed { index, cell ->
+                                cell.animate().setStartDelay(index * 45L).rotation(-7f).translationY(context.dp(7).toFloat())
+                                    .setDuration(105).withEndAction {
+                                        cell.animate().rotation(0f).translationY(0f).setStartDelay(0).setDuration(130).start()
+                                    }.start()
+                            }
+                        } else {
+                            submit.text = getString(R.string.second_factor_verified)
+                            submit.isEnabled = false
+                            status.setText(R.string.login_success, session.username)
+                            submit.animate().scaleX(1.05f).scaleY(1.05f).setDuration(130).withEndAction {
+                                submit.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
+                            }.start()
+                            kotlinx.coroutines.delay(520)
+                            if (!isAdded) return@launch
+                            dialog.dismiss()
+                            onCompanyChanged(session.companyId, navigateHomeOnCompletion = true)
+                        }
                     }
-                    if (session == null) {
-                        status.setText(
-                            if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) {
-                                R.string.second_factor_email_invalid
-                            } else {
-                                R.string.second_factor_totp_invalid
-                            },
-                        )
-                    } else {
-                        dialog.dismiss()
-                        Sections.success(b.root, getString(R.string.login_success, session.username))
-                        onCompanyChanged(session.companyId)
-                    }
-                }
+                }.start()
             }
         }
         dialog.show()
@@ -2615,7 +2694,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
     }
 
-    private fun onCompanyChanged(companyId: String) {
+    private fun onCompanyChanged(companyId: String, navigateHomeOnCompletion: Boolean = false) {
         companyProfile = null
         companyPhone = null
         (activity as? ShellActivity)?.refreshShellCompanyHeader()
@@ -2623,8 +2702,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             withContext(Dispatchers.IO) {
                 PosDb.switchCatalogScope(requireContext(), companyId)
             }
+            if (!isAdded) return@launch
             loadCompanyProfile()
             render()
+            if (navigateHomeOnCompletion) {
+                (activity as? ShellActivity)?.navigateTo(ShellDestination.HOME)
+            }
         }
     }
 
