@@ -7,6 +7,14 @@ import java.math.BigDecimal
 
 /** Presentation-only formatting for the cached item detail screen. */
 object ItemDetailsPolicy {
+    enum class LocationChangeState { CLEAR, PENDING_SALES, UNAVAILABLE }
+
+    fun locationChangeState(pendingSalesCount: Int?): LocationChangeState = when {
+        pendingSalesCount == null || pendingSalesCount < 0 -> LocationChangeState.UNAVAILABLE
+        pendingSalesCount > 0 -> LocationChangeState.PENDING_SALES
+        else -> LocationChangeState.CLEAR
+    }
+
     fun isCurrentLocationRequest(
         requestCompanyId: String?,
         requestSessionId: String?,

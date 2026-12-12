@@ -428,30 +428,48 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         }
         viewLifecycleOwner.lifecycleScope.launch {
             val pendingCount = withContext(Dispatchers.IO) {
-                PosDb.get(requireContext()).dao().pendingCount()
+                SuspendFallbackPolicy.capture {
+                    PosDb.get(requireContext()).dao().pendingCount()
+                }.getOrNull()
             }
             if (!isAdded || !locationRequestIsCurrent()) return@launch
-            if (pendingCount > 0) {
-                com.google.android.material.snackbar.Snackbar.make(
-                    b.pageBody,
-                    R.string.stock_location_pending_sales,
-                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
-                ).show()
-                return@launch
+            when (ItemDetailsPolicy.locationChangeState(pendingCount)) {
+                ItemDetailsPolicy.LocationChangeState.UNAVAILABLE -> {
+                    showLocationPendingCountRetry(itemId, unit, stockText, valueText, locationText)
+                    return@launch
+                }
+                ItemDetailsPolicy.LocationChangeState.PENDING_SALES -> {
+                    com.google.android.material.snackbar.Snackbar.make(
+                        b.pageBody,
+                        R.string.stock_location_pending_sales,
+                        com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                    ).show()
+                    return@launch
+                }
+                ItemDetailsPolicy.LocationChangeState.CLEAR -> Unit
             }
             val snapshot = withContext(Dispatchers.IO) { PosApi.fetchItemLocationStockSnapshot() }
             if (!isAdded || !locationRequestIsCurrent()) return@launch
-            val hasPendingSales = withContext(Dispatchers.IO) {
-                PosDb.get(requireContext()).dao().pendingCount() > 0
+            val pendingCountAfterFetch = withContext(Dispatchers.IO) {
+                SuspendFallbackPolicy.capture {
+                    PosDb.get(requireContext()).dao().pendingCount()
+                }.getOrNull()
             }
             if (!isAdded || !locationRequestIsCurrent()) return@launch
-            if (hasPendingSales) {
-                com.google.android.material.snackbar.Snackbar.make(
-                    b.pageBody,
-                    R.string.stock_location_pending_sales,
-                    com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
-                ).show()
-                return@launch
+            when (ItemDetailsPolicy.locationChangeState(pendingCountAfterFetch)) {
+                ItemDetailsPolicy.LocationChangeState.UNAVAILABLE -> {
+                    showLocationPendingCountRetry(itemId, unit, stockText, valueText, locationText)
+                    return@launch
+                }
+                ItemDetailsPolicy.LocationChangeState.PENDING_SALES -> {
+                    com.google.android.material.snackbar.Snackbar.make(
+                        b.pageBody,
+                        R.string.stock_location_pending_sales,
+                        com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+                    ).show()
+                    return@launch
+                }
+                ItemDetailsPolicy.LocationChangeState.CLEAR -> Unit
             }
             if (snapshot == null) {
                 com.google.android.material.snackbar.Snackbar.make(
@@ -522,6 +540,22 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         }
+    }
+
+    private fun showLocationPendingCountRetry(
+        itemId: String,
+        unit: String,
+        stockText: TextView,
+        valueText: TextView,
+        locationText: TextView,
+    ) {
+        com.google.android.material.snackbar.Snackbar.make(
+            b.pageBody,
+            R.string.stock_location_unavailable,
+            com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE,
+        ).setAction(R.string.item_details_retry) {
+            showItemLocationPicker(itemId, unit, stockText, valueText, locationText)
+        }.show()
     }
 
     private fun uploadItemPhoto(itemId: String, uri: Uri) {

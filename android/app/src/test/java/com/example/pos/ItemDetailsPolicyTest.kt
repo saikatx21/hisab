@@ -30,4 +30,11 @@ class ItemDetailsPolicyTest {
         assertEquals(false, ItemDetailsPolicy.isCurrentLocationRequest("company-a", null, "company-a", null))
         assertEquals(false, ItemDetailsPolicy.isCurrentLocationRequest(" ", "session-a", " ", "session-a"))
     }
+
+    @Test fun locationChangeRequiresAReadableEmptySalesQueue() {
+        assertEquals(ItemDetailsPolicy.LocationChangeState.CLEAR, ItemDetailsPolicy.locationChangeState(0))
+        assertEquals(ItemDetailsPolicy.LocationChangeState.PENDING_SALES, ItemDetailsPolicy.locationChangeState(1))
+        assertEquals(ItemDetailsPolicy.LocationChangeState.UNAVAILABLE, ItemDetailsPolicy.locationChangeState(null))
+        assertEquals(ItemDetailsPolicy.LocationChangeState.UNAVAILABLE, ItemDetailsPolicy.locationChangeState(-1))
+    }
 }
