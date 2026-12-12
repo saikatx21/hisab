@@ -395,7 +395,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 transactions = transactionState.transactions
                 transactionLoadFailed = transactionState.failed ||
                     (PosApi.signedIn && PosApi.isAdmin && result.salesJson == null && cachedSalesJson == null)
-                parties = result.parties ?: parties
+                val partyState = HomePartyLoadPolicy.resolve(result.parties, parties)
+                parties = partyState.parties
+                partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && partyState.failed
                 val balanceSnapshot = HomePartyBalanceCachePolicy.select(
                     freshCustomers = result.customerBalances,
                     freshSuppliers = result.supplierBalances,
@@ -404,7 +406,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 )
                 balances = balanceSnapshot?.byPartyId.orEmpty()
                 balancesAvailable = balanceSnapshot != null
-                partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.parties == null && parties.isEmpty()
                 val syncSummary = HomeSyncStatusPolicy.fromCounts(
                     pending = result.queue?.first,
                     failed = result.queue?.second,
@@ -434,7 +435,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     previousFailed = transactionLoadFailed,
                     hasCachedSales = cachedSalesJson != null,
                 )
-                partyLoadFailed = parties.isEmpty()
+                val partyState = HomePartyLoadPolicy.resolve<List<PosApi.Party>>(null, parties)
+                parties = partyState.parties
+                partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && partyState.failed
                 val balanceSnapshot = HomePartyBalanceCachePolicy.select(
                     freshCustomers = null,
                     freshSuppliers = null,
@@ -1314,7 +1317,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             )
             return
         }
-        if (partyLoadFailed) {
+        if (partyLoadFailed && parties.isEmpty()) {
             Sections.empty(b.homeActivity, R.drawable.ic_info, getString(R.string.home_parties_unavailable_title), getString(R.string.home_parties_unavailable))
             Sections.row(
                 b.homeActivity,
@@ -1323,6 +1326,14 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 onClick = { loadHomeData() },
             )
             return
+        }
+        if (partyLoadFailed) {
+            Sections.row(
+                b.homeActivity,
+                R.drawable.ic_cloud,
+                getString(R.string.home_parties_unavailable),
+                onClick = { loadHomeData() },
+            )
         }
         val filtered = parties.filter { party ->
             (filter == 0 || (filter == 1 && party.partyType == "customer") || (filter == 2 && party.partyType == "supplier")) &&
