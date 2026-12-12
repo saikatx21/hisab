@@ -1022,7 +1022,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         } else {
                             submit.text = getString(R.string.second_factor_verified)
                             submit.isEnabled = false
-                            status.setText(R.string.login_success, session.username)
+                            status.text = getString(R.string.login_success, session.username)
                             submit.animate().scaleX(1.05f).scaleY(1.05f).setDuration(130).withEndAction {
                                 submit.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
                             }.start()
