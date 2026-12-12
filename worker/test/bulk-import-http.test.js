@@ -556,6 +556,22 @@ test('existing item keeps its app ID, updates supplied master fields, and reconc
   assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='existing-unified'").get().q, 5);
   assert.equal(f.sqlite.prepare("SELECT SUM(cost_remaining_paise) v FROM stock_lots WHERE product_id='existing-unified'").get().v, 40000,
     'sheet value mismatch is reported while FIFO remains authoritative');
+  // Simulate a lost client response: the user repeats the same import after
+  // the first request committed. Reconciliation is quantity-targeted, so this
+  // retry must not post a second stock adjustment.
+  const retryResponse = await f.call('/items/import?reconcile_stock=1', { method: 'POST', csv });
+  const retryBody = await retryResponse.json();
+  assert.equal(retryResponse.status, 201, JSON.stringify(retryBody));
+  assert.equal(retryBody.reconciled, 0);
+  assert.equal(retryBody.unchanged, 1);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM stock_adjustments WHERE product_id='existing-unified'").get().n, 2,
+    'one seed adjustment and one reconciliation remain after retry');
+  assert.equal(f.sqlite.prepare("SELECT SUM(qty_remaining) q FROM stock_lots WHERE product_id='existing-unified'").get().q, 5);
+  assert.equal(
+    f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0)-COALESCE(SUM(credit_paise),0) net FROM voucher_lines').get().net,
+    0,
+    'ledger remains balanced after retry',
+  );
   const master = f.sqlite.prepare("SELECT id, price, purchase_price_paise, category FROM products WHERE id='existing-unified'").get();
   assert.deepEqual(Object.values(master), ['existing-unified', 12000, 8000, 'New Category'],
     'the app ID remains stable while sheet master values are updated');
