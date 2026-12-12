@@ -1,7 +1,7 @@
 ## Current resume card — Android auth, reports, and Stock UI follow-up (2026-12-13)
 
 - Stable release: commit 4c77440 passed GitHub Android verification run 49015633279. Tag v1.1.48 completed signed APK build, GitHub Release, and OTA publish successfully in run 49016280855.
-- A1 auth/report/Stock UI commit `1d73e34` is pushed to `feat/p6-secure-onboarding`. GitHub Android verification run #325 (`49021882148`) failed at `:app:compileReleaseKotlin`: `MaterialButton` was unresolved in `MoreFragment.kt`; added the missing import as the follow-up fix. Re-run CI after push. The current workstation has no Java or Gradle wrapper, so local Android verification is unavailable. These changes are not included in v1.1.48. Preserve unrelated dirty and untracked workspace files.
+- A1 auth/report/Stock UI commit `1d73e34` and missing `MaterialButton` import fix `957623d` are pushed to `feat/p6-secure-onboarding`. GitHub Android verification run #325 (`49021882148`) failed due to the missing import; run #326 (`49023026630`) passed after the fix. Preparing stable release `v1.1.49`; release workflow must complete its signed build, GitHub Release, and OTA publish before claiming it is available. Local workstation has no Java or Gradle wrapper. Preserve unrelated dirty and untracked workspace files.
 
 - Scope update (2026-12-12): user marked F-01, F-02, F-40, F-50, and F-60 Not Needed. `docs/AI_IMPLEMENTATION_AUDIT.md` now records 36 Exists, 25 Partial, 0 Missing, and 5 Not Needed; historical entries below retain their original counts from the time they were recorded.
 
