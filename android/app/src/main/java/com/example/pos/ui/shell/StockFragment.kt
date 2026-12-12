@@ -1763,9 +1763,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         }
                         is PosApi.WriteResult.NotSignedIn ->
                             content.adjustStatus.setText(R.string.adjust_not_signed_in)
-                        is PosApi.WriteResult.NetworkError ->
+                        is PosApi.WriteResult.NetworkError -> {
                             unresolvedAttempt = attempt
                             content.adjustStatus.setText(R.string.adjust_network_uncertain)
+                        }
                         is PosApi.WriteResult.Rejected ->
                             content.adjustStatus.text = getString(R.string.adjust_failed, result.message)
                     }
