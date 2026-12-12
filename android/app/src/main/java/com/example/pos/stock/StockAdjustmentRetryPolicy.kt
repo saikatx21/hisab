@@ -1,5 +1,7 @@
 package com.example.pos.stock
 
+import kotlinx.coroutines.CancellationException
+
 /** Keeps an uncertain stock posting tied to its original idempotency key. */
 internal object StockAdjustmentRetryPolicy {
     data class Request(
@@ -14,6 +16,15 @@ internal object StockAdjustmentRetryPolicy {
     sealed interface Decision {
         data class Ready(val request: Request) : Decision
         data object UnresolvedRequestChanged : Decision
+    }
+
+    /** Capture transport/runtime failures as an uncertain result, never cancellation. */
+    suspend fun <T> capturePosting(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 
     fun resolve(

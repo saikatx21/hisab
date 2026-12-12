@@ -2,7 +2,11 @@ package com.example.pos
 
 import com.example.pos.stock.StockAdjustPolicy
 import com.example.pos.stock.StockAdjustmentRetryPolicy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StockAdjustmentRetryPolicyTest {
@@ -46,5 +50,27 @@ class StockAdjustmentRetryPolicyTest {
             ),
             decision,
         )
+    }
+
+    @Test
+    fun ordinaryPostingExceptionIsRetainedAsAnUncertainFailure() = runBlocking {
+        val failure = IllegalStateException("connection closed after request")
+
+        val result = StockAdjustmentRetryPolicy.capturePosting<String> { throw failure }
+
+        assertSame(failure, result.exceptionOrNull())
+    }
+
+    @Test
+    fun postingCancellationPropagates() = runBlocking {
+        val cancellation = CancellationException("screen stopped")
+        val thrown = try {
+            StockAdjustmentRetryPolicy.capturePosting<String> { throw cancellation }
+            null
+        } catch (error: CancellationException) {
+            error
+        }
+
+        assertTrue(thrown === cancellation)
     }
 }

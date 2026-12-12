@@ -1820,16 +1820,18 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 content.adjustStatus.setText(R.string.adjust_in_progress)
                 postButton.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        PosApi.addStockAdjustment(
-                            attempt.productId,
-                            attempt.direction,
-                            attempt.quantity,
-                            attempt.reason,
-                            attempt.costPaise,
-                            attempt.clientRef,
-                        )
-                    }
+                    val result = StockAdjustmentRetryPolicy.capturePosting {
+                        withContext(Dispatchers.IO) {
+                            PosApi.addStockAdjustment(
+                                attempt.productId,
+                                attempt.direction,
+                                attempt.quantity,
+                                attempt.reason,
+                                attempt.costPaise,
+                                attempt.clientRef,
+                            )
+                        }
+                    }.getOrElse { PosApi.WriteResult.NetworkError }
                     if (!isCurrentStockScope(expectedCompany, expectedSession)) {
                         dialog.dismiss()
                         return@launch
