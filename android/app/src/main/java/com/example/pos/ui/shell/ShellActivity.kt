@@ -65,6 +65,9 @@ class ShellActivity : AppCompatActivity() {
         if (::inactivityLock.isInitialized) {
             inactivityLock.onUnlockResult(result.resultCode)
             if (result.resultCode == RESULT_OK) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    PosApi.refreshSessionAfterDeviceUnlock()
+                }
                 checkForUpdate()
             }
         }

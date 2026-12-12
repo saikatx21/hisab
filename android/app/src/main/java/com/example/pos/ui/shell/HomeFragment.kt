@@ -435,7 +435,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     previousFailed = transactionLoadFailed,
                     hasCachedSales = cachedSalesJson != null,
                 )
-                val partyState = HomePartyLoadPolicy.resolve<List<PosApi.Party>>(null, parties)
+                val partyState = HomePartyLoadPolicy.resolve<PosApi.Party>(null, parties)
                 parties = partyState.parties
                 partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && partyState.failed
                 val balanceSnapshot = HomePartyBalanceCachePolicy.select(
