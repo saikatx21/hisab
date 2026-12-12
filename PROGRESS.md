@@ -1,8 +1,7 @@
 ## Current resume card — Android auth, reports, and Stock UI follow-up (2026-12-13)
 
 - Stable release: commit 4c77440 passed GitHub Android verification run 49015633279. Tag v1.1.48 completed signed APK build, GitHub Release, and OTA publish successfully in run 49016280855.
-- Latest user follow-up: keep approved A1 auth behavior; login is reachable from More → Account → Sign in, and the six-digit/recovery verification appears after password login when 2FA is enabled. Local uncommitted edits in MoreFragment.kt make A1 sign-in, 2FA, setup, and recovery-code views full-window; BooksFragment.kt opens report/detail views full-window; fragment_stock.xml gives the catalogue search more separation and styles Show All as a centered outlined button.
-- These latest UI edits have not been built or committed. The current workstation has no Java or Gradle wrapper executable, so local Android build verification is unavailable. Do not represent these changes as included in v1.1.48 until a CI run on a pushed commit succeeds. Preserve the unrelated dirty and untracked workspace files.
+- A1 auth/report/Stock UI commit `1d73e34` is pushed to `feat/p6-secure-onboarding`. GitHub Android verification run #325 (`49021882148`) failed at `:app:compileReleaseKotlin`: `MaterialButton` was unresolved in `MoreFragment.kt`; added the missing import as the follow-up fix. Re-run CI after push. The current workstation has no Java or Gradle wrapper, so local Android verification is unavailable. These changes are not included in v1.1.48. Preserve unrelated dirty and untracked workspace files.
 
 - Scope update (2026-12-12): user marked F-01, F-02, F-40, F-50, and F-60 Not Needed. `docs/AI_IMPLEMENTATION_AUDIT.md` now records 36 Exists, 25 Partial, 0 Missing, and 5 Not Needed; historical entries below retain their original counts from the time they were recorded.
 

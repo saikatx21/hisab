@@ -53,6 +53,7 @@ import com.example.pos.ui.displayName
 import com.example.pos.ui.serverErrorDisplayName
 import com.example.pos.ui.masterRecordName
 import com.example.pos.ui.titleCaseOnBlur
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.tabs.TabLayout
