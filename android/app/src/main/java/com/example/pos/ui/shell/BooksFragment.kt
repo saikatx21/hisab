@@ -680,20 +680,20 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                     )
                     val scope = PosApi.customerCacheScope
                     activeScope = scope
-                    fun display(body: String, cachedAt: Long, savedSnapshot: Boolean) {
+                    fun display(body: String, cachedAt: Long, savedSnapshot: Boolean): Boolean {
                         val payload = parseReportJson(body)
                         val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
-                        if (report == null) {
-                            showLoadError()
-                            return
-                        }
+                        if (report == null) return false
                         renderReport(report, cachedAt, savedSnapshot)
+                        return true
                     }
                     val cached = if (scope != null) SuspendFallbackPolicy.capture {
                         withContext(Dispatchers.IO) { ReportSnapshotStore.read(context, scope, key) }
                     }.getOrNull() else null
                     if (cached != null && isAdded && scope == PosApi.customerCacheScope && PosApi.isAdmin) {
-                        display(cached.payload, cached.cachedAtMillis, savedSnapshot = true)
+                        if (!display(cached.payload, cached.cachedAtMillis, savedSnapshot = true)) {
+                            showLoadError()
+                        }
                     }
 
                     val body = SuspendFallbackPolicy.capture {
@@ -706,10 +706,15 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                         return@launch
                     }
                     if (body != null) {
-                        if (scope != null) SuspendFallbackPolicy.capture {
-                            withContext(Dispatchers.IO) { ReportSnapshotStore.write(context, scope, key, body) }
+                        if (display(body, System.currentTimeMillis(), savedSnapshot = false)) {
+                            if (scope != null) SuspendFallbackPolicy.capture {
+                                withContext(Dispatchers.IO) { ReportSnapshotStore.write(context, scope, key, body) }
+                            }
+                        } else if (latest != null) {
+                            showSnapshotRefreshError()
+                        } else {
+                            showLoadError()
                         }
-                        display(body, System.currentTimeMillis(), savedSnapshot = false)
                     } else if (cached == null) {
                         showLoadError()
                     } else if (latest != null) {
