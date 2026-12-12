@@ -1041,9 +1041,7 @@ test('a hidden item can be restored', async () => {
   assert.ok(rows.find(r => r.id === item.id), 'restored item should be sellable again');
 });
 
-test('an item holding stock cannot be hidden', async () => {
-  // That stock has a value sitting in the balance sheet; hiding the item would
-  // leave the value with nothing to attribute it to.
+test('an inactive item with stock stays out of the till and keeps its stock value in reports', async () => {
   const item = makeItem();
   await createItem(item);
   await call(`/items/${item.id}/opening-stock`, {
@@ -1051,8 +1049,19 @@ test('an item holding stock cannot be hidden', async () => {
   }, ADMIN);
 
   const res = await call(`/items/${item.id}`, { method: 'DELETE' }, ADMIN);
-  assert.equal(res.status, 409);
-  assert.equal((await res.json()).stock, 5);
+  assert.equal(res.status, 200);
+
+  const tillRows = await (await call('/items')).json();
+  assert.ok(!tillRows.some(row => row.id === item.id), 'inactive item must not be sellable');
+  const adminRows = await (await call('/items?all=1', {}, ADMIN)).json();
+  const inactive = adminRows.find(row => row.id === item.id);
+  assert.equal(inactive.is_active, 0);
+  assert.equal(inactive.stock, 5);
+  assert.equal(inactive.stock_value_paise, 1000);
+  const stockReport = await (await call('/reports/stock', {}, ADMIN)).json();
+  const reportItem = stockReport.items.find(row => row.id === item.id);
+  assert.equal(reportItem.qty, 5);
+  assert.equal(reportItem.value_paise, 1000);
 });
 
 test('the till never sees a hidden item even by direct sale attempt', async () => {

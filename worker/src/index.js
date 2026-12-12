@@ -2424,19 +2424,13 @@ async function updateItem(id, request, env) {
 async function deactivateItem(id, env) {
   const companyId = companyIdFor(env);
   const row = await env.DB.prepare(
-    `SELECT p.id, p.kind, COALESCE(SUM(l.qty_remaining), 0) AS stock
-       FROM products p LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
-      WHERE p.id = ? AND p.company_id = ? GROUP BY p.id`
+    'SELECT id FROM products WHERE id = ? AND company_id = ?'
   ).bind(id, companyId).first();
 
   if (!row) return json({ error: 'unknown item' }, 404);
-  if (row.stock > 0) {
-    return json({
-      error: `cannot deactivate while ${row.stock} in stock — its value is on the balance sheet`,
-      stock: row.stock,
-    }, 409);
-  }
 
+  // Availability controls whether new sales can use this item; it does not
+  // remove its remaining FIFO lots or carrying value from inventory reports.
   await env.DB.prepare('UPDATE products SET is_active = 0 WHERE id = ? AND company_id = ?').bind(id, companyId).run();
   return json({ ok: true, id, deactivated: true });
 }

@@ -577,6 +577,48 @@ test('existing item keeps its app ID, updates supplied master fields, and reconc
     'the app ID remains stable while sheet master values are updated');
 });
 
+test('inactivating a stocked item hides it from sales but preserves its stock value', async t => {
+  const f = fixture(t);
+  const created = await f.call('/items', { method: 'POST', body: {
+    id: 'inactive-stocked-item', name: 'Inactive Stocked Item', kind: 'good', price: 1000,
+    purchase_price_paise: 200, opening_stock_qty: 5, category: 'general', tax_code: '1234',
+  } });
+  assert.equal(created.status, 201, await created.text());
+  const voucherCountBefore = f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n;
+  const ledgerBefore = f.sqlite.prepare(
+    'SELECT COALESCE(SUM(debit_paise),0) debits, COALESCE(SUM(credit_paise),0) credits FROM voucher_lines'
+  ).get();
+
+  const deactivated = await f.call('/items/inactive-stocked-item', { method: 'DELETE' });
+  assert.equal(deactivated.status, 200, await deactivated.text());
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, voucherCountBefore);
+  assert.deepEqual(
+    f.sqlite.prepare('SELECT COALESCE(SUM(debit_paise),0) debits, COALESCE(SUM(credit_paise),0) credits FROM voucher_lines').get(),
+    ledgerBefore,
+    'changing sale availability does not post to the ledger',
+  );
+
+  const directSale = await f.call('/sales', { method: 'POST', body: {
+    client_ref: 'inactive-stocked-direct-sale', source: 'web', total: 1000,
+    items: [{ id: 'inactive-stocked-item', name: 'Inactive Stocked Item', price: 1000, qty: 1 }],
+  } });
+  assert.equal(directSale.status, 400, await directSale.text());
+
+  const tillItems = await (await f.call('/items')).json();
+  assert.ok(!tillItems.some(item => item.id === 'inactive-stocked-item'));
+  const adminItems = await (await f.call('/items?all=1')).json();
+  const item = adminItems.find(row => row.id === 'inactive-stocked-item');
+  assert.equal(item.is_active, 0);
+  assert.equal(item.stock, 5);
+  assert.equal(item.stock_value_paise, 1000);
+
+  const report = await (await f.call('/reports/stock')).json();
+  const reportItem = report.items.find(row => row.id === 'inactive-stocked-item');
+  assert.equal(reportItem.is_active, 0);
+  assert.equal(reportItem.qty, 5);
+  assert.equal(reportItem.value_paise, 1000);
+});
+
 test('single item creation stores template fields and posts its opening stock atomically', async t => {
   const f = fixture(t);
   const res = await f.call('/items', { method: 'POST', body: {
