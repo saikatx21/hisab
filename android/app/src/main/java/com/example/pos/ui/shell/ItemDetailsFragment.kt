@@ -21,6 +21,7 @@ import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.item.ItemDetailsPolicy
+import com.example.pos.item.ItemPhotoCachePolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.item.ItemActivityReportPolicy
 import com.example.pos.item.ItemPartyReportPolicy
@@ -613,9 +614,9 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             }
             when (result) {
                 is PosApi.WriteResult.Ok -> {
-                    val cached = SuspendFallbackPolicy.capture {
+                    val cached = ItemPhotoCachePolicy.cache {
                         cacheUploadedItemPhoto(itemId, appContext, requestIsCurrent)
-                    }.getOrDefault(false)
+                    }
                     if (!isAdded || !requestIsCurrent()) return@launch
                     if (cached) {
                         Sections.success(b.root, getString(R.string.item_image_uploaded))
@@ -646,10 +647,9 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         itemId: String,
         context: Context,
         requestIsCurrent: () -> Boolean,
-    ): Boolean = withContext(Dispatchers.IO) {
-        if (!requestIsCurrent()) return@withContext false
+    ) = withContext(Dispatchers.IO) {
+        if (!requestIsCurrent()) return@withContext
         PosDb.get(context).dao().setProductImageKey(itemId, "items/$itemId")
-        true
     }
 
     private fun showItemPhotoCacheRetry(
@@ -663,9 +663,9 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE,
         ).setAction(R.string.company_users_retry) {
             viewLifecycleOwner.lifecycleScope.launch {
-                val cached = SuspendFallbackPolicy.capture {
+                val cached = ItemPhotoCachePolicy.cache {
                     cacheUploadedItemPhoto(itemId, context, requestIsCurrent)
-                }.getOrDefault(false)
+                }
                 if (!isAdded || !requestIsCurrent()) return@launch
                 if (cached) Sections.success(b.root, getString(R.string.item_image_uploaded))
                 else showItemPhotoCacheRetry(itemId, context, requestIsCurrent)

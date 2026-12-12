@@ -38,6 +38,7 @@ import com.example.pos.stock.StockItemExportPolicy
 import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.stock.StockAdjustmentRetryPolicy
 import com.example.pos.item.ItemCategoryPolicy
+import com.example.pos.item.ItemPhotoCachePolicy
 import com.example.pos.ui.displayName
 import com.example.pos.ui.masterRecordName
 import com.example.pos.ui.titleCaseOnBlur
@@ -1242,24 +1243,46 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val appContext = requireContext().applicationContext
         Snackbar.make(b.root, R.string.item_image_uploading, Snackbar.LENGTH_LONG).show()
         viewLifecycleOwner.lifecycleScope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                ItemPhotoProcessor.downscaleJpeg(appContext.contentResolver, uri)
+            val bytes = try {
+                withContext(Dispatchers.IO) {
+                    ItemPhotoProcessor.downscaleJpeg(appContext.contentResolver, uri)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
             if (!isAdded || !isCurrentStockScope(expectedCompany, expectedSession)) return@launch
             if (bytes == null) {
                 Snackbar.make(b.root, R.string.item_image_upload_failed, Snackbar.LENGTH_LONG).show()
                 return@launch
             }
-            val result = withContext(Dispatchers.IO) { PosApi.uploadItemImage(itemId, bytes) }
+            val result = try {
+                withContext(Dispatchers.IO) { PosApi.uploadItemImage(itemId, bytes) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                PosApi.WriteResult.NetworkError
+            }
             if (!isAdded || !isCurrentStockScope(expectedCompany, expectedSession)) return@launch
             when (result) {
                 is PosApi.WriteResult.Ok -> {
-                    withContext(Dispatchers.IO) {
-                        PosDb.get(appContext).dao().setProductImageKey(itemId, "items/$itemId")
+                    val cached = ItemPhotoCachePolicy.cache {
+                        withContext(Dispatchers.IO) {
+                            if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                                throw CancellationException("Stock company changed")
+                            }
+                            PosDb.get(appContext).dao().setProductImageKey(itemId, "items/$itemId")
+                        }
                     }
+                    if (!isAdded || !isCurrentStockScope(expectedCompany, expectedSession)) return@launch
                     if (isAdded) {
-                        Sections.success(b.root, getString(R.string.item_image_uploaded))
-                        refreshCatalog(showSuccess = false)
+                        if (cached) {
+                            Sections.success(b.root, getString(R.string.item_image_uploaded))
+                            refreshCatalog(showSuccess = false)
+                        } else {
+                            showCreatedItemPhotoCacheRetry(itemId, appContext, expectedCompany, expectedSession)
+                        }
                     }
                 }
                 is PosApi.WriteResult.NotSignedIn ->
@@ -1274,6 +1297,35 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     ).show()
             }
         }
+    }
+
+    private fun showCreatedItemPhotoCacheRetry(
+        itemId: String,
+        context: android.content.Context,
+        expectedCompany: String?,
+        expectedSession: String?,
+    ) {
+        Snackbar.make(b.root, R.string.item_image_cache_failed, Snackbar.LENGTH_INDEFINITE)
+            .setAction(R.string.company_users_retry) {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val cached = ItemPhotoCachePolicy.cache {
+                        withContext(Dispatchers.IO) {
+                            if (!isCurrentStockScope(expectedCompany, expectedSession)) {
+                                throw CancellationException("Stock company changed")
+                            }
+                            PosDb.get(context).dao().setProductImageKey(itemId, "items/$itemId")
+                        }
+                    }
+                    if (!isAdded || !isCurrentStockScope(expectedCompany, expectedSession)) return@launch
+                    if (cached) {
+                        Sections.success(b.root, getString(R.string.item_image_uploaded))
+                        refreshCatalog(showSuccess = false)
+                    } else {
+                        showCreatedItemPhotoCacheRetry(itemId, context, expectedCompany, expectedSession)
+                    }
+                }
+            }
+            .show()
     }
 
     private fun showUnifiedItemImport() {
