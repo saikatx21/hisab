@@ -221,16 +221,22 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
                         if (cached.parties.isNotEmpty()) parties = cached.parties
                         if (cachedSalesJson != null || cachedGstTransactionsJson != null) {
-                            transactions = parseTransactions(
-                                cachedSalesJson,
-                                parseInvoiceBalances(cachedInvoiceBalancesJson),
-                                cachedOpenOrdersJson,
-                                cachedInvoiceBalancesJson,
-                                cachedPurchasesJson,
-                                cachedExpenseTransactionsJson,
-                                cachedOtherIncomeTransactionsJson,
-                                cachedGstTransactionsJson,
+                            val cachedTransactionState = HomeTransactionLoadPolicy.resolve(
+                                parsedTransactions = parseTransactions(
+                                    cachedSalesJson,
+                                    parseInvoiceBalances(cachedInvoiceBalancesJson),
+                                    cachedOpenOrdersJson,
+                                    cachedInvoiceBalancesJson,
+                                    cachedPurchasesJson,
+                                    cachedExpenseTransactionsJson,
+                                    cachedOtherIncomeTransactionsJson,
+                                    cachedGstTransactionsJson,
+                                ),
+                                previousTransactions = transactions,
+                                showFailureOnInvalidPayload = PosApi.signedIn && PosApi.isAdmin && cachedSalesJson != null,
                             )
+                            transactions = cachedTransactionState.transactions
+                            transactionLoadFailed = cachedTransactionState.failed
                         }
                         val cachedBalanceSnapshot = HomePartyBalanceCachePolicy.select(
                             freshCustomers = null,
@@ -371,7 +377,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 val currentInvoiceBalances = result.invoiceBalancesJson ?: cachedInvoiceBalancesJson
                 val currentOpenOrders = result.openOrdersJson ?: cachedOpenOrdersJson
                 val currentGstTransactions = result.gstTransactionsJson ?: cachedGstTransactionsJson
-                transactions = parseTransactions(
+                val parsedTransactions = parseTransactions(
                     result.salesJson ?: cachedSalesJson,
                     parseInvoiceBalances(currentInvoiceBalances),
                     currentOpenOrders,
@@ -381,7 +387,15 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     result.otherIncomeTransactionsJson ?: cachedOtherIncomeTransactionsJson,
                     currentGstTransactions,
                 )
-                transactionLoadFailed = PosApi.signedIn && PosApi.isAdmin && result.salesJson == null && cachedSalesJson == null
+                val transactionState = HomeTransactionLoadPolicy.resolve(
+                    parsedTransactions = parsedTransactions,
+                    previousTransactions = transactions,
+                    showFailureOnInvalidPayload = PosApi.signedIn && PosApi.isAdmin &&
+                        (result.salesJson != null || cachedSalesJson != null),
+                )
+                transactions = transactionState.transactions
+                transactionLoadFailed = transactionState.failed ||
+                    (PosApi.signedIn && PosApi.isAdmin && result.salesJson == null && cachedSalesJson == null)
                 parties = result.parties ?: parties
                 val balanceSnapshot = HomePartyBalanceCachePolicy.select(
                     freshCustomers = result.customerBalances,
@@ -1249,7 +1263,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             )
             return
         }
-        if (transactionLoadFailed) {
+        if (transactionLoadFailed && transactions.isEmpty()) {
             Sections.empty(b.homeActivity, R.drawable.ic_info, getString(R.string.home_activity_unavailable_title), getString(R.string.home_transactions_unavailable))
             Sections.row(
                 b.homeActivity,
@@ -1258,6 +1272,14 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 onClick = { loadHomeData() },
             )
             return
+        }
+        if (transactionLoadFailed) {
+            Sections.row(
+                b.homeActivity,
+                R.drawable.ic_cloud,
+                getString(R.string.home_transactions_unavailable),
+                onClick = { loadHomeData() },
+            )
         }
         val filtered = transactions.asReversed().filter { txn ->
             HomeTransactionActionPolicy.matchesFilter(txn.kind, filter) &&
@@ -1734,10 +1756,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         expenseTransactionsRaw: String? = null,
         otherIncomeTransactionsRaw: String? = null,
         gstTransactionsRaw: String? = null,
-    ): List<Transaction> = runCatching {
+    ): List<Transaction>? = runCatching {
         val docs = JSONObject(raw.orEmpty()).optJSONArray("documents")
-        val sales = docs?.let { documents -> List(documents.length()) { index ->
-            val doc = documents.getJSONObject(index)
+            ?: error("Sales response is missing documents")
+        val sales = List(docs.length()) { index ->
+            val doc = docs.getJSONObject(index)
             val saleRef = doc.optString("sale_ref").takeIf { it.isNotBlank() && it != "null" }
             Transaction(
                 kind = doc.optString("document_type"),
@@ -1754,7 +1777,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 partyId = doc.optInt("party_id").takeIf { !doc.isNull("party_id") && it > 0 },
                 partyName = doc.optString("party_name").takeUnless { it == "null" || it.isBlank() },
             )
-        } } ?: emptyList()
+        }
         val orderRows = runCatching { JSONObject(openOrdersRaw.orEmpty()).optJSONArray("orders") }.getOrNull()
         val orders = orderRows?.let { rows -> List(rows.length()) { index ->
             val row = rows.optJSONObject(index) ?: return@List null
@@ -1926,7 +1949,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }.filterNotNull() } ?: emptyList()
         (sales + orders + purchaseOrders + partyTxnCards + purchaseCards + expenseCards + otherIncomeCards + debitNoteCards)
             .sortedBy { it.businessDate }
-    }.getOrDefault(emptyList())
+    }.getOrNull()
 
     private fun money(paise: Long): String = IndianNumberPolicy.currencyFromPaise(paise)
 
