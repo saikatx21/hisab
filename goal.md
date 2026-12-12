@@ -1,5 +1,7 @@
 # Current Goal — Hisab Android Prompt Implementation
 
+- F-97 Home transaction feeds (2026-12-12): commit `5d5cf14` validates each Home report envelope, retains valid cached feeds per endpoint, avoids overwriting snapshots with malformed payloads, and shows Retry when any source refresh fails; valid empty arrays remain successful. Worker response shapes were checked against `worker/src/reports.js` and `worker/src/index.js`. Android CI run `48954316584` passed unit tests, signed Release assembly, API-token validation, APK signature validation, and artifact upload. Branch artifact only; full audit remains 36 Exists / 29 Partial / 1 Missing, no stable release.
+
 - F-07 Books report refresh recovery (2026-12-12): commit 947730b validates the report before saving a snapshot; an invalid refresh preserves the last valid report and exposes Retry. Android CI run 48952525620 passed unit tests, signed branch APK assembly, API-token/signature checks, and artifact upload. The wider F-07 screen-state audit and 66-feature audit remain active; no stable release was produced.
 
 **Status:** Active — the user resumed this goal on 2026-12-10 and asked to continue at pace.
