@@ -496,7 +496,8 @@
     <string name="adjust_success">Stock Adjusted And Posted To The Ledger.</string>
     <string name="adjust_failed">Could Not Post The Adjustment: %1$s</string>
     <string name="adjust_not_signed_in">Your Session Expired. Sign In Again To Adjust Stock.</string>
-    <string name="adjust_network_error">Network Error. The Adjustment Was Not Posted.</string>
+    <string name="adjust_network_uncertain">Could Not Confirm Whether This Posted. Tap Post Again Without Changing The Details To Safely Check The Same Request.</string>
+    <string name="adjust_retry_unchanged">This Adjustment Has An Unconfirmed Result. Retry With The Original Details Before Starting Another Adjustment.</string>
     <!-- Server reason codes (worker recordStockAdjustment); labels shown to the user. -->
     <string name="adjust_reason_found">Found (Uncounted Stock)</string>
     <string name="adjust_reason_recount_up">Recount — Higher</string>

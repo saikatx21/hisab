@@ -35,6 +35,7 @@ import com.example.pos.stock.StockAdjustPolicy
 import com.example.pos.stock.StockItemExportLoadPolicy
 import com.example.pos.stock.StockItemExportPolicy
 import com.example.pos.stock.StockQuantityPolicy
+import com.example.pos.stock.StockAdjustmentRetryPolicy
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.ui.displayName
 import com.example.pos.ui.masterRecordName
@@ -1653,6 +1654,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val expectedSession = PosApi.customerLookupSessionId
         val content = DialogStockAdjustBinding.inflate(layoutInflater)
         content.adjustItemName.text = masterRecordName(item.name)
+        var unresolvedAttempt: StockAdjustmentRetryPolicy.Request? = null
 
         var direction = StockAdjustPolicy.Direction.IN
         content.adjustIn.isChecked = true
@@ -1698,7 +1700,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             .setNegativeButton(R.string.close, null)
             .create()
         dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val postButton = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
+            postButton.setOnClickListener {
+                if (!postButton.isEnabled) return@setOnClickListener
                 if (!isCurrentStockScope(expectedCompany, expectedSession)) {
                     dialog.dismiss()
                     return@setOnClickListener
@@ -1715,19 +1719,43 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     content.adjustStatus.text = problem
                     return@setOnClickListener
                 }
+                val attempt = when (val decision = StockAdjustmentRetryPolicy.resolve(
+                    pending = unresolvedAttempt,
+                    productId = item.id,
+                    direction = direction,
+                    quantity = qty,
+                    reason = reason,
+                    costPaise = costPaise,
+                    newClientRef = UUID.randomUUID().toString(),
+                )) {
+                    is StockAdjustmentRetryPolicy.Decision.Ready -> decision.request
+                    StockAdjustmentRetryPolicy.Decision.UnresolvedRequestChanged -> {
+                        content.adjustStatus.setText(R.string.adjust_retry_unchanged)
+                        return@setOnClickListener
+                    }
+                }
                 content.adjustStatus.visibility = View.VISIBLE
                 content.adjustStatus.setText(R.string.adjust_in_progress)
-                val clientRef = UUID.randomUUID().toString()
+                postButton.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        PosApi.addStockAdjustment(item.id, direction, qty, reason, costPaise, clientRef)
+                        PosApi.addStockAdjustment(
+                            attempt.productId,
+                            attempt.direction,
+                            attempt.quantity,
+                            attempt.reason,
+                            attempt.costPaise,
+                            attempt.clientRef,
+                        )
                     }
                     if (!isCurrentStockScope(expectedCompany, expectedSession)) {
                         dialog.dismiss()
                         return@launch
                     }
+                    postButton.isEnabled = true
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
+                            unresolvedAttempt = null
                             Sections.success(b.root, getString(R.string.adjust_success))
                             dialog.dismiss()
                             resetCatalogueFilters()
@@ -1736,7 +1764,8 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         is PosApi.WriteResult.NotSignedIn ->
                             content.adjustStatus.setText(R.string.adjust_not_signed_in)
                         is PosApi.WriteResult.NetworkError ->
-                            content.adjustStatus.setText(R.string.adjust_network_error)
+                            unresolvedAttempt = attempt
+                            content.adjustStatus.setText(R.string.adjust_network_uncertain)
                         is PosApi.WriteResult.Rejected ->
                             content.adjustStatus.text = getString(R.string.adjust_failed, result.message)
                     }
