@@ -909,6 +909,22 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         codeFrame.addView(cellRow, FrameLayout.LayoutParams(-1, context.dp(52)))
         codeFrame.addView(codeField, FrameLayout.LayoutParams(-1, context.dp(52)))
+        val successStamp = TextView(context).apply {
+            setText(R.string.second_factor_verified)
+            gravity = android.view.Gravity.CENTER
+            textSize = 17f
+            typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.navi_body_demibold)
+            setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorPrimary, "colorPrimary"))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = context.dp(14).toFloat()
+                setColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorPrimaryContainer, "colorPrimaryContainer"))
+                setStroke(context.dp(1), MaterialColors.getColor(context, com.google.android.material.R.attr.colorPrimary, "colorPrimary"))
+            }
+            visibility = View.GONE
+            contentDescription = getString(R.string.second_factor_verified)
+        }
+        codeFrame.addView(successStamp, FrameLayout.LayoutParams(-1, -1))
         codeField.setTextColor(android.graphics.Color.TRANSPARENT)
         codeField.setHintTextColor(android.graphics.Color.TRANSPARENT)
         codeField.background = null
@@ -961,6 +977,24 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 }
             }
         }
+        fun revealVerificationStamp() {
+            successStamp.visibility = View.VISIBLE
+            successStamp.alpha = 0f
+            successStamp.scaleX = 0.45f
+            successStamp.scaleY = 0.45f
+            successStamp.rotation = -12f
+            successStamp.translationY = context.dp(10).toFloat()
+            successStamp.announceForAccessibility(getString(R.string.second_factor_verified))
+            successStamp.animate()
+                .alpha(1f)
+                .scaleX(1f)
+                .scaleY(1f)
+                .rotation(0f)
+                .translationY(0f)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.35f))
+                .setDuration(460)
+                .start()
+        }
         submit.setOnClickListener {
             val raw = if (recoveryMode) recoveryField.text?.toString()?.trim().orEmpty()
                 else codeField.text?.toString()?.trim().orEmpty()
@@ -1006,11 +1040,37 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     } else {
                         submit.text = getString(R.string.second_factor_verified)
                         submit.isEnabled = false
-                        status.text = getString(R.string.login_success, session.username)
-                        submit.animate().scaleX(1.05f).scaleY(1.05f).setDuration(130).withEndAction {
-                            submit.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
+                        status.visibility = View.GONE
+                        submit.animate().scaleX(1.04f).scaleY(1.04f).setDuration(150).withEndAction {
+                            submit.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
                         }.start()
-                        kotlinx.coroutines.delay(520)
+                        if (recoveryMode) {
+                            recoveryInput.visibility = View.GONE
+                            codeFrame.visibility = View.VISIBLE
+                            cellRow.visibility = View.GONE
+                            revealVerificationStamp()
+                        } else {
+                            val rowCenter = cellRow.width / 2f
+                            codeCells.forEachIndexed { index, cell ->
+                                val convergeBy = rowCenter - (cell.left + cell.width / 2f)
+                                cell.animate()
+                                    .translationX(convergeBy)
+                                    .scaleX(0.18f)
+                                    .scaleY(0.18f)
+                                    .alpha(0f)
+                                    .setStartDelay(index * 42L)
+                                    .setDuration(240)
+                                    .withEndAction {
+                                        if (index == codeCells.lastIndex) {
+                                            cellRow.visibility = View.GONE
+                                            codeField.visibility = View.GONE
+                                            revealVerificationStamp()
+                                        }
+                                    }
+                                    .start()
+                            }
+                        }
+                        kotlinx.coroutines.delay(1_050)
                         if (!isAdded || !dialog.isShowing) return@launch
                         dialog.dismiss()
                         onCompanyChanged(session.companyId, navigateHomeOnCompletion = true)

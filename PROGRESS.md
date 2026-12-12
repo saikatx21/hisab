@@ -1,7 +1,7 @@
 ## Current resume card — Android auth, reports, and Stock UI follow-up (2026-12-13)
 
 - Stable release: commit 4c77440 passed GitHub Android verification run 49015633279. Tag v1.1.48 completed signed APK build, GitHub Release, and OTA publish successfully in run 49016280855.
-- A1 auth/report/Stock UI commit `1d73e34`, compile fix `957623d`, and release version commit `90887b7` are pushed to `feat/p6-secure-onboarding`. Android verification run #326 (`49023026630`) passed. Stable tag `v1.1.49` completed signed APK build, APK validation, GitHub Release publication, and OTA publication successfully in run `49023946644`. APK: `hisab-v1.1.49-release.apk`. Local workstation has no Java or Gradle wrapper. Preserve unrelated dirty and untracked workspace files.
+- A1 auth/report/Stock UI commit `1d73e34`, compile fix `957623d`, and release version commit `90887b7` are pushed to `feat/p6-secure-onboarding`. Android verification run #326 (`49023026630`) passed. Stable tag `v1.1.49` completed signed APK build, APK validation, GitHub Release publication, and OTA publication successfully in run `49023946644`. APK: `hisab-v1.1.49-release.apk`. Current user follow-up centers full-page login and 2FA content and adds a visible OTP convergence + verified-stamp animation; XML and `git diff --check` pass, but Android build is pending CI because Java/Gradle wrapper are unavailable locally. Preserve unrelated dirty and untracked workspace files.
 
 - Scope update (2026-12-12): user marked F-01, F-02, F-40, F-50, and F-60 Not Needed. `docs/AI_IMPLEMENTATION_AUDIT.md` now records 36 Exists, 25 Partial, 0 Missing, and 5 Not Needed; historical entries below retain their original counts from the time they were recorded.
 
