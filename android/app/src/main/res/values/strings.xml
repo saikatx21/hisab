@@ -687,6 +687,7 @@
     <string name="item_image_selected">Photo Selected · It Will Upload When The Item Is Saved</string>
     <string name="item_image_uploading">Preparing And Uploading Item Photo…</string>
     <string name="item_image_uploaded">Item Photo Uploaded</string>
+    <string name="item_image_cache_failed">Photo uploaded, but the local item cache could not be updated.</string>
     <string name="item_image_upload_failed">Could Not Upload Item Photo. Check Permissions And Connection.</string>
     <string name="pos_quantity_shortcut">Qty %1$d×</string>
     <string name="pos_quantity_for_next_item">Quantity For Next Item</string>

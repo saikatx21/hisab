@@ -15,13 +15,22 @@ object ItemDetailsPolicy {
         else -> LocationChangeState.CLEAR
     }
 
-    fun isCurrentLocationRequest(
+    fun isCurrentScopedRequest(
         requestCompanyId: String?,
         requestSessionId: String?,
         currentCompanyId: String?,
         currentSessionId: String?,
     ): Boolean = !requestCompanyId.isNullOrBlank() && requestCompanyId == currentCompanyId &&
         !requestSessionId.isNullOrBlank() && requestSessionId == currentSessionId
+
+    fun isCurrentLocationRequest(
+        requestCompanyId: String?,
+        requestSessionId: String?,
+        currentCompanyId: String?,
+        currentSessionId: String?,
+    ): Boolean = isCurrentScopedRequest(
+        requestCompanyId, requestSessionId, currentCompanyId, currentSessionId,
+    )
 
     fun kindLabel(kind: String): String = if (kind == "service") "Service" else "Goods"
 

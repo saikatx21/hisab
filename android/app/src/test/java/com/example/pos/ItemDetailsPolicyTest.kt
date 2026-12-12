@@ -37,4 +37,11 @@ class ItemDetailsPolicyTest {
         assertEquals(ItemDetailsPolicy.LocationChangeState.UNAVAILABLE, ItemDetailsPolicy.locationChangeState(null))
         assertEquals(ItemDetailsPolicy.LocationChangeState.UNAVAILABLE, ItemDetailsPolicy.locationChangeState(-1))
     }
+
+    @Test fun photoUploadScopeIsInvalidatedByCompanyOrSessionSwitch() {
+        assertEquals(true, ItemDetailsPolicy.isCurrentScopedRequest("company-a", "session-a", "company-a", "session-a"))
+        assertEquals(false, ItemDetailsPolicy.isCurrentScopedRequest("company-a", "session-a", "company-b", "session-b"))
+        assertEquals(false, ItemDetailsPolicy.isCurrentScopedRequest(null, "session-a", null, "session-a"))
+        assertEquals(false, ItemDetailsPolicy.isCurrentScopedRequest("company-a", null, "company-a", null))
+    }
 }

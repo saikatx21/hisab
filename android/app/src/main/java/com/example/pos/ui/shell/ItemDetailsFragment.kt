@@ -2,6 +2,7 @@ package com.example.pos.ui.shell
 
 import android.os.Bundle
 import android.net.Uri
+import android.content.Context
 import android.view.View
 import android.view.Gravity
 import android.widget.LinearLayout
@@ -50,6 +51,8 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
     )
 
     private var imageItemId: String? = null
+    private var imageItemCompanyId: String? = null
+    private var imageItemSessionId: String? = null
     private var editableItemSnapshot: EditableItemSnapshot? = null
     private var liveDetailsLoadGeneration = 0L
     private var stockMovementsLoadGeneration = 0L
@@ -57,7 +60,9 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
     private val selectedDetailLocations = mutableMapOf<String, String?>()
     private val imagePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val id = imageItemId
-        if (uri != null && !id.isNullOrBlank() && isAdded) uploadItemPhoto(id, uri)
+        if (uri != null && !id.isNullOrBlank() && isAdded) {
+            uploadItemPhoto(id, uri, imageItemCompanyId, imageItemSessionId)
+        }
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -235,6 +240,8 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 getString(R.string.item_image_upload_hint),
             ) {
                 imageItemId = args.getString(ARG_ID).orEmpty()
+                imageItemCompanyId = PosApi.currentCompanyId
+                imageItemSessionId = PosApi.currentSessionScopeId
                 imagePicker.launch("image/*")
             }
             Sections.row(manage, R.drawable.ic_nav_stock, getString(R.string.item_edit_action), masterRecordName(name)) {
@@ -558,25 +565,63 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         }.show()
     }
 
-    private fun uploadItemPhoto(itemId: String, uri: Uri) {
+    private fun uploadItemPhoto(
+        itemId: String,
+        uri: Uri,
+        requestCompanyId: String?,
+        requestSessionId: String?,
+    ) {
+        if (!PosApi.signedIn || requestCompanyId.isNullOrBlank() || requestSessionId.isNullOrBlank()) {
+            Toast.makeText(requireContext(), R.string.parties_not_signed_in, Toast.LENGTH_LONG).show()
+            return
+        }
+        val requestIsCurrent = {
+            PosApi.signedIn && ItemDetailsPolicy.isCurrentScopedRequest(
+                requestCompanyId,
+                requestSessionId,
+                PosApi.currentCompanyId,
+                PosApi.currentSessionScopeId,
+            )
+        }
         val appContext = requireContext().applicationContext
         val resolver = appContext.contentResolver
         Toast.makeText(requireContext(), R.string.item_image_uploading, Toast.LENGTH_SHORT).show()
         viewLifecycleOwner.lifecycleScope.launch {
+            if (!isAdded) return@launch
+            if (!requestIsCurrent()) {
+                showItemPhotoScopeChanged()
+                return@launch
+            }
             val bytes = withContext(Dispatchers.IO) { ItemPhotoProcessor.downscaleJpeg(resolver, uri) }
             if (!isAdded) return@launch
+            if (!requestIsCurrent()) {
+                showItemPhotoScopeChanged()
+                return@launch
+            }
             if (bytes == null) {
                 Toast.makeText(requireContext(), R.string.item_image_upload_failed, Toast.LENGTH_LONG).show()
                 return@launch
             }
-            val result = withContext(Dispatchers.IO) { PosApi.uploadItemImage(itemId, bytes) }
+            val result = withContext(Dispatchers.IO) {
+                if (requestIsCurrent()) PosApi.uploadItemImage(itemId, bytes)
+                else PosApi.WriteResult.NotSignedIn
+            }
             if (!isAdded) return@launch
+            if (!requestIsCurrent()) {
+                showItemPhotoScopeChanged()
+                return@launch
+            }
             when (result) {
                 is PosApi.WriteResult.Ok -> {
-                    withContext(Dispatchers.IO) {
-                        PosDb.get(appContext).dao().setProductImageKey(itemId, "items/$itemId")
+                    val cached = SuspendFallbackPolicy.capture {
+                        cacheUploadedItemPhoto(itemId, appContext, requestIsCurrent)
+                    }.getOrDefault(false)
+                    if (!isAdded || !requestIsCurrent()) return@launch
+                    if (cached) {
+                        Sections.success(b.root, getString(R.string.item_image_uploaded))
+                    } else {
+                        showItemPhotoCacheRetry(itemId, appContext, requestIsCurrent)
                     }
-                    if (isAdded) Sections.success(b.root, getString(R.string.item_image_uploaded))
                 }
                 is PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.parties_not_signed_in, Toast.LENGTH_LONG).show()
                 is PosApi.WriteResult.NetworkError -> Toast.makeText(requireContext(), R.string.item_image_upload_failed, Toast.LENGTH_LONG).show()
@@ -587,6 +632,45 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                 ).show()
             }
         }
+    }
+
+    private fun showItemPhotoScopeChanged() {
+        com.google.android.material.snackbar.Snackbar.make(
+            b.pageBody,
+            R.string.stock_scope_changed,
+            com.google.android.material.snackbar.Snackbar.LENGTH_LONG,
+        ).show()
+    }
+
+    private suspend fun cacheUploadedItemPhoto(
+        itemId: String,
+        context: Context,
+        requestIsCurrent: () -> Boolean,
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!requestIsCurrent()) return@withContext false
+        PosDb.get(context).dao().setProductImageKey(itemId, "items/$itemId")
+        true
+    }
+
+    private fun showItemPhotoCacheRetry(
+        itemId: String,
+        context: Context,
+        requestIsCurrent: () -> Boolean,
+    ) {
+        com.google.android.material.snackbar.Snackbar.make(
+            b.pageBody,
+            R.string.item_image_cache_failed,
+            com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE,
+        ).setAction(R.string.company_users_retry) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val cached = SuspendFallbackPolicy.capture {
+                    cacheUploadedItemPhoto(itemId, context, requestIsCurrent)
+                }.getOrDefault(false)
+                if (!isAdded || !requestIsCurrent()) return@launch
+                if (cached) Sections.success(b.root, getString(R.string.item_image_uploaded))
+                else showItemPhotoCacheRetry(itemId, context, requestIsCurrent)
+            }
+        }.show()
     }
 
     /** Bound decode memory and encoded size before the existing R2 upload accepts the photo. */
