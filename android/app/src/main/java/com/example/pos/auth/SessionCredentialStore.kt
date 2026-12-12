@@ -30,6 +30,7 @@ class SessionCredentialStore(context: Context) {
         val role: String,
         val displayName: String,
         val companyId: String,
+        val refreshToken: String? = null,
     )
 
     fun save(session: SavedSession) {
@@ -40,6 +41,7 @@ class SessionCredentialStore(context: Context) {
             session.role,
             session.displayName,
             session.companyId,
+            session.refreshToken.orEmpty(),
         ).joinToString(DELIMITER)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -63,7 +65,7 @@ class SessionCredentialStore(context: Context) {
             cipher.doFinal(Base64.decode(payload, Base64.DEFAULT)),
             StandardCharsets.UTF_8,
         ).split(DELIMITER)
-        if (fields.size != 6) return null
+        if (fields.size !in 6..7) return null
         SavedSession(
             token = fields[0],
             userId = fields[1].toInt(),
@@ -71,6 +73,7 @@ class SessionCredentialStore(context: Context) {
             role = fields[3],
             displayName = fields[4],
             companyId = fields[5],
+            refreshToken = fields.getOrNull(6)?.takeIf(String::isNotBlank),
         )
     }.getOrNull()
 

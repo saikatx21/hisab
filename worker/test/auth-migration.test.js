@@ -18,7 +18,8 @@ const migrations = [
   '0012_service_billing_gating.sql', '0013_service_invoices.sql',
   '0014_service_receipts.sql', '0015_tds_receipts_26as.sql',
   '0016_service_wip.sql', '0017_service_over_time.sql',
-  '0018_auth_users_sessions.sql', '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0018_auth_users_sessions.sql', '0069_auth_session_refresh_tokens.sql',
+  '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
 ];
 
 function applied(t) {
@@ -31,7 +32,7 @@ function applied(t) {
   return sqlite;
 }
 
-test('0018 creates auth_users and auth_sessions with their indexes', t => {
+test('auth schema creates the user and session tables with their indexes', t => {
   const db = applied(t);
   const tables = db.prepare(
     "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('auth_users','auth_sessions')",
@@ -42,8 +43,15 @@ test('0018 creates auth_users and auth_sessions with their indexes', t => {
     "SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_auth_%'",
   ).all().map(r => r.name).sort();
   assert.deepEqual(indexes, [
-    'idx_auth_sessions_expiry', 'idx_auth_sessions_user', 'idx_auth_users_company_username',
+    'idx_auth_sessions_expiry', 'idx_auth_sessions_previous_refresh_token_hash',
+    'idx_auth_sessions_refresh_token_hash', 'idx_auth_sessions_user',
+    'idx_auth_users_company_username',
   ]);
+  const sessionColumns = db.prepare('PRAGMA table_info(auth_sessions)').all().map(row => row.name);
+  assert.ok(sessionColumns.includes('refresh_token_hash'));
+  assert.ok(sessionColumns.includes('refresh_expires_at'));
+  assert.ok(sessionColumns.includes('previous_refresh_token_hash'));
+  assert.ok(sessionColumns.includes('previous_refresh_valid_until'));
 });
 
 test('username is unique per company but reusable across companies', t => {

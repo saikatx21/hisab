@@ -87,6 +87,26 @@ class SessionAuthPolicyTest {
         assertEquals("Boss", s.displayName)
     }
 
+    @Test fun parsesRotatingRefreshCredentialAndBuildsRefreshRequest() {
+        val access = "b".repeat(64)
+        val refresh = "a".repeat(64)
+        val json = """{"token":"${access}","refresh_token":"${refresh}","user":{"id":1,"username":"owner","role":"owner","company_id":"shop-a"}}"""
+        val session = SessionAuthPolicy.parseLogin(json)!!
+        assertEquals(refresh, session.refreshToken)
+        assertEquals(
+            """{"refresh_token":"${refresh}"}""",
+            SessionAuthPolicy.refreshTokenBody(refresh),
+        )
+    }
+
+    @Test fun rejectsMalformedRefreshCredentialAndAcceptsOlderLoginPayloads() {
+        val oldPayload = """{"token":"test-token","user":{"id":1,"username":"owner","role":"owner"}}"""
+        assertNull(SessionAuthPolicy.parseLogin(
+            oldPayload.replace("\"user\"", "\"refresh_token\":\"not-a-token\",\"user\""),
+        ))
+        assertNull(SessionAuthPolicy.parseLogin(oldPayload)?.refreshToken)
+    }
+
     @Test fun returnsNullForAMissingTokenOrUser() {
         assertNull(SessionAuthPolicy.parseLogin("""{"user":{"id":1}}"""))
         assertNull(SessionAuthPolicy.parseLogin("""{"token":"x"}"""))

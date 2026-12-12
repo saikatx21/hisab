@@ -93,7 +93,7 @@ import {
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
 import {
   createUser, createCompanyAndOwner, findCompanyByCode,
-  authenticateLogin, createSession, resolveSession, renewSession, revokeSession,
+  authenticateLogin, createSession, resolveSession, renewSession, rotateSessionRefreshToken, revokeSession,
   linkCompany, listLinkedCompanies, switchCompany,
   verifyPassword, hashPassword, validateUsername, validatePassword, hashSessionToken, ROLES,
   AuthError,
@@ -290,6 +290,7 @@ export default {
          route('/auth/totp/confirm', 'POST', null, () => authTotpConfirm(request, env, auth)) ??
          route('/auth/logout', 'POST', null, () => authLogout(request, env, auth)) ??
          route('/auth/refresh', 'POST', null, () => authRefresh(request, env, auth)) ??
+         publicRoute('/auth/token/refresh', 'POST', () => authTokenRefresh(request, env)) ??
          route('/auth/me', 'GET', null, () => authMe(auth)) ??
          route('/company/users', 'GET', 'admin.all', () => listCompanyUsers(env)) ??
          route('/company/users', 'POST', 'admin.all', () => createCompanyUser(request, env, auth)) ??
@@ -710,7 +711,9 @@ async function authCreateCompany(request, env) {
     });
     return json({
       token: session.token,
+      refresh_token: session.refreshToken,
       expires_at: session.expiresAt,
+      refresh_expires_at: session.refreshExpiresAt,
       company: {
         id: company.id,
         code: company.code,
@@ -769,7 +772,9 @@ async function findPersonLink(db, personId, companyId = null) {
 function sessionPayload(link, session) {
   return {
     token: session.token,
+    refresh_token: session.refreshToken,
     expires_at: session.expiresAt,
+    refresh_expires_at: session.refreshExpiresAt,
     user: {
       id: link.id,
       username: link.username,
@@ -867,7 +872,9 @@ async function authLogin(request, env) {
     });
     return json({
       token: session.token,
+      refresh_token: session.refreshToken,
       expires_at: session.expiresAt,
+      refresh_expires_at: session.refreshExpiresAt,
       user: {
         id: user.id,
         username: user.username,
@@ -1324,7 +1331,9 @@ async function authSignupComplete(request, env) {
 
   return json({
     token: session.token,
+    refresh_token: session.refreshToken,
     expires_at: session.expiresAt,
+    refresh_expires_at: session.refreshExpiresAt,
     person_id: personId,
     email: challenge.email,
     username,
@@ -1356,9 +1365,38 @@ async function authRefresh(request, env, auth) {
     return json({ error: 'a session token is required' }, 401);
   }
   const bearer = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-  const expiresAt = await renewSession(env.DB, bearer);
-  if (!expiresAt) return json({ error: 'session expired or revoked; sign in again' }, 401);
-  return json({ expires_at: expiresAt });
+  const refreshed = await renewSession(env.DB, bearer);
+  if (!refreshed) return json({ error: 'session expired or revoked; sign in again' }, 401);
+  return json({
+    expires_at: refreshed.expiresAt,
+    refresh_token: refreshed.refreshToken,
+    refresh_expires_at: refreshed.refreshExpiresAt,
+  });
+}
+
+/** Exchange a rotating refresh credential for a new access/refresh pair. */
+async function authTokenRefresh(request, env) {
+  let body;
+  try {
+    body = await readJson(request);
+  } catch {
+    return json({ error: 'malformed json' }, 400);
+  }
+  const refreshed = await rotateSessionRefreshToken(env.DB, body?.refresh_token);
+  if (!refreshed) return json({ error: 'refresh token expired or revoked; sign in again' }, 401);
+  return json({
+    token: refreshed.token,
+    refresh_token: refreshed.refreshToken,
+    expires_at: refreshed.expiresAt,
+    refresh_expires_at: refreshed.refreshExpiresAt,
+    user: {
+      id: refreshed.user.id,
+      username: refreshed.user.username,
+      role: refreshed.user.role,
+      display_name: refreshed.user.displayName,
+      company_id: refreshed.user.companyId,
+    },
+  });
 }
 
 /** Return the authenticated identity. Works for session and legacy auth. */
@@ -1603,7 +1641,9 @@ async function authSwitchCompany(request, env, auth) {
     const target = companies.find(c => c.companyId === targetCompanyId);
     return json({
       token: session.token,
+      refresh_token: session.refreshToken,
       expires_at: session.expiresAt,
+      refresh_expires_at: session.refreshExpiresAt,
       user: {
         id: target?.userId ?? null, username: target?.username ?? null, role: target?.role ?? null,
         company_id: targetCompanyId, company_code: target?.companyCode ?? null, company_name: target?.companyName ?? null,

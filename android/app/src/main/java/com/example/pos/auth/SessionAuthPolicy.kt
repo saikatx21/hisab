@@ -30,6 +30,8 @@ object SessionAuthPolicy {
         val displayName: String,
         /** Server-authoritative tenant scope used for local cache isolation. */
         val companyId: String = "default",
+        /** Rotating opaque credential; may be absent on older saved sessions. */
+        val refreshToken: String? = null,
         // Local, non-secret identity: a new login must not reuse a previous picker.
         val lookupId: String = java.util.UUID.randomUUID().toString(),
     )
@@ -75,6 +77,9 @@ object SessionAuthPolicy {
 
     fun totpConfirmBody(code: String): String =
         """{"otp":"${esc(code)}"}"""
+
+    fun refreshTokenBody(refreshToken: String): String =
+        """{"refresh_token":"${esc(refreshToken)}"}"""
 
     /**
      * Parse the 202 challenge from /auth/login. Only the two factors the app
@@ -158,7 +163,11 @@ object SessionAuthPolicy {
         val role = stringField(json, "role") ?: ""
         val displayName = stringField(json, "display_name") ?: ""
         val companyId = stringField(json, "company_id")?.takeIf { it.isNotBlank() } ?: "default"
-        return Session(token, userId, username, role, displayName, companyId)
+        val refreshToken = stringField(json, "refresh_token")
+        if (json.contains("\"refresh_token\"") &&
+            (refreshToken == null || !refreshToken.matches(Regex("^[0-9a-f]{64}$")))
+        ) return null
+        return Session(token, userId, username, role, displayName, companyId, refreshToken)
     }
 
     private fun stringField(json: String, key: String): String? {

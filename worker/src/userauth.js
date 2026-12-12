@@ -170,6 +170,8 @@ export async function hashSessionToken(token) {
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
 const SESSION_TTL_HOURS = 24 * 30;
+const REFRESH_TOKEN_TTL_DAYS = 90;
+const REFRESH_TOKEN_GRACE_SECONDS = 60;
 
 /**
  * Create a user. The FIRST user of a company is forced to 'owner' regardless of
@@ -305,16 +307,21 @@ export async function authenticateLogin(db, { companyId = 'default', username, p
   };
 }
 
-/** Issue a session for a user. Returns the RAW token (shown once) + expiry. */
+/** Issue a session; raw access and refresh tokens are returned only once. */
 export async function createSession(db, { userId, companyId = 'default', ipAddress = null, userAgent = null, nowMs = Date.now(), ttlHours = SESSION_TTL_HOURS }) {
   const token = generateSessionToken();
   const tokenHash = await hashSessionToken(token);
+  const refreshToken = generateSessionToken();
+  const refreshTokenHash = await hashSessionToken(refreshToken);
   const expiresAt = new Date(nowMs + ttlHours * 3600 * 1000).toISOString();
+  const refreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_DAYS * 24 * 3600 * 1000).toISOString();
   await db.prepare(
-    `INSERT INTO auth_sessions (token_hash, user_id, company_id, expires_at, ip_address, user_agent)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-  ).bind(tokenHash, userId, companyId, expiresAt, ipAddress, userAgent).run();
-  return { token, expiresAt };
+    `INSERT INTO auth_sessions
+       (token_hash, user_id, company_id, expires_at, ip_address, user_agent,
+        refresh_token_hash, refresh_expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).bind(tokenHash, userId, companyId, expiresAt, ipAddress, userAgent, refreshTokenHash, refreshExpiresAt).run();
+  return { token, expiresAt, refreshToken, refreshExpiresAt };
 }
 
 /**
@@ -345,15 +352,23 @@ export async function resolveSession(db, token, nowMs = Date.now()) {
   };
 }
 
-/** Extend a still-valid session after the device user unlocks the app. */
+/** Extend a still-valid access session and provision/rotate its refresh token. */
 export async function renewSession(db, token, nowMs = Date.now()) {
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/.test(token)) return null;
   const tokenHash = await hashSessionToken(token);
+  const refreshToken = generateSessionToken();
+  const refreshTokenHash = await hashSessionToken(refreshToken);
   const expiresAt = new Date(nowMs + SESSION_TTL_HOURS * 3600 * 1000).toISOString();
+  const refreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_DAYS * 24 * 3600 * 1000).toISOString();
   const now = new Date(nowMs).toISOString();
+  const previousRefreshValidUntil = new Date(nowMs + REFRESH_TOKEN_GRACE_SECONDS * 1000).toISOString();
   const result = await db.prepare(
     `UPDATE auth_sessions
-        SET expires_at = ?
+        SET expires_at = ?,
+            previous_refresh_token_hash = refresh_token_hash,
+            previous_refresh_valid_until = ?,
+            refresh_token_hash = ?,
+            refresh_expires_at = ?
       WHERE token_hash = ?
         AND revoked_at IS NULL
         AND expires_at > ?
@@ -361,9 +376,65 @@ export async function renewSession(db, token, nowMs = Date.now()) {
           SELECT 1 FROM auth_users u
            WHERE u.id = auth_sessions.user_id AND u.is_active = 1
         )`,
-  ).bind(expiresAt, tokenHash, now).run();
+  ).bind(expiresAt, previousRefreshValidUntil, refreshTokenHash, refreshExpiresAt, tokenHash, now).run();
   const changes = Number(result?.meta?.changes ?? result?.changes ?? 0);
-  return changes === 1 ? expiresAt : null;
+  return changes === 1 ? { expiresAt, refreshToken, refreshExpiresAt } : null;
+}
+
+/** Rotate an access/refresh pair, including after the access token has expired. */
+export async function rotateSessionRefreshToken(db, refreshToken, nowMs = Date.now()) {
+  if (typeof refreshToken !== 'string' || !/^[0-9a-f]{64}$/.test(refreshToken)) return null;
+  const presentedHash = await hashSessionToken(refreshToken);
+  const token = generateSessionToken();
+  const tokenHash = await hashSessionToken(token);
+  const nextRefreshToken = generateSessionToken();
+  const nextRefreshTokenHash = await hashSessionToken(nextRefreshToken);
+  const expiresAt = new Date(nowMs + SESSION_TTL_HOURS * 3600 * 1000).toISOString();
+  const refreshExpiresAt = new Date(nowMs + REFRESH_TOKEN_TTL_DAYS * 24 * 3600 * 1000).toISOString();
+  const now = new Date(nowMs).toISOString();
+  const previousRefreshValidUntil = new Date(nowMs + REFRESH_TOKEN_GRACE_SECONDS * 1000).toISOString();
+  const result = await db.prepare(
+    `UPDATE auth_sessions
+        SET token_hash = ?,
+            expires_at = ?,
+            previous_refresh_token_hash = refresh_token_hash,
+            previous_refresh_valid_until = ?,
+            refresh_token_hash = ?,
+            refresh_expires_at = ?
+      WHERE (refresh_token_hash = ?
+             OR (previous_refresh_token_hash = ? AND previous_refresh_valid_until > ?))
+        AND refresh_expires_at > ?
+        AND revoked_at IS NULL
+        AND EXISTS (
+          SELECT 1 FROM auth_users u
+           WHERE u.id = auth_sessions.user_id AND u.is_active = 1
+        )`,
+  ).bind(
+    tokenHash, expiresAt, previousRefreshValidUntil, nextRefreshTokenHash, refreshExpiresAt,
+    presentedHash, presentedHash, now, now,
+  ).run();
+  const changes = Number(result?.meta?.changes ?? result?.changes ?? 0);
+  if (changes !== 1) return null;
+
+  const user = await db.prepare(
+    `SELECT s.company_id, u.id, u.username, u.role, u.display_name
+       FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id
+      WHERE s.token_hash = ? AND s.refresh_token_hash = ? AND s.revoked_at IS NULL AND u.is_active = 1`,
+  ).bind(tokenHash, nextRefreshTokenHash).first();
+  if (!user) return null;
+  return {
+    token,
+    expiresAt,
+    refreshToken: nextRefreshToken,
+    refreshExpiresAt,
+    user: {
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      displayName: user.display_name ?? '',
+      companyId: user.company_id,
+    },
+  };
 }
 
 /** Revoke a session by its raw token. Idempotent. */

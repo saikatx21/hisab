@@ -77,6 +77,7 @@ object PosApi {
     @Volatile private var sessionToken: String? = null
     @Volatile private var session: com.example.pos.auth.SessionAuthPolicy.Session? = null
     @Volatile private var persistenceContext: Context? = null
+    private val sessionRefreshOperationLock = Any()
 
     /**
      * The last sign-in / two-factor error text the server returned, so the UI can
@@ -144,6 +145,11 @@ object PosApi {
     /** Store an accepted session and its encrypted persisted copy. */
     private fun acceptSession(json: String): com.example.pos.auth.SessionAuthPolicy.Session? {
         val session = com.example.pos.auth.SessionAuthPolicy.parseLogin(json) ?: return null
+        setActiveSession(session)
+        return session
+    }
+
+    private fun setActiveSession(session: SessionAuthPolicy.Session) {
         sessionToken = session.token
         this.session = session
         lastLoginError = null
@@ -156,10 +162,10 @@ object PosApi {
                     role = session.role,
                     displayName = session.displayName,
                     companyId = session.companyId,
+                    refreshToken = session.refreshToken,
                 ),
             )
         }
-        return session
     }
 
     /**
@@ -403,20 +409,7 @@ object PosApi {
             if (!res.isSuccessful) return@use null
             val created = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
             if (created != null) {
-                sessionToken = created.token
-                session = created
-                persistenceContext?.let { context ->
-                    SessionCredentialStore(context).save(
-                        SessionCredentialStore.SavedSession(
-                            token = created.token,
-                            userId = created.userId,
-                            username = created.username,
-                            role = created.role,
-                            displayName = created.displayName,
-                            companyId = created.companyId,
-                        ),
-                    )
-                }
+                setActiveSession(created)
             }
             created
         }
@@ -435,25 +428,65 @@ object PosApi {
             role = saved.role,
             displayName = saved.displayName,
             companyId = saved.companyId,
+            refreshToken = saved.refreshToken,
         )
         sessionToken = restored.token
         session = restored
         lastLoginError = null
     }
 
-    /** Extend the signed-in Worker session after the device credential unlock succeeds. */
+    /** Rotate the session after device unlock, including when its access token expired. */
     fun refreshSessionAfterDeviceUnlock(): Boolean {
-        if (!configured) return false
-        val token = sessionToken ?: return false
-        val req = Request.Builder()
+        return synchronized(sessionRefreshOperationLock) {
+            if (!configured) return@synchronized false
+            val accessToken = sessionToken ?: return@synchronized false
+            val activeSession = session ?: return@synchronized false
+            val refreshToken = activeSession.refreshToken
+                ?: return@synchronized refreshLegacySession(accessToken, activeSession)
+            val request = Request.Builder()
+                .url("$BASE/auth/token/refresh")
+                .header("Content-Type", "application/json")
+                .post(SessionAuthPolicy.refreshTokenBody(refreshToken).toRequestBody(JSON))
+                .build()
+            runCatching {
+                http.newCall(request).execute().use { response ->
+                    if (response.code == 404) {
+                        refreshLegacySession(accessToken, activeSession)
+                    } else {
+                        if (!response.isSuccessful) return@use false
+                        val refreshed = SessionAuthPolicy.parseLogin(response.body?.string().orEmpty())
+                            ?: return@use false
+                        if (refreshed.userId != activeSession.userId ||
+                            refreshed.companyId != activeSession.companyId ||
+                            refreshed.refreshToken == null
+                        ) return@use false
+                        setActiveSession(refreshed.copy(lookupId = activeSession.lookupId))
+                        true
+                    }
+                }
+            }
+                .getOrDefault(false)
+        }
+    }
+
+    /** Upgrade older encrypted sessions by obtaining their first refresh token. */
+    private fun refreshLegacySession(
+        accessToken: String,
+        activeSession: SessionAuthPolicy.Session,
+    ): Boolean {
+        val request = Request.Builder()
             .url("$BASE/auth/refresh")
-            .header("Authorization", "Bearer $token")
+            .header("Authorization", "Bearer $accessToken")
             .post("{}".toRequestBody(JSON))
             .build()
         return runCatching {
-            http.newCall(req).execute().use { response ->
-                response.isSuccessful && JSONObject(response.body?.string().orEmpty())
-                    .optString("expires_at").isNotBlank()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use false
+                val payload = JSONObject(response.body?.string().orEmpty())
+                val refreshToken = payload.optString("refresh_token")
+                if (!refreshToken.matches(Regex("^[0-9a-f]{64}$"))) return@use false
+                setActiveSession(activeSession.copy(refreshToken = refreshToken))
+                true
             }
         }.getOrDefault(false)
     }
@@ -1741,20 +1774,7 @@ object PosApi {
                 if (!res.isSuccessful) return@use null
                 val switched = com.example.pos.auth.SessionAuthPolicy.parseLogin(res.body?.string().orEmpty())
                 if (switched != null) {
-                    sessionToken = switched.token
-                    session = switched
-                    persistenceContext?.let { context ->
-                        SessionCredentialStore(context).save(
-                            SessionCredentialStore.SavedSession(
-                                token = switched.token,
-                                userId = switched.userId,
-                                username = switched.username,
-                                role = switched.role,
-                                displayName = switched.displayName,
-                                companyId = switched.companyId,
-                            ),
-                        )
-                    }
+                    setActiveSession(switched)
                 }
                 switched
             }

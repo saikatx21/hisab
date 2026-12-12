@@ -8,7 +8,8 @@ const ADMIN = 'order-admin-token';
 const migrations = [
   '0001_initial.sql', '0002_foundation.sql', '0003_items_images.sql',
   '0004_refunds.sql', '0005_actor_identity.sql', '0007_sale_payments.sql',
-  '0008_supplier_returns.sql', '0018_auth_users_sessions.sql', '0019_parties.sql',
+  '0008_supplier_returns.sql', '0018_auth_users_sessions.sql',
+  '0069_auth_session_refresh_tokens.sql', '0019_parties.sql',
   '0025_core_catalog_company_scope.sql', '0026_core_financial_company_scope.sql',
   '0046_security.sql', '0053_company_purge_immutable_guard.sql', '0064_business_orders.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));

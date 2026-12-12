@@ -44,6 +44,7 @@ const migrations = [
   '0039_new_ledger_accounts.sql', '0040_locations.sql', '0049_import_template_fields.sql',
   '0037_remove_global_username_unique.sql',
   '0053_company_purge_immutable_guard.sql',
+  '0069_auth_session_refresh_tokens.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
@@ -369,6 +370,12 @@ test('login issues a usable session token; /auth/me reflects the identity', asyn
   assert.equal(meBody.username, 'founder');
   assert.equal(meBody.auth_type, 'session');
   assert.deepEqual(meBody.permissions, ['admin.all']);
+  assert.match(body.refresh_token, /^[0-9a-f]{64}$/);
+  const storedRefreshHash = f.sqlite.prepare(
+    'SELECT refresh_token_hash FROM auth_sessions WHERE user_id = ?',
+  ).get(body.user.id).refresh_token_hash;
+  assert.equal(storedRefreshHash.length, 64);
+  assert.notEqual(storedRefreshHash, body.refresh_token);
 });
 
 test('login sessions remain valid for 30 days of app inactivity', async t => {
@@ -402,6 +409,8 @@ test('device unlock refresh extends a valid session by 30 days without changing 
   const refreshed = await f.call('/auth/refresh', { method: 'POST', token: session.token, body: {} });
   const body = await refreshed.json();
   assert.equal(refreshed.status, 200, JSON.stringify(body));
+  assert.match(body.refresh_token, /^[0-9a-f]{64}$/);
+  assert.ok(Date.parse(body.refresh_expires_at) > now + 89 * 24 * 60 * 60 * 1000);
   const expectedExpiry = Date.parse(body.expires_at);
   assert.ok(expectedExpiry > now + 29 * 24 * 60 * 60 * 1000);
   assert.ok(expectedExpiry <= now + 30 * 24 * 60 * 60 * 1000 + 5_000);
@@ -410,6 +419,71 @@ test('device unlock refresh extends a valid session by 30 days without changing 
     body.expires_at,
   );
   assert.equal((await f.call('/auth/me', { token: session.token })).status, 200);
+});
+
+test('expired access sessions renew with a rotating refresh token after device unlock', async t => {
+  const f = fixture(t);
+  const created = await createCompany(f, {
+    company_code: 'long-idle-shop', legal_name: 'Long Idle Shop',
+    username: 'owner', password: 'hunter2hunter',
+  });
+  const original = await created.json();
+  assert.match(original.refresh_token, /^[0-9a-f]{64}$/);
+  const userId = original.user.id;
+  f.sqlite.prepare('UPDATE auth_sessions SET expires_at = ? WHERE user_id = ?')
+    .run(new Date(Date.now() - 1_000).toISOString(), userId);
+
+  const refreshed = await f.call('/auth/token/refresh', {
+    method: 'POST', body: { refresh_token: original.refresh_token },
+  });
+  const next = await refreshed.json();
+  assert.equal(refreshed.status, 200, JSON.stringify(next));
+  assert.notEqual(next.token, original.token);
+  assert.notEqual(next.refresh_token, original.refresh_token);
+  assert.equal(next.user.id, userId);
+  assert.equal(next.user.company_id, original.user.company_id);
+  assert.equal((await f.call('/auth/me', { token: original.token })).status, 401);
+  assert.equal((await f.call('/auth/me', { token: next.token })).status, 200);
+
+  const afterLostResponse = await f.call('/auth/token/refresh', {
+    method: 'POST', body: { refresh_token: original.refresh_token },
+  });
+  const latest = await afterLostResponse.json();
+  assert.equal(afterLostResponse.status, 200, JSON.stringify(latest));
+  assert.notEqual(latest.refresh_token, next.refresh_token);
+
+  f.sqlite.prepare('UPDATE auth_sessions SET previous_refresh_valid_until = ? WHERE user_id = ?')
+    .run(new Date(Date.now() - 1_000).toISOString(), userId);
+  const replay = await f.call('/auth/token/refresh', {
+    method: 'POST', body: { refresh_token: next.refresh_token },
+  });
+  assert.equal(replay.status, 401);
+});
+
+test('refresh credentials expire and logout revokes refresh access', async t => {
+  const f = fixture(t);
+  const created = await createCompany(f, {
+    company_code: 'refresh-expiry', legal_name: 'Refresh Expiry',
+    username: 'owner', password: 'hunter2hunter',
+  });
+  const session = await created.json();
+  f.sqlite.prepare('UPDATE auth_sessions SET refresh_expires_at = ? WHERE user_id = ?')
+    .run(new Date(Date.now() - 1_000).toISOString(), session.user.id);
+  const expired = await f.call('/auth/token/refresh', {
+    method: 'POST', body: { refresh_token: session.refresh_token },
+  });
+  assert.equal(expired.status, 401);
+
+  const second = await createCompany(f, {
+    company_code: 'refresh-logout', legal_name: 'Refresh Logout',
+    username: 'owner2', password: 'hunter2hunter',
+  });
+  const active = await second.json();
+  assert.equal((await f.call('/auth/logout', { method: 'POST', token: active.token })).status, 200);
+  const revoked = await f.call('/auth/token/refresh', {
+    method: 'POST', body: { refresh_token: active.refresh_token },
+  });
+  assert.equal(revoked.status, 401);
 });
 
 test('device unlock cannot refresh expired, revoked or legacy sessions', async t => {

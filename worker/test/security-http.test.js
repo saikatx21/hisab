@@ -33,6 +33,7 @@ const migrations = [
   '0016_service_wip.sql',
   '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql',
+  '0069_auth_session_refresh_tokens.sql',
   '0024_companies.sql',
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',

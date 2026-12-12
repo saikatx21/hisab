@@ -50,6 +50,7 @@ const migrations = [
   '0009_service_rate_cards.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0018_auth_users_sessions.sql',
+  '0069_auth_session_refresh_tokens.sql',
   '0019_parties.sql',
   '0046_security.sql',
   '0055_party_network_invites.sql',
