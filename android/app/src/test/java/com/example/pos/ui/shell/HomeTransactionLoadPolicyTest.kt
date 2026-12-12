@@ -33,6 +33,36 @@ class HomeTransactionLoadPolicyTest {
     }
 
     @Test
+    fun unexpectedRefreshFailureKeepsInvalidCachedPayloadVisible() {
+        assertTrue(
+            HomeTransactionLoadPolicy.preserveFailureOnReadException(
+                previousFailed = true,
+                hasCachedSales = true,
+            ),
+        )
+    }
+
+    @Test
+    fun unexpectedRefreshFailureWithNoCacheShowsFailure() {
+        assertTrue(
+            HomeTransactionLoadPolicy.preserveFailureOnReadException(
+                previousFailed = false,
+                hasCachedSales = false,
+            ),
+        )
+    }
+
+    @Test
+    fun unexpectedRefreshFailureWithUsableCacheKeepsExistingFallback() {
+        assertFalse(
+            HomeTransactionLoadPolicy.preserveFailureOnReadException(
+                previousFailed = false,
+                hasCachedSales = true,
+            ),
+        )
+    }
+
+    @Test
     fun absentInitialCacheDoesNotShowFailureBeforeNetworkRead() {
         val result = HomeTransactionLoadPolicy.resolve<String>(
             parsedTransactions = null,

@@ -13,4 +13,7 @@ internal object HomeTransactionLoadPolicy {
         showFailureOnInvalidPayload -> Result(previousTransactions, failed = true)
         else -> Result(previousTransactions, failed = false)
     }
+
+    fun preserveFailureOnReadException(previousFailed: Boolean, hasCachedSales: Boolean): Boolean =
+        previousFailed || !hasCachedSales
 }

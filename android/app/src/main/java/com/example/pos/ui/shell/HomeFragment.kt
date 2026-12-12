@@ -248,7 +248,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             balances = it.byPartyId
                             balancesAvailable = true
                         }
-                        transactionLoadFailed = false
                         partyLoadFailed = false
                         renderContent()
                     }
@@ -431,7 +430,10 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 throw error
             } catch (_: Exception) {
                 if (!isAdded || request != loadGeneration || cacheScope != PosApi.customerCacheScope) return@launch
-                transactionLoadFailed = cachedSalesJson == null
+                transactionLoadFailed = HomeTransactionLoadPolicy.preserveFailureOnReadException(
+                    previousFailed = transactionLoadFailed,
+                    hasCachedSales = cachedSalesJson != null,
+                )
                 partyLoadFailed = parties.isEmpty()
                 val balanceSnapshot = HomePartyBalanceCachePolicy.select(
                     freshCustomers = null,
