@@ -31,6 +31,7 @@ import com.example.pos.databinding.FragmentStockBinding
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.stock.StockCatalogRefreshPolicy
+import com.example.pos.stock.BulkItemMutationPolicy
 import com.example.pos.stock.StockAdjustPolicy
 import com.example.pos.stock.StockItemExportLoadPolicy
 import com.example.pos.stock.StockItemExportPolicy
@@ -47,8 +48,6 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1035,21 +1034,27 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             try {
                 // Small batches keep many selected items from taking one full
                 // network round trip each, while avoiding an unbounded request burst.
-                val outcomes = mutableListOf<Pair<String, PosApi.WriteResult>>()
+                val outcomes = mutableListOf<Pair<String, Result<PosApi.WriteResult?>>>()
                 for (batch in ids.chunked(4)) {
                     if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) break
-                    outcomes += coroutineScope {
-                        batch.mapNotNull { id ->
-                            async(Dispatchers.IO) {
-                                if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) return@async null
-                                id to (if (delete) PosApi.deleteItem(id) else PosApi.setItemActive(id, active))
+                    outcomes += BulkItemMutationPolicy.captureEach(batch) { id ->
+                        if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) {
+                            null
+                        } else {
+                            withContext(Dispatchers.IO) {
+                                if (delete) PosApi.deleteItem(id) else PosApi.setItemActive(id, active)
                             }
-                        }.awaitAll().filterNotNull()
+                        }
                     }
                 }
                 if (!isCurrentBulkAvailabilityScope(expectedCompany, expectedSession)) return@launch
-                outcomes.forEach { (id, result) ->
+                outcomes.forEach { (id, outcome) ->
+                    val result = outcome.getOrElse {
+                        if (failure == null) failure = getString(R.string.parties_network_error)
+                        null
+                    }
                     when (result) {
+                        null -> Unit
                         is PosApi.WriteResult.Ok -> { succeeded++; changedIds += id }
                         is PosApi.WriteResult.NotSignedIn -> if (failure == null) failure = getString(R.string.parties_not_signed_in)
                         is PosApi.WriteResult.NetworkError -> if (failure == null) failure = getString(R.string.parties_network_error)
