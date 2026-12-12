@@ -383,8 +383,10 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                     ?.let { ReportSnapshotStore.write(context, cacheScope, expenseTransactionsPath, it) }
                                 otherIncomeRows?.takeIf { hasReportArrays(it, transactionSourceArrays[6]) }
                                     ?.let { ReportSnapshotStore.write(context, cacheScope, otherIncomeTransactionsPath, it) }
-                                customers?.let { ReportSnapshotStore.write(context, cacheScope, customerBalancePath, it) }
-                                suppliers?.let { ReportSnapshotStore.write(context, cacheScope, supplierBalancePath, it) }
+                                customers?.takeIf { parsePartyBalances(it) != null }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, customerBalancePath, it) }
+                                suppliers?.takeIf { parsePartyBalances(it) != null }
+                                    ?.let { ReportSnapshotStore.write(context, cacheScope, supplierBalancePath, it) }
                             }
                         }
                         HomeData(
@@ -463,7 +465,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     (PosApi.signedIn && PosApi.isAdmin && sourceState.refreshFailed)
                 val partyState = HomePartyLoadPolicy.resolve(result.parties, parties)
                 parties = partyState.parties
-                partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && partyState.failed
+                partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && (
+                    partyState.failed || result.customerBalances == null || result.supplierBalances == null
+                )
                 val balanceSnapshot = HomePartyBalanceCachePolicy.select(
                     freshCustomers = result.customerBalances,
                     freshSuppliers = result.supplierBalances,
@@ -549,14 +553,19 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
     private fun parsePartyBalances(raw: String?): Map<Int, Long>? {
         if (raw.isNullOrBlank()) return null
-        val rows = runCatching { JSONObject(raw).optJSONArray("parties") }.getOrNull() ?: return null
-        return buildMap<Int, Long> {
+        return runCatching {
+            val rows = JSONObject(raw).getJSONArray("parties")
+            val parsedRows = ArrayList<HomePartyBalancePayloadPolicy.Row>(rows.length())
             for (index in 0 until rows.length()) {
-                val row = rows.optJSONObject(index) ?: continue
-                val id = row.optInt("id")
-                if (id > 0) put(id, row.optLong("outstanding_paise"))
+                val row = rows.optJSONObject(index) ?: throw IllegalArgumentException("invalid party balance row")
+                val id = HomePartyBalancePayloadPolicy.exactInteger(row.opt("id"))
+                    ?.takeIf { it in 1..Int.MAX_VALUE.toLong() }
+                    ?.toInt()
+                val balance = HomePartyBalancePayloadPolicy.exactInteger(row.opt("outstanding_paise"))
+                parsedRows += HomePartyBalancePayloadPolicy.Row(id, balance)
             }
-        }
+            HomePartyBalancePayloadPolicy.toBalances(parsedRows)
+        }.getOrNull()
     }
 
     private fun partyFromCache(row: CachedPartyEntity) = PosApi.Party(
