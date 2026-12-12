@@ -815,56 +815,52 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             return
         }
         val content = DialogLoginBinding.inflate(layoutInflater)
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.login_title)
-            .setView(content.root)
-            .setPositiveButton(R.string.login_action, null) // set below to keep open on error
-            .setNeutralButton(R.string.login_register_action, null) // set below (register)
-            .setNegativeButton(R.string.close, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val companyCode = content.loginCompanyCode.text?.toString()?.trim().orEmpty()
-                val username = content.loginUsername.text?.toString()?.trim().orEmpty()
-                val password = content.loginPassword.text?.toString().orEmpty()
-                val problem = SessionAuthPolicy.validateCompanyCode(companyCode)
-                    ?: SessionAuthPolicy.validate(username, password)
-                if (problem != null) {
-                    content.loginStatus.visibility = View.VISIBLE
-                    content.loginStatus.text = problem
-                    return@setOnClickListener
-                }
+        val dialog = android.app.Dialog(requireContext()).apply {
+            setContentView(content.root)
+            setCancelable(true)
+        }
+        content.loginSubmit.setOnClickListener {
+            val companyCode = content.loginCompanyCode.text?.toString()?.trim().orEmpty()
+            val username = content.loginUsername.text?.toString()?.trim().orEmpty()
+            val password = content.loginPassword.text?.toString().orEmpty()
+            val problem = SessionAuthPolicy.validateCompanyCode(companyCode)
+                ?: SessionAuthPolicy.validate(username, password)
+            if (problem != null) {
                 content.loginStatus.visibility = View.VISIBLE
-                content.loginStatus.setText(R.string.login_in_progress)
-                viewLifecycleOwner.lifecycleScope.launch {
-                    when (val result = withContext(Dispatchers.IO) {
-                        PosApi.login(companyCode, username, password)
-                    }) {
-                        is PosApi.LoginResult.SignedIn -> {
-                            Sections.success(b.root, getString(R.string.login_success, result.session.username))
-                            dialog.dismiss()
-                            onCompanyChanged(result.session.companyId, navigateHomeOnCompletion = true)
-                        }
-                        is PosApi.LoginResult.Challenge -> {
-                            dialog.dismiss()
-                            showSecondFactor(result)
-                        }
-                        PosApi.LoginResult.Failed -> {
-                            val message = PosApi.lastLoginError?.let(::serverErrorDisplayName)
-                                ?: getString(R.string.login_failed)
-                            content.loginStatus.setText(message)
-                        }
+                content.loginStatus.text = problem
+                return@setOnClickListener
+            }
+            content.loginSubmit.isEnabled = false
+            content.loginStatus.visibility = View.VISIBLE
+            content.loginStatus.setText(R.string.login_in_progress)
+            viewLifecycleOwner.lifecycleScope.launch {
+                when (val result = withContext(Dispatchers.IO) {
+                    PosApi.login(companyCode, username, password)
+                }) {
+                    is PosApi.LoginResult.SignedIn -> {
+                        Sections.success(b.root, getString(R.string.login_success, result.session.username))
+                        dialog.dismiss()
+                        onCompanyChanged(result.session.companyId, navigateHomeOnCompletion = true)
+                    }
+                    is PosApi.LoginResult.Challenge -> {
+                        dialog.dismiss()
+                        showSecondFactor(result)
+                    }
+                    PosApi.LoginResult.Failed -> {
+                        val message = PosApi.lastLoginError?.let(::serverErrorDisplayName)
+                            ?: getString(R.string.login_failed)
+                        content.loginStatus.setText(message)
+                        content.loginSubmit.isEnabled = true
                     }
                 }
             }
-            // Company creation has a separate form because the server requires a
-            // legal name and returns the first owner session immediately.
-            dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                dialog.dismiss()
-                showSignupChoice()
-            }
         }
-        dialog.show()
+        // Company creation remains the existing, separate signup flow.
+        content.loginRegister.setOnClickListener {
+            dialog.dismiss()
+            showSignupChoice()
+        }
+        showAuthScreen(dialog)
     }
 
     /**
@@ -873,13 +869,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
      */
     private fun showSecondFactor(challenge: PosApi.LoginResult.Challenge) {
         val context = requireContext()
+        val binding = com.example.pos.databinding.ScreenSecondFactorBinding.inflate(layoutInflater)
         var current = challenge
         var recoveryMode = false
+        val codeFrame = binding.secondFactorCodeFrame
         val codeField = TextInputEditText(context).apply {
-            hint = getString(
-                if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_hint
-                else R.string.second_factor_totp_hint,
-            )
+            hint = getString(R.string.second_factor_totp_hint)
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(6))
             isSingleLine = true
@@ -890,6 +885,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             TextView(context).apply {
                 gravity = android.view.Gravity.CENTER
                 textSize = 20f
+                typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.navi_body_demibold)
                 setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, "colorOnSurface"))
                 contentDescription = getString(R.string.second_factor_hint)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -910,10 +906,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             codeCells.forEach { addView(it) }
             contentDescription = getString(R.string.second_factor_hint)
         }
-        val codeFrame = FrameLayout(context).apply {
-            addView(cellRow, FrameLayout.LayoutParams(-1, context.dp(52)))
-            addView(codeField, FrameLayout.LayoutParams(-1, context.dp(52)))
-        }
+        codeFrame.addView(cellRow, FrameLayout.LayoutParams(-1, context.dp(52)))
+        codeFrame.addView(codeField, FrameLayout.LayoutParams(-1, context.dp(52)))
         codeField.setTextColor(android.graphics.Color.TRANSPARENT)
         codeField.setHintTextColor(android.graphics.Color.TRANSPARENT)
         codeField.background = null
@@ -921,48 +915,34 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val digits = editable?.toString().orEmpty().filter(Char::isDigit).take(6)
             codeCells.forEachIndexed { index, cell -> cell.text = digits.getOrNull(index)?.toString().orEmpty() }
         }
-        val recoveryInput = TextInputLayout(context).apply { hint = getString(R.string.second_factor_recovery_hint) }
-        val recoveryField = TextInputEditText(context).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-            filters = arrayOf(InputFilter.LengthFilter(48))
-            isSingleLine = true
+        val recoveryInput = binding.secondFactorRecoveryLayout
+        val recoveryField = binding.secondFactorRecoveryField
+        val modeButton = binding.secondFactorMode
+        val status = binding.secondFactorStatus
+        val submit = binding.secondFactorSubmit
+        val dialog = android.app.Dialog(context).apply {
+            setContentView(binding.root)
+            setCancelable(true)
         }
-        recoveryInput.addView(recoveryField)
-        recoveryInput.visibility = View.GONE
-        val modeButton = TextView(context).apply {
-            setText(R.string.second_factor_use_recovery)
-            setTextColor(MaterialColors.getColor(context, com.google.android.material.R.attr.colorPrimary, "colorPrimary"))
-            setPadding(context.dp(4), context.dp(10), context.dp(4), context.dp(10))
-            isClickable = true
-            isFocusable = true
+        if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) {
+            binding.secondFactorCodeLabel.setText(R.string.second_factor_email_hint)
+        } else {
+            binding.secondFactorEmailAction.visibility = View.VISIBLE
         }
-        val status = securityStatus(context)
-        val body = dialogSecurityTile(
-            context,
-            getString(R.string.second_factor_tile_heading),
-            getString(R.string.second_factor_tile_description),
-            codeFrame,
-            recoveryInput,
-            modeButton,
-            status,
-        )
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.second_factor_title)
-            .setView(body)
-            .setPositiveButton(R.string.login_action, null)
-            .setNegativeButton(R.string.close, null)
-            .create()
+        binding.secondFactorBack.setOnClickListener { dialog.dismiss() }
         modeButton.setOnClickListener {
             recoveryMode = !recoveryMode
             codeFrame.visibility = if (recoveryMode) View.GONE else View.VISIBLE
             recoveryInput.visibility = if (recoveryMode) View.VISIBLE else View.GONE
+            binding.secondFactorCodeLabel.visibility = if (recoveryMode) View.GONE else View.VISIBLE
+            binding.secondFactorCodeHelp.visibility = if (recoveryMode) View.GONE else View.VISIBLE
             codeField.text?.clear()
             recoveryField.text?.clear()
             modeButton.setText(if (recoveryMode) R.string.second_factor_use_code else R.string.second_factor_use_recovery)
             if (recoveryMode) recoveryField.requestFocus() else codeField.requestFocus()
         }
         if (challenge.factor == SessionAuthPolicy.LoginFactor.TOTP) {
-            dialog.setButton(android.app.AlertDialog.BUTTON_NEUTRAL, getString(R.string.second_factor_email_action)) { _, _ ->
+            binding.secondFactorEmailAction.setOnClickListener {
                 viewLifecycleOwner.lifecycleScope.launch {
                     val next = withContext(Dispatchers.IO) { PosApi.requestEmailCode(current.challengeId) }
                     if (next != null) {
@@ -970,72 +950,74 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             next, SessionAuthPolicy.LoginFactor.EMAIL, listOf("email_otp"),
                         )
                         codeField.text?.clear()
-                        codeField.hint = getString(R.string.second_factor_email_hint)
+                        binding.secondFactorCodeLabel.setText(R.string.second_factor_email_hint)
+                        status.visibility = View.VISIBLE
                         status.setText(R.string.second_factor_email_sent)
                     } else {
+                        status.visibility = View.VISIBLE
                         status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.login_failed))
                     }
                 }
             }
         }
-        dialog.setOnShowListener {
-            val submit = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE)
-            submit.setOnClickListener {
-                val raw = if (recoveryMode) recoveryField.text?.toString()?.trim().orEmpty()
-                    else codeField.text?.toString()?.trim().orEmpty()
-                val sixDigit = if (recoveryMode) null else SessionAuthPolicy.verificationCode(raw)
-                if ((!recoveryMode && sixDigit == null) || (recoveryMode && raw.isBlank())) {
-                    status.setText(
-                        if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_invalid
-                        else R.string.second_factor_totp_invalid,
-                    )
-                    if (!recoveryMode) codeCells.forEachIndexed { index, cell ->
-                        cell.animate().setStartDelay(index * 45L).rotation(-7f).translationY(context.dp(7).toFloat())
-                            .setDuration(105).withEndAction {
-                                cell.animate().rotation(0f).translationY(0f).setStartDelay(0).setDuration(130).start()
-                            }.start()
-                    }
-                    return@setOnClickListener
+        submit.setOnClickListener {
+            val raw = if (recoveryMode) recoveryField.text?.toString()?.trim().orEmpty()
+                else codeField.text?.toString()?.trim().orEmpty()
+            val sixDigit = if (recoveryMode) null else SessionAuthPolicy.verificationCode(raw)
+            if ((!recoveryMode && sixDigit == null) || (recoveryMode && raw.isBlank())) {
+                status.visibility = View.VISIBLE
+                status.setText(
+                    if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_invalid
+                    else R.string.second_factor_totp_invalid,
+                )
+                if (!recoveryMode) codeCells.forEachIndexed { index, cell ->
+                    cell.animate().setStartDelay(index * 45L).rotation(-7f).translationY(context.dp(7).toFloat())
+                        .setDuration(105).withEndAction {
+                            cell.animate().rotation(0f).translationY(0f).setStartDelay(0).setDuration(130).start()
+                        }.start()
                 }
-                submit.isEnabled = false
-                status.setText(R.string.login_in_progress)
-                val animating = if (recoveryMode) recoveryInput else codeFrame
-                animating.animate().scaleX(0.82f).scaleY(0.88f).setDuration(150).withEndAction {
-                    viewLifecycleOwner.lifecycleScope.launch {
-                        val session = withContext(Dispatchers.IO) {
-                            if (sixDigit != null) PosApi.verifyLogin(current.challengeId, sixDigit)
-                            else PosApi.verifyRecovery(current.challengeId, raw)
-                        }
-                        if (session == null) {
-                            animating.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
-                            submit.isEnabled = true
-                            status.setText(
-                                if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_invalid
-                                else R.string.second_factor_totp_invalid,
-                            )
-                            if (!recoveryMode) codeCells.forEachIndexed { index, cell ->
-                                cell.animate().setStartDelay(index * 45L).rotation(-7f).translationY(context.dp(7).toFloat())
-                                    .setDuration(105).withEndAction {
-                                        cell.animate().rotation(0f).translationY(0f).setStartDelay(0).setDuration(130).start()
-                                    }.start()
-                            }
-                        } else {
-                            submit.text = getString(R.string.second_factor_verified)
-                            submit.isEnabled = false
-                            status.text = getString(R.string.login_success, session.username)
-                            submit.animate().scaleX(1.05f).scaleY(1.05f).setDuration(130).withEndAction {
-                                submit.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
-                            }.start()
-                            kotlinx.coroutines.delay(520)
-                            if (!isAdded) return@launch
-                            dialog.dismiss()
-                            onCompanyChanged(session.companyId, navigateHomeOnCompletion = true)
-                        }
-                    }
-                }.start()
+                return@setOnClickListener
             }
+            submit.isEnabled = false
+            status.visibility = View.VISIBLE
+            status.setText(R.string.login_in_progress)
+            val animating = if (recoveryMode) recoveryInput else codeFrame
+            animating.animate().scaleX(0.82f).scaleY(0.88f).setDuration(150).withEndAction {
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val session = withContext(Dispatchers.IO) {
+                        if (sixDigit != null) PosApi.verifyLogin(current.challengeId, sixDigit)
+                        else PosApi.verifyRecovery(current.challengeId, raw)
+                    }
+                    if (!isAdded || !dialog.isShowing) return@launch
+                    if (session == null) {
+                        animating.animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+                        submit.isEnabled = true
+                        status.setText(
+                            if (current.factor == SessionAuthPolicy.LoginFactor.EMAIL) R.string.second_factor_email_invalid
+                            else R.string.second_factor_totp_invalid,
+                        )
+                        if (!recoveryMode) codeCells.forEachIndexed { index, cell ->
+                            cell.animate().setStartDelay(index * 45L).rotation(-7f).translationY(context.dp(7).toFloat())
+                                .setDuration(105).withEndAction {
+                                    cell.animate().rotation(0f).translationY(0f).setStartDelay(0).setDuration(130).start()
+                                }.start()
+                        }
+                    } else {
+                        submit.text = getString(R.string.second_factor_verified)
+                        submit.isEnabled = false
+                        status.text = getString(R.string.login_success, session.username)
+                        submit.animate().scaleX(1.05f).scaleY(1.05f).setDuration(130).withEndAction {
+                            submit.animate().scaleX(1f).scaleY(1f).setDuration(130).start()
+                        }.start()
+                        kotlinx.coroutines.delay(520)
+                        if (!isAdded || !dialog.isShowing) return@launch
+                        dialog.dismiss()
+                        onCompanyChanged(session.companyId, navigateHomeOnCompletion = true)
+                    }
+                }
+            }.start()
         }
-        dialog.show()
+        showAuthScreen(dialog)
     }
 
     /** Enroll an authenticator app; the recovery codes are shown exactly once. */
@@ -1045,10 +1027,19 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val password = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             minHeight = context.dp(52)
+            typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.navi_body_regular)
         }
         input.addView(password)
-        val body = dialogSecurityTile(
+        val status = securityStatus(context).apply { visibility = View.GONE }
+        val continueButton = MaterialButton(context).apply {
+            setText(R.string.auth_continue)
+            isAllCaps = false
+            minHeight = context.dp(54)
+        }
+        val close = authLink(context, R.string.close)
+        val page = authPage(
             context,
+            getString(R.string.auth_protect_eyebrow),
             getString(R.string.two_factor_setup_tile_heading),
             getString(R.string.two_factor_tile_description),
             TextView(context).apply {
@@ -1056,32 +1047,40 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setTextAppearance(R.style.TextAppearance_Hisab_Body)
             },
             input,
+            status,
+            continueButton,
+            close,
         )
-        MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.two_factor_title)
-            .setView(body)
-            .setPositiveButton(R.string.login_action) { dialog, _ ->
-                // Read the field before the dialog closes. The request runs on
-                // Dispatchers.IO after Android detaches the dialog's view tree.
-                val enteredPassword = password.text?.toString().orEmpty()
-                dialog.dismiss()
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val enrollment = withContext(Dispatchers.IO) {
-                        PosApi.startTotp(enteredPassword)
-                    }
-                    if (enrollment.enrollment == null) {
-                        Toast.makeText(
-                            requireContext(),
-                            enrollment.error ?: getString(R.string.login_failed),
-                            Toast.LENGTH_LONG,
-                        ).show()
-                    } else {
-                        showTotpConfirm(enrollment.enrollment)
-                    }
+        val dialog = android.app.Dialog(context).apply {
+            setContentView(page)
+            setCancelable(true)
+        }
+        close.setOnClickListener { dialog.dismiss() }
+        continueButton.setOnClickListener {
+            val enteredPassword = password.text?.toString().orEmpty()
+            if (enteredPassword.isBlank()) {
+                input.error = getString(R.string.login_password_hint)
+                return@setOnClickListener
+            }
+            input.error = null
+            continueButton.isEnabled = false
+            status.visibility = View.VISIBLE
+            status.setText(R.string.login_in_progress)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val enrollment = withContext(Dispatchers.IO) {
+                    PosApi.startTotp(enteredPassword)
+                }
+                if (!isAdded || !dialog.isShowing) return@launch
+                if (enrollment.enrollment == null) {
+                    status.text = enrollment.error ?: getString(R.string.login_failed)
+                    continueButton.isEnabled = true
+                } else {
+                    dialog.dismiss()
+                    showTotpConfirm(enrollment.enrollment)
                 }
             }
-            .setNegativeButton(R.string.close, null)
-            .show()
+        }
+        showAuthScreen(dialog)
     }
 
     private fun showTotpConfirm(enrollment: PosApi.TotpEnrollment) {
@@ -1090,6 +1089,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val field = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             filters = arrayOf(InputFilter.LengthFilter(6))
+            typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.navi_body_regular)
         }
         input.addView(field)
         val status = securityStatus(context)
@@ -1100,64 +1100,86 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setPadding(context.dp(12), context.dp(12), context.dp(12), context.dp(12))
             background = context.getDrawable(R.drawable.panel_background)
         }
-        val body = dialogSecurityTile(
+        val continueButton = MaterialButton(context).apply {
+            setText(R.string.auth_confirm_continue)
+            isAllCaps = false
+            minHeight = context.dp(54)
+        }
+        val close = authLink(context, R.string.close)
+        val page = authPage(
             context,
+            getString(R.string.auth_protect_eyebrow),
             getString(R.string.two_factor_confirm_tile_heading),
             getString(R.string.two_factor_secret_caption),
             secret,
             input,
             status,
+            continueButton,
+            close,
         )
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.two_factor_title)
-            .setView(body)
-            .setPositiveButton(R.string.login_action, null)
-            .setNegativeButton(R.string.close, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val code = SessionAuthPolicy.verificationCode(field.text?.toString().orEmpty())
-                if (code == null) {
-                    status.setText(R.string.second_factor_totp_invalid)
-                    return@setOnClickListener
-                }
-                status.setText(R.string.login_in_progress)
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val codes = withContext(Dispatchers.IO) { PosApi.confirmTotp(code) }
-                    if (codes == null) {
-                        status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.second_factor_totp_invalid))
-                    } else {
-                        dialog.dismiss()
-                        val recoveryContext = requireContext()
-                        val recoveryCodes = TextView(recoveryContext).apply {
-                            text = codes.joinToString("\n")
-                            typeface = android.graphics.Typeface.MONOSPACE
-                            textSize = 15f
-                            setTextColor(recoveryContext.getColor(R.color.color_text_primary))
-                            setTextIsSelectable(true)
-                            setPadding(recoveryContext.dp(12), recoveryContext.dp(14),
-                                recoveryContext.dp(12), recoveryContext.dp(14))
-                            background = recoveryContext.getDrawable(R.drawable.panel_background)
-                        }
-                        val recoveryDialog = MaterialAlertDialogBuilder(recoveryContext)
-                            .setTitle(R.string.two_factor_recovery_title)
-                            .setView(dialogSecurityTile(
-                                recoveryContext,
-                                getString(R.string.two_factor_recovery_tile_heading),
-                                getString(R.string.two_factor_recovery_tile_description),
-                                recoveryCodes,
-                            ))
-                            .setPositiveButton(R.string.close, null)
-                            .create()
-                        recoveryDialog.setOnDismissListener {
-                            view?.let { Sections.success(it, getString(R.string.two_factor_enabled)) }
-                        }
-                        recoveryDialog.show()
-                    }
+        val dialog = android.app.Dialog(context).apply {
+            setContentView(page)
+            setCancelable(true)
+        }
+        close.setOnClickListener { dialog.dismiss() }
+        continueButton.setOnClickListener {
+            val code = SessionAuthPolicy.verificationCode(field.text?.toString().orEmpty())
+            if (code == null) {
+                status.visibility = View.VISIBLE
+                status.setText(R.string.second_factor_totp_invalid)
+                return@setOnClickListener
+            }
+            continueButton.isEnabled = false
+            status.visibility = View.VISIBLE
+            status.setText(R.string.login_in_progress)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val codes = withContext(Dispatchers.IO) { PosApi.confirmTotp(code) }
+                if (!isAdded || !dialog.isShowing) return@launch
+                if (codes == null) {
+                    status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.second_factor_totp_invalid))
+                    continueButton.isEnabled = true
+                } else {
+                    dialog.dismiss()
+                    showTotpRecovery(codes)
                 }
             }
         }
-        dialog.show()
+        showAuthScreen(dialog)
+    }
+
+    private fun showTotpRecovery(codes: List<String>) {
+        val context = requireContext()
+        val recoveryCodes = TextView(context).apply {
+            text = codes.joinToString("\n")
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 16f
+            setTextColor(context.getColor(R.color.color_text_primary))
+            setTextIsSelectable(true)
+            setPadding(context.dp(16), context.dp(16), context.dp(16), context.dp(16))
+            background = context.getDrawable(R.drawable.panel_background)
+        }
+        val close = MaterialButton(context).apply {
+            setText(R.string.close)
+            isAllCaps = false
+            minHeight = context.dp(54)
+        }
+        val page = authPage(
+            context,
+            getString(R.string.auth_recovery_eyebrow),
+            getString(R.string.two_factor_recovery_title),
+            getString(R.string.two_factor_recovery_tile_description),
+            recoveryCodes,
+            close,
+        )
+        val dialog = android.app.Dialog(context).apply {
+            setContentView(page)
+            setCancelable(true)
+            setOnDismissListener {
+                view?.let { Sections.success(it, getString(R.string.two_factor_enabled)) }
+            }
+        }
+        close.setOnClickListener { dialog.dismiss() }
+        showAuthScreen(dialog)
     }
 
     private fun dialogSecurityTile(
@@ -2549,6 +2571,151 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     private fun displayNameForRole(role: String): String = displayName(role)
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** Shared full-page A1 frame for authenticator enrollment and recovery. */
+    private fun authPage(
+        context: android.content.Context,
+        eyebrow: String,
+        title: String,
+        description: String,
+        vararg content: View,
+    ): View {
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            isFillViewport = true
+            setBackgroundColor(context.getColor(R.color.color_surface_base))
+            isVerticalScrollBarEnabled = false
+        }
+        val page = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(context.dp(24), context.dp(28), context.dp(24), context.dp(28))
+        }
+        val brand = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        val brandMark = com.google.android.material.card.MaterialCardView(context).apply {
+            radius = context.dp(14).toFloat()
+            cardElevation = 0f
+            setCardBackgroundColor(
+                com.google.android.material.color.MaterialColors.getColor(
+                    context,
+                    com.google.android.material.R.attr.colorPrimaryContainer,
+                    "colorPrimaryContainer",
+                ),
+            )
+            strokeWidth = 0
+            addView(TextView(context).apply {
+                text = "H"
+                gravity = android.view.Gravity.CENTER
+                textSize = 21f
+                typeface = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.navi_body_demibold)
+                setTextColor(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        context,
+                        com.google.android.material.R.attr.colorOnPrimaryContainer,
+                        "colorOnPrimaryContainer",
+                    ),
+                )
+            }, FrameLayout.LayoutParams(context.dp(44), context.dp(44)))
+        }
+        brand.addView(brandMark, LinearLayout.LayoutParams(context.dp(44), context.dp(44)))
+        brand.addView(TextView(context).apply {
+            text = "Hisab"
+            setTextAppearance(R.style.TextAppearance_Hisab_Title)
+            textSize = 20f
+            setPadding(context.dp(10), 0, 0, 0)
+        })
+        page.addView(brand)
+        page.addView(TextView(context).apply {
+            text = eyebrow
+            setTextAppearance(R.style.TextAppearance_Hisab_Overline)
+            setTextColor(
+                com.google.android.material.color.MaterialColors.getColor(
+                    context,
+                    com.google.android.material.R.attr.colorPrimary,
+                    "colorPrimary",
+                ),
+            )
+            setPadding(0, context.dp(34), 0, 0)
+        })
+        page.addView(TextView(context).apply {
+            text = title
+            setTextAppearance(R.style.TextAppearance_Hisab_PageTitle)
+            textSize = 30f
+            setPadding(0, context.dp(8), 0, 0)
+        })
+        page.addView(TextView(context).apply {
+            text = description
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setTextColor(
+                com.google.android.material.color.MaterialColors.getColor(
+                    context,
+                    com.google.android.material.R.attr.colorOnSurfaceVariant,
+                    "colorOnSurfaceVariant",
+                ),
+            )
+            setPadding(0, context.dp(8), 0, 0)
+        })
+        content.forEach { child ->
+            page.addView(child, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = context.dp(18) })
+        }
+        scroll.addView(page)
+        return scroll
+    }
+
+    private fun authLink(context: android.content.Context, label: Int): TextView = TextView(context).apply {
+        setText(label)
+        setTextAppearance(R.style.TextAppearance_Hisab_Label)
+        setTextColor(
+            com.google.android.material.color.MaterialColors.getColor(
+                context,
+                com.google.android.material.R.attr.colorPrimary,
+                "colorPrimary",
+            ),
+        )
+        gravity = android.view.Gravity.CENTER
+        minHeight = context.dp(48)
+        isClickable = true
+        isFocusable = true
+    }
+
+    /** The approved A1 auth screens use a full, theme-aware app surface. */
+    private fun showAuthScreen(dialog: android.app.Dialog) {
+        dialog.show()
+        val surface = com.google.android.material.color.MaterialColors.getColor(
+            requireContext(),
+            com.google.android.material.R.attr.colorSurface,
+            "colorSurface",
+        )
+        dialog.window?.apply {
+            setLayout(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            val authScroll = decorView.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0) as? ViewGroup
+            val authPage = authScroll?.getChildAt(0)
+            if (authPage != null) {
+                val pageParams = authPage.layoutParams
+                pageParams.width = minOf(dp(420), resources.displayMetrics.widthPixels)
+                if (pageParams is FrameLayout.LayoutParams) {
+                    pageParams.gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+                }
+                authPage.layoutParams = pageParams
+            }
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(surface))
+            setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            decorView.alpha = 0f
+            decorView.translationY = dp(10).toFloat()
+            decorView.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(260)
+                .start()
+        }
+    }
 
     private fun showDeleteCompanyDialog() {
         if (!PosApi.signedIn || PosApi.currentRole != "owner") {

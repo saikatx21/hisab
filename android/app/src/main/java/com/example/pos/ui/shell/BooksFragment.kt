@@ -304,7 +304,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         }
 
         refresh.setOnRefreshListener { load() }
-        dialog.show()
+        showReportWindow(dialog)
         load()
     }
 
@@ -449,7 +449,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
         }
 
         refresh.setOnRefreshListener { load() }
-        dialog.show()
+        showReportWindow(dialog)
         load()
     }
 
@@ -504,6 +504,23 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    /** Open report content on a full-size, scrollable themed window. */
+    private fun showReportWindow(dialog: android.app.Dialog) {
+        dialog.show()
+        val surface = com.google.android.material.color.MaterialColors.getColor(
+            requireContext(),
+            com.google.android.material.R.attr.colorSurface,
+            "colorSurface",
+        )
+        dialog.window?.apply {
+            setLayout(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(surface))
+        }
+    }
 
     fun openReportFromShortcut(kind: BookReportKind) {
         openReport(kind, partyId = null)
@@ -856,7 +873,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             .setNegativeButton(R.string.close, null)
             .create()
         dismissReport = { dialog.dismiss() }
-        dialog.show()
+        showReportWindow(dialog)
         if (kind == BookReportKind.LOAN_SUMMARY || kind == BookReportKind.FIXED_ASSET_REGISTER) {
             chips.visibility = View.GONE
             load(null)
