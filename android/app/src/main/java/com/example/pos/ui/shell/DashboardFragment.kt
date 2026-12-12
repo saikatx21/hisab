@@ -112,13 +112,17 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 }
             }.getOrNull()
             val cachedRows = cached?.first.orEmpty()
-            val cachedPayloads = cachedRows.mapValues { (_, row) -> row?.payload?.toObject() }
+            val cachedPayloads = cachedRows.mapValues { (path, row) ->
+                row?.payload?.toValidatedObject(path)
+            }
             if (cachedPayloads.values.any { it != null } && isAdded && scope == PosApi.customerCacheScope) {
                 render(
                     dashboardData(paths, cachedPayloads, cached?.second),
                     range,
                     asOf,
-                    cachedRows.values.mapNotNull { it?.cachedAtMillis }.maxOrNull(),
+                    paths.mapNotNull { path ->
+                        cachedRows[path]?.cachedAtMillis.takeIf { cachedPayloads[path] != null }
+                    }.maxOrNull(),
                     fromCache = true,
                 )
             }
@@ -146,7 +150,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             val refreshedAt = SuspendFallbackPolicy.capture {
                 withContext(Dispatchers.IO) {
                     paths.mapNotNull { path ->
-                        PosDb.get(appContext).dao().reportSnapshot(scope, path)?.cachedAtMillis
+                        PosDb.get(appContext).dao().reportSnapshot(scope, path)?.let { snapshot ->
+                            snapshot.cachedAtMillis.takeIf { snapshot.payload.toValidatedObject(path) != null }
+                        }
                     }.maxOrNull()
                 }
             }.getOrNull()
@@ -187,8 +193,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         if (scope != PosApi.customerCacheScope || !PosApi.signedIn || !PosApi.isAdmin) return null
         val body = PosApi.fetchReport(path) ?: return null
         if (scope != PosApi.customerCacheScope) return null
+        val payload = body.toValidatedObject(path) ?: return null
         SuspendFallbackPolicy.capture { ReportSnapshotStore.write(context, scope, path, body) }
-        return body.toObject()
+        return payload
     }
 
     private fun dashboardData(
@@ -249,7 +256,38 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         )
     }
 
-    private fun String.toObject(): JSONObject? = runCatching { JSONObject(this) }.getOrNull()
+    private fun String.toValidatedObject(path: String): JSONObject? = runCatching {
+        JSONObject(this).also { payload ->
+            val basePath = path.substringBefore('?')
+            val contractIsValid = DashboardReportPayloadPolicy.isValid(path, payload.toDashboardMap())
+            val reportSemanticsAreValid = when (basePath) {
+                "/reports/order-transactions" -> openSaleOrderSnapshot(payload) != null
+                "/reports/party-invoice-balances" -> openSalesInvoiceSnapshot(payload) != null
+                else -> true
+            }
+            if (!contractIsValid || !reportSemanticsAreValid) {
+                throw IllegalArgumentException("invalid dashboard report payload")
+            }
+        }
+    }.getOrNull()
+
+    private fun JSONObject.toDashboardMap(): Map<String, Any?> = buildMap {
+        val keys = keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            put(key, opt(key).toDashboardValue())
+        }
+    }
+
+    private fun Any?.toDashboardValue(): Any? {
+        val value = this ?: return null
+        if (value === JSONObject.NULL) return null
+        return when (value) {
+            is JSONObject -> value.toDashboardMap()
+            is JSONArray -> (0 until value.length()).map { value.opt(it).toDashboardValue() }
+            else -> value
+        }
+    }
 
     private fun render(
         data: DashboardData,
