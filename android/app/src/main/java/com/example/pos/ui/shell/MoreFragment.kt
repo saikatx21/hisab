@@ -3691,7 +3691,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         builder.show()
     }
 
-    fun openHomeTransactionShortcut(action: AddTransactionMenuPolicy.Action) {
+    internal fun openHomeTransactionShortcut(action: AddTransactionMenuPolicy.Action) {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
         when (action) {
             AddTransactionMenuPolicy.Action.SALE_ORDER -> showOrderCreation("sale")
@@ -3886,7 +3886,6 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     error.text = getString(R.string.purchase_invalid_line)
                     return@setOnClickListener
                 }
-                dialog.dismiss()
                 lines += PurchaseInvoiceLineDraft(product.id, product.name, qty, taxable)
                 val totalFits = runCatching {
                     lines.fold(0L) { total, line -> Math.addExact(total, line.taxablePaise) }
@@ -3894,8 +3893,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 if (!totalFits) {
                     lines.removeAt(lines.lastIndex)
                     Toast.makeText(requireContext(), R.string.purchase_total_too_large, Toast.LENGTH_LONG).show()
-                    return@setOnShowListener
+                    return@setOnClickListener
                 }
+                dialog.dismiss()
                 reviewPurchaseInvoice(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
             }
         }
@@ -5439,8 +5439,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             valueViews["state_of_supply"]?.text = current?.printPlaceOfSupplyEnabled?.let { if (it) "On" else "Off" } ?: "—"
             valueViews["eway_bill_number"]?.text = current?.ewayBillNumberEnabled?.let { if (it) "On" else "Off" } ?: "—"
             rows.values.forEach { row ->
-                val behavior = row.tag as? TransactionSettingsCatalog.Behavior
-                val available = PosApi.isAdmin && option.statusLabel == null && when (behavior) {
+                val option = row.tag as? TransactionSettingsCatalog.Option
+                val behavior = option?.behavior
+                val available = PosApi.isAdmin && option?.statusLabel == null && when (behavior) {
                     TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> true
                     TransactionSettingsCatalog.Behavior.PRICE_MODE,
                     TransactionSettingsCatalog.Behavior.ROUND_OFF,
@@ -5582,7 +5583,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 if (key != null) valueViews[key] = value
                 if (option.behavior != TransactionSettingsCatalog.Behavior.UNAVAILABLE) {
                     rows["${category.name}_$index"] = row
-                    row.tag = option.behavior
+                    row.tag = option
                     row.isClickable = true
                     row.isFocusable = true
                     row.setOnClickListener {
