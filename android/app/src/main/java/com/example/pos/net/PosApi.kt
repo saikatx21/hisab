@@ -120,6 +120,14 @@ object PosApi {
     /** Server-authoritative company scope for the current account. */
     val currentCompanyId: String? get() = session?.companyId
 
+    @Volatile private var cachedShop: Shop? = null
+    @Volatile private var cachedShopScope: Pair<String?, String?>? = null
+
+    /** Company/session-scoped settings for synchronous UI affordance updates. */
+    fun cachedShopForCurrentScope(): Shop? = cachedShop.takeIf {
+        cachedShopScope == (currentCompanyId to currentSessionScopeId)
+    }
+
     /** Non-credential scope for a picker/selection; never persisted as authentication. */
     val customerLookupSessionId: String?
         get() = session?.takeIf { signedIn && SessionAuthPolicy.canReadCustomers(it.role) }?.lookupId
@@ -753,6 +761,7 @@ object PosApi {
      * network blip must not silently change how prices are read.
      */
     fun fetchShop(): Shop? {
+        val requestedScope = currentCompanyId to currentSessionScopeId
         val req = Request.Builder().url("$BASE/shop").auth().build()
         return http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@use null
@@ -764,7 +773,29 @@ object PosApi {
                 billFormat = o.optString("bill_format", "58mm"),
                 legalName = o.optString("legal_name", ""),
                 companyCode = o.optStringOrNull("company_code"),
-            )
+                displayPurchasePrice = o.optBoolean("display_purchase_price", true),
+                barcodeScanningEnabled = o.optBoolean("barcode_scanning_enabled", true),
+                printTimeOnInvoices = o.optBoolean("print_time_on_invoices", true),
+                billFooter = o.optString("bill_footer", ""),
+                billFooterEnabled = o.optBoolean("bill_footer_enabled", true),
+                cashSaleDefault = o.optBoolean("cash_sale_default", true),
+                invoicePreviewEnabled = o.optBoolean("invoice_preview_enabled", false),
+                printPartyNameOnInvoices = o.optBoolean("print_party_name_on_invoices", true),
+                addTimeOnTransactions = o.optBoolean("add_time_on_transactions", false),
+                showLastFiveSalePrices = o.optBoolean("show_last_five_sale_prices", false),
+                shareTransactionAs = o.optString("share_transaction_as", "html"),
+                paymentTermsEnabled = o.optBoolean("payment_terms_enabled", false),
+                customerPoDetailsEnabled = o.optBoolean("customer_po_details_enabled", false),
+                additionalDetailsEnabled = o.optBoolean("additional_details_enabled", false),
+                transportationDetailsEnabled = o.optBoolean("transportation_details_enabled", false),
+                ewayBillNumberEnabled = o.optBoolean("eway_bill_number_enabled", false),
+                printPlaceOfSupplyEnabled = o.optBoolean("print_place_of_supply_enabled", true),
+            ).also { shop ->
+                if (requestedScope == (currentCompanyId to currentSessionScopeId)) {
+                    cachedShop = shop
+                    cachedShopScope = requestedScope
+                }
+            }
         }
     }
 
@@ -781,6 +812,110 @@ object PosApi {
         return runCatching {
             http.newCall(req).execute().use { res ->
                 if (res.isSuccessful) WriteResult.Ok
+                else {
+                    val message = runCatching {
+                        JSONObject(res.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("")
+                    WriteResult.Rejected(res.code, message.ifBlank { "server error ${res.code}" })
+                }
+            }
+        }.getOrDefault(WriteResult.NetworkError)
+    }
+
+    /** Update the existing company price-mode and invoice round-off preferences. */
+    fun updateTransactionCalculationSettings(
+        priceMode: String? = null,
+        roundOffEnabled: Boolean? = null,
+        displayPurchasePrice: Boolean? = null,
+        barcodeScanningEnabled: Boolean? = null,
+        printTimeOnInvoices: Boolean? = null,
+        billFooterEnabled: Boolean? = null,
+        billFooter: String? = null,
+        cashSaleDefault: Boolean? = null,
+        invoicePreviewEnabled: Boolean? = null,
+        printPartyNameOnInvoices: Boolean? = null,
+        addTimeOnTransactions: Boolean? = null,
+        showLastFiveSalePrices: Boolean? = null,
+        shareTransactionAs: String? = null,
+        paymentTermsEnabled: Boolean? = null,
+        customerPoDetailsEnabled: Boolean? = null,
+        additionalDetailsEnabled: Boolean? = null,
+        transportationDetailsEnabled: Boolean? = null,
+        printPlaceOfSupplyEnabled: Boolean? = null,
+        ewayBillNumberEnabled: Boolean? = null,
+    ): WriteResult {
+        val token = sessionToken ?: return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (priceMode != null && priceMode !in setOf("inclusive", "exclusive")) {
+            return WriteResult.Rejected(400, "Price mode is invalid")
+        }
+        if (priceMode == null && roundOffEnabled == null && displayPurchasePrice == null &&
+            barcodeScanningEnabled == null && printTimeOnInvoices == null &&
+            billFooterEnabled == null && billFooter == null && cashSaleDefault == null &&
+            invoicePreviewEnabled == null && printPartyNameOnInvoices == null &&
+            addTimeOnTransactions == null && showLastFiveSalePrices == null && shareTransactionAs == null &&
+            paymentTermsEnabled == null && customerPoDetailsEnabled == null && additionalDetailsEnabled == null &&
+            transportationDetailsEnabled == null && printPlaceOfSupplyEnabled == null &&
+            ewayBillNumberEnabled == null
+        ) {
+            return WriteResult.Rejected(400, "No transaction setting was provided")
+        }
+        val body = JSONObject().apply {
+            priceMode?.let { put("price_mode", it) }
+            roundOffEnabled?.let { put("round_off_enabled", it) }
+            displayPurchasePrice?.let { put("display_purchase_price", it) }
+            barcodeScanningEnabled?.let { put("barcode_scanning_enabled", it) }
+            printTimeOnInvoices?.let { put("print_time_on_invoices", it) }
+            billFooterEnabled?.let { put("bill_footer_enabled", it) }
+            billFooter?.let { put("bill_footer", it) }
+            cashSaleDefault?.let { put("cash_sale_default", it) }
+            invoicePreviewEnabled?.let { put("invoice_preview_enabled", it) }
+            printPartyNameOnInvoices?.let { put("print_party_name_on_invoices", it) }
+            addTimeOnTransactions?.let { put("add_time_on_transactions", it) }
+            showLastFiveSalePrices?.let { put("show_last_five_sale_prices", it) }
+            shareTransactionAs?.let { put("share_transaction_as", it) }
+            paymentTermsEnabled?.let { put("payment_terms_enabled", it) }
+            customerPoDetailsEnabled?.let { put("customer_po_details_enabled", it) }
+            additionalDetailsEnabled?.let { put("additional_details_enabled", it) }
+            transportationDetailsEnabled?.let { put("transportation_details_enabled", it) }
+            printPlaceOfSupplyEnabled?.let { put("print_place_of_supply_enabled", it) }
+            ewayBillNumberEnabled?.let { put("eway_bill_number_enabled", it) }
+        }.toString()
+        val req = Request.Builder()
+            .url("$BASE/settings")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .put(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                if (res.isSuccessful) {
+                    val scope = currentCompanyId to currentSessionScopeId
+                    cachedShop?.takeIf { cachedShopScope == scope }?.let { current ->
+                        cachedShop = current.copy(
+                            priceMode = priceMode ?: current.priceMode,
+                            roundOff = roundOffEnabled ?: current.roundOff,
+                            displayPurchasePrice = displayPurchasePrice ?: current.displayPurchasePrice,
+                            barcodeScanningEnabled = barcodeScanningEnabled ?: current.barcodeScanningEnabled,
+                            printTimeOnInvoices = printTimeOnInvoices ?: current.printTimeOnInvoices,
+                            billFooterEnabled = billFooterEnabled ?: current.billFooterEnabled,
+                            billFooter = billFooter ?: current.billFooter,
+                            cashSaleDefault = cashSaleDefault ?: current.cashSaleDefault,
+                            invoicePreviewEnabled = invoicePreviewEnabled ?: current.invoicePreviewEnabled,
+                            printPartyNameOnInvoices = printPartyNameOnInvoices ?: current.printPartyNameOnInvoices,
+                            addTimeOnTransactions = addTimeOnTransactions ?: current.addTimeOnTransactions,
+                            showLastFiveSalePrices = showLastFiveSalePrices ?: current.showLastFiveSalePrices,
+                            shareTransactionAs = shareTransactionAs ?: current.shareTransactionAs,
+                            paymentTermsEnabled = paymentTermsEnabled ?: current.paymentTermsEnabled,
+                            customerPoDetailsEnabled = customerPoDetailsEnabled ?: current.customerPoDetailsEnabled,
+                            additionalDetailsEnabled = additionalDetailsEnabled ?: current.additionalDetailsEnabled,
+                            transportationDetailsEnabled = transportationDetailsEnabled ?: current.transportationDetailsEnabled,
+                            printPlaceOfSupplyEnabled = printPlaceOfSupplyEnabled ?: current.printPlaceOfSupplyEnabled,
+                            ewayBillNumberEnabled = ewayBillNumberEnabled ?: current.ewayBillNumberEnabled,
+                        )
+                    }
+                    WriteResult.Ok
+                }
                 else {
                     val message = runCatching {
                         JSONObject(res.body?.string().orEmpty()).optString("error", "")
@@ -894,7 +1029,52 @@ object PosApi {
         val registration: String = "regular",
         val legalName: String = "",
         val companyCode: String? = null,
+        val displayPurchasePrice: Boolean = true,
+        val barcodeScanningEnabled: Boolean = true,
+        val printTimeOnInvoices: Boolean = true,
+        val billFooter: String = "",
+        val billFooterEnabled: Boolean = true,
+        val cashSaleDefault: Boolean = true,
+        val invoicePreviewEnabled: Boolean = false,
+        val printPartyNameOnInvoices: Boolean = true,
+        val addTimeOnTransactions: Boolean = false,
+        val showLastFiveSalePrices: Boolean = false,
+        val shareTransactionAs: String = "html",
+        val paymentTermsEnabled: Boolean = false,
+        val customerPoDetailsEnabled: Boolean = false,
+        val additionalDetailsEnabled: Boolean = false,
+        val transportationDetailsEnabled: Boolean = false,
+        val ewayBillNumberEnabled: Boolean = false,
+        val printPlaceOfSupplyEnabled: Boolean = true,
     )
+
+    data class RecentItemSalePrice(
+        val soldAt: String,
+        val invoiceNo: String?,
+        val quantity: String,
+        val pricePaise: Long,
+    )
+
+    fun fetchRecentItemSalePrices(itemId: String): List<RecentItemSalePrice>? {
+        val request = Request.Builder()
+            .url("$BASE/items/${java.net.URLEncoder.encode(itemId, "UTF-8")}/recent-sales")
+            .auth().build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rows = JSONObject(response.body?.string().orEmpty()).optJSONArray("recent_sales") ?: JSONArray()
+                List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    RecentItemSalePrice(
+                        soldAt = row.optString("sold_at", ""),
+                        invoiceNo = row.optString("invoice_no").takeUnless { it.isBlank() || it == "null" },
+                        quantity = row.optString("qty", "0"),
+                        pricePaise = row.optLong("price_paise"),
+                    )
+                }
+            }
+        }.getOrNull()
+    }
 
     data class CompanyProfile(val companyId: String, val legalName: String, val companyCode: String?)
 
@@ -1042,6 +1222,14 @@ object PosApi {
         val subtotalPaise: Long,
     )
 
+    data class PurchaseLineInput(
+        val productId: String,
+        val quantity: Int,
+        val taxablePaise: Long,
+    )
+
+    data class PurchaseReturnLineInput(val purchaseLineId: Int, val quantity: Int)
+
     fun fetchBusinessOrders(limit: Int = 100): List<BusinessOrderRecord>? {
         val body = fetchReport("/reports/order-transactions?limit=${limit.coerceIn(1, 500)}&offset=0") ?: return null
         return runCatching {
@@ -1131,6 +1319,81 @@ object PosApi {
             })
             .apply { draft.deliveryDate?.let { put("delivery_date", it) } }
         return sessionPost("/orders", body.toString())
+    }
+
+    /** Post an idempotent supplier purchase through the Worker inventory and ledger transaction. */
+    fun recordPurchase(
+        partyId: Int,
+        supplierName: String,
+        supplierGstin: String?,
+        supplierInvoiceNo: String?,
+        supplierState: String,
+        businessDate: String,
+        paymentMode: String,
+        lines: List<PurchaseLineInput>,
+        clientRef: String,
+    ): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (partyId <= 0 || lines.isEmpty() || lines.size > 200 || clientRef.isBlank() || clientRef.length > 255) {
+            return WriteResult.Rejected(400, "Purchase details are invalid")
+        }
+        if (paymentMode !in setOf("cash", "bank", "upi", "card", "credit")) {
+            return WriteResult.Rejected(400, "Purchase payment mode is invalid")
+        }
+        if (lines.any { it.productId.isBlank() || it.quantity <= 0 || it.taxablePaise <= 0L }) {
+            return WriteResult.Rejected(400, "Purchase item details are invalid")
+        }
+        val body = JSONObject()
+            .put("client_ref", clientRef)
+            .put("party_id", partyId)
+            .put("supplier_name", supplierName)
+            .put("supplier_gstin", supplierGstin)
+            .put("supplier_inv_no", supplierInvoiceNo)
+            .put("supplier_state", supplierState)
+            .put("business_date", businessDate)
+            .put("payment_mode", paymentMode)
+            .put("lines", JSONArray().apply {
+                lines.forEach { line ->
+                    put(JSONObject()
+                        .put("product_id", line.productId)
+                        .put("qty", line.quantity)
+                        .put("taxable_paise", line.taxablePaise))
+                }
+            })
+        return sessionPost("/purchases", body.toString())
+    }
+
+    fun fetchReturnablePurchases(): String? = fetchReport("/purchases/returnable")
+
+    /** Post a linked supplier debit note; the Worker restores tax and removes FIFO stock. */
+    fun recordPurchaseReturn(
+        purchaseId: Int,
+        lines: List<PurchaseReturnLineInput>,
+        reason: String,
+        noteDate: String,
+        clientRef: String,
+    ): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (purchaseId <= 0 || lines.isEmpty() || lines.size > 200 ||
+            lines.any { it.purchaseLineId <= 0 || it.quantity <= 0 } ||
+            reason !in setOf("wrong_item", "quality_issue", "excess_supply", "damaged_in_transit") ||
+            clientRef.isBlank() || clientRef.length > 255
+        ) return WriteResult.Rejected(400, "Purchase return details are invalid")
+        val body = JSONObject()
+            .put("client_ref", clientRef)
+            .put("original_purchase_id", purchaseId)
+            .put("lines", JSONArray().apply {
+                lines.forEach { line ->
+                    put(JSONObject().put("purchase_line_id", line.purchaseLineId).put("qty", line.quantity))
+                }
+            })
+            .put("reason", reason)
+            .put("note_date", noteDate)
+            .put("business_date", noteDate)
+            .put("source", "android")
+        return sessionPost("/debit-notes", body.toString())
     }
 
     /** Read the company-scoped Other Income register; posting remains server-side. */
@@ -1859,6 +2122,7 @@ object PosApi {
             .put("source", "android")
             .put("total", sale.totalPaise)
             .put("items", JSONArray(sale.itemsJson))
+            .put("document_details", runCatching { JSONObject(sale.documentDetailsJson) }.getOrDefault(JSONObject()))
             // A legacy sale uses one payment_mode. Split sales carry their exact
             // settlement allocations so the server can debit each account.
             .apply {

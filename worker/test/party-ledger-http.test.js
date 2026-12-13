@@ -47,6 +47,9 @@ const migrations = [
   '0040_locations.sql', '0049_import_template_fields.sql',
   '0050_quantity_milliunits.sql', '0051_stock_adjustment_quantity_milli.sql',
   '0052_item_party_attribution.sql',
+  '0070_purchase_idempotency.sql',
+  '0071_sale_document_details.sql', '0072_sale_eway_bill_number.sql',
+  '0073_sale_line_display_and_discount.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -603,6 +606,50 @@ test('purchase stores a validated supplier party link', async t => {
   });
   assert.equal(res.status, 201, await res.text());
   assert.equal(f.sqlite.prepare('SELECT party_id FROM purchases WHERE supplier_inv_no = ?').get('SUP-ITEM-1').party_id, id);
+});
+
+test('purchase retries are idempotent and returnable purchases are company-scoped', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const supplierId = partyId(f, 'SUP');
+  const payload = {
+    client_ref: 'PURCHASE-RETRY-001', party_id: supplierId, supplier_name: 'Supplier',
+    supplier_inv_no: 'SUP-RETRY-1', payment_mode: 'credit', business_date: '2026-04-12',
+    lines: [{ product_id: 'espresso', qty: 2, taxable_paise: 1000 }],
+  };
+  const first = await f.call('/purchases', { method: 'POST', body: payload });
+  assert.equal(first.status, 201, await first.clone().text());
+  const firstBody = await first.json();
+  const duplicate = await f.call('/purchases', { method: 'POST', body: payload });
+  assert.equal(duplicate.status, 200, await duplicate.clone().text());
+  const duplicateBody = await duplicate.json();
+  assert.equal(duplicateBody.duplicate, true);
+  assert.equal(duplicateBody.purchase_id, firstBody.purchase_id);
+  assert.equal(duplicateBody.total_paise, firstBody.total_paise);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM purchases').get().n, 1);
+
+  const reused = await f.call('/purchases', {
+    method: 'POST', body: { ...payload, lines: [{ product_id: 'espresso', qty: 3, taxable_paise: 1000 }] },
+  });
+  assert.equal(reused.status, 409);
+
+  const returnable = await f.call('/purchases/returnable');
+  assert.equal(returnable.status, 200, await returnable.clone().text());
+  const rows = await returnable.json();
+  assert.equal(rows.purchases.length, 1);
+  assert.equal(rows.purchases[0].supplier_name, 'Supplier');
+  assert.equal(rows.purchases[0].lines[0].returnable_qty, 2);
+
+  const legacyClient = await f.call('/purchases', {
+    method: 'POST', body: {
+      party_id: supplierId, supplier_name: 'Supplier', supplier_inv_no: 'SUP-LEGACY-1',
+      payment_mode: 'credit', lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 500 }],
+    },
+  });
+  assert.equal(legacyClient.status, 201, await legacyClient.clone().text());
+
+  f.env.COMPANY_ID = 'another-company';
+  assert.deepEqual((await (await f.call('/purchases/returnable')).json()).purchases, []);
 });
 
 test('item-by-party report shows saved sales and purchase links for the selected period', async t => {

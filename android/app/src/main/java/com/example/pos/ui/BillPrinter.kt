@@ -95,4 +95,18 @@ object BillPrinter {
 
         context.startActivity(Intent.createChooser(intent, "Share bill"))
     }
+
+    /** Share a readable plain-text copy without the bill's CSS or markup. */
+    fun shareText(context: Context, html: String, invoiceNo: String?) {
+        val body = html.replace(Regex("(?is)<head\\b[^>]*>.*?</head>"), "")
+            .replace(Regex("(?is)<style\\b[^>]*>.*?</style>"), "")
+        val text = android.text.Html.fromHtml(body, android.text.Html.FROM_HTML_MODE_COMPACT)
+            .toString().replace(Regex("[ \\t]+\\n"), "\n").trim()
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, text)
+            putExtra(Intent.EXTRA_SUBJECT, invoiceNo ?: "Bill")
+        }
+        context.startActivity(Intent.createChooser(intent, "Share bill"))
+    }
 }

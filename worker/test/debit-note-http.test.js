@@ -25,6 +25,9 @@ const migrations = [
   '0050_quantity_milliunits.sql',
   '0051_stock_adjustment_quantity_milli.sql',
   '0052_item_party_attribution.sql',
+  '0070_purchase_idempotency.sql',
+  '0071_sale_document_details.sql', '0072_sale_eway_bill_number.sql',
+  '0073_sale_line_display_and_discount.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'shop-a') {

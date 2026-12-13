@@ -183,6 +183,28 @@ test('an unknown format falls back rather than rendering nothing', () => {
   assert.match(html, /size: 58mm auto/);
 });
 
+test('invoice metadata prints only when its display settings are enabled', () => {
+  const sale = {
+    ...SALE,
+    document_details: { eway_bill_number: '<EWB-77>' },
+  };
+  const enabled = billHtml(sale, {
+    ...SETTINGS,
+    eway_bill_number_enabled: true,
+    print_place_of_supply_enabled: true,
+  }, '58mm');
+  assert.match(enabled, /E-way bill no\.: &lt;EWB-77&gt;/);
+  assert.match(enabled, /Place of supply: 19/);
+
+  const disabled = billHtml(sale, {
+    ...SETTINGS,
+    eway_bill_number_enabled: false,
+    print_place_of_supply_enabled: false,
+  }, '58mm');
+  assert.doesNotMatch(disabled, /E-way bill no\./);
+  assert.doesNotMatch(disabled, /Place of supply:/);
+});
+
 test('a fractional GST rate is printed exactly, not truncated to 0%', () => {
   // 25 bps is the real 0.25% slab (rough diamonds, precious stones).
   // (25/100).toFixed(0) renders "0%", so the invoice would state a 0% rate
@@ -318,6 +340,31 @@ test('bill display names use title case while stored values remain input data', 
   assert.ok(html.includes('Premium Service'));
   assert.ok(!html.includes('Saikat das'));
   assert.ok(!html.includes('premium service'));
+});
+
+test('print time setting controls whether the invoice shows time', () => {
+  const sale = { ...SALE, sold_at: '2026-09-22 10:30:00' };
+  const withTime = billHtml(sale, { ...SETTINGS, print_time_on_invoices: '1' }, '58mm');
+  const dateOnly = billHtml(sale, { ...SETTINGS, print_time_on_invoices: '0' }, '58mm');
+  assert.ok(withTime.includes('2026-09-22 10:30:00'));
+  assert.ok(dateOnly.includes('2026-09-22'));
+  assert.ok(!dateOnly.includes('10:30:00'));
+});
+
+test('terms and conditions footer is company-configurable and can be disabled', () => {
+  const terms = 'Goods once sold cannot be returned.';
+  const enabled = billHtml(SALE, { ...SETTINGS, bill_footer_enabled: '1', bill_footer: terms }, 'a4');
+  const disabled = billHtml(SALE, { ...SETTINGS, bill_footer_enabled: '0', bill_footer: terms }, 'a4');
+  assert.ok(enabled.includes(terms));
+  assert.ok(!disabled.includes(terms));
+});
+
+test('billing name is printed only when the company enables party names', () => {
+  const sale = { ...SALE, party_name: 'Corner Shop' };
+  const enabled = billHtml(sale, { ...SETTINGS, print_party_name_on_invoices: '1' }, 'a4');
+  const disabled = billHtml(sale, { ...SETTINGS, print_party_name_on_invoices: '0' }, 'a4');
+  assert.ok(enabled.includes('Corner Shop'));
+  assert.ok(!disabled.includes('Corner Shop'));
 });
 
 test('a missing optional field renders without a blank label', () => {

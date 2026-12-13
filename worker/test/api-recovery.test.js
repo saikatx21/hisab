@@ -27,6 +27,10 @@ const migrations = [
   '0050_quantity_milliunits.sql',
   '0051_stock_adjustment_quantity_milli.sql',
   '0052_item_party_attribution.sql',
+  '0070_purchase_idempotency.sql',
+  '0071_sale_document_details.sql',
+  '0072_sale_eway_bill_number.sql',
+  '0073_sale_line_display_and_discount.sql',
   '0054_sale_payment_bank_account.sql',
   '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
@@ -268,6 +272,29 @@ test('item edit detail loads saved master fields without expanding the catalog r
   assert.equal((await f.call('/items/not-an-item', { token: ADMIN })).status, 404);
 });
 
+test('recent item sale prices return at most five tenant-owned invoice lines', async t => {
+  const f = fixture(t);
+  for (let index = 1; index <= 6; index += 1) {
+    const sale = await f.call('/sales', {
+      method: 'POST', body: {
+        client_ref: `recent-item-price-${index}`, total: 4000,
+        items: [{ id: 'delivery', qty: 1 }],
+      },
+    });
+    assert.equal(sale.status, 201);
+  }
+  const response = await f.call('/items/delivery/recent-sales', { token: ADMIN });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.item_id, 'delivery');
+  assert.equal(result.recent_sales.length, 5);
+  assert.equal(result.recent_sales[0].price_paise, 4000);
+  assert.equal(result.recent_sales[0].qty, 1);
+  f.env.COMPANY_ID = 'another-company';
+  const isolated = await f.call('/items/delivery/recent-sales', { token: ADMIN });
+  assert.equal(isolated.status, 404);
+});
+
 test('path matching precedes authorization and decoding follows authorization', async t => {
   const f = fixture(t);
   assert.equal((await f.call('/sales/missing-reference')).status, 404);
@@ -306,14 +333,171 @@ test('CORS preflight includes PATCH for the existing item-edit API', async t => 
 test('legacy settings update succeeds without activating the draft audit schema', async t => {
   const f = fixture(t);
   const response = await f.call('/settings', {
-    token: ADMIN, method: 'PUT', body: { price_mode: 'exclusive', round_off_enabled: false },
+    token: ADMIN, method: 'PUT', body: {
+      price_mode: 'exclusive', round_off_enabled: false,
+      display_purchase_price: false, barcode_scanning_enabled: false, print_time_on_invoices: false,
+      bill_footer_enabled: false, bill_footer: 'Keep this invoice for your records',
+      cash_sale_default: false, invoice_preview_enabled: true,
+      print_party_name_on_invoices: true, add_time_on_transactions: true,
+      show_last_five_sale_prices: true, share_transaction_as: 'text',
+      payment_terms_enabled: true, customer_po_details_enabled: true,
+      additional_details_enabled: true, transportation_details_enabled: true,
+      eway_bill_number_enabled: true, print_place_of_supply_enabled: false,
+    },
   });
   assert.equal(response.status, 200);
   const settings = await response.json();
   assert.equal(settings.price_mode, 'exclusive');
   assert.equal(settings.round_off_enabled, '0');
+  assert.equal(settings.display_purchase_price, '0');
+  assert.equal(settings.barcode_scanning_enabled, '0');
+  assert.equal(settings.print_time_on_invoices, '0');
+  const shop = await (await f.call('/shop', { token: ADMIN })).json();
+  assert.equal(shop.display_purchase_price, false);
+  assert.equal(shop.barcode_scanning_enabled, false);
+  assert.equal(shop.print_time_on_invoices, false);
+  assert.equal(shop.bill_footer_enabled, false);
+  assert.equal(shop.bill_footer, 'Keep this invoice for your records');
+  assert.equal(shop.cash_sale_default, false);
+  assert.equal(shop.invoice_preview_enabled, true);
+  assert.equal(shop.print_party_name_on_invoices, true);
+  assert.equal(shop.add_time_on_transactions, true);
+  assert.equal(shop.show_last_five_sale_prices, true);
+  assert.equal(shop.share_transaction_as, 'text');
+  assert.equal(shop.payment_terms_enabled, true);
+  assert.equal(shop.customer_po_details_enabled, true);
+  assert.equal(shop.additional_details_enabled, true);
+  assert.equal(shop.transportation_details_enabled, true);
+  assert.equal(shop.eway_bill_number_enabled, true);
+  assert.equal(shop.print_place_of_supply_enabled, false);
+  const invalid = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { barcode_scanning_enabled: 'disabled' },
+  });
+  assert.equal(invalid.status, 400);
+  const invalidFooter = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { bill_footer: 'x'.repeat(501) },
+  });
+  assert.equal(invalidFooter.status, 400);
+  const invalidShareFormat = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { share_transaction_as: 'pdf' },
+  });
+  assert.equal(invalidShareFormat.status, 400);
   assert.ok(!f.queries.some(sql => /\baudit_log\b/.test(sql)));
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'audit_log'").get().n, 0);
+});
+
+test('transaction display settings remain isolated between companies', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'shop-a';
+  assert.equal((await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { display_purchase_price: false },
+  })).status, 200);
+  const a = await (await f.call('/shop', { token: ADMIN })).json();
+  assert.equal(a.display_purchase_price, false);
+  f.env.COMPANY_ID = 'shop-b';
+  const b = await (await f.call('/shop', { token: ADMIN })).json();
+  assert.equal(b.display_purchase_price, true);
+  assert.equal(b.cash_sale_default, true);
+  assert.equal(b.invoice_preview_enabled, false);
+});
+
+test('sale document details survive posting and are returned with the printed bill', async t => {
+  const f = fixture(t);
+  assert.equal((await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: {
+      customer_po_details_enabled: true,
+      additional_details_enabled: true,
+      transportation_details_enabled: true,
+      eway_bill_number_enabled: true,
+      print_place_of_supply_enabled: false,
+    },
+  })).status, 200);
+  const response = await f.call('/sales', {
+    method: 'POST', body: {
+      client_ref: 'sale-document-details-1', total: 4000,
+      items: [{ id: 'delivery', qty: 1 }],
+      document_details: {
+        customer_po_number: 'PO-2026-18',
+        additional_details: 'Deliver before noon',
+        transportation_details: 'Van 12 · LR-44',
+        eway_bill_number: 'EWB-123456789012',
+      },
+    },
+  });
+  assert.equal(response.status, 201);
+  const sale = await (await f.call('/admin/sales/sale-document-details-1', { token: ADMIN })).json();
+  assert.equal(sale.sale.document_details.customer_po_number, 'PO-2026-18');
+  assert.equal(sale.sale.document_details.additional_details, 'Deliver before noon');
+  assert.equal(sale.sale.document_details.transportation_details, 'Van 12 · LR-44');
+  assert.equal(sale.sale.document_details.eway_bill_number, 'EWB-123456789012');
+  const bill = await f.call('/sales/sale-document-details-1?format=a4');
+  assert.equal(bill.status, 200);
+  const html = await bill.text();
+  assert.ok(html.includes('PO-2026-18'));
+  assert.ok(html.includes('Deliver before noon'));
+  assert.ok(html.includes('Van 12'));
+  assert.ok(html.includes('E-way bill no.: EWB-123456789012'));
+  assert.ok(!html.includes('Place of supply: 19'));
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers WHERE ref = ?')
+    .get('sale-document-details-1').n, 1);
+});
+
+test('invoice discounts change taxable value and display-only Count never changes stock qty', async t => {
+  const f = fixture(t);
+  const response = await f.call('/sales', {
+    method: 'POST', body: {
+      client_ref: 'sale-line-display-1', total: 3400,
+      invoice_discount_paise: 500,
+      items: [{ id: 'delivery', qty: 1, display_count: '4', count_label: 'Boxes' }],
+    },
+  });
+  assert.equal(response.status, 201);
+  const row = f.sqlite.prepare(`SELECT qty, taxable_paise, discount_paise,
+    display_count, count_label FROM sale_lines WHERE sale_ref = ?`)
+    .get('sale-line-display-1');
+  assert.equal(row.qty, 1);
+  assert.equal(row.taxable_paise, 2890);
+  assert.equal(row.discount_paise, 500);
+  assert.equal(row.display_count, '4');
+  assert.equal(row.count_label, 'Boxes');
+  const details = await (await f.call('/sales/sale-line-display-1')).json();
+  assert.equal(details.sale.lines[0].display_count, '4');
+  const bill = await f.call('/sales/sale-line-display-1?format=a4');
+  const html = await bill.text();
+  assert.ok(html.includes('4 Boxes'));
+  assert.ok(html.includes('Discount:'));
+  assert.ok(html.includes('5.00'));
+});
+
+test('payment terms are snapshotted from a customer without changing the sale total', async t => {
+  const f = fixture(t);
+  await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { payment_terms_enabled: true },
+  });
+  const partyResponse = await f.call('/parties', {
+    token: ADMIN, method: 'POST', body: {
+      code: 'TERMS-1', name: 'Terms Buyer', party_type: 'customer', credit_days: 14,
+    },
+  });
+  assert.equal(partyResponse.status, 201);
+  const party = await partyResponse.json();
+  const beforeVouchers = f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n;
+  const saleResponse = await f.call('/sales', {
+    method: 'POST', body: {
+      client_ref: 'payment-terms-sale-1', total: 4000, payment_mode: 'credit',
+      party_id: party.id, business_date: '2026-12-01',
+      items: [{ id: 'delivery', qty: 1 }],
+    },
+  });
+  assert.equal(saleResponse.status, 201);
+  const details = f.sqlite.prepare(
+    'SELECT payment_terms_days, due_date FROM sale_document_details WHERE company_id = ? AND sale_ref = ?'
+  ).get('default', 'payment-terms-sale-1');
+  assert.equal(details.payment_terms_days, 14);
+  assert.equal(details.due_date, '2026-12-15');
+  assert.equal(f.sqlite.prepare('SELECT total_paise FROM sales WHERE client_ref = ?')
+    .get('payment-terms-sale-1').total_paise, 4000);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, beforeVouchers + 1);
 });
 
 const reports = [

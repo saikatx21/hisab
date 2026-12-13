@@ -24,6 +24,9 @@ const migrations = [
   '0039_new_ledger_accounts.sql', '0040_locations.sql', '0041_bank_accounts.sql',
   '0049_import_template_fields.sql', '0050_quantity_milliunits.sql',
   '0051_stock_adjustment_quantity_milli.sql', '0052_item_party_attribution.sql',
+  '0070_purchase_idempotency.sql',
+  '0071_sale_document_details.sql', '0072_sale_eway_bill_number.sql',
+  '0073_sale_line_display_and_discount.sql',
   '0054_sale_payment_bank_account.sql', '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 

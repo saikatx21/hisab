@@ -222,7 +222,9 @@ export function purchaseVoucherLines({ taxable, cgst, sgst, igst, total, payment
     dr(ACC.INPUT_CGST, cgst),
     dr(ACC.INPUT_SGST, sgst),
     dr(ACC.INPUT_IGST, igst),
-    cr(issueSettlementAccount(paymentMode), total),
+    // Credit purchases increase Sundry Creditors; `credit` in the shared
+    // settlement map means Sundry Debtors and must not be reused here.
+    cr(paymentMode === 'credit' ? ACC.CREDITORS : issueSettlementAccount(paymentMode), total),
   ]);
 }
 

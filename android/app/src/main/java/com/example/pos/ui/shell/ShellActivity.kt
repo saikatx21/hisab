@@ -451,6 +451,20 @@ class ShellActivity : AppCompatActivity() {
             .commit()
     }
 
+    fun openPartyTransactionShortcut(partyType: String) {
+        if (partyType != "customer" && partyType != "supplier") return
+        openParties()
+        supportFragmentManager.executePendingTransactions()
+        (supportFragmentManager.findFragmentByTag(TAG_PARTIES) as? PartiesFragment)
+            ?.requestTransactionShortcut(partyType)
+    }
+
+    fun openHomeTransactionShortcut(action: AddTransactionMenuPolicy.Action) {
+        navigateTo(ShellDestination.MORE)
+        (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
+            ?.openHomeTransactionShortcut(action)
+    }
+
     fun openPartyBalanceBreakdown(partyType: String) {
         if (partyType != "customer" && partyType != "supplier" && partyType != "all") return
         supportFragmentManager.beginTransaction()

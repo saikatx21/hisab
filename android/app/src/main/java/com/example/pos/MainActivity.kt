@@ -166,6 +166,15 @@ class MainActivity : AppCompatActivity() {
      * only until the first /shop fetch.
      */
     private var registration = "regular"
+    private var cashSaleDefault = true
+    private var invoicePreviewEnabled = false
+    private var shareTransactionAs = "html"
+    private var customerPoDetailsEnabled = false
+    private var additionalDetailsEnabled = false
+    private var transportationDetailsEnabled = false
+    private var ewayBillNumberEnabled = false
+    private var paymentTermsEnabled = false
+    private var pendingSaleDocumentDetails: JSONObject? = null
 
     /** The last sale, so the bill can be printed or reprinted. */
     private var lastRef: String? = null
@@ -581,6 +590,14 @@ class MainActivity : AppCompatActivity() {
                         priceMode = it.priceMode
                         roundOff = it.roundOff
                         registration = it.registration
+                        cashSaleDefault = it.cashSaleDefault
+                        invoicePreviewEnabled = it.invoicePreviewEnabled
+                        shareTransactionAs = it.shareTransactionAs
+                        customerPoDetailsEnabled = it.customerPoDetailsEnabled
+                        additionalDetailsEnabled = it.additionalDetailsEnabled
+                        transportationDetailsEnabled = it.transportationDetailsEnabled
+                        ewayBillNumberEnabled = it.ewayBillNumberEnabled
+                        paymentTermsEnabled = it.paymentTermsEnabled
                     }
                 }
 
@@ -869,6 +886,11 @@ class MainActivity : AppCompatActivity() {
             showUpiPaymentQr(upiAmountPaise, selectedMode)
             return
         }
+        if (pendingSaleDocumentDetails == null &&
+            (customerPoDetailsEnabled || additionalDetailsEnabled || transportationDetailsEnabled || ewayBillNumberEnabled)) {
+            showSaleDocumentDetailsDialog(upiPaymentConfirmed)
+            return
+        }
         val chequeAmountPaise = if (selectedMode == "split") {
             splitPayments.filter { it.paymentMode == "cheque" }.sumOf { it.amountPaise }
         } else if (selectedMode == "cheque") total else 0
@@ -932,6 +954,7 @@ class MainActivity : AppCompatActivity() {
             paymentMode = selectedMode,
             paymentsJson = storedPaymentsJson,
             partyId = customerId,
+            documentDetailsJson = pendingSaleDocumentDetails?.toString().orEmpty().ifBlank { "{}" },
         )
 
         b.charge.isEnabled = false
@@ -949,6 +972,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 pendingChequeDetails = null
+                pendingSaleDocumentDetails = null
             } catch (e: Exception) {
                 val message = QueueSaveFailurePolicy.userMessage(e, getString(R.string.pos_sale_rejected))
                 b.charge.isEnabled = true
@@ -961,6 +985,9 @@ class MainActivity : AppCompatActivity() {
             clearCartScope()
             splitPayments = emptyList()
             clearCreditCustomer()
+            if (cashSaleDefault) {
+                b.paymode.setSelection(payModes.indexOf("cash").coerceAtLeast(0), false)
+            }
             cartView.lastId = null
             catalog = withContext(Dispatchers.IO) { dao.products() }
             renderCategoryFilters()
@@ -979,6 +1006,49 @@ class MainActivity : AppCompatActivity() {
             Sections.success(b.charge, getString(R.string.pos_sale_pending, formatMoney(total)))
             b.entry.requestFocus()
         }
+    }
+
+    private fun showSaleDocumentDetailsDialog(upiPaymentConfirmed: Boolean) {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val fields = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        fun addField(label: String, visible: Boolean): android.widget.EditText? {
+            if (!visible) return null
+            val input = android.widget.EditText(this).apply {
+                hint = label
+                maxLines = if (label == "Additional details" || label == "Transportation details") 3 else 1
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                setSingleLine(label == "Customer PO number")
+            }
+            fields.addView(input)
+            return input
+        }
+        val po = addField("Customer PO number", customerPoDetailsEnabled)
+        val additional = addField("Additional details", additionalDetailsEnabled)
+        val transportation = addField("Transportation details", transportationDetailsEnabled)
+        val ewayBill = addField("E-way bill number", ewayBillNumberEnabled)
+        fun proceed() {
+            pendingSaleDocumentDetails = JSONObject().apply {
+                po?.text?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let { put("customer_po_number", it) }
+                additional?.text?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let { put("additional_details", it) }
+                transportation?.text?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let { put("transportation_details", it) }
+                ewayBill?.text?.toString()?.trim()?.takeIf(String::isNotEmpty)?.let { put("eway_bill_number", it) }
+            }
+            charge(upiPaymentConfirmed)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Invoice details")
+            .setView(fields)
+            .setPositiveButton("Continue") { _, _ -> proceed() }
+            .setNegativeButton("Skip") { _, _ ->
+                pendingSaleDocumentDetails = JSONObject()
+                charge(upiPaymentConfirmed)
+            }
+            .setOnCancelListener { pendingSaleDocumentDetails = null }
+            .show()
     }
 
     /** A UPI QR is only a payment request. Posting still follows the cashier's confirmation. */
@@ -1452,9 +1522,69 @@ class MainActivity : AppCompatActivity() {
             // invoice rather than "draft".
             lastInvoiceNo = bill.invoiceNo
 
-            if (share) BillPrinter.share(this@MainActivity, bill.html, bill.invoiceNo)
+            if (share && (PosApi.cachedShopForCurrentScope()?.shareTransactionAs ?: shareTransactionAs) == "text") {
+                BillPrinter.shareText(this@MainActivity, bill.html, bill.invoiceNo)
+            }
+            else if (share) BillPrinter.share(this@MainActivity, bill.html, bill.invoiceNo)
+            else if (invoicePreviewEnabled) showInvoicePreview(bill.html, bill.invoiceNo)
             else BillPrinter.print(this@MainActivity, bill.html, bill.invoiceNo ?: "Bill")
         }
+    }
+
+    /** Full-screen, offline-rendered invoice preview before handing the bill to Android Print. */
+    private fun showInvoicePreview(html: String, invoiceNo: String?) {
+        val dialog = android.app.Dialog(this)
+        val root = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setBackgroundColor(androidx.core.content.ContextCompat.getColor(this@MainActivity, R.color.color_surface_base))
+        }
+        val actions = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            val density = resources.displayMetrics.density
+            setPadding((16 * density).toInt(), (10 * density).toInt(), (16 * density).toInt(), (10 * density).toInt())
+        }
+        actions.addView(android.widget.TextView(this).apply {
+            text = invoiceNo?.let { "Invoice $it" } ?: getString(R.string.home_bill_title)
+            setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
+        }, android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val preview = android.webkit.WebView(this).apply {
+            settings.javaScriptEnabled = false
+            webViewClient = object : android.webkit.WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: android.webkit.WebView?, request: android.webkit.WebResourceRequest?,
+                ): Boolean = true
+            }
+        }
+        actions.addView(android.widget.Button(this).apply {
+            setText(R.string.close)
+            setOnClickListener { dialog.dismiss() }
+        })
+        actions.addView(android.widget.Button(this).apply {
+            setText(R.string.pos_print_bill_action)
+            setOnClickListener {
+                dialog.dismiss()
+                BillPrinter.print(this@MainActivity, html, invoiceNo ?: "Bill")
+            }
+        })
+        root.addView(actions)
+        root.addView(preview, android.widget.LinearLayout.LayoutParams(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f,
+        ))
+        dialog.setContentView(root)
+        dialog.setOnShowListener {
+            dialog.window?.setLayout(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+        dialog.setOnDismissListener { preview.destroy() }
+        dialog.show()
+        dialog.window?.setLayout(
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        preview.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
     }
 
     override fun onResume() {

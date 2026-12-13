@@ -13,6 +13,7 @@ import {
   splitInclusive, splitExclusive, splitByPlace, lineTax, invoiceTotals, roundOff, chargesTax,
   normalizeStateCode,
 } from '../src/gst.js';
+import { allocateInvoiceDiscount } from '../src/discounts.js';
 
 const REGULAR = { registration: 'regular', sellerState: '19', buyerState: '19',
                   defaultPriceMode: 'inclusive' };
@@ -170,6 +171,49 @@ test('a per-item price mode overrides the default', () => {
   assert.equal(inclusive.taxable + inclusive.tax, 5000, 'inclusive: customer pays the sticker');
   assert.equal(exclusive.taxable, 5000, 'exclusive: tax goes on top');
   assert.equal(exclusive.taxable + exclusive.tax, 5900);
+});
+
+test('a recorded pre-supply line discount reduces the taxable value before GST', () => {
+  const line = lineTax({
+    price_paise: 10000, qty: 1, gst_rate_bps: 1800, price_mode: 'exclusive',
+    discount_paise: 1000,
+  }, REGULAR);
+  assert.equal(line.taxable, 9000);
+  assert.equal(line.tax, 1620);
+  assert.equal(line.gross, 10620);
+  assert.equal(line.discountPaise, 1000, 'discount is recorded against taxable value');
+});
+
+test('inclusive-price discount is a taxable-value discount and preserves exact gross arithmetic', () => {
+  const line = lineTax({
+    price_paise: 11800, qty: 1, gst_rate_bps: 1800, price_mode: 'inclusive',
+    discount_paise: 1000,
+  }, REGULAR);
+  assert.equal(line.taxable, 9000);
+  assert.equal(line.tax, 1620);
+  assert.equal(line.gross, 10620);
+  assert.equal(line.discountPaise, 1000);
+});
+
+test('line discount cannot exceed its pre-discount taxable value', () => {
+  assert.throws(() => lineTax({
+    price_paise: 11800, qty: 1, gst_rate_bps: 1800, discount_paise: 10001,
+  }, REGULAR), /discount exceeds taxable value/);
+});
+
+test('invoice discount allocator distributes every paisa by taxable value', () => {
+  assert.deepEqual(allocateInvoiceDiscount([
+    { taxablePaise: 1000 }, { taxablePaise: 2000 }, { taxablePaise: 3000 },
+  ], 600), [100, 200, 300]);
+});
+
+test('invoice discount allocator caps line discounts and redistributes remainder', () => {
+  assert.deepEqual(allocateInvoiceDiscount([
+    { taxablePaise: 100 }, { taxablePaise: 900 },
+  ], 500), [50, 450]);
+  assert.deepEqual(allocateInvoiceDiscount([
+    { taxablePaise: 100, lineDiscountPaise: 80 }, { taxablePaise: 900 },
+  ], 500), [20, 480]);
 });
 
 // --- invoice totals --------------------------------------------------------

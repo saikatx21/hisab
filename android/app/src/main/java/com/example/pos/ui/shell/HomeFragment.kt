@@ -106,7 +106,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         b.homeFab.setOnClickListener {
             if (activeTab == R.id.home_tab_parties) shell.openParties(create = true)
-            else shell.navigateTo(ShellDestination.SELL)
+            else showAddTransactionOptions()
         }
         b.homeSearch.setText("")
         b.homeSearch.doAfterTextChanged {
@@ -1179,7 +1179,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             )
         } else {
             buildList {
-                add(QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { shell.navigateTo(ShellDestination.SELL) })
+                add(QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { showAddTransactionOptions() })
                 if (PosApi.signedIn && PosApi.isAdmin) {
                     add(QuickLink(R.drawable.ic_nav_books, R.string.bank_accounts_title) { shell.openBankAccounts() })
                 }
@@ -1271,6 +1271,109 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         content.addView(grid)
         dialog.setContentView(content)
         dialog.show()
+    }
+
+    private fun showAddTransactionOptions() {
+        val dialog = BottomSheetDialog(requireContext())
+        val content = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(20))
+        }
+        content.addView(text(getString(R.string.home_add_transaction_title), R.style.TextAppearance_Hisab_SectionTitle))
+        val scroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
+            isFillViewport = false
+            addView(content)
+        }
+        val labels = mapOf(
+            AddTransactionMenuPolicy.Action.PAY_IN to R.string.home_add_transaction_pay_in,
+            AddTransactionMenuPolicy.Action.SALE_RETURN to R.string.home_add_transaction_sale_return,
+            AddTransactionMenuPolicy.Action.DELIVERY_CHALLAN to R.string.home_add_transaction_delivery_challan,
+            AddTransactionMenuPolicy.Action.ESTIMATE to R.string.home_add_transaction_estimate,
+            AddTransactionMenuPolicy.Action.PROFORMA_INVOICE to R.string.home_add_transaction_proforma,
+            AddTransactionMenuPolicy.Action.SALE_ORDER to R.string.home_add_transaction_sale_order,
+            AddTransactionMenuPolicy.Action.SALE_INVOICE to R.string.home_add_transaction_sale_invoice,
+            AddTransactionMenuPolicy.Action.SALE_ASSET to R.string.home_add_transaction_sale_asset,
+            AddTransactionMenuPolicy.Action.PURCHASE to R.string.home_add_transaction_purchase,
+            AddTransactionMenuPolicy.Action.PAY_OUT to R.string.home_add_transaction_payout,
+            AddTransactionMenuPolicy.Action.PURCHASE_RETURN to R.string.home_add_transaction_purchase_return,
+            AddTransactionMenuPolicy.Action.PURCHASE_ORDER to R.string.home_add_transaction_purchase_order,
+            AddTransactionMenuPolicy.Action.PURCHASE_ASSET to R.string.home_add_transaction_purchase_asset,
+            AddTransactionMenuPolicy.Action.JOURNAL to R.string.home_add_transaction_journal,
+            AddTransactionMenuPolicy.Action.EXPENSE to R.string.home_add_transaction_expense,
+            AddTransactionMenuPolicy.Action.OTHER_INCOME to R.string.home_add_transaction_other_income,
+            AddTransactionMenuPolicy.Action.PARTY_TRANSFER to R.string.home_add_transaction_party_transfer,
+        )
+        val groups = listOf(
+            AddTransactionMenuPolicy.Group.SALE to R.string.home_add_transaction_group_sale,
+            AddTransactionMenuPolicy.Group.PURCHASE to R.string.home_add_transaction_group_purchase,
+            AddTransactionMenuPolicy.Group.OTHER to R.string.home_add_transaction_group_other,
+        )
+        val entries = AddTransactionMenuPolicy.entries(PosApi.signedIn && PosApi.isAdmin)
+        groups.forEach { (group, titleRes) ->
+            content.addView(text(getString(titleRes), R.style.TextAppearance_Hisab_SectionTitle).apply {
+                setPadding(0, dp(16), 0, dp(6))
+            })
+            val grid = GridLayout(requireContext()).apply { columnCount = 2 }
+            entries.filter { it.group == group }.forEach { entry ->
+                val enabled = entry.available
+                val label = getString(labels.getValue(entry.action))
+                val tile = MaterialCardView(requireContext()).apply {
+                    radius = dp(14).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+                    setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+                    isEnabled = enabled
+                    alpha = if (enabled) 1f else 0.58f
+                    isClickable = enabled
+                    isFocusable = enabled
+                    if (enabled) setOnClickListener {
+                        dialog.dismiss()
+                        openTransactionAction(entry.action)
+                    }
+                }
+                val tileContent = LinearLayout(requireContext()).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(9), dp(8), dp(9))
+                    minimumHeight = dp(82)
+                }
+                tileContent.addView(text(label, R.style.TextAppearance_Hisab_Label).apply {
+                    gravity = Gravity.CENTER
+                    maxLines = 2
+                })
+                if (!enabled) {
+                    tileContent.addView(text(
+                        getString(if (PosApi.signedIn && PosApi.isAdmin) R.string.home_add_transaction_unavailable else R.string.home_add_transaction_admin_required),
+                        R.style.TextAppearance_Hisab_Label,
+                    ).apply {
+                        gravity = Gravity.CENTER
+                        maxLines = 2
+                        setPadding(0, dp(3), 0, 0)
+                    })
+                }
+                tile.addView(tileContent)
+                grid.addView(tile, GridLayout.LayoutParams().apply {
+                    rowSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f)
+                    width = 0
+                    height = ViewGroup.LayoutParams.WRAP_CONTENT
+                    setMargins(dp(4), dp(4), dp(4), dp(4))
+                })
+            }
+            content.addView(grid)
+        }
+        dialog.setContentView(scroll)
+        dialog.show()
+    }
+
+    private fun openTransactionAction(action: AddTransactionMenuPolicy.Action) {
+        when (action) {
+            AddTransactionMenuPolicy.Action.SALE_INVOICE -> shell.navigateTo(ShellDestination.SELL)
+            AddTransactionMenuPolicy.Action.PAY_IN -> shell.openPartyTransactionShortcut("customer")
+            AddTransactionMenuPolicy.Action.PAY_OUT -> shell.openPartyTransactionShortcut("supplier")
+            else -> shell.openHomeTransactionShortcut(action)
+        }
     }
 
     private fun renderContent(animateTabTransition: Boolean = false) {
@@ -1844,7 +1947,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 number = doc.optString("document_no").takeUnless { it == "null" }.orEmpty()
                     .ifBlank { doc.optString("document_ref") },
                 businessDate = doc.optString("document_date").take(10),
-                date = doc.optString("document_date").take(10).let(::displayDate),
+                date = displayTransactionDate(doc.optString("document_date")),
                 mode = doc.optString("payment_mode").takeUnless { it == "null" }.orEmpty(),
                 totalPaise = doc.optLong("total_paise"),
                 outstandingPaise = saleRef?.let(invoiceBalances::get)?.outstandingPaise,
@@ -2031,6 +2134,31 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private fun money(paise: Long): String = IndianNumberPolicy.currencyFromPaise(paise)
 
     private fun displayDate(value: String): String = IndianDatePolicy.display(value)
+
+    private fun displayTransactionDate(timestamp: String): String {
+        val date = timestamp.take(10)
+        val base = displayDate(date)
+        if (PosApi.cachedShopForCurrentScope()?.addTimeOnTransactions != true) return base
+
+        val isUtc = timestamp.endsWith("Z", ignoreCase = true)
+        val inputPatterns = if (isUtc) {
+            listOf("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", "yyyy-MM-dd'T'HH:mm:ss'Z'")
+        } else {
+            listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss")
+        }
+        val parsed = inputPatterns.firstNotNullOfOrNull { pattern ->
+            runCatching {
+                SimpleDateFormat(pattern, Locale.ROOT).apply {
+                    isLenient = false
+                    timeZone = TimeZone.getTimeZone(if (isUtc) "UTC" else "Asia/Kolkata")
+                }.parse(timestamp)
+            }.getOrNull()
+        } ?: return base
+        val time = SimpleDateFormat("h:mm a", Locale.getDefault()).apply {
+            timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+        }.format(parsed)
+        return "$base · $time"
+    }
 
     private fun dateKey(calendar: Calendar): String {
         val formatter = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {

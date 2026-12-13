@@ -27,6 +27,13 @@ class CatalogAdapter(
 
     private val selectedIds = linkedSetOf<String>()
     private var selectionEnabled = false
+    private var showPurchasePrice = true
+
+    fun setShowPurchasePrice(show: Boolean) {
+        if (showPurchasePrice == show) return
+        showPurchasePrice = show
+        notifyItemRangeChanged(0, itemCount)
+    }
 
     class Holder(val binding: ItemCatalogRowBinding) : RecyclerView.ViewHolder(binding.root)
 
@@ -54,6 +61,7 @@ class CatalogAdapter(
                 IndianNumberPolicy.amountFromPaise(paise),
             )
         } ?: ctx.getString(R.string.item_catalog_purchase_price_unavailable)
+        b.purchasePrice.isVisible = showPurchasePrice
         b.stockQuantity.isVisible = item.kind == "good"
         b.stockQuantity.text = when {
             item.kind == "service" -> ""

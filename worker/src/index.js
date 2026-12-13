@@ -28,6 +28,7 @@ import {
   chargesTax,
   divRound, roundOff,
 } from './gst.js';
+import { allocateInvoiceDiscount } from './discounts.js';
 import {
   planConsume, planPurchaseReturn, lotInsert, InsufficientStock,
   PurchaseReturnRejection, planTransfer,
@@ -219,11 +220,13 @@ export default {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
         route('/items/location-stock', 'GET', 'inventory.read', () => listItemLocationStock(env)) ??
+        routeId('/items/:id/recent-sales', 'GET', 'inventory.read', p => getRecentItemSalePrices(p.id, env)) ??
         routeId('/items/:id', 'GET', 'inventory.read', p => getItemDetail(p.id, env)) ??
         route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
         route('/upi/payment-uri', 'GET', 'sales.create', () => upiPaymentUri(url, env)) ??
         route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env)) ??
+        route('/purchases/returnable', 'GET', 'reports.view', () => listReturnablePurchases(env)) ??
         route('/debit-notes', 'POST', 'purchases.return', () => recordDebitNoteAtomic(request, env)) ??
         route('/reports/stock', 'GET', 'reports.view', () => reportStock(url, env)) ??
         route('/reports/trial-balance', 'GET', 'reports.view', () => reportResponse(url, env, buildTrialBalance)) ??
@@ -429,6 +432,22 @@ const TENANT_DEFAULT_SETTINGS = Object.freeze({
   invoice_series: 'A',
   composition_rate_bps: '100',
   round_off_enabled: '1',
+  display_purchase_price: '1',
+  barcode_scanning_enabled: '1',
+  print_time_on_invoices: '1',
+  bill_footer_enabled: '1',
+  cash_sale_default: '1',
+  invoice_preview_enabled: '0',
+  print_party_name_on_invoices: '1',
+  payment_terms_enabled: '0',
+  customer_po_details_enabled: '0',
+  additional_details_enabled: '0',
+  transportation_details_enabled: '0',
+  eway_bill_number_enabled: '0',
+  print_place_of_supply_enabled: '1',
+  add_time_on_transactions: '0',
+  show_last_five_sale_prices: '0',
+  share_transaction_as: 'html',
 });
 
 const fieldEncryptionContext = (companyId, table, field, recordId) => ({
@@ -516,6 +535,23 @@ async function getShop(env) {
     gst_registration: s.gst_registration ?? 'regular',
     price_mode: s.price_mode ?? 'inclusive',
     round_off_enabled: s.round_off_enabled !== '0',
+    display_purchase_price: s.display_purchase_price !== '0',
+    barcode_scanning_enabled: s.barcode_scanning_enabled !== '0',
+    print_time_on_invoices: s.print_time_on_invoices !== '0',
+    bill_footer: s.bill_footer ?? '',
+    bill_footer_enabled: s.bill_footer_enabled !== '0',
+    cash_sale_default: s.cash_sale_default !== '0',
+    invoice_preview_enabled: s.invoice_preview_enabled === '1',
+    print_party_name_on_invoices: s.print_party_name_on_invoices !== '0',
+    payment_terms_enabled: s.payment_terms_enabled !== '0',
+    customer_po_details_enabled: s.customer_po_details_enabled !== '0',
+    additional_details_enabled: s.additional_details_enabled !== '0',
+    transportation_details_enabled: s.transportation_details_enabled !== '0',
+    eway_bill_number_enabled: s.eway_bill_number_enabled === '1',
+    print_place_of_supply_enabled: s.print_place_of_supply_enabled !== '0',
+    add_time_on_transactions: s.add_time_on_transactions === '1',
+    show_last_five_sale_prices: s.show_last_five_sale_prices === '1',
+    share_transaction_as: s.share_transaction_as === 'text' ? 'text' : 'html',
     bill_format: s.bill_format ?? '58mm',
     merchant_upi_vpa: s.merchant_upi_vpa ?? '',
     merchant_upi_name: s.merchant_upi_name ?? '',
@@ -1663,6 +1699,13 @@ async function authSwitchCompany(request, env, auth) {
 const WRITABLE_SETTINGS = new Set([
   'gst_registration', 'gstin', 'state_code', 'legal_name', 'price_mode',
   'fy_start', 'invoice_series', 'composition_rate_bps', 'round_off_enabled',
+  'display_purchase_price', 'barcode_scanning_enabled', 'print_time_on_invoices',
+  'bill_footer_enabled',
+  'cash_sale_default', 'invoice_preview_enabled',
+  'print_party_name_on_invoices', 'add_time_on_transactions', 'show_last_five_sale_prices',
+  'share_transaction_as', 'payment_terms_enabled', 'customer_po_details_enabled',
+  'additional_details_enabled', 'transportation_details_enabled',
+  'eway_bill_number_enabled', 'print_place_of_supply_enabled',
   // Phase 2: what the bill looks like and what it says.
   'bill_format', 'bill_footer', 'address', 'phone',
   // Additional company-card contact fields. These are descriptive only and do
@@ -1758,6 +1801,10 @@ async function putSettings(request, env) {
       return json({ error: 'business_signature_png must be an empty value or a PNG data URL up to 80 KB' }, 400);
     }
   }
+  if (body.bill_footer !== undefined &&
+      (typeof body.bill_footer !== 'string' || body.bill_footer.length > 500 || /\u0000/.test(body.bill_footer))) {
+    return json({ error: 'bill_footer must be text up to 500 characters' }, 400);
+  }
 
   // Merchant UPI VPA: shape-check before storing, so a malformed VPA never
   // reaches the QR builder. settingValue stores the canonical lower-case form.
@@ -1792,6 +1839,21 @@ async function putSettings(request, env) {
   }
   if (body.business_card_show_gstin !== undefined && typeof body.business_card_show_gstin !== 'boolean') {
     return json({ error: 'business_card_show_gstin must be a boolean' }, 400);
+  }
+  for (const key of [
+    'round_off_enabled', 'display_purchase_price', 'barcode_scanning_enabled',
+    'print_time_on_invoices', 'bill_footer_enabled',
+    'cash_sale_default', 'invoice_preview_enabled',
+    'print_party_name_on_invoices', 'add_time_on_transactions', 'show_last_five_sale_prices',
+    'payment_terms_enabled', 'customer_po_details_enabled', 'additional_details_enabled',
+    'transportation_details_enabled', 'eway_bill_number_enabled', 'print_place_of_supply_enabled',
+  ]) {
+    if (body[key] !== undefined && typeof body[key] !== 'boolean') {
+      return json({ error: `${key} must be a boolean` }, 400);
+    }
+  }
+  if (body.share_transaction_as !== undefined && !['html', 'text'].includes(body.share_transaction_as)) {
+    return json({ error: 'share_transaction_as must be html or text' }, 400);
   }
 
   for (const key of ['upi_bank_account_id', 'card_bank_account_id']) {
@@ -2026,6 +2088,31 @@ async function getItemDetail(id, env) {
   return json({ ...row,
     stock: row.kind === 'service' ? null : row.stock,
     stock_value_paise: row.kind === 'service' ? null : row.stock_value_paise,
+  });
+}
+
+async function getRecentItemSalePrices(id, env) {
+  const companyId = companyIdFor(env);
+  const item = await env.DB.prepare(
+    'SELECT id FROM products WHERE company_id = ? AND id = ?'
+  ).bind(companyId, id).first();
+  if (!item) return json({ error: 'item not found' }, 404);
+  const { results } = await env.DB.prepare(
+    `SELECT s.sold_at, s.invoice_no, sl.qty, sl.price_paise
+       FROM sale_lines sl
+       JOIN sales s ON s.company_id = sl.company_id AND s.client_ref = sl.sale_ref
+      WHERE sl.company_id = ? AND sl.product_id = ?
+      ORDER BY s.sold_at DESC, sl.id DESC
+      LIMIT 5`
+  ).bind(companyId, id).all();
+  return json({
+    item_id: id,
+    recent_sales: results.map(row => ({
+      sold_at: row.sold_at,
+      invoice_no: row.invoice_no,
+      qty: row.qty,
+      price_paise: Number(row.price_paise),
+    })),
   });
 }
 
@@ -7773,7 +7860,7 @@ async function getSale(ref, url, env, adminDetail = false) {
 
   const companyId = companyIdFor(env);
   const sale = await env.DB.prepare(
-    `SELECT client_ref, source, total, sold_at, invoice_no, taxable_paise,
+    `SELECT client_ref, source, total, sold_at, invoice_no, taxable_paise, party_id,
             cgst_paise, sgst_paise, igst_paise, round_off_paise, total_paise,
             cogs_paise, place_of_supply, customer_gstin, payment_mode
        FROM sales WHERE client_ref = ? AND company_id = ?`
@@ -7781,8 +7868,15 @@ async function getSale(ref, url, env, adminDetail = false) {
 
   if (!sale) return json({ error: 'unknown sale' }, 404);
 
+  const documentDetails = await env.DB.prepare(
+    `SELECT customer_po_number, payment_terms_days, due_date,
+            additional_details, transportation_details, eway_bill_number
+       FROM sale_document_details WHERE company_id = ? AND sale_ref = ?`
+  ).bind(companyId, ref).first();
+
   const { results: lines } = await env.DB.prepare(
     `SELECT ${adminDetail ? 'id AS sale_line_id,' : ''} product_id, name, kind, tax_code, unit, qty, price_paise,
+            discount_paise, display_count, count_label,
             gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise
             ${adminDetail ? ', qty_returnable, taxable_returnable_paise, cgst_returnable_paise, sgst_returnable_paise, igst_returnable_paise' : ''}
        FROM sale_lines WHERE sale_ref = ? AND company_id = ? ORDER BY id`
@@ -7794,17 +7888,35 @@ async function getSale(ref, url, env, adminDetail = false) {
   const shop = {
     legal_name: s.legal_name, gstin: s.gstin, address: s.address, phone: s.phone,
     gst_registration: s.gst_registration, bill_footer: s.bill_footer,
+    bill_footer_enabled: s.bill_footer_enabled !== '0',
+    cash_sale_default: s.cash_sale_default !== '0',
+    invoice_preview_enabled: s.invoice_preview_enabled === '1',
+    print_party_name_on_invoices: s.print_party_name_on_invoices !== '0',
+    payment_terms_enabled: s.payment_terms_enabled !== '0',
+    customer_po_details_enabled: s.customer_po_details_enabled !== '0',
+    additional_details_enabled: s.additional_details_enabled !== '0',
+    transportation_details_enabled: s.transportation_details_enabled !== '0',
+    eway_bill_number_enabled: s.eway_bill_number_enabled === '1',
+    print_place_of_supply_enabled: s.print_place_of_supply_enabled !== '0',
+    share_transaction_as: s.share_transaction_as === 'text' ? 'text' : 'html',
     bill_format: s.bill_format,
   };
 
   if (format !== null) {
-    const html = billHtml({ ...sale, lines }, s, format || s.bill_format || '58mm');
+    const party = sale.party_id == null ? null : await env.DB.prepare(
+      'SELECT name FROM parties WHERE company_id = ? AND id = ?'
+    ).bind(companyIdFor(env), sale.party_id).first();
+    const html = billHtml(
+      { ...sale, party_name: party?.name ?? null, document_details: documentDetails ?? {}, lines },
+      s,
+      format || s.bill_format || '58mm',
+    );
     return new Response(html, {
       headers: { 'Content-Type': 'text/html; charset=utf-8', ...cors() },
     });
   }
 
-  return json({ sale: { ...sale, lines }, shop });
+  return json({ sale: { ...sale, document_details: documentDetails ?? {}, lines }, shop });
 }
 
 // ===========================================================================
@@ -7911,6 +8023,29 @@ async function recordSale(request, env) {
 
   // --- validate at the trust boundary -------------------------------------
   const { client_ref, source, total, items } = body ?? {};
+  const invoiceDiscountPaise = body?.invoice_discount_paise ?? 0;
+  if (!Number.isSafeInteger(invoiceDiscountPaise) || invoiceDiscountPaise < 0) {
+    return json({ error: 'invoice_discount_paise must be a non-negative integer (paise)' }, 400);
+  }
+
+  const rawDocumentDetails = body?.document_details ?? {};
+  if (!rawDocumentDetails || typeof rawDocumentDetails !== 'object' || Array.isArray(rawDocumentDetails)) {
+    return json({ error: 'document_details must be an object' }, 400);
+  }
+  const readDocumentDetail = (key, maxLength) => {
+    const value = rawDocumentDetails[key];
+    if (value == null) return null;
+    if (typeof value !== 'string' || value.length > maxLength) return undefined;
+    const trimmed = value.trim();
+    return trimmed || null;
+  };
+  const customerPoNumber = readDocumentDetail('customer_po_number', 100);
+  const additionalDetails = readDocumentDetail('additional_details', 1000);
+  const transportationDetails = readDocumentDetail('transportation_details', 500);
+  const ewayBillNumber = readDocumentDetail('eway_bill_number', 100);
+  if ([customerPoNumber, additionalDetails, transportationDetails, ewayBillNumber].includes(undefined)) {
+    return json({ error: 'sale document details contain an invalid or overlong field' }, 400);
+  }
 
   if (typeof client_ref !== 'string' || client_ref.length < 8 || client_ref.length > 64) {
     return json({ error: 'client_ref must be a string of 8-64 chars' }, 400);
@@ -7933,6 +8068,18 @@ async function recordSale(request, env) {
     if (it.qty > MAX_LINE_QTY) {
       return json({ error: `qty must be at most ${MAX_LINE_QTY}` }, 400);
     }
+    const lineDiscount = it.discount_paise ?? 0;
+    if (!Number.isSafeInteger(lineDiscount) || lineDiscount < 0) {
+      return json({ error: 'item discount_paise must be a non-negative integer (paise)' }, 400);
+    }
+    if (it.display_count != null && (typeof it.display_count !== 'string' ||
+        it.display_count.length > 32 || it.display_count.trim() !== it.display_count)) {
+      return json({ error: 'display_count must be a trimmed display-only value up to 32 characters' }, 400);
+    }
+    if (it.count_label != null && (typeof it.count_label !== 'string' ||
+        it.count_label.trim().length < 1 || it.count_label.trim().length > 30)) {
+      return json({ error: 'count_label must contain 1 to 30 characters' }, 400);
+    }
   }
   const src = source === 'android' ? 'android' : 'web';
 
@@ -7950,14 +8097,27 @@ async function recordSale(request, env) {
   // product on one invoice is wrong anyway.
   const merged = new Map();
   for (const it of items) {
-    merged.set(it.id, (merged.get(it.id) ?? 0) + it.qty);
+    const existing = merged.get(it.id) ?? {
+      qty: 0, discountPaise: 0, displayCount: it.display_count ?? null,
+      countLabel: it.count_label?.trim() ?? null,
+    };
+    existing.qty += it.qty;
+    existing.discountPaise += it.discount_paise ?? 0;
+    if (!Number.isSafeInteger(existing.discountPaise)) {
+      return json({ error: `total discount for ${it.id} exceeds the safe range` }, 400);
+    }
+    if (existing.displayCount !== (it.display_count ?? null) ||
+        existing.countLabel !== (it.count_label?.trim() ?? null)) {
+      return json({ error: `repeated item ${it.id} must use one Count value and label per invoice line` }, 400);
+    }
+    merged.set(it.id, existing);
   }
 
   // Re-check after merging: 200 lines each under the per-line cap can combine
   // past it, so validating only the incoming lines would leave the overflow
   // hole open.
-  for (const [id, qty] of merged) {
-    if (qty > MAX_LINE_QTY) {
+  for (const [id, line] of merged) {
+    if (line.qty > MAX_LINE_QTY) {
       return json({ error: `total qty for ${id} must be at most ${MAX_LINE_QTY}` }, 400);
     }
   }
@@ -8015,13 +8175,47 @@ async function recordSale(request, env) {
   };
 
   const lines = [];
-  for (const [id, qty] of merged) {
+  const preDiscountLines = [];
+  for (const [id, inputLine] of merged) {
     const p = byId.get(id);
-    const taxed = lineTax(
-      { price_paise: p.price, qty, gst_rate_bps: p.gst_rate_bps, price_mode: p.price_mode },
+    const beforeDiscount = lineTax(
+      { price_paise: p.price, qty: inputLine.qty, gst_rate_bps: p.gst_rate_bps, price_mode: p.price_mode },
       ctx
     );
-    lines.push({ product: p, qty, ...taxed });
+    if (inputLine.discountPaise > beforeDiscount.taxable) {
+      return json({ error: `line discount for ${p.name} exceeds its taxable value` }, 400);
+    }
+    preDiscountLines.push({
+      product: p, ...inputLine, taxablePaise: beforeDiscount.taxable,
+    });
+  }
+  let allocatedInvoiceDiscount;
+  try {
+    allocatedInvoiceDiscount = allocateInvoiceDiscount(
+      preDiscountLines.map(line => ({
+        taxablePaise: line.taxablePaise,
+        lineDiscountPaise: line.discountPaise,
+      })),
+      invoiceDiscountPaise,
+    );
+  } catch (error) {
+    return json({ error: error.message }, 400);
+  }
+  for (let index = 0; index < preDiscountLines.length; index += 1) {
+    const inputLine = preDiscountLines[index];
+    const totalDiscountPaise = inputLine.discountPaise + allocatedInvoiceDiscount[index];
+    const taxed = lineTax({
+      price_paise: inputLine.product.price,
+      qty: inputLine.qty,
+      gst_rate_bps: inputLine.product.gst_rate_bps,
+      price_mode: inputLine.product.price_mode,
+      discount_paise: totalDiscountPaise,
+    }, ctx);
+    lines.push({
+      product: inputLine.product, qty: inputLine.qty,
+      displayCount: inputLine.displayCount, countLabel: inputLine.countLabel,
+      ...taxed,
+    });
   }
 
   const totals = invoiceTotals(lines, {
@@ -8137,21 +8331,33 @@ async function recordSale(request, env) {
   // own date. This does NOT change any journal amount or account — the sale
   // already posts Dr Debtors for a credit sale.
   let partyId = null;
+  let partyCreditDays = null;
   if (body.party_id !== undefined && body.party_id !== null) {
     partyId = Number(body.party_id);
     if (!Number.isInteger(partyId) || partyId <= 0) {
       return json({ error: 'party_id must be a positive integer' }, 400);
     }
     const party = await env.DB.prepare(
-      'SELECT id, party_type, is_active FROM parties WHERE id = ? AND company_id = ?'
+      'SELECT id, party_type, is_active, credit_days FROM parties WHERE id = ? AND company_id = ?'
     ).bind(partyId, companyId).first();
     if (!party) return json({ error: 'unknown party' }, 404);
     if (party.is_active !== 1) return json({ error: 'party is inactive' }, 409);
     if (party.party_type !== 'customer') {
       return json({ error: 'a sale can only be attributed to a customer party' }, 409);
     }
+    partyCreditDays = Number.isInteger(party.credit_days) ? party.credit_days : null;
   }
   const invoiceDate = dbDate(refundDate(body.business_date ?? undefined) ?? new Date());
+  const termsDays = settings.payment_terms_enabled !== '0' ? partyCreditDays : null;
+  let dueDate = null;
+  if (termsDays !== null) {
+    const invoiceBusinessDate = body.business_date == null
+      ? istDateKey(new Date())
+      : String(body.business_date).slice(0, 10);
+    const base = new Date(`${invoiceBusinessDate}T00:00:00.000Z`);
+    base.setUTCDate(base.getUTCDate() + termsDays);
+    dueDate = base.toISOString().slice(0, 10);
+  }
   const attributeInvoice = partyId !== null && paymentMode === 'credit';
   const salePaymentRows = payments ?? (
     totals.total > 0 && (settlementBankAccountIds.has(paymentMode) || paymentMode === 'cheque')
@@ -8203,6 +8409,15 @@ async function recordSale(request, env) {
        VALUES (?, ?, ?, ?, ?)`
     ).bind(companyIdFor(env), partyId, client_ref, totals.total, invoiceDate)] : []),
 
+    ...([customerPoNumber, termsDays, additionalDetails, transportationDetails, ewayBillNumber].some(value => value != null)
+      ? [env.DB.prepare(
+        `INSERT INTO sale_document_details
+          (company_id, sale_ref, customer_po_number, payment_terms_days, due_date,
+           additional_details, transportation_details, eway_bill_number)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(companyId, client_ref, customerPoNumber, termsDays, dueDate, additionalDetails, transportationDetails, ewayBillNumber)]
+      : []),
+
     ...salePaymentRows.map(payment => env.DB.prepare(
       `INSERT INTO sale_payments (company_id, sale_ref, payment_mode, amount_paise, bank_account_id)
         VALUES (?, ?, ?, ?, ?)`
@@ -8218,13 +8433,15 @@ async function recordSale(request, env) {
           (company_id, sale_ref, product_id, name, kind, tax_code, unit, qty, price_paise,
           gst_rate_bps, taxable_paise, cgst_paise, sgst_paise, igst_paise, cogs_paise,
           qty_returnable, taxable_returnable_paise, cgst_returnable_paise,
-          sgst_returnable_paise, igst_returnable_paise)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          sgst_returnable_paise, igst_returnable_paise, discount_paise,
+          display_count, count_label)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
      ).bind(
        companyId, client_ref, l.product.id, l.product.name, l.product.kind,
       l.product.tax_code, l.product.unit, l.qty, l.product.price,
       l.rateBps, l.taxable, l.cgst, l.sgst, l.igst, l.cogs,
-      l.qty, l.taxable, l.cgst, l.sgst, l.igst,
+      l.qty, l.taxable, l.cgst, l.sgst, l.igst, l.discountPaise,
+      l.displayCount, l.countLabel,
     )),
 
     // sale_lines ids are assigned by AUTOINCREMENT and batch() returns nothing
@@ -8330,6 +8547,43 @@ async function listSales(url, env) {
  * Admin only: this creates inventory value and input tax credit out of
  * nothing, so it is not something a till token should be able to do.
  */
+async function listReturnablePurchases(env) {
+  const companyId = companyIdFor(env);
+  const { results } = await env.DB.prepare(`
+    SELECT p.id AS purchase_id, p.invoice_date, p.supplier_name, p.supplier_inv_no,
+           pl.id AS purchase_line_id, pl.product_id, pr.name AS product_name,
+           pl.qty AS purchased_qty, pl.returnable_qty
+      FROM purchases p
+      JOIN purchase_lines pl ON pl.purchase_id = p.id
+      JOIN products pr ON pr.id = pl.product_id AND pr.company_id = p.company_id
+     WHERE p.company_id = ? AND pl.returnable_qty > 0
+     ORDER BY p.invoice_date DESC, p.id DESC, pl.id
+     LIMIT 500
+  `).bind(companyId).all();
+  const grouped = new Map();
+  for (const row of results) {
+    let purchase = grouped.get(row.purchase_id);
+    if (!purchase) {
+      purchase = {
+        purchase_id: row.purchase_id,
+        invoice_date: row.invoice_date,
+        supplier_name: row.supplier_name,
+        supplier_inv_no: row.supplier_inv_no,
+        lines: [],
+      };
+      grouped.set(row.purchase_id, purchase);
+    }
+    purchase.lines.push({
+      purchase_line_id: row.purchase_line_id,
+      product_id: row.product_id,
+      product_name: row.product_name,
+      purchased_qty: row.purchased_qty,
+      returnable_qty: row.returnable_qty,
+    });
+  }
+  return json({ purchases: [...grouped.values()] });
+}
+
 async function recordPurchase(request, env) {
   let body;
   try {
@@ -8338,11 +8592,46 @@ async function recordPurchase(request, env) {
     return json({ error: 'malformed json' }, 400);
   }
 
-  const { supplier_name, supplier_gstin, supplier_inv_no, lines, payment_mode, actor_id, business_date, party_id } = body ?? {};
+  const {
+    client_ref, supplier_name, supplier_gstin, supplier_inv_no, lines,
+    payment_mode, actor_id, business_date, party_id, supplier_state,
+  } = body ?? {};
+  if (client_ref != null && (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 255)) {
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  }
+  const mode = payment_mode ?? 'cash';
+  if (!['cash', 'bank', 'upi', 'card', 'cheque', 'credit'].includes(mode)) {
+    return json({ error: 'payment_mode must be cash, bank, upi, card, cheque, or credit' }, 400);
+  }
+  const requestFingerprint = JSON.stringify({
+    supplier_name: supplier_name ?? '', supplier_gstin: supplier_gstin ?? null,
+    supplier_inv_no: supplier_inv_no ?? null, supplier_state: supplier_state ?? null,
+    lines: Array.isArray(lines) ? lines.map(line => ({
+      product_id: line.product_id, qty: line.qty,
+      taxable_paise: line.taxable_paise, gst_rate_bps: line.gst_rate_bps ?? null,
+      tax_paise: line.tax_paise ?? null,
+    })) : lines,
+    payment_mode: mode, actor_id: actor_id ?? null,
+    business_date: business_date ?? null, party_id: party_id ?? null,
+    cheque: body?.cheque ?? null,
+  });
   const companyId = companyIdFor(env);
-  const cheque = payment_mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
-  if (payment_mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque payment' }, 400);
-  if (payment_mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque payment mode' }, 400);
+  // Older clients omit business_date; preserve their behavior by dating those
+  // purchases today, while still rejecting an explicitly malformed date.
+  const purchaseDate = business_date == null ? new Date() : refundDate(business_date);
+  if (!purchaseDate) return json({ error: 'business_date must be a valid date' }, 400);
+  const prior = client_ref == null ? null : await env.DB.prepare(
+    'SELECT id, company_id, request_fingerprint, taxable_paise, total_paise FROM purchases WHERE client_ref = ?'
+  ).bind(client_ref).first();
+  if (prior) {
+    if (prior.company_id !== companyId) return json({ error: 'client_ref belongs to another company' }, 409);
+    if (prior.request_fingerprint !== requestFingerprint) return json({ error: 'client_ref was already used for a different purchase' }, 409);
+    return json({ ok: true, duplicate: true, purchase_id: prior.id,
+      taxable_paise: prior.taxable_paise, total_paise: prior.total_paise }, 200);
+  }
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque payment' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque payment mode' }, 400);
 
   let partyId = null;
   if (party_id !== undefined && party_id !== null) {
@@ -8406,9 +8695,9 @@ async function recordPurchase(request, env) {
   // tax splits as CGST+SGST or IGST, so an uncanonical code would credit the
   // wrong head. Absent means treat it as local.
   let supplierState = sellerState;
-  if (body.supplier_state !== undefined && body.supplier_state !== null &&
-      String(body.supplier_state).trim() !== '') {
-    const normalized = normalizeStateCode(body.supplier_state);
+  if (supplier_state !== undefined && supplier_state !== null &&
+      String(supplier_state).trim() !== '') {
+    const normalized = normalizeStateCode(supplier_state);
     if (!normalized) {
       return json({ error: 'supplier_state must be a GST state code: 01-38, 97 or 99' }, 400);
     }
@@ -8470,7 +8759,7 @@ async function recordPurchase(request, env) {
   try {
     voucher = purchaseVoucherLines({
       taxable: stockValue, cgst, sgst, igst, total,
-      paymentMode: payment_mode ?? 'cash',
+      paymentMode: mode,
     });
   } catch (err) {
     if (err instanceof UnbalancedVoucher) {
@@ -8486,16 +8775,17 @@ async function recordPurchase(request, env) {
   const statements = [
     env.DB.prepare(
       `INSERT INTO purchases
-         (company_id, supplier_name, supplier_gstin, supplier_inv_no, supplier_state,
+         (company_id, supplier_name, supplier_gstin, supplier_inv_no, invoice_date, supplier_state,
           registration_snapshot, input_tax_creditable, taxable_paise,
            cgst_paise, sgst_paise, igst_paise, total_paise, payment_mode,
-          actor_id, business_date, party_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+           actor_id, business_date, party_id, client_ref, request_fingerprint)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).bind(
       companyId, supplier_name ?? '', supplier_gstin ?? null, supplier_inv_no ?? null,
-      supplierState, settings.gst_registration ?? 'regular', claimsCredit ? 1 : 0,
-      taxable, cgst, sgst, igst, total, payment_mode ?? 'cash',
-      actor_id ?? null, business_date ?? null, partyId,
+      dbDate(purchaseDate), supplierState, settings.gst_registration ?? 'regular', claimsCredit ? 1 : 0,
+      taxable, cgst, sgst, igst, total, mode,
+      actor_id ?? null, business_date ?? null, partyId, client_ref ?? null,
+      client_ref == null ? null : requestFingerprint,
     ),
   ];
   if (cheque) {
@@ -8542,9 +8832,25 @@ async function recordPurchase(request, env) {
       companyIdFor(env),
     ),
   );
-  await env.DB.batch(statements);
-
-  return json({ ok: true, taxable_paise: taxable, total_paise: total, lots: lots.length }, 201);
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (client_ref == null) throw error;
+    const concurrent = await env.DB.prepare(
+      'SELECT id, company_id, request_fingerprint, taxable_paise, total_paise FROM purchases WHERE client_ref = ?'
+    ).bind(client_ref).first();
+    if (concurrent?.company_id === companyId && concurrent.request_fingerprint === requestFingerprint) {
+      return json({ ok: true, duplicate: true, purchase_id: concurrent.id,
+        taxable_paise: concurrent.taxable_paise, total_paise: concurrent.total_paise }, 200);
+    }
+    if (concurrent) return json({ error: 'purchase idempotency conflict; retry' }, 409);
+    throw error;
+  }
+  const created = client_ref == null ? null : await env.DB.prepare(
+    'SELECT id FROM purchases WHERE company_id = ? AND client_ref = ?'
+  ).bind(companyId, client_ref).first();
+  return json({ ok: true, purchase_id: created?.id ?? null,
+    taxable_paise: taxable, total_paise: total, lots: lots.length }, 201);
 }
 
 const DEBIT_NOTE_REASONS = new Set([
@@ -8765,7 +9071,6 @@ async function recordDebitNoteAtomic(request, env) {
     stockCostPaise = safeAdd(stockCostPaise, portions.stockCost);
     plannedLines.push({ line, requested, portions, plan });
   }
-
   // A non-creditable purchase has already capitalised its tax into stock. Its
   // frozen tax counters must remain zero; current settings cannot change that.
   if (purchase.input_tax_creditable === 0 && (cgstPaise || sgstPaise || igstPaise))

@@ -67,6 +67,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private var pendingLedgerPartyId: Int? = null
     private var createOnNextResume = false
     private var importOnNextResume = false
+    private var transactionShortcutOnNextResume: String? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -101,6 +102,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             arguments?.putBoolean(ARG_IMPORT_ON_OPEN, false)
             importOnNextResume = false
             view?.post { if (isAdded) showImportChooser() }
+        } else {
+            transactionShortcutOnNextResume?.let { partyType ->
+                transactionShortcutOnNextResume = null
+                view?.post { if (isAdded) showTransactionPartyPicker(partyType) }
+            }
         }
     }
 
@@ -110,6 +116,50 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
 
     fun requestImportShortcut() {
         if (isVisible && isResumed) showImportChooser() else importOnNextResume = true
+    }
+
+    fun requestTransactionShortcut(partyType: String) {
+        if (partyType != "customer" && partyType != "supplier") return
+        if (isVisible && isResumed) showTransactionPartyPicker(partyType)
+        else transactionShortcutOnNextResume = partyType
+    }
+
+    private fun showTransactionPartyPicker(partyType: String) {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val titleRes = if (partyType == "customer") R.string.home_add_transaction_pay_in else R.string.home_add_transaction_payout
+        viewLifecycleOwner.lifecycleScope.launch {
+            val available = withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            if (available == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(titleRes)
+                    .setMessage(R.string.home_add_transaction_party_load_failed)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showTransactionPartyPicker(partyType) }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val partiesOfType = available.filter { it.partyType == partyType }
+            if (partiesOfType.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(titleRes)
+                    .setMessage(if (partyType == "customer") R.string.home_add_transaction_no_customers else R.string.home_add_transaction_no_suppliers)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(titleRes)
+                .setItems(partiesOfType.map { masterRecordName(it.name) }.toTypedArray()) { _, index ->
+                    if (companyId == PosApi.currentCompanyId && sessionId == PosApi.customerLookupSessionId) {
+                        partiesOfType.getOrNull(index)?.let(::showTransaction)
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

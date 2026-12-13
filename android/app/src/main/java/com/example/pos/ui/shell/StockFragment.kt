@@ -138,6 +138,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         b.header.headerMore.isGone = true
         b.catalogueList.layoutManager = LinearLayoutManager(requireContext())
         b.catalogueList.adapter = adapter
+        PosApi.cachedShopForCurrentScope()?.let(::applyTransactionSettings)
         configurePullToRefresh(b.catalogueRefresh) { refreshCatalog(showSuccess = false) }
         b.catalogueSearch.doAfterTextChanged { render() }
         b.catalogueSearchLayout.setStartIconOnClickListener { launchStockBarcodeScan() }
@@ -203,6 +204,15 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         super.onResume()
         loaded = false
         loading(getString(R.string.loading_title), getString(R.string.stock_cache_scope))
+        val settingsCompanyId = PosApi.currentCompanyId
+        val settingsSessionId = PosApi.currentSessionScopeId
+        viewLifecycleOwner.lifecycleScope.launch {
+            val shop = withContext(Dispatchers.IO) { runCatching { PosApi.fetchShop() }.getOrNull() }
+            if (!isAdded || settingsCompanyId != PosApi.currentCompanyId ||
+                settingsSessionId != PosApi.currentSessionScopeId
+            ) return@launch
+            shop?.let(::applyTransactionSettings)
+        }
         if (locationStockCompanyId != PosApi.currentCompanyId) {
             locationStockCompanyId = PosApi.currentCompanyId
             locationStockSnapshot = null
@@ -244,6 +254,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 empty(getString(R.string.local_data_error_title), getString(R.string.local_data_error_body))
             }
         }
+    }
+
+    private fun applyTransactionSettings(shop: PosApi.Shop) {
+        adapter.setShowPurchasePrice(shop.displayPurchasePrice)
+        b.catalogueSearchLayout.isStartIconVisible = shop.barcodeScanningEnabled
     }
 
     private fun render() {

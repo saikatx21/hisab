@@ -78,6 +78,21 @@ internal fun merchantUpiReadNeedsRetry(result: Result<PosApi.MerchantUpi?>): Boo
 
 /** Menu hub for company, reports, utilities, settings, and app information. */
 class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
+    private data class PurchaseInvoiceLineDraft(
+        val productId: String,
+        val itemName: String,
+        val quantity: Int,
+        val taxablePaise: Long,
+    )
+    private data class PurchaseReturnableLine(val id: Int, val name: String, val returnableQty: Int)
+    private data class PurchaseReturnableRecord(
+        val id: Int,
+        val invoiceDate: String,
+        val supplierName: String,
+        val supplierInvoiceNo: String?,
+        val lines: List<PurchaseReturnableLine>,
+    )
+
 
     private val gstStateOptions = listOf(
         "01" to "Jammu and Kashmir", "02" to "Himachal Pradesh", "03" to "Punjab",
@@ -3676,7 +3691,497 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         builder.show()
     }
 
-    private fun showOrderCreation() {
+    fun openHomeTransactionShortcut(action: AddTransactionMenuPolicy.Action) {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        when (action) {
+            AddTransactionMenuPolicy.Action.SALE_ORDER -> showOrderCreation("sale")
+            AddTransactionMenuPolicy.Action.PURCHASE_ORDER -> showOrderCreation("purchase")
+            AddTransactionMenuPolicy.Action.PURCHASE -> showPurchaseInvoice()
+            AddTransactionMenuPolicy.Action.PURCHASE_RETURN -> showPurchaseReturn()
+            AddTransactionMenuPolicy.Action.PURCHASE_ASSET -> showCreateFixedAssetDialog()
+            AddTransactionMenuPolicy.Action.EXPENSE -> showExpenseCategories()
+            AddTransactionMenuPolicy.Action.OTHER_INCOME -> showOtherIncomeTransactions()
+            else -> Unit
+        }
+    }
+
+    private fun showPurchaseInvoice() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        viewLifecycleOwner.lifecycleScope.launch {
+            val catalogue = withContext(Dispatchers.IO) {
+                OrderCatalogLoadPolicy.load {
+                    val parties = PosApi.fetchParties(activeOnly = true) ?: return@load null
+                    val products = PosApi.fetchProducts().filter { it.kind == "good" }
+                    parties to products
+                }
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            if (catalogue == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.home_add_transaction_purchase)
+                    .setMessage(R.string.order_load_failed)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showPurchaseInvoice() }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val (parties, products) = catalogue
+            val suppliers = parties.filter { it.partyType == "supplier" }
+            if (suppliers.isEmpty() || products.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.home_add_transaction_purchase)
+                    .setMessage(if (suppliers.isEmpty()) R.string.order_no_parties else R.string.order_no_items)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.order_party)
+                .setItems(suppliers.map { masterRecordName(it.name) }.toTypedArray()) { _, index ->
+                    if (companyId == PosApi.currentCompanyId && sessionId == PosApi.customerLookupSessionId) {
+                        suppliers.getOrNull(index)?.let { supplier ->
+                            showPurchaseInvoiceHeader(supplier, products, companyId, sessionId)
+                        }
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun showPurchaseInvoiceHeader(
+        supplier: PosApi.Party,
+        products: List<com.example.pos.data.ProductEntity>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        if (!purchaseScopeIsCurrent(companyId, sessionId)) return
+        val form = financeForm()
+        val invoiceNo = financeInput(form, getString(R.string.purchase_supplier_invoice), InputType.TYPE_CLASS_TEXT)
+        val date = financeInput(
+            form, getString(R.string.order_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+        ).apply { setText(currentIsoDate()) }
+        form.addView(TextView(requireContext()).apply {
+            text = getString(R.string.purchase_supplier_state_hint)
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+        })
+        val states = listOf(getString(R.string.purchase_choose_supplier_state)) +
+            gstStateOptions.map { "${it.first} · ${it.second}" }
+        val state = Spinner(requireContext()).apply {
+            adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, states).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
+        form.addView(state, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        form.addView(TextView(requireContext()).apply {
+            text = getString(R.string.purchase_payment_mode)
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+        })
+        val modes = listOf("cash", "bank", "upi", "card", "credit")
+        val modeLabels = listOf(
+            R.string.purchase_mode_cash, R.string.purchase_mode_bank, R.string.purchase_mode_upi,
+            R.string.purchase_mode_card, R.string.purchase_mode_credit,
+        ).map(::getString)
+        val paymentMode = Spinner(requireContext()).apply {
+            adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, modeLabels).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
+        form.addView(paymentMode, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        val error = financeError(form)
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.home_add_transaction_purchase) + " · " + masterRecordName(supplier.name))
+            .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.order_choose_item, null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val selectedState = gstStateOptions.getOrNull(state.selectedItemPosition - 1)?.first
+                        val issue = when {
+                            !purchaseScopeIsCurrent(companyId, sessionId) -> getString(R.string.finance_session_required)
+                            !isIsoDate(date.text?.toString().orEmpty()) -> getString(R.string.order_invalid_fields)
+                            selectedState == null -> getString(R.string.purchase_choose_supplier_state)
+                            modes.getOrNull(paymentMode.selectedItemPosition) == null -> getString(R.string.purchase_payment_mode)
+                            else -> null
+                        }
+                        if (issue != null) { error.text = issue; return@setOnClickListener }
+                        dialog.dismiss()
+                        choosePurchaseProduct(
+                            supplier, products, invoiceNo.text?.toString()?.trim().orEmpty().ifEmpty { null },
+                            date.text.toString(), selectedState!!, modes[paymentMode.selectedItemPosition],
+                            mutableListOf(), companyId, sessionId,
+                        )
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun choosePurchaseProduct(
+        supplier: PosApi.Party,
+        products: List<com.example.pos.data.ProductEntity>,
+        invoiceNo: String?,
+        date: String,
+        supplierState: String,
+        mode: String,
+        lines: MutableList<PurchaseInvoiceLineDraft>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        if (!purchaseScopeIsCurrent(companyId, sessionId)) return
+        if (lines.size >= 200) {
+            reviewPurchaseInvoice(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
+            return
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.order_choose_item)
+            .setItems(products.map { masterRecordName(it.name) }.toTypedArray()) { _, index ->
+                products.getOrNull(index)?.let { product ->
+                    showPurchaseInvoiceLine(supplier, products, product, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showPurchaseInvoiceLine(
+        supplier: PosApi.Party,
+        products: List<com.example.pos.data.ProductEntity>,
+        product: com.example.pos.data.ProductEntity,
+        invoiceNo: String?,
+        date: String,
+        supplierState: String,
+        mode: String,
+        lines: MutableList<PurchaseInvoiceLineDraft>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val form = financeForm()
+        val quantity = financeInput(form, getString(R.string.order_quantity), InputType.TYPE_CLASS_NUMBER).apply { setText("1") }
+        val defaultPrice = product.purchasePricePaise?.let {
+            java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString()
+        }.orEmpty()
+        val unitPrice = financeInput(form, getString(R.string.purchase_unit_taxable_price), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+            .apply { if (defaultPrice.isNotEmpty()) setText(defaultPrice) }
+        val error = financeError(form)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(masterRecordName(product.name))
+            .setView(form)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.order_add_item, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val qty = quantity.text?.toString()?.trim()?.toIntOrNull()
+                val pricePaise = parseFinancePaise(unitPrice.text?.toString().orEmpty())
+                val taxable = if (qty != null && pricePaise != null) runCatching {
+                    Math.multiplyExact(qty.toLong(), pricePaise)
+                }.getOrNull() else null
+                if (!purchaseScopeIsCurrent(companyId, sessionId) || qty == null || qty <= 0 || taxable == null || taxable <= 0L) {
+                    error.text = getString(R.string.purchase_invalid_line)
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                lines += PurchaseInvoiceLineDraft(product.id, product.name, qty, taxable)
+                val totalFits = runCatching {
+                    lines.fold(0L) { total, line -> Math.addExact(total, line.taxablePaise) }
+                }.isSuccess
+                if (!totalFits) {
+                    lines.removeAt(lines.lastIndex)
+                    Toast.makeText(requireContext(), R.string.purchase_total_too_large, Toast.LENGTH_LONG).show()
+                    return@setOnShowListener
+                }
+                reviewPurchaseInvoice(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun reviewPurchaseInvoice(
+        supplier: PosApi.Party,
+        products: List<com.example.pos.data.ProductEntity>,
+        invoiceNo: String?,
+        date: String,
+        supplierState: String,
+        mode: String,
+        lines: MutableList<PurchaseInvoiceLineDraft>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val amount = lines.fold(0L) { total, line -> Math.addExact(total, line.taxablePaise) }
+        val summary = buildString {
+            append(getString(R.string.purchase_tax_notice))
+            lines.forEachIndexed { index, line ->
+                append("\n\n${index + 1}. ${masterRecordName(line.itemName)} · ${line.quantity} · ₹")
+                append(java.math.BigDecimal.valueOf(line.taxablePaise, 2).toPlainString())
+            }
+            append("\n\n${getString(R.string.purchase_taxable_total)}: ₹")
+            append(java.math.BigDecimal.valueOf(amount, 2).toPlainString())
+        }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.home_add_transaction_purchase) + " · " + masterRecordName(supplier.name))
+            .setMessage(summary)
+            .setNegativeButton(R.string.close, null)
+            .setNeutralButton(R.string.order_add_another) { _, _ ->
+                choosePurchaseProduct(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
+            }
+            .setPositiveButton(R.string.purchase_record_bill) { _, _ ->
+                if (purchaseScopeIsCurrent(companyId, sessionId)) {
+                    savePurchaseInvoice(
+                        supplier, invoiceNo, date, supplierState, mode, lines.toList(),
+                        java.util.UUID.randomUUID().toString(), companyId, sessionId,
+                    )
+                }
+            }
+            .show()
+    }
+
+    private fun savePurchaseInvoice(
+        supplier: PosApi.Party,
+        invoiceNo: String?,
+        date: String,
+        supplierState: String,
+        mode: String,
+        lines: List<PurchaseInvoiceLineDraft>,
+        clientRef: String,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val error = TextView(requireContext()).apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.purchase_record_bill)
+            .setMessage(R.string.order_save_failed)
+            .setView(error)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.company_users_retry, null)
+            .create()
+        dialog.setOnShowListener {
+            val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            button.setOnClickListener {
+                if (!purchaseScopeIsCurrent(companyId, sessionId)) { dialog.dismiss(); return@setOnClickListener }
+                button.isEnabled = false
+                dialog.setMessage(getString(R.string.report_loading_body))
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.recordPurchase(
+                            supplier.id, supplier.name, supplier.gstin, invoiceNo, supplierState, date, mode,
+                            lines.map { PosApi.PurchaseLineInput(it.productId, it.quantity, it.taxablePaise) },
+                            clientRef,
+                        )
+                    }
+                    if (!isAdded || !dialog.isShowing) return@launch
+                    if (!purchaseScopeIsCurrent(companyId, sessionId)) { dialog.dismiss(); return@launch }
+                    button.isEnabled = true
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.purchase_recorded))
+                        }
+                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.order_save_failed)
+                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun purchaseScopeIsCurrent(companyId: String?, sessionId: String?) =
+        PosApi.signedIn && PosApi.isAdmin && companyId == PosApi.currentCompanyId &&
+            sessionId == PosApi.customerLookupSessionId
+
+    private fun showPurchaseReturn() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        viewLifecycleOwner.lifecycleScope.launch {
+            val raw = withContext(Dispatchers.IO) { PosApi.fetchReturnablePurchases() }
+            if (!isAdded || !purchaseScopeIsCurrent(companyId, sessionId)) return@launch
+            val purchases = raw?.let(::parseReturnablePurchases)
+            if (purchases == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.home_add_transaction_purchase_return)
+                    .setMessage(R.string.purchase_return_load_failed)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showPurchaseReturn() }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            if (purchases.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.home_add_transaction_purchase_return)
+                    .setMessage(R.string.purchase_return_no_items)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.purchase_return_choose_bill)
+                .setItems(purchases.map { purchase ->
+                    val reference = purchase.supplierInvoiceNo?.takeIf(String::isNotBlank)
+                        ?: "#${purchase.id}"
+                    "${masterRecordName(purchase.supplierName)} · $reference · ${purchase.invoiceDate.take(10)}"
+                }.toTypedArray()) { _, index ->
+                    if (purchaseScopeIsCurrent(companyId, sessionId)) {
+                        purchases.getOrNull(index)?.let { purchase ->
+                            choosePurchaseReturnLine(purchase, companyId, sessionId)
+                        }
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun parseReturnablePurchases(raw: String): List<PurchaseReturnableRecord>? = runCatching {
+        val rows = org.json.JSONObject(raw).getJSONArray("purchases")
+        List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            val lineRows = row.getJSONArray("lines")
+            PurchaseReturnableRecord(
+                id = row.getInt("purchase_id"),
+                invoiceDate = row.optString("invoice_date"),
+                supplierName = row.optString("supplier_name"),
+                supplierInvoiceNo = if (row.isNull("supplier_inv_no")) null else row.optString("supplier_inv_no"),
+                lines = List(lineRows.length()) { lineIndex ->
+                    val line = lineRows.getJSONObject(lineIndex)
+                    PurchaseReturnableLine(
+                        id = line.getInt("purchase_line_id"),
+                        name = line.optString("product_name"),
+                        returnableQty = line.getInt("returnable_qty"),
+                    )
+                },
+            )
+        }
+    }.getOrNull()
+
+    private fun choosePurchaseReturnLine(
+        purchase: PurchaseReturnableRecord,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        if (!purchaseScopeIsCurrent(companyId, sessionId)) return
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.purchase_return_choose_item)
+            .setItems(purchase.lines.map { "${masterRecordName(it.name)} · ${it.returnableQty} available" }.toTypedArray()) { _, index ->
+                purchase.lines.getOrNull(index)?.let { line ->
+                    showPurchaseReturnForm(purchase, line, companyId, sessionId)
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showPurchaseReturnForm(
+        purchase: PurchaseReturnableRecord,
+        line: PurchaseReturnableLine,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val form = financeForm()
+        val quantity = financeInput(form, getString(R.string.order_quantity), InputType.TYPE_CLASS_NUMBER).apply {
+            setText("1")
+            filters = arrayOf(InputFilter.LengthFilter(9))
+        }
+        val reasons = listOf("wrong_item", "quality_issue", "excess_supply", "damaged_in_transit")
+        val reasonLabels = listOf(
+            R.string.purchase_return_reason_wrong_item,
+            R.string.purchase_return_reason_quality,
+            R.string.purchase_return_reason_excess,
+            R.string.purchase_return_reason_damage,
+        ).map(::getString)
+        val reason = Spinner(requireContext()).apply {
+            adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, reasonLabels).also {
+                it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+            }
+        }
+        form.addView(TextView(requireContext()).apply {
+            text = getString(R.string.purchase_return_reason)
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(12), dp(8), dp(12), dp(4))
+        })
+        form.addView(reason, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
+        val error = financeError(form)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(masterRecordName(line.name))
+            .setMessage(getString(R.string.purchase_return_available_quantity, line.returnableQty))
+            .setView(form)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.purchase_return_record, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val qty = quantity.text?.toString()?.toIntOrNull()
+                val selectedReason = reasons.getOrNull(reason.selectedItemPosition)
+                if (!purchaseScopeIsCurrent(companyId, sessionId) || qty == null || qty !in 1..line.returnableQty || selectedReason == null) {
+                    error.text = getString(R.string.purchase_return_invalid_quantity)
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                savePurchaseReturn(
+                    purchase.id, line, qty, selectedReason, currentIsoDate(),
+                    java.util.UUID.randomUUID().toString(), companyId, sessionId,
+                )
+            }
+        }
+        dialog.show()
+    }
+
+    private fun savePurchaseReturn(
+        purchaseId: Int,
+        line: PurchaseReturnableLine,
+        quantity: Int,
+        reason: String,
+        date: String,
+        clientRef: String,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val error = TextView(requireContext()).apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.purchase_return_record)
+            .setMessage(R.string.order_save_failed)
+            .setView(error)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.company_users_retry, null)
+            .create()
+        dialog.setOnShowListener {
+            val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            button.setOnClickListener {
+                if (!purchaseScopeIsCurrent(companyId, sessionId)) { dialog.dismiss(); return@setOnClickListener }
+                button.isEnabled = false
+                dialog.setMessage(getString(R.string.report_loading_body))
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.recordPurchaseReturn(
+                            purchaseId, listOf(PosApi.PurchaseReturnLineInput(line.id, quantity)), reason, date, clientRef,
+                        )
+                    }
+                    if (!isAdded || !dialog.isShowing) return@launch
+                    if (!purchaseScopeIsCurrent(companyId, sessionId)) { dialog.dismiss(); return@launch }
+                    button.isEnabled = true
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.purchase_return_recorded))
+                        }
+                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.order_save_failed)
+                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showOrderCreation(forcedType: String? = null) {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
@@ -3696,7 +4201,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .setTitle(R.string.order_create_title)
                     .setMessage(R.string.order_load_failed)
                     .setNegativeButton(R.string.close, null)
-                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showOrderCreation() }
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showOrderCreation(forcedType) }
                     .show()
                 return@launch
             }
@@ -3709,13 +4214,17 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .show()
                 return@launch
             }
-            MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.order_choose_type)
-                .setItems(arrayOf(getString(R.string.order_sale), getString(R.string.order_purchase))) { _, index ->
-                    chooseOrderParty(if (index == 0) "sale" else "purchase", parties, products, companyId, sessionId)
-                }
-                .setNegativeButton(R.string.close, null)
-                .show()
+            if (forcedType != null) {
+                chooseOrderParty(forcedType, parties, products, companyId, sessionId)
+            } else {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.order_choose_type)
+                    .setItems(arrayOf(getString(R.string.order_sale), getString(R.string.order_purchase))) { _, index ->
+                        chooseOrderParty(if (index == 0) "sale" else "purchase", parties, products, companyId, sessionId)
+                    }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+            }
         }
     }
 
@@ -4843,6 +5352,488 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     // --- F36: invoice numbering --------------------------------------------
 
     fun openTransactionSettings() {
+        if (!PosApi.signedIn) return
+        if (!PosApi.isAdmin) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle("Transaction Settings")
+                .setMessage("Admin access is required to change company transaction settings.")
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+        val dialog = android.app.Dialog(requireContext())
+        val root = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_base))
+        }
+        val header = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        val close = ImageView(requireContext()).apply {
+            setImageResource(R.drawable.ic_arrow_back)
+            contentDescription = getString(R.string.close)
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(context, R.color.color_text_primary),
+            )
+            setOnClickListener { dialog.dismiss() }
+        }
+        header.addView(close, LinearLayout.LayoutParams(dp(44), dp(48)))
+        header.addView(TextView(requireContext()).apply {
+            text = "Transaction Settings"
+            setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
+            setPadding(dp(8), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
+
+        val status = TextView(requireContext()).apply {
+            text = "Loading company settings…"
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(20), dp(4), dp(20), dp(8))
+        }
+        root.addView(status)
+        val body = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), 0, dp(16), dp(24))
+        }
+        val scroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
+            isFillViewport = true
+            addView(body)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        var shop: PosApi.Shop? = null
+        val valueViews = mutableMapOf<String, TextView>()
+        val rows = mutableMapOf<String, View>()
+
+        fun updateDisplayedValues() {
+            val current = shop
+            valueViews["price_mode"]?.text = when (current?.priceMode) {
+                "inclusive" -> "Inclusive"
+                "exclusive" -> "Exclusive"
+                else -> "—"
+            }
+            valueViews["round_off"]?.text = when (current?.roundOff) {
+                true -> "On"
+                false -> "Off"
+                null -> "—"
+            }
+            valueViews["purchase_price"]?.text = current?.displayPurchasePrice?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["barcode_scan"]?.text = current?.barcodeScanningEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["print_time"]?.text = current?.printTimeOnInvoices?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["footer_enabled"]?.text = current?.billFooterEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["footer_text"]?.text = current?.billFooter?.takeIf { it.isNotBlank() }?.let { "Set" } ?: "Empty"
+            valueViews["cash_default"]?.text = current?.cashSaleDefault?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["invoice_preview"]?.text = current?.invoicePreviewEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["billing_name"]?.text = current?.printPartyNameOnInvoices?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["transaction_time"]?.text = current?.addTimeOnTransactions?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["last_prices"]?.text = current?.showLastFiveSalePrices?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["share_format"]?.text = when (current?.shareTransactionAs) { "text" -> "Text"; "html" -> "HTML"; else -> "—" }
+            valueViews["customer_po"]?.text = current?.customerPoDetailsEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["payment_terms"]?.text = current?.paymentTermsEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["additional_details"]?.text = current?.additionalDetailsEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["transportation"]?.text = current?.transportationDetailsEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["state_of_supply"]?.text = current?.printPlaceOfSupplyEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["eway_bill_number"]?.text = current?.ewayBillNumberEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            rows.values.forEach { row ->
+                val behavior = row.tag as? TransactionSettingsCatalog.Behavior
+                val available = PosApi.isAdmin && option.statusLabel == null && when (behavior) {
+                    TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> true
+                    TransactionSettingsCatalog.Behavior.PRICE_MODE,
+                    TransactionSettingsCatalog.Behavior.ROUND_OFF,
+                    TransactionSettingsCatalog.Behavior.PURCHASE_PRICE,
+                    TransactionSettingsCatalog.Behavior.BARCODE_SCANNING,
+                    TransactionSettingsCatalog.Behavior.PRINT_TIME -> shop != null
+                    TransactionSettingsCatalog.Behavior.BILL_FOOTER_ENABLED,
+                    TransactionSettingsCatalog.Behavior.BILL_FOOTER_TEXT,
+                    TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT,
+                    TransactionSettingsCatalog.Behavior.INVOICE_PREVIEW,
+                    TransactionSettingsCatalog.Behavior.BILLING_NAME,
+                    TransactionSettingsCatalog.Behavior.ADD_TIME,
+                    TransactionSettingsCatalog.Behavior.LAST_FIVE_PRICES,
+                    TransactionSettingsCatalog.Behavior.SHARE_FORMAT -> shop != null
+                    TransactionSettingsCatalog.Behavior.CUSTOMER_PO_DETAILS,
+                    TransactionSettingsCatalog.Behavior.PAYMENT_TERMS,
+                    TransactionSettingsCatalog.Behavior.ADDITIONAL_DETAILS,
+                    TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS,
+                    TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY,
+                    TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> shop != null
+                    TransactionSettingsCatalog.Behavior.UNAVAILABLE, null -> false
+                }
+                row.isEnabled = available
+                row.alpha = if (available) 1f else 0.58f
+            }
+            status.visibility = if (shop == null) View.VISIBLE else View.GONE
+            if (shop == null) status.text = "Could not load settings. Close and retry."
+        }
+
+        TransactionSettingsCatalog.Category.entries.forEach { category ->
+            body.addView(TextView(requireContext()).apply {
+                text = category.title
+                setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
+                setPadding(dp(4), dp(16), dp(4), dp(8))
+            })
+            val card = MaterialCardView(requireContext()).apply {
+                radius = dp(16).toFloat()
+                cardElevation = 0f
+                strokeWidth = dp(1)
+                setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+                setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+            }
+            val cardRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+            TransactionSettingsCatalog.byCategory(category).forEachIndexed { index, option ->
+                val row = LinearLayout(requireContext()).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                    minimumHeight = dp(64)
+                }
+                val textColumn = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+                textColumn.addView(TextView(requireContext()).apply {
+                    text = option.title
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                })
+                val detail = when (option.behavior) {
+                    TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> "Configure document number series"
+                    TransactionSettingsCatalog.Behavior.PRICE_MODE -> "Choose whether item rates include GST"
+                    TransactionSettingsCatalog.Behavior.ROUND_OFF -> "Use the company round-off setting on sale totals"
+                    TransactionSettingsCatalog.Behavior.PURCHASE_PRICE -> "Show or hide purchase price in the catalogue"
+                    TransactionSettingsCatalog.Behavior.BARCODE_SCANNING -> "Show or hide the camera scan shortcut"
+                    TransactionSettingsCatalog.Behavior.PRINT_TIME -> "Include the transaction time on printed invoices"
+                    TransactionSettingsCatalog.Behavior.BILL_FOOTER_ENABLED -> "Show or hide the invoice terms footer"
+                    TransactionSettingsCatalog.Behavior.BILL_FOOTER_TEXT -> "Edit the text printed at the bottom of bills"
+                    TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT -> "Reset the next sale's payment method to cash after each charge"
+                    TransactionSettingsCatalog.Behavior.INVOICE_PREVIEW -> "Show a full-screen bill preview before printing"
+                    TransactionSettingsCatalog.Behavior.BILLING_NAME -> "Include the selected party name on printed invoices"
+                    TransactionSettingsCatalog.Behavior.ADD_TIME -> "Show time alongside transaction dates on Home"
+                    TransactionSettingsCatalog.Behavior.LAST_FIVE_PRICES -> "Show recent sale prices in item details"
+                    TransactionSettingsCatalog.Behavior.SHARE_FORMAT -> "Choose HTML or plain text for shared bills"
+                    TransactionSettingsCatalog.Behavior.CUSTOMER_PO_DETAILS -> "Capture and print the customer's PO number"
+                    TransactionSettingsCatalog.Behavior.PAYMENT_TERMS -> "Print the party's saved credit days and due date; does not alter settlement"
+                    TransactionSettingsCatalog.Behavior.ADDITIONAL_DETAILS -> "Capture optional invoice notes"
+                    TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS -> "Capture optional transportation notes"
+                    TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY -> "Print the saved place of supply; tax is still calculated from the existing GST rules"
+                    TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> "Capture and print an externally issued e-way bill number"
+                    TransactionSettingsCatalog.Behavior.UNAVAILABLE -> option.statusDescription
+                        ?: TransactionSettingsCatalog.unavailableReason(option.title)
+                }
+                textColumn.addView(TextView(requireContext()).apply {
+                    text = detail
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+                    setPadding(0, dp(3), 0, 0)
+                })
+                row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                val value = TextView(requireContext()).apply {
+                    text = option.statusLabel ?: when (option.behavior) {
+                        TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> "Open"
+                        TransactionSettingsCatalog.Behavior.PRICE_MODE,
+                        TransactionSettingsCatalog.Behavior.ROUND_OFF,
+                        TransactionSettingsCatalog.Behavior.PURCHASE_PRICE,
+                        TransactionSettingsCatalog.Behavior.BARCODE_SCANNING,
+                        TransactionSettingsCatalog.Behavior.PRINT_TIME -> "Loading"
+                        TransactionSettingsCatalog.Behavior.BILL_FOOTER_ENABLED,
+                        TransactionSettingsCatalog.Behavior.BILL_FOOTER_TEXT,
+                        TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT,
+                        TransactionSettingsCatalog.Behavior.INVOICE_PREVIEW,
+                        TransactionSettingsCatalog.Behavior.BILLING_NAME,
+                        TransactionSettingsCatalog.Behavior.ADD_TIME,
+                        TransactionSettingsCatalog.Behavior.LAST_FIVE_PRICES,
+                        TransactionSettingsCatalog.Behavior.SHARE_FORMAT -> "Loading"
+                        TransactionSettingsCatalog.Behavior.CUSTOMER_PO_DETAILS,
+                        TransactionSettingsCatalog.Behavior.PAYMENT_TERMS,
+                        TransactionSettingsCatalog.Behavior.ADDITIONAL_DETAILS,
+                        TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS,
+                        TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY,
+                        TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> "Loading"
+                        TransactionSettingsCatalog.Behavior.UNAVAILABLE -> "Soon"
+                    }
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), 0, 0, 0)
+                }
+                row.addView(value)
+                val key = when (option.behavior) {
+                    TransactionSettingsCatalog.Behavior.PRICE_MODE -> "price_mode"
+                    TransactionSettingsCatalog.Behavior.ROUND_OFF -> "round_off"
+                    TransactionSettingsCatalog.Behavior.PURCHASE_PRICE -> "purchase_price"
+                    TransactionSettingsCatalog.Behavior.BARCODE_SCANNING -> "barcode_scan"
+                    TransactionSettingsCatalog.Behavior.PRINT_TIME -> "print_time"
+                    TransactionSettingsCatalog.Behavior.BILL_FOOTER_ENABLED -> "footer_enabled"
+                    TransactionSettingsCatalog.Behavior.BILL_FOOTER_TEXT -> "footer_text"
+                    TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT -> "cash_default"
+                    TransactionSettingsCatalog.Behavior.INVOICE_PREVIEW -> "invoice_preview"
+                    TransactionSettingsCatalog.Behavior.BILLING_NAME -> "billing_name"
+                    TransactionSettingsCatalog.Behavior.ADD_TIME -> "transaction_time"
+                    TransactionSettingsCatalog.Behavior.LAST_FIVE_PRICES -> "last_prices"
+                    TransactionSettingsCatalog.Behavior.SHARE_FORMAT -> "share_format"
+                    TransactionSettingsCatalog.Behavior.CUSTOMER_PO_DETAILS -> "customer_po"
+                    TransactionSettingsCatalog.Behavior.PAYMENT_TERMS -> "payment_terms"
+                    TransactionSettingsCatalog.Behavior.ADDITIONAL_DETAILS -> "additional_details"
+                    TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS -> "transportation"
+                    TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY -> "state_of_supply"
+                    TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> "eway_bill_number"
+                    else -> null
+                }
+                if (key != null) valueViews[key] = value
+                if (option.behavior != TransactionSettingsCatalog.Behavior.UNAVAILABLE) {
+                    rows["${category.name}_$index"] = row
+                    row.tag = option.behavior
+                    row.isClickable = true
+                    row.isFocusable = true
+                    row.setOnClickListener {
+                        when (option.behavior) {
+                            TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> showInvoiceNumberingSettings()
+                            TransactionSettingsCatalog.Behavior.PRICE_MODE -> {
+                                val selected = if (shop?.priceMode == "exclusive") 1 else 0
+                                MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle(option.title)
+                                    .setSingleChoiceItems(arrayOf("Inclusive of tax", "Exclusive of tax"), selected) { picker, which ->
+                                        val newMode = if (which == 0) "inclusive" else "exclusive"
+                                        picker.dismiss()
+                                        saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status, priceMode = newMode) {
+                                            shop = it
+                                            updateDisplayedValues()
+                                        }
+                                    }
+                                    .setNegativeButton(R.string.close, null)
+                                    .show()
+                            }
+                            TransactionSettingsCatalog.Behavior.ROUND_OFF -> {
+                                val newValue = shop?.roundOff?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status, roundOffEnabled = newValue) {
+                                    shop = it
+                                    updateDisplayedValues()
+                                }
+                            }
+                            TransactionSettingsCatalog.Behavior.PURCHASE_PRICE -> {
+                                val newValue = shop?.displayPurchasePrice?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    displayPurchasePrice = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.BARCODE_SCANNING -> {
+                                val newValue = shop?.barcodeScanningEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    barcodeScanningEnabled = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.PRINT_TIME -> {
+                                val newValue = shop?.printTimeOnInvoices?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    printTimeOnInvoices = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.BILL_FOOTER_ENABLED -> {
+                                val newValue = shop?.billFooterEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    billFooterEnabled = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.BILL_FOOTER_TEXT -> {
+                                val current = shop ?: return@setOnClickListener
+                                val input = android.widget.EditText(requireContext()).apply {
+                                    setText(current.billFooter)
+                                    hint = "Terms and conditions"
+                                    minLines = 3
+                                    maxLines = 8
+                                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                                        android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                                        android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                                }
+                                MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle(option.title)
+                                    .setMessage("Up to 500 characters. This text appears on printed invoices when Terms & Conditions is on.")
+                                    .setView(input)
+                                    .setPositiveButton(R.string.save) { _, _ ->
+                                        val text = input.text?.toString().orEmpty().trim()
+                                        saveTransactionCalculationSetting(dialog, companyId, sessionId, current, status,
+                                            billFooter = text) { shop = it; updateDisplayedValues() }
+                                    }
+                                    .setNegativeButton(R.string.close, null)
+                                    .show()
+                            }
+                            TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT -> {
+                                val newValue = shop?.cashSaleDefault?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    cashSaleDefault = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.INVOICE_PREVIEW -> {
+                                val newValue = shop?.invoicePreviewEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    invoicePreviewEnabled = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.BILLING_NAME -> {
+                                val newValue = shop?.printPartyNameOnInvoices?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    printPartyNameOnInvoices = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.ADD_TIME -> {
+                                val newValue = shop?.addTimeOnTransactions?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    addTimeOnTransactions = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.LAST_FIVE_PRICES -> {
+                                val newValue = shop?.showLastFiveSalePrices?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    showLastFiveSalePrices = newValue) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.SHARE_FORMAT -> {
+                                val selected = if (shop?.shareTransactionAs == "text") 1 else 0
+                                MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle(option.title)
+                                    .setSingleChoiceItems(arrayOf("HTML file", "Plain text"), selected) { picker, which ->
+                                        val format = if (which == 0) "html" else "text"
+                                        picker.dismiss()
+                                        saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                            shareTransactionAs = format) { shop = it; updateDisplayedValues() }
+                                    }
+                                    .setNegativeButton(R.string.close, null)
+                                    .show()
+                            }
+                            TransactionSettingsCatalog.Behavior.CUSTOMER_PO_DETAILS -> {
+                                val enabled = shop?.customerPoDetailsEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    customerPoDetailsEnabled = enabled) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.PAYMENT_TERMS -> {
+                                val enabled = shop?.paymentTermsEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    paymentTermsEnabled = enabled) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.ADDITIONAL_DETAILS -> {
+                                val enabled = shop?.additionalDetailsEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    additionalDetailsEnabled = enabled) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS -> {
+                                val enabled = shop?.transportationDetailsEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    transportationDetailsEnabled = enabled) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY -> {
+                                val enabled = shop?.printPlaceOfSupplyEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    printPlaceOfSupplyEnabled = enabled) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> {
+                                val enabled = shop?.ewayBillNumberEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
+                                    ewayBillNumberEnabled = enabled) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.UNAVAILABLE -> Unit
+                        }
+                    }
+                }
+                cardRows.addView(row)
+                if (index != TransactionSettingsCatalog.byCategory(category).lastIndex) {
+                    cardRows.addView(View(requireContext()).apply {
+                        setBackgroundColor(ContextCompat.getColor(context, R.color.color_border))
+                    }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+                }
+            }
+            card.addView(cardRows)
+            body.addView(card)
+        }
+
+        dialog.setContentView(root)
+        dialog.setOnShowListener {
+            dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        dialog.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val current = withContext(Dispatchers.IO) { runCatching { PosApi.fetchShop() }.getOrNull() }
+            if (!isAdded || !dialog.isShowing) return@launch
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                dialog.dismiss()
+                return@launch
+            }
+            shop = current
+            updateDisplayedValues()
+        }
+    }
+
+    private fun saveTransactionCalculationSetting(
+        dialog: android.app.Dialog,
+        companyId: String?,
+        sessionId: String?,
+        previous: PosApi.Shop?,
+        status: TextView,
+        priceMode: String? = null,
+        roundOffEnabled: Boolean? = null,
+        displayPurchasePrice: Boolean? = null,
+        barcodeScanningEnabled: Boolean? = null,
+        printTimeOnInvoices: Boolean? = null,
+        billFooterEnabled: Boolean? = null,
+        billFooter: String? = null,
+        cashSaleDefault: Boolean? = null,
+        invoicePreviewEnabled: Boolean? = null,
+        printPartyNameOnInvoices: Boolean? = null,
+        addTimeOnTransactions: Boolean? = null,
+        showLastFiveSalePrices: Boolean? = null,
+        shareTransactionAs: String? = null,
+        paymentTermsEnabled: Boolean? = null,
+        customerPoDetailsEnabled: Boolean? = null,
+        additionalDetailsEnabled: Boolean? = null,
+        transportationDetailsEnabled: Boolean? = null,
+        printPlaceOfSupplyEnabled: Boolean? = null,
+        ewayBillNumberEnabled: Boolean? = null,
+        onSaved: (PosApi.Shop) -> Unit,
+    ) {
+        if (!PosApi.signedIn || !PosApi.isAdmin || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return
+        status.visibility = View.VISIBLE
+        status.text = "Saving company settings…"
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                PosApi.updateTransactionCalculationSettings(
+                    priceMode, roundOffEnabled, displayPurchasePrice, barcodeScanningEnabled, printTimeOnInvoices,
+                    billFooterEnabled, billFooter,
+                    cashSaleDefault, invoicePreviewEnabled,
+                    printPartyNameOnInvoices, addTimeOnTransactions, showLastFiveSalePrices, shareTransactionAs,
+                    paymentTermsEnabled, customerPoDetailsEnabled, additionalDetailsEnabled, transportationDetailsEnabled,
+                    printPlaceOfSupplyEnabled, ewayBillNumberEnabled,
+                )
+            }
+            if (!isAdded || !dialog.isShowing) return@launch
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                dialog.dismiss()
+                return@launch
+            }
+            when (result) {
+                is PosApi.WriteResult.Ok -> {
+                    val updated = previous?.copy(
+                        priceMode = priceMode ?: previous.priceMode,
+                        roundOff = roundOffEnabled ?: previous.roundOff,
+                        displayPurchasePrice = displayPurchasePrice ?: previous.displayPurchasePrice,
+                        barcodeScanningEnabled = barcodeScanningEnabled ?: previous.barcodeScanningEnabled,
+                        printTimeOnInvoices = printTimeOnInvoices ?: previous.printTimeOnInvoices,
+                        billFooterEnabled = billFooterEnabled ?: previous.billFooterEnabled,
+                        billFooter = billFooter ?: previous.billFooter,
+                        cashSaleDefault = cashSaleDefault ?: previous.cashSaleDefault,
+                        invoicePreviewEnabled = invoicePreviewEnabled ?: previous.invoicePreviewEnabled,
+                        printPartyNameOnInvoices = printPartyNameOnInvoices ?: previous.printPartyNameOnInvoices,
+                        addTimeOnTransactions = addTimeOnTransactions ?: previous.addTimeOnTransactions,
+                        showLastFiveSalePrices = showLastFiveSalePrices ?: previous.showLastFiveSalePrices,
+                        shareTransactionAs = shareTransactionAs ?: previous.shareTransactionAs,
+                        paymentTermsEnabled = paymentTermsEnabled ?: previous.paymentTermsEnabled,
+                        customerPoDetailsEnabled = customerPoDetailsEnabled ?: previous.customerPoDetailsEnabled,
+                        additionalDetailsEnabled = additionalDetailsEnabled ?: previous.additionalDetailsEnabled,
+                        transportationDetailsEnabled = transportationDetailsEnabled ?: previous.transportationDetailsEnabled,
+                        printPlaceOfSupplyEnabled = printPlaceOfSupplyEnabled ?: previous.printPlaceOfSupplyEnabled,
+                        ewayBillNumberEnabled = ewayBillNumberEnabled ?: previous.ewayBillNumberEnabled,
+                    )
+                    if (updated != null) onSaved(updated)
+                    status.visibility = View.GONE
+                    Snackbar.make(b.root, "Transaction setting saved", Snackbar.LENGTH_SHORT).show()
+                }
+                is PosApi.WriteResult.NotSignedIn -> status.text = getString(R.string.login_signed_out)
+                is PosApi.WriteResult.NetworkError -> status.text = getString(R.string.more_connection_not_configured_body)
+                is PosApi.WriteResult.Rejected -> status.text = result.message
+            }
+        }
+    }
+
+    private fun showInvoiceNumberingSettings() {
         val content = DialogCompanyCreateBinding.inflate(layoutInflater)
         // Reuse this simple two-field layout's text inputs by relabeling them,
         // same trick as showLinkCompany reusing DialogLoginBinding — no new

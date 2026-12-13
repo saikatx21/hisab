@@ -235,6 +235,25 @@ export function billHtml(sale, settings, format = '58mm') {
   const doc = docType(settings.gst_registration ?? 'regular');
   const lines = sale.lines ?? [];
   const wide = fmt === 'a4';
+  const printDateTime = settings.print_time_on_invoices !== false && settings.print_time_on_invoices !== '0';
+  const displayedSaleDate = sale.sold_at == null
+    ? ''
+    : printDateTime
+      ? sale.sold_at
+      : String(sale.sold_at).slice(0, 10);
+  const details = sale.document_details ?? {};
+  const documentDetailRows = [
+    settings.customer_po_details_enabled !== false && settings.customer_po_details_enabled !== '0' && details.customer_po_number
+      ? `<tr><td colspan="2">Customer PO: ${esc(details.customer_po_number)}</td></tr>` : '',
+    settings.payment_terms_enabled !== false && settings.payment_terms_enabled !== '0' && details.payment_terms_days != null
+      ? `<tr><td colspan="2">Payment due: ${esc(details.due_date ?? '')} (${esc(details.payment_terms_days)} days)</td></tr>` : '',
+    settings.additional_details_enabled !== false && settings.additional_details_enabled !== '0' && details.additional_details
+      ? `<tr><td colspan="2">Details: ${esc(details.additional_details)}</td></tr>` : '',
+    settings.transportation_details_enabled !== false && settings.transportation_details_enabled !== '0' && details.transportation_details
+      ? `<tr><td colspan="2">Transportation: ${esc(details.transportation_details)}</td></tr>` : '',
+    settings.eway_bill_number_enabled !== false && settings.eway_bill_number_enabled !== '0' && details.eway_bill_number
+      ? `<tr><td colspan="2">E-way bill no.: ${esc(details.eway_bill_number)}</td></tr>` : '',
+  ].join('');
 
   const header = `
 <div class="head">
@@ -247,9 +266,14 @@ export function billHtml(sale, settings, format = '58mm') {
 </div>
 <table class="sm">
   <tr><td>No: ${esc(sale.invoice_no ?? '-')}</td>
-      <td class="r">${esc(sale.sold_at ?? '')}</td></tr>
+      <td class="r">${esc(displayedSaleDate)}</td></tr>
+  ${settings.print_party_name_on_invoices !== false && settings.print_party_name_on_invoices !== '0' && sale.party_name
+    ? `<tr><td colspan="2">Bill to: ${esc(displayName(sale.party_name))}</td></tr>`
+    : ''}
+  ${documentDetailRows}
   ${sale.customer_gstin ? `<tr><td colspan="2">Customer GSTIN: ${esc(sale.customer_gstin)}</td></tr>` : ''}
-  ${wide && sale.place_of_supply ? `<tr><td colspan="2">Place of supply: ${esc(sale.place_of_supply)}</td></tr>` : ''}
+  ${settings.print_place_of_supply_enabled !== false && settings.print_place_of_supply_enabled !== '0' && sale.place_of_supply
+    ? `<tr><td colspan="2">Place of supply: ${esc(sale.place_of_supply)}</td></tr>` : ''}
 </table>
 <div class="hr"></div>`;
 
@@ -258,12 +282,18 @@ export function billHtml(sale, settings, format = '58mm') {
   // in the rate-wise summary below, which is what the law actually requires.
   const itemRows = lines.map(l => {
     const amount = l.taxable_paise + l.cgst_paise + l.sgst_paise + l.igst_paise;
+    const count = l.display_count == null
+      ? ''
+      : `<div class="sm">${esc(l.display_count)} ${esc(l.count_label || settings.count_label || 'Pcs/Pack')}</div>`;
+    const discount = l.discount_paise > 0
+      ? `<div class="sm">Discount: ${money(l.discount_paise)}</div>`
+      : '';
     if (wide) {
       return `<tr>
         <td>${esc(displayName(l.name))}</td>
         <td class="c">${esc(l.tax_code)}</td>
-        <td class="c">${l.qty} ${esc(l.unit)}</td>
-        <td class="r">${money(l.price_paise)}</td>
+        <td class="c">${l.qty} ${esc(l.unit)}${count}</td>
+        <td class="r">${money(l.price_paise)}${discount}</td>
         <td class="r">${money(l.taxable_paise)}</td>
         ${doc.showTax ? `<td class="c">${ratePercent(l.gst_rate_bps)}%</td>
         <td class="r">${money(l.cgst_paise + l.sgst_paise + l.igst_paise)}</td>` : ''}
@@ -271,7 +301,7 @@ export function billHtml(sale, settings, format = '58mm') {
       </tr>`;
     }
     // Two lines per item on a narrow roll: the name needs the full width.
-    return `<tr><td colspan="3">${esc(displayName(l.name))}</td></tr>
+    return `<tr><td colspan="3">${esc(displayName(l.name))}${count}${discount}</td></tr>
       <tr>
         <td class="sm">${l.qty} ${esc(l.unit)} x ${money(l.price_paise)}</td>
         <td></td>
@@ -341,15 +371,17 @@ export function billHtml(sale, settings, format = '58mm') {
        ${esc(amountInWords(sale.total_paise))}</div>`
     : '';
 
+  const footerEnabled = settings.bill_footer_enabled !== false && settings.bill_footer_enabled !== '0';
+  const footerText = footerEnabled ? String(settings.bill_footer ?? '').trim() : '';
   const footer = `
 <div class="hr"></div>
 ${doc.declaration ? `<div class="sm c b">${esc(doc.declaration)}</div>` : ''}
-${settings.bill_footer ? `<div class="sm c">${esc(settings.bill_footer)}</div>` : ''}
+${footerText ? `<div class="sm c" style="white-space:pre-wrap">${esc(footerText)}</div>` : ''}
 ${wide
   ? '<div class="sign">Authorised Signatory</div>'
   // "Thank you" is only a default for when the shop has set no footer of its
   // own. Printing both means a bill that says thank you twice.
-  : (settings.bill_footer ? '' : '<div class="c sm">Thank you</div>')}`;
+  : (footerEnabled && !footerText ? '<div class="c sm">Thank you</div>' : '')}`;
 
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">

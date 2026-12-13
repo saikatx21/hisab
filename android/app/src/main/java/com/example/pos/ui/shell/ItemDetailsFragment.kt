@@ -10,6 +10,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.ArrayAdapter
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.activity.result.contract.ActivityResultContracts
 import android.widget.Toast
@@ -105,6 +106,15 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         val purchasePriceRow = Sections.row(
             inventory, null, getString(R.string.item_details_purchase_price), getString(R.string.loading_title),
         )
+        purchasePriceRow.root.isVisible = PosApi.cachedShopForCurrentScope()?.displayPurchasePrice != false
+        val recentPricesRow = Sections.row(
+            inventory,
+            null,
+            "Last five sale prices",
+            "Tap to view recent invoice prices",
+            onClick = { showRecentItemSalePrices(args.getString(ARG_ID).orEmpty()) },
+        )
+        recentPricesRow.root.isVisible = PosApi.cachedShopForCurrentScope()?.showLastFiveSalePrices == true
         val stockValueRow = Sections.row(
             inventory, null, getString(R.string.item_details_stock_value), getString(R.string.loading_title),
         )
@@ -1004,6 +1014,28 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
 
     private fun hideField(field: View) {
         ((field.parent as? View)?.parent as? View)?.visibility = View.GONE
+    }
+
+    private fun showRecentItemSalePrices(itemId: String) {
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Last five sale prices")
+            .setMessage("Loading recent sales…")
+            .setPositiveButton(R.string.close, null)
+            .create()
+        dialog.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val rows = withContext(Dispatchers.IO) { PosApi.fetchRecentItemSalePrices(itemId) }
+            if (!isAdded || !dialog.isShowing) return@launch
+            dialog.setMessage(when {
+                rows == null -> "Could not load recent sale prices. Check the connection and retry."
+                rows.isEmpty() -> "No recorded sales for this item yet."
+                else -> rows.joinToString("\n") { row ->
+                    val amount = BigDecimal.valueOf(row.pricePaise, 2).toPlainString()
+                    val date = row.soldAt.replace('T', ' ').take(16)
+                    "${row.invoiceNo ?: date} · ₹$amount · Qty ${row.quantity}"
+                }
+            })
+        }
     }
 
     private fun parsePricePaise(text: String?): Int? {

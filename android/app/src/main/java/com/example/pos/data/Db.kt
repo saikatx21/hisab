@@ -91,6 +91,8 @@ data class SaleEntity(
     val paymentsJson: String? = null,
     /** Customer party attribution for a credit sale; captured before offline queueing. */
     val partyId: Int? = null,
+    /** Optional invoice-only metadata; carried in the queue so offline retries preserve it. */
+    @ColumnInfo(defaultValue = "'{}'") val documentDetailsJson: String = "{}",
 )
 
 /**
@@ -437,7 +439,14 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class], version = 9)
+/** Schema version 10 retains optional invoice metadata on queued offline sales. */
+val MIGRATION_9_10 = object : Migration(9, 10) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sales ADD COLUMN documentDetailsJson TEXT NOT NULL DEFAULT '{}' ")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class], version = 10)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -451,7 +460,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                 .build().also { instance = it }
         }
 

@@ -124,23 +124,37 @@ export const chargesTax = registration => registration === 'regular';
  * @returns {{gross, taxable, tax, cgst, sgst, igst, rateBps}} paise
  */
 export function lineTax(line, ctx) {
-  const gross = line.price_paise * line.qty;
+  const originalGross = line.price_paise * line.qty;
+  const discountPaise = line.discount_paise ?? 0;
+  if (!Number.isSafeInteger(originalGross) || originalGross < 0 ||
+      !Number.isSafeInteger(discountPaise) || discountPaise < 0) {
+    throw new TypeError('line gross and discount must be non-negative integer paise');
+  }
 
   // Not a regular dealer: no tax, and the gross IS the taxable value. Doing
   // this before reading the rate means a stale rate on an item cannot leak
   // tax onto a bill of supply.
   if (!chargesTax(ctx.registration)) {
-    return { gross, taxable: gross, tax: 0, cgst: 0, sgst: 0, igst: 0, rateBps: 0 };
+    if (discountPaise > originalGross) throw new RangeError('line discount exceeds gross');
+    const gross = originalGross - discountPaise;
+    return { gross, taxable: gross, tax: 0, cgst: 0, sgst: 0, igst: 0, rateBps: 0, discountPaise };
   }
 
   const rateBps = line.gst_rate_bps ?? 0;
   const mode = line.price_mode ?? ctx.defaultPriceMode ?? 'inclusive';
 
-  const { taxable, tax } = mode === 'exclusive'
-    ? splitExclusive(gross, rateBps)
-    : splitInclusive(gross, rateBps);
+  const beforeDiscount = mode === 'exclusive'
+    ? splitExclusive(originalGross, rateBps)
+    : splitInclusive(originalGross, rateBps);
+  if (discountPaise > beforeDiscount.taxable) throw new RangeError('line discount exceeds taxable value');
+  const taxable = beforeDiscount.taxable - discountPaise;
+  const tax = discountPaise === 0 ? beforeDiscount.tax : divRound(taxable * rateBps, BPS);
+  const gross = taxable + tax;
 
-  return { gross, taxable, tax, ...splitByPlace(tax, ctx.sellerState, ctx.buyerState), rateBps };
+  return {
+    gross, taxable, tax, ...splitByPlace(tax, ctx.sellerState, ctx.buyerState), rateBps,
+    discountPaise,
+  };
 }
 
 /**
