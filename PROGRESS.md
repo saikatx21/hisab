@@ -1,4 +1,11 @@
-## Current resume card — Screenshot transaction settings (2026-12-14)
+## Current resume card — Stable rollback release (2026-12-14)
+
+### Roll back v1.1.56
+- Prepare v1.1.57 from the exact v1.1.55 stable source (`05841d2`) so Android can install it as an update with a higher version code. This removes the v1.1.56 transaction-window feature code while keeping installation/update compatibility.
+- The v1.1.56 GitHub Release and tag were removed, but its first-writer-wins OTA publication cannot be retracted in place. Publishing v1.1.57 is the forward correction.
+- Journal account category/subcategory flow is a separate requested change. Confirm whether users should create a new ledger under an existing category/subcategory or select existing ledgers grouped by those categories before changing ledger API/schema behavior.
+
+## Previous resume card — Screenshot transaction settings (2026-12-14)
 
 ### Settlement discount verification (2026-12-14)
 - Discount during Payment is implemented in the existing worktree: a settlement discount posts through `partyReceiptPaymentVoucherLines()` to Discount Allowed/Discount Received, requires explicit invoice allocations that settle every allocated invoice in full, and cannot leave on-account value. Original invoice GST remains unchanged. Vendor TDS combinations return 409 pending CA confirmation.
