@@ -10,6 +10,7 @@ import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ImageView
@@ -3336,11 +3337,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun showFixedAssetDisposalDialog(asset: PosApi.FixedAssetRecord, customers: List<PosApi.Party>) {
         val form = financeForm()
-        form.addView(text(
-            getString(R.string.business_asset_disposal_book_value,
-                IndianNumberPolicy.currencyFromPaise((asset.costPaise - asset.accumulatedDepreciationPaise).coerceAtLeast(0))),
-            R.style.TextAppearance_Hisab_Body,
-        ))
+        form.addView(TextView(requireContext()).apply {
+            setText(getString(R.string.business_asset_disposal_book_value,
+                IndianNumberPolicy.currencyFromPaise((asset.costPaise - asset.accumulatedDepreciationPaise).coerceAtLeast(0))))
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+        })
         val proceeds = financeInput(form, getString(R.string.business_asset_disposal_proceeds), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
         val date = financeInput(form, getString(R.string.business_asset_disposal_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
             .apply { setText(currentIsoDate()) }
@@ -3960,14 +3961,17 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     updatePartyOptions(types[position.coerceIn(types.indices)])
                 }
             }
-            val date = financeInput(form, getString(R.string.party_transfer_date)).apply {
+            val date = financeInput(
+                form, getString(R.string.party_transfer_date),
+                InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+            ).apply {
                 setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
             }
             val amount = financeInput(
                 form, getString(R.string.party_transfer_amount),
                 InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
             )
-            val narration = financeInput(form, getString(R.string.party_transfer_narration))
+            val narration = financeInput(form, getString(R.string.party_transfer_narration), InputType.TYPE_CLASS_TEXT)
             val error = financeError(form)
             var pendingDraft: PosApi.PartyTransferDraft? = null
             var saving = false
@@ -4087,10 +4091,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setTextAppearance(R.style.TextAppearance_Hisab_Label)
                 setPadding(dp(12), dp(4), dp(12), dp(12))
             })
-            val date = financeInput(form, getString(R.string.journal_entry_date)).apply {
+            val date = financeInput(
+                form, getString(R.string.journal_entry_date),
+                InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+            ).apply {
                 setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
             }
-            val narration = financeInput(form, getString(R.string.journal_entry_narration))
+            val narration = financeInput(form, getString(R.string.journal_entry_narration), InputType.TYPE_CLASS_TEXT)
             val rowsContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             form.addView(rowsContainer)
             val rowUis = mutableListOf<JournalRowUi>()
@@ -4285,7 +4292,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 minimumHeight = dp(52)
             }
             form.addView(party)
-            val date = financeInput(form, getString(R.string.delivery_challan_date)).apply {
+            val date = financeInput(
+                form, getString(R.string.delivery_challan_date),
+                InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+            ).apply {
                 setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
             }
             val purposeLabels = arrayOf(
@@ -4302,7 +4312,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 minimumHeight = dp(52)
             }
             form.addView(purpose)
-            val narration = financeInput(form, getString(R.string.delivery_challan_narration))
+            val narration = financeInput(form, getString(R.string.delivery_challan_narration), InputType.TYPE_CLASS_TEXT)
             val linesContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             form.addView(linesContainer)
             val rowUis = mutableListOf<DeliveryChallanRowUi>()
