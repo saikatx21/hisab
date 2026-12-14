@@ -24,7 +24,7 @@ export function validateLocationName(name) {
 
 export async function listLocations(db, companyId) {
   const { results } = await db.prepare(
-    'SELECT id, name, is_active, created_at FROM locations WHERE company_id = ? ORDER BY name',
+    "SELECT id, name, is_active, created_at FROM locations WHERE company_id = ? AND location_role = 'stock' ORDER BY name",
   ).bind(companyId).all();
   return results;
 }
@@ -77,4 +77,21 @@ export async function getOrCreateLocation(db, companyId, name) {
   ).bind(companyId, n).first();
   if (!row) throw new LocationError('could not resolve item location', 500);
   return row.id;
+}
+
+/** A system-owned location for outbound Delivery Challan stock. */
+export async function getOrCreateDeliveryTransitLocation(db, companyId) {
+  const existing = await db.prepare(
+    "SELECT id FROM locations WHERE company_id = ? AND location_role = 'delivery_transit'",
+  ).bind(companyId).first();
+  if (existing) return existing.id;
+  const id = `loc_delivery_transit_${companyId}`;
+  await db.prepare(
+    "INSERT OR IGNORE INTO locations (id, company_id, name, location_role) VALUES (?, ?, ?, 'delivery_transit')",
+  ).bind(id, companyId, 'Delivery Transit').run();
+  const created = await db.prepare(
+    "SELECT id FROM locations WHERE company_id = ? AND location_role = 'delivery_transit'",
+  ).bind(companyId).first();
+  if (!created) throw new LocationError('could not create delivery transit location', 500);
+  return created.id;
 }

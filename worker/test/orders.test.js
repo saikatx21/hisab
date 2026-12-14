@@ -33,3 +33,18 @@ test('order draft rejects invalid type, date, party, empty lines and unsafe amou
     { ...base, lines: [{ ...base.lines[0], quantity: '2', unit_price_paise: Number.MAX_SAFE_INTEGER }] },
   ]) assert.throws(() => normalizeOrderDraft(draft), InvalidOrder);
 });
+
+test('estimate and proforma drafts remain sale-side non-posting document kinds', () => {
+  const base = {
+    order_type: 'sale', order_date: '2026-12-07', party_id: 7, client_ref: 'doc-1',
+    lines: [{ product_id: 'item-1', quantity: '1.25', unit_price_paise: 100 }],
+  };
+  for (const documentKind of ['estimate', 'proforma_invoice']) {
+    const draft = normalizeOrderDraft({ ...base, document_kind: documentKind });
+    assert.equal(draft.orderType, 'sale');
+    assert.equal(draft.documentKind, documentKind);
+    assert.equal(draft.totalPaise, 125);
+  }
+  assert.throws(() => normalizeOrderDraft({ ...base, document_kind: 'delivery_challan' }), InvalidOrder);
+  assert.throws(() => normalizeOrderDraft({ ...base, order_type: 'purchase', document_kind: 'estimate' }), InvalidOrder);
+});

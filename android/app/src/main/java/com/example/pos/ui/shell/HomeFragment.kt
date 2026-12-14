@@ -105,8 +105,10 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             b.homeTabs.check(if (towardParties) R.id.home_tab_parties else R.id.home_tab_transactions)
         }
         b.homeFab.setOnClickListener {
-            if (activeTab == R.id.home_tab_parties) shell.openParties(create = true)
-            else showAddTransactionOptions()
+            when (AddTransactionMenuPolicy.primaryCta(activeTab == R.id.home_tab_parties)) {
+                AddTransactionMenuPolicy.PrimaryCta.ADD_PARTY -> shell.openParties(create = true)
+                AddTransactionMenuPolicy.PrimaryCta.START_SALE -> shell.navigateTo(ShellDestination.SELL)
+            }
         }
         b.homeSearch.setText("")
         b.homeSearch.doAfterTextChanged {
@@ -591,7 +593,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             )
         } else {
             listOf(
-                QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { shell.navigateTo(ShellDestination.SELL) },
+                QuickLink(R.drawable.ic_nav_sell, R.string.home_quick_add_transaction) { showAddTransactionOptions() },
                 QuickLink(R.drawable.ic_nav_books, R.string.home_quick_sales_report) { shell.openBookReport(BookReportKind.SALES_REGISTER) },
                 QuickLink(R.drawable.ic_palette, R.string.home_quick_transaction_settings) { shell.openTransactionSettings() },
                 QuickLink(R.drawable.ic_nav_more, R.string.home_quick_show_all) { showHomeMoreOptions() },

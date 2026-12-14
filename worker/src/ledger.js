@@ -56,6 +56,8 @@ export const ACC = {
   TCS_PAYABLE: '2310',   // TCS Hisab collects from a buyer under s.206C
   OTHER_INCOME: '4200',
   DEPRECIATION_EXPENSE: '5200',
+  FIXED_ASSET_DISPOSAL_GAIN: '4210',
+  FIXED_ASSET_DISPOSAL_LOSS: '5210',
   INTEREST_EXPENSE: '5300',
   OPERATING_EXPENSES: '5400', // parent for user-named expense categories
 };
@@ -550,6 +552,25 @@ export function partyReceiptPaymentVoucherLines({ kind, mode, amountPaise }) {
   throw new UnbalancedVoucher(`unknown party transaction kind: ${kind}`);
 }
 
+/**
+ * Move an existing receivable/payable between two parties without moving cash.
+ * Customer balances are debit-normal; supplier balances are credit-normal.
+ * Both sides remain on the corresponding party control account so the party
+ * sub-ledger and general ledger stay aligned.
+ */
+export function partyTransferVoucherLines({ partyType, amountPaise }) {
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    throw new UnbalancedVoucher('party transfer amount must be a positive integer in paise');
+  }
+  if (partyType === 'customer') {
+    return buildVoucher([dr(ACC.DEBTORS, amountPaise), cr(ACC.DEBTORS, amountPaise)]);
+  }
+  if (partyType === 'supplier') {
+    return buildVoucher([dr(ACC.CREDITORS, amountPaise), cr(ACC.CREDITORS, amountPaise)]);
+  }
+  throw new UnbalancedVoucher('party transfer requires two customer parties or two supplier parties');
+}
+
 /** Move a pending cheque to/from the bank on its recorded clearance date. */
 export function chequeClearanceVoucherLines({ direction, amountPaise }) {
   if (direction !== 'received' && direction !== 'issued') {
@@ -719,6 +740,45 @@ export function fixedAssetDepreciationVoucherLines({ amountPaise }) {
     throw new UnbalancedVoucher('depreciation amount must be a positive integer in paise');
   }
   return buildVoucher([dr(ACC.DEPRECIATION_EXPENSE, amountPaise), cr(ACC.ACCUMULATED_DEPRECIATION, amountPaise)]);
+}
+
+/** Derecognise a fixed asset and post its disposal gain/loss through the ledger. */
+export function fixedAssetDisposalVoucherLines({
+  mode, proceedsPaise, costPaise, accumulatedDepreciationPaise,
+  saleCgstPaise = 0, saleSgstPaise = 0, saleIgstPaise = 0,
+  additionalCgstPaise = 0, additionalSgstPaise = 0, additionalIgstPaise = 0,
+}) {
+  const amounts = [proceedsPaise, costPaise, accumulatedDepreciationPaise,
+    saleCgstPaise, saleSgstPaise, saleIgstPaise,
+    additionalCgstPaise, additionalSgstPaise, additionalIgstPaise];
+  if (amounts.some(value => !Number.isSafeInteger(value) || value < 0) ||
+      proceedsPaise <= 0 || costPaise <= 0 || accumulatedDepreciationPaise > costPaise) {
+    throw new UnbalancedVoucher('fixed-asset disposal amounts must be non-negative safe integer paise');
+  }
+  if (!['cash', 'bank', 'upi', 'card', 'cheque', 'credit'].includes(mode)) {
+    throw new UnbalancedVoucher(`unsupported fixed-asset disposal mode: ${mode}`);
+  }
+  const invoiceTax = saleCgstPaise + saleSgstPaise + saleIgstPaise;
+  const additionalTax = additionalCgstPaise + additionalSgstPaise + additionalIgstPaise;
+  const grossReceivable = proceedsPaise + invoiceTax;
+  const carryingValue = costPaise - accumulatedDepreciationPaise;
+  const gainPaise = Math.max(0, proceedsPaise - carryingValue);
+  const lossPaise = Math.max(0, carryingValue - proceedsPaise);
+  if (![invoiceTax, additionalTax, grossReceivable, carryingValue, gainPaise, lossPaise]
+    .every(Number.isSafeInteger)) {
+    throw new UnbalancedVoucher('fixed-asset disposal total exceeds safe integer paise');
+  }
+  const settlement = mode === 'credit' ? ACC.DEBTORS : receiptSettlementAccount(mode);
+  const lines = [dr(settlement, grossReceivable)];
+  if (accumulatedDepreciationPaise > 0) lines.push(dr(ACC.ACCUMULATED_DEPRECIATION, accumulatedDepreciationPaise));
+  lines.push(cr(ACC.FIXED_ASSETS, costPaise));
+  if (saleCgstPaise + additionalCgstPaise > 0) lines.push(cr(ACC.OUTPUT_CGST, saleCgstPaise + additionalCgstPaise));
+  if (saleSgstPaise + additionalSgstPaise > 0) lines.push(cr(ACC.OUTPUT_SGST, saleSgstPaise + additionalSgstPaise));
+  if (saleIgstPaise + additionalIgstPaise > 0) lines.push(cr(ACC.OUTPUT_IGST, saleIgstPaise + additionalIgstPaise));
+  if (additionalTax > 0) lines.push(dr(ACC.GST_NOT_RECOVERABLE, additionalTax));
+  if (gainPaise > 0) lines.push(cr(ACC.FIXED_ASSET_DISPOSAL_GAIN, gainPaise));
+  if (lossPaise > 0) lines.push(dr(ACC.FIXED_ASSET_DISPOSAL_LOSS, lossPaise));
+  return buildVoucher(lines);
 }
 
 /**

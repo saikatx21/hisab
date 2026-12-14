@@ -17,6 +17,7 @@ data class OrderDraft(
     val orderDate: String,
     val deliveryDate: String?,
     val lines: List<OrderLineDraft>,
+    val documentKind: String = "order",
 )
 
 /** Exact input validation for non-posting orders. The Worker computes subtotals. */
@@ -42,9 +43,13 @@ object OrderDraftPolicy {
         orderDate: String,
         deliveryDate: String?,
         lines: List<OrderLineDraft>,
+        documentKind: String = "order",
     ): OrderDraft? {
         val requiredPartyType = if (orderType == "sale") "customer" else "supplier"
         if (orderType !in setOf("sale", "purchase") || partyId <= 0 || partyType != requiredPartyType) return null
+        if (documentKind !in setOf("order", "estimate", "proforma_invoice") ||
+            (documentKind != "order" && orderType != "sale")
+        ) return null
         if (!validDate(orderDate) || (deliveryDate != null && !validDate(deliveryDate))) return null
         if (deliveryDate != null && deliveryDate < orderDate) return null
         if (lines.isEmpty() || lines.size > 100 || lines.any {
@@ -53,7 +58,7 @@ object OrderDraftPolicy {
                     it.unitPricePaise !in 0..MAX_SAFE_INTEGER
             }
         ) return null
-        return OrderDraft(orderType, partyId, orderDate, deliveryDate, lines.toList())
+        return OrderDraft(orderType, partyId, orderDate, deliveryDate, lines.toList(), documentKind)
     }
 
     private fun validDate(value: String): Boolean {

@@ -7,6 +7,18 @@ import org.junit.Test
 
 class AddTransactionMenuPolicyTest {
     @Test
+    fun homePrimaryButtonStartsSaleOnTransactionsAndAddsPartyOnParties() {
+        assertEquals(
+            AddTransactionMenuPolicy.PrimaryCta.START_SALE,
+            AddTransactionMenuPolicy.primaryCta(isPartiesTab = false),
+        )
+        assertEquals(
+            AddTransactionMenuPolicy.PrimaryCta.ADD_PARTY,
+            AddTransactionMenuPolicy.primaryCta(isPartiesTab = true),
+        )
+    }
+
+    @Test
     fun menuContainsTheRequestedActionsInTheirAccountingGroups() {
         val entries = AddTransactionMenuPolicy.entries(isAdmin = true)
 
@@ -51,7 +63,15 @@ class AddTransactionMenuPolicyTest {
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.SALE_INVOICE).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PURCHASE).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PURCHASE_RETURN).available)
-        assertFalse(adminEntries.getValue(AddTransactionMenuPolicy.Action.JOURNAL).available)
+        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.SALE_RETURN).available)
+        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.ESTIMATE).available)
+        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PROFORMA_INVOICE).available)
+        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.JOURNAL).available)
+        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.DELIVERY_CHALLAN).available)
+        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PARTY_TRANSFER).available)
+        listOf(
+            AddTransactionMenuPolicy.Action.SALE_ASSET,
+        ).forEach { action -> assertFalse(adminEntries.getValue(action).available) }
 
         val tillEntries = AddTransactionMenuPolicy.entries(isAdmin = false).associateBy { it.action }
         assertTrue(tillEntries.getValue(AddTransactionMenuPolicy.Action.SALE_INVOICE).available)

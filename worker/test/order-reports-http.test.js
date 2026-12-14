@@ -12,6 +12,7 @@ const migrations = [
   '0069_auth_session_refresh_tokens.sql', '0019_parties.sql',
   '0025_core_catalog_company_scope.sql', '0026_core_financial_company_scope.sql',
   '0046_security.sql', '0053_company_purge_immutable_guard.sql', '0064_business_orders.sql',
+  '0074_sales_document_kinds.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'company-a') {
@@ -133,6 +134,32 @@ test('orders are idempotent, reportable, tenant-scoped and never post stock or l
   assert.equal((await otherTenant(`/orders/${result.id}`)).status, 404);
   assert.deepEqual(await (await otherTenant('/reports/order-items')).json(), { items: [], has_more: false });
   assert.equal(f.sqlite.prepare('SELECT stock FROM products WHERE id = ?').get('item-a').stock, stockBefore);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM vouchers').get().n, vouchersBefore);
+});
+
+test('estimates and proforma invoices are distinct non-posting sale documents', async t => {
+  const f = fixture(t);
+  const partyId = seedParty(f.sqlite, 'company-a', 'C-DOC', 'customer');
+  seedItem(f.sqlite, 'company-a', 'item-a', 'Spanner');
+  const vouchersBefore = f.sqlite.prepare('SELECT COUNT(*) AS n FROM vouchers').get().n;
+  const document = { ...saleOrder(partyId, 'estimate-1'), document_kind: 'estimate' };
+  const response = await f.call('/orders', { method: 'POST', body: document });
+  assert.equal(response.status, 201);
+  const created = await response.json();
+  assert.equal(f.sqlite.prepare('SELECT document_kind FROM business_orders WHERE id = ?').get(created.id).document_kind, 'estimate');
+  assert.equal((await (await f.call(`/orders/${created.id}`)).json()).document_kind, 'estimate');
+  const page = await (await f.call('/reports/order-transactions?type=sale')).json();
+  assert.equal(page.orders[0].document_kind, 'estimate');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM vouchers').get().n, vouchersBefore);
+
+  const proforma = await f.call('/orders', { method: 'POST', body: {
+    ...saleOrder(partyId, 'proforma-1'), document_kind: 'proforma_invoice',
+  } });
+  assert.equal(proforma.status, 201);
+  const wrongType = await f.call('/orders', { method: 'POST', body: {
+    ...saleOrder(partyId, 'purchase-estimate'), order_type: 'purchase', document_kind: 'estimate',
+  } });
+  assert.equal(wrongType.status, 400);
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM vouchers').get().n, vouchersBefore);
 });
 

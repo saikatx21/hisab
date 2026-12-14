@@ -22,6 +22,13 @@ export function normalizeOrderDraft(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new InvalidOrder('order body must be an object');
   const orderType = value.order_type;
   if (orderType !== 'sale' && orderType !== 'purchase') throw new InvalidOrder('order_type must be sale or purchase');
+  const documentKind = value.document_kind ?? 'order';
+  if (!['order', 'estimate', 'proforma_invoice'].includes(documentKind)) {
+    throw new InvalidOrder('document_kind must be order, estimate, or proforma_invoice');
+  }
+  if (documentKind !== 'order' && orderType !== 'sale') {
+    throw new InvalidOrder('estimates and proforma invoices must be sale-side documents');
+  }
   if (!validDate(value.order_date)) throw new InvalidOrder('order_date must be a valid YYYY-MM-DD date');
   if (value.delivery_date != null && !validDate(value.delivery_date)) {
     throw new InvalidOrder('delivery_date must be a valid YYYY-MM-DD date');
@@ -67,6 +74,7 @@ export function normalizeOrderDraft(value) {
 
   return {
     orderType,
+    documentKind,
     orderDate: value.order_date,
     deliveryDate: value.delivery_date ?? null,
     partyId: value.party_id,

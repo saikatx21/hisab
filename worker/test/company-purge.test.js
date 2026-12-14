@@ -57,6 +57,19 @@ function fixture() {
       company_id TEXT NOT NULL REFERENCES companies(id),
       name TEXT NOT NULL
     );
+    CREATE TABLE party_transfers (
+      id INTEGER PRIMARY KEY,
+      company_id TEXT NOT NULL REFERENCES companies(id),
+      from_party_id TEXT NOT NULL REFERENCES parties(id),
+      to_party_id TEXT NOT NULL REFERENCES parties(id),
+      amount_paise INTEGER NOT NULL
+    );
+    CREATE TABLE party_transfer_sequences (
+      company_id TEXT NOT NULL REFERENCES companies(id),
+      financial_year TEXT NOT NULL,
+      last_number INTEGER NOT NULL,
+      PRIMARY KEY (company_id, financial_year)
+    );
     CREATE TABLE people (id TEXT PRIMARY KEY, email TEXT NOT NULL);
     CREATE TABLE auth_users (
       id TEXT PRIMARY KEY,
@@ -100,6 +113,8 @@ function fixture() {
     INSERT INTO e_invoice_attempts VALUES (1, 1), (2, 2);
     INSERT INTO e_invoice_events VALUES (1, 1), (2, 2);
     INSERT INTO parties VALUES ('party-a', 'company-a', 'A'), ('party-b', 'company-b', 'B');
+    INSERT INTO party_transfers VALUES (1, 'company-a', 'party-a', 'party-a', 1), (2, 'company-b', 'party-b', 'party-b', 2);
+    INSERT INTO party_transfer_sequences VALUES ('company-a', '26-27', 1), ('company-b', '26-27', 1);
     INSERT INTO people VALUES ('person-a', 'shared@example.test');
     INSERT INTO auth_users VALUES ('user-a', 'company-a', 'person-a');
     BEGIN;
@@ -195,6 +210,8 @@ test('purges one company and dependent rows while preserving other tenants and s
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM e_invoice_events WHERE id = 1').get().n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM company_purge_permits').get().n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_transfers WHERE company_id = ?').get('company-a').n, 0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_transfer_sequences WHERE company_id = ?').get('company-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_reminder_settings WHERE company_id = ?').get('company-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM cheque_instruments WHERE company_id = ?').get('company-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_orders WHERE company_id = ?').get('company-a').n, 0);
@@ -216,6 +233,8 @@ test('purges one company and dependent rows while preserving other tenants and s
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM composite_child WHERE id = ?').get('child-a').n, 0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM composite_child WHERE id = ?').get('child-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM parties WHERE company_id = ?').get('company-b').n, 2);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_transfers WHERE company_id = ?').get('company-b').n, 1);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_transfer_sequences WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_reminder_settings WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM cheque_instruments WHERE company_id = ?').get('company-b').n, 1);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM business_orders WHERE company_id = ?').get('company-b').n, 1);

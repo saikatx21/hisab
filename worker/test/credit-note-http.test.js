@@ -28,6 +28,7 @@ const migrations = [
   '0071_sale_document_details.sql', '0072_sale_eway_bill_number.sql',
   '0073_sale_line_display_and_discount.sql',
   '0054_sale_payment_bank_account.sql', '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
+  '0079_credit_note_tax_evidence.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -456,11 +457,11 @@ test('unsafe stock modes are rejected before any note is written', async t => {
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM credit_notes').get().n, 0);
 });
 
-test('over-return is rejected atomically and tax-adjusting notes stay disabled', async t => {
+test('over-return is rejected atomically and GST adjustment requires evidence then reverses invoice tax', async t => {
   const f = fixture(t);
   f.sqlite.prepare(`INSERT INTO products
     (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
-    VALUES ('over-good', 'Over good', 100, 'refunds', 'good', '2106', 0, 'PCS')`).run();
+    VALUES ('over-good', 'Over good', 100, 'refunds', 'good', '2106', 1800, 'PCS')`).run();
   f.sqlite.prepare(`INSERT INTO stock_lots
     (product_id, qty_in, qty_remaining, cost_in_paise, cost_remaining_paise, received_at)
     VALUES ('over-good', 1, 1, 100, 100, '2026-01-01 00:00:00')`).run();
@@ -485,7 +486,29 @@ test('over-return is rejected atomically and tax-adjusting notes stay disabled',
     client_ref: 'credit-note-tax-1', original_sale_ref: saleRef,
     lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cash', tax_adjusted: 1,
   }});
-  assert.equal(taxResponse.status, 409);
+  assert.equal(taxResponse.status, 400);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM credit_notes').get().n, 0);
+
+  const adjusted = await f.call('/credit-notes', { method: 'POST', body: {
+    client_ref: 'credit-note-tax-1', original_sale_ref: saleRef,
+    lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cash', tax_adjusted: 1,
+    tax_incidence_not_passed: true, recipient_itc_status: 'not_applicable',
+    annual_return_not_filed: true,
+  }});
+  assert.equal(adjusted.status, 201, JSON.stringify(await adjusted.clone().json()));
+  const saved = f.sqlite.prepare(`SELECT tax_adjusted, tax_incidence_not_passed, recipient_itc_status,
+      annual_return_not_filed, annual_return_filed_on FROM credit_notes WHERE client_ref = ?`)
+    .get('credit-note-tax-1');
+  assert.deepEqual({ ...saved }, {
+    tax_adjusted: 1, tax_incidence_not_passed: 1, recipient_itc_status: 'not_applicable',
+    annual_return_not_filed: 1, annual_return_filed_on: null,
+  });
+  const adjustedTax = f.sqlite.prepare(`SELECT cgst_paise + sgst_paise + igst_paise AS tax
+    FROM credit_notes WHERE client_ref = 'credit-note-tax-1'`).get().tax;
+  assert.ok(adjustedTax > 0);
+  assert.equal(f.sqlite.prepare(`SELECT SUM(debit_paise) AS debit FROM voucher_lines
+    WHERE account_code IN ('2100','2110','2120')`).get().debit, adjustedTax);
+  assert.equal(f.sqlite.prepare('SELECT SUM(debit_paise-credit_paise) AS net FROM voucher_lines').get().net, 0);
 });
 
 async function serviceSale(f, prices = [40, 40, 40]) {
@@ -560,4 +583,34 @@ test('refund dates accept the supply calendar day and reject normalized invalid 
   assert.equal((await f.call('/credit-notes', { method: 'POST', body: {
     ...returnBody(rows[0].id), note_date: '2026-01-01',
   } })).status, 201);
+});
+
+test('GST-adjusted return enforces registered-buyer ITC evidence and the earlier filing cutoff', async t => {
+  const f = fixture(t);
+  const rows = await serviceSale(f);
+  f.sqlite.prepare(`UPDATE sales SET sold_at = '2025-04-01 12:00:00', customer_gstin = '29ABCDE1234F1Z5'
+    WHERE client_ref = 'service-refund-sale'`).run();
+  const evidence = {
+    tax_adjusted: 1,
+    tax_incidence_not_passed: true,
+    recipient_itc_status: 'reversed',
+    annual_return_not_filed: true,
+  };
+  const wrongBuyerEvidence = await f.call('/credit-notes', { method: 'POST', body: {
+    ...returnBody(rows[0].id, 'registered-credit-note-bad-evidence'),
+    ...evidence, recipient_itc_status: 'not_applicable', note_date: '2026-11-30',
+  }});
+  assert.equal(wrongBuyerEvidence.status, 400);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM credit_notes').get().n, 0);
+
+  const late = await f.call('/credit-notes', { method: 'POST', body: {
+    ...returnBody(rows[0].id, 'registered-credit-note-late'), ...evidence, note_date: '2026-12-01',
+  }});
+  assert.equal(late.status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM credit_notes').get().n, 0);
+
+  const onDeadline = await f.call('/credit-notes', { method: 'POST', body: {
+    ...returnBody(rows[0].id, 'registered-credit-note-on-deadline'), ...evidence, note_date: '2026-11-30',
+  }});
+  assert.equal(onDeadline.status, 201, JSON.stringify(await onDeadline.clone().json()));
 });

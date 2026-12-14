@@ -46,10 +46,12 @@ import {
   bankTransactionVoucherLines,
   loanDisbursementVoucherLines,
   loanPaymentVoucherLines,
+  partyTransferVoucherLines,
   expenseVoucherLines,
   otherIncomeVoucherLines,
   fixedAssetPurchaseVoucherLines,
   fixedAssetDepreciationVoucherLines,
+  fixedAssetDisposalVoucherLines,
   vendorPaymentTdsVoucherLines,
   salesTcsVoucherLines,
 } from './ledger.js';
@@ -74,7 +76,7 @@ import {
 import { parseCsv, planPartyImport, planStockImport, planItemImport, planStockReconciliation } from './bulkimport.js';
 import { parseQuantityMilli, quantityFromMilli, quantityTextFromMilli, paiseForQuantity } from './quantity.js';
 import { workbookToCsv } from './spreadsheet-import.js';
-import { listLocations, createLocation, getOrCreateMainLocation, getOrCreateLocation, LocationError } from './locations.js';
+import { listLocations, createLocation, getOrCreateMainLocation, getOrCreateLocation, getOrCreateDeliveryTransitLocation, LocationError } from './locations.js';
 import { emiAmount, splitEmiPayment, validateLoanTerms, LoanError } from './loans.js';
 import { putItemImage, getImage } from './images.js';
 import { FORMATS, billHtml } from './bill.js';
@@ -325,6 +327,8 @@ export default {
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
         route('/customers', 'GET', null, () => listCustomers(env, auth)) ??
         route('/parties', 'GET', 'admin.all', () => listParties(url, env)) ??
+        route('/party-transfers', 'GET', 'admin.all', () => listPartyTransfers(url, env)) ??
+        route('/party-transfers', 'POST', 'admin.all', () => recordPartyTransfer(request, env, auth)) ??
         route('/party-network', 'GET', 'admin.all', () => listPartyNetwork(env)) ??
         route('/party-reminder-settings', 'GET', 'admin.all', () => getPartyReminderSettings(env)) ??
         route('/party-reminder-settings', 'POST', 'admin.all', () => savePartyReminderSettings(request, env, auth)) ??
@@ -337,6 +341,12 @@ export default {
         route('/locations', 'POST', 'inventory.write', () => locationsCreate(request, env)) ??
         route('/stock-transfers', 'GET', 'inventory.read', () => listStockTransfers(url, env)) ??
         route('/stock-transfers', 'POST', 'inventory.write', () => recordStockTransfer(request, env)) ??
+        route('/delivery-challans', 'GET', 'admin.all', () => listDeliveryChallans(url, env)) ??
+        route('/delivery-challans', 'POST', 'admin.all', () => recordDeliveryChallan(request, env, auth)) ??
+        routeId('/delivery-challans/:id', 'GET', 'admin.all', p => getDeliveryChallan(p.id, env)) ??
+        route('/journal-accounts', 'GET', 'admin.all', () => listJournalAccounts(env)) ??
+        route('/journal-entries', 'GET', 'admin.all', () => listManualJournalEntries(url, env)) ??
+        route('/journal-entries', 'POST', 'admin.all', () => recordManualJournalEntry(request, env, auth)) ??
         route('/cheques', 'GET', 'admin.all', () => listCheques(url, env)) ??
         routeId('/cheques/:id/clear', 'POST', 'admin.all', p => clearCheque(p.id, request, env, auth)) ??
         route('/bank-accounts', 'GET', 'admin.all', () => listBankAccounts(env)) ??
@@ -361,8 +371,10 @@ export default {
         routeId('/orders/:id', 'GET', 'admin.all', p => getBusinessOrder(p.id, env)) ??
         route('/fixed-assets', 'GET', 'admin.all', () => listFixedAssets(env)) ??
         route('/fixed-assets', 'POST', 'admin.all', () => createFixedAsset(request, env)) ??
+        route('/fixed-asset-disposals', 'GET', 'admin.all', () => listFixedAssetDisposals(url, env)) ??
         routeId('/fixed-assets/:id', 'GET', 'admin.all', p => getFixedAsset(p.id, env)) ??
         routeId('/fixed-assets/:id/depreciate', 'POST', 'admin.all', p => recordFixedAssetDepreciation(p.id, request, env)) ??
+        routeId('/fixed-assets/:id/dispose', 'POST', 'admin.all', p => disposeFixedAsset(p.id, request, env, auth)) ??
         routeId('/parties/:id', 'GET', 'admin.all', p => getParty(p.id, env)) ??
         route('/parties', 'POST', 'admin.all', () => createParty(request, env)) ??
         route('/parties/import', 'POST', 'admin.all', () => importParties(request, env)) ??
@@ -429,6 +441,7 @@ const TENANT_DEFAULT_SETTINGS = Object.freeze({
   state_code: '19',
   price_mode: 'inclusive',
   fy_start: '04-01',
+  credit_note_cutoff_mmdd: '11-30',
   invoice_series: 'A',
   composition_rate_bps: '100',
   round_off_enabled: '1',
@@ -3170,7 +3183,7 @@ async function listBusinessOrders(url, env) {
   const companyId = companyIdFor(env);
   const where = orderWhere(filters, companyId);
   const rows = await env.DB.prepare(`
-    SELECT o.id, o.order_type, o.party_id, p.name AS party_name, o.order_date,
+    SELECT o.id, o.order_type, o.document_kind, o.party_id, p.name AS party_name, o.order_date,
            o.delivery_date, o.status, o.subtotal_paise, o.client_ref, o.created_at
       FROM business_orders o
       JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
@@ -3259,10 +3272,10 @@ async function createBusinessOrder(request, env, auth) {
   const actorUserId = auth?.authType === 'legacy_admin' ? null : (auth?.userId ?? null);
   const statements = [env.DB.prepare(`
     INSERT INTO business_orders
-      (id, company_id, order_type, party_id, order_date, delivery_date, status,
+      (id, company_id, order_type, document_kind, party_id, order_date, delivery_date, status,
        subtotal_paise, client_ref, request_fingerprint, actor_user_id)
-    VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)
-  `).bind(id, companyId, order.orderType, order.partyId, order.orderDate,
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)
+  `).bind(id, companyId, order.orderType, order.documentKind, order.partyId, order.orderDate,
     order.deliveryDate, order.totalPaise, order.clientRef, fingerprint, actorUserId)];
   for (const line of snapshots) {
     statements.push(env.DB.prepare(`
@@ -3327,7 +3340,7 @@ async function reportOrders(url, env, reportKind) {
   const where = orderWhere(filters, companyId);
   if (reportKind === 'transactions') {
     const rows = await env.DB.prepare(`
-      SELECT o.id, o.order_type, o.order_date, o.delivery_date, o.status, o.subtotal_paise,
+      SELECT o.id, o.order_type, o.document_kind, o.order_date, o.delivery_date, o.status, o.subtotal_paise,
              o.client_ref, o.party_id, p.name AS party_name, p.party_type
         FROM business_orders o
         JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
@@ -3340,7 +3353,7 @@ async function reportOrders(url, env, reportKind) {
     return json({ orders, has_more: hasMore });
   }
   const rows = await env.DB.prepare(`
-    SELECT o.id AS order_id, o.client_ref AS order_ref, o.order_type, o.order_date, o.status, o.party_id,
+    SELECT o.id AS order_id, o.client_ref AS order_ref, o.order_type, o.document_kind, o.order_date, o.status, o.party_id,
            p.name AS party_name, l.line_no, l.product_id, l.product_name,
            l.unit, l.quantity_milli, l.unit_price_paise, l.line_subtotal_paise
       FROM business_order_lines l
@@ -3642,6 +3655,170 @@ async function recordStockTransfer(request, env) {
   }, 201);
 }
 
+async function listDeliveryChallans(url, env) {
+  const companyId = companyIdFor(env);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 500);
+  const { results } = await env.DB.prepare(
+    `SELECT id, party_id, issue_date, purpose, narration, challan_number, client_ref
+       FROM delivery_challans WHERE company_id = ?
+      ORDER BY issue_date DESC, serial_number DESC LIMIT ?`
+  ).bind(companyId, limit).all();
+  return json(results);
+}
+
+async function getDeliveryChallan(id, env) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) return json({ error: 'invalid challan id' }, 400);
+  const companyId = companyIdFor(env);
+  const challan = await env.DB.prepare(
+    `SELECT id, party_id, client_ref, financial_year, challan_number, issue_date, purpose, narration
+       FROM delivery_challans WHERE company_id = ? AND id = ?`
+  ).bind(companyId, id).first();
+  if (!challan) return json({ error: 'unknown delivery challan' }, 404);
+  const { results } = await env.DB.prepare(
+    `SELECT line_no, product_id, product_name, hsn_or_sac, unit, from_location_id,
+            transit_location_id, quantity_milli, fifo_cost_paise
+       FROM delivery_challan_lines WHERE company_id = ? AND challan_id = ? ORDER BY line_no`
+  ).bind(companyId, id).all();
+  return json({ ...challan, lines: results.map(line => ({ ...line, quantity: quantityFromMilli(line.quantity_milli) })) });
+}
+
+async function recordDeliveryChallan(request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const { client_ref, party_id, issue_date, purpose, narration = '', lines } = body ?? {};
+  if (typeof client_ref !== 'string' || client_ref.trim() !== client_ref || client_ref.length < 1 || client_ref.length > 128) {
+    return json({ error: 'client_ref must contain 1 to 128 characters' }, 400);
+  }
+  if (!Number.isSafeInteger(party_id) || party_id <= 0) return json({ error: 'party_id must be a positive integer' }, 400);
+  if (typeof purpose !== 'string' || !purpose.trim() || purpose.length > 120) return json({ error: 'purpose is required (maximum 120 characters)' }, 400);
+  if (typeof narration !== 'string' || narration.length > 500) return json({ error: 'narration must be at most 500 characters' }, 400);
+  const date = refundDate(issue_date);
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(issue_date ?? '')) return json({ error: 'issue_date must be a valid YYYY-MM-DD date' }, 400);
+  if (!Array.isArray(lines) || lines.length < 1 || lines.length > 100) return json({ error: 'lines must contain 1 to 100 stock rows' }, 400);
+
+  const aggregated = new Map();
+  try {
+    for (const line of lines) {
+      if (!line || typeof line.product_id !== 'string' || !line.product_id.trim() ||
+          typeof line.from_location_id !== 'string' || !line.from_location_id.trim()) {
+        return json({ error: 'each line requires product_id and from_location_id' }, 400);
+      }
+      const qtyMilli = parseQuantityMilli(line.qty, { allowZero: false, maxMilli: 100_000_000 });
+      const key = `${line.product_id}\u0000${line.from_location_id}`;
+      const current = aggregated.get(key) ?? { productId: line.product_id, fromLocationId: line.from_location_id, qtyMilli: 0 };
+      current.qtyMilli += qtyMilli;
+      if (!Number.isSafeInteger(current.qtyMilli) || current.qtyMilli > 100_000_000) {
+        return json({ error: 'combined line quantity exceeds the safe limit' }, 400);
+      }
+      aggregated.set(key, current);
+    }
+  } catch {
+    return json({ error: 'each quantity must be positive with at most 3 decimal places' }, 400);
+  }
+  const normalizedLines = [...aggregated.values()].sort((a, b) =>
+    a.productId.localeCompare(b.productId) || a.fromLocationId.localeCompare(b.fromLocationId));
+  const fingerprint = JSON.stringify({ party_id, issue_date, purpose: purpose.trim(), narration, lines: normalizedLines });
+  const companyId = companyIdFor(env);
+  const prior = await env.DB.prepare(
+    `SELECT id, request_fingerprint, challan_number
+       FROM delivery_challans WHERE company_id = ? AND client_ref = ?`
+  ).bind(companyId, client_ref).first();
+  if (prior) {
+    if (prior.request_fingerprint !== fingerprint) return json({ error: 'client_ref already used for a different challan' }, 409);
+    const { results: priorLines } = await env.DB.prepare(
+      'SELECT fifo_cost_paise FROM delivery_challan_lines WHERE company_id = ? AND challan_id = ?'
+    ).bind(companyId, prior.id).all();
+    return json({ ok: true, duplicate: true, id: prior.id, challan_number: prior.challan_number,
+      fifo_cost_paise: priorLines.reduce((sum, line) => sum + line.fifo_cost_paise, 0), client_ref }, 200);
+  }
+  const party = await env.DB.prepare(
+    'SELECT id, party_type, is_active FROM parties WHERE id = ? AND company_id = ?'
+  ).bind(party_id, companyId).first();
+  if (!party) return json({ error: 'unknown party for this company' }, 404);
+  if (party.is_active !== 1) return json({ error: 'party is inactive' }, 409);
+  if (party.party_type !== 'customer') return json({ error: 'delivery challans require a customer party' }, 409);
+
+  const settings = await loadSettings(env);
+  const fy = fyLabel(date, settings.fy_start ?? '04-01');
+  if (await env.DB.prepare('SELECT 1 FROM financial_year_locks WHERE company_id = ? AND fy = ?')
+    .bind(companyId, fy).first()) return json({ error: 'financial year is locked' }, 409);
+
+  const transitLocationId = await getOrCreateDeliveryTransitLocation(env.DB, companyId);
+  const plans = [];
+  let totalCostPaise = 0;
+  for (const line of normalizedLines) {
+    const item = await env.DB.prepare(
+      'SELECT id, name, kind, unit, tax_code, is_active FROM products WHERE id = ? AND company_id = ?'
+    ).bind(line.productId, companyId).first();
+    if (!item) return json({ error: `unknown item ${line.productId}` }, 404);
+    if (item.kind === 'service') return json({ error: 'a service cannot be sent on a delivery challan' }, 400);
+    if (item.is_active !== 1) return json({ error: `item ${line.productId} is inactive` }, 404);
+    const location = await env.DB.prepare('SELECT id FROM locations WHERE id = ? AND company_id = ?')
+      .bind(line.fromLocationId, companyId).first();
+    if (!location) return json({ error: 'unknown source location for this company' }, 404);
+    try {
+      const quantity = quantityFromMilli(line.qtyMilli);
+      const plan = await planTransfer(env.DB, item, quantity, companyId, line.fromLocationId, transitLocationId);
+      plans.push({ item, line, quantity, plan });
+      totalCostPaise += plan.costPaise;
+      if (!Number.isSafeInteger(totalCostPaise)) return json({ error: 'challan FIFO value exceeds the safe integer range' }, 400);
+    } catch (error) {
+      if (error instanceof InsufficientStock) {
+        return json({ error: error.message, product: error.productId, available: error.available }, 409);
+      }
+      throw error;
+    }
+  }
+
+  const id = crypto.randomUUID();
+  const txnDbDate = dbDate(date);
+  const serial = `(SELECT last_number FROM delivery_challan_sequences WHERE company_id = ? AND financial_year = ?)`;
+  const statements = [
+    ...plans.flatMap(({ plan }) => plan.statements),
+    env.DB.prepare(
+      `INSERT INTO delivery_challan_sequences (company_id, financial_year, last_number)
+       VALUES (?, ?, 1) ON CONFLICT(company_id, financial_year) DO UPDATE SET last_number = last_number + 1`
+    ).bind(companyId, fy),
+    env.DB.prepare(
+      `INSERT INTO delivery_challans
+         (id, company_id, party_id, client_ref, financial_year, serial_number, challan_number,
+          issue_date, purpose, narration, request_fingerprint, actor_user_id)
+       SELECT ?, ?, ?, ?, ?, ${serial}, 'DC/' || ? || '/' || printf('%06d', ${serial}),
+              ?, ?, ?, ?, ?`
+    ).bind(id, companyId, party_id, client_ref, fy, companyId, fy, fy, companyId, fy,
+      txnDbDate, purpose.trim(), narration, fingerprint,
+      null),
+    ...plans.map(({ item, line, quantity, plan }, index) => env.DB.prepare(
+      `INSERT INTO delivery_challan_lines
+         (company_id, challan_id, line_no, product_id, product_name, hsn_or_sac, unit,
+          from_location_id, transit_location_id, quantity_milli, fifo_cost_paise)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(companyId, id, index + 1, item.id, item.name, item.tax_code ?? null, item.unit || 'unit',
+      line.fromLocationId, transitLocationId, line.qtyMilli, plan.costPaise)),
+    auditLogStatement(env.DB, companyId, { actorUserId: null,
+      action: 'delivery_challan.create', entityType: 'delivery_challan', entityId: id,
+      detail: JSON.stringify({ client_ref, party_id, total_cost_paise: totalCostPaise }) }),
+  ];
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
+      const concurrent = await env.DB.prepare(
+        'SELECT id, request_fingerprint, challan_number FROM delivery_challans WHERE company_id = ? AND client_ref = ?'
+      ).bind(companyId, client_ref).first();
+      if (concurrent?.request_fingerprint === fingerprint) return json({ ok: true, duplicate: true,
+        id: concurrent.id, challan_number: concurrent.challan_number, client_ref }, 200);
+      return json({ error: 'delivery challan idempotency conflict; retry' }, 409);
+    }
+    if (/CHECK constraint failed/i.test(error?.message ?? '')) return json({ error: 'stock changed concurrently; retry' }, 409);
+    throw error;
+  }
+  const created = await env.DB.prepare('SELECT challan_number FROM delivery_challans WHERE company_id = ? AND id = ?')
+    .bind(companyId, id).first();
+  return json({ ok: true, id, challan_number: created?.challan_number, fifo_cost_paise: totalCostPaise,
+    client_ref, txn_date: txnDbDate }, 201);
+}
+
 // ===========================================================================
 // Fixed assets and depreciation (F21)
 // ===========================================================================
@@ -3682,6 +3859,199 @@ async function getFixedAsset(id, env) {
   ).bind(id, companyId).first();
   if (!asset) return json({ error: 'unknown fixed asset' }, 404);
   return json(asset);
+}
+
+async function listFixedAssetDisposals(url, env) {
+  const companyId = companyIdFor(env);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 500);
+  const { results } = await env.DB.prepare(
+    `SELECT d.id, d.fixed_asset_id, a.asset_name, d.party_id, d.mode, d.disposal_date,
+            d.proceeds_paise, d.sale_cgst_paise, d.sale_sgst_paise, d.sale_igst_paise,
+            d.carrying_value_paise, d.gain_paise, d.loss_paise, d.disposal_number, d.client_ref
+       FROM fixed_asset_disposals d
+       JOIN fixed_assets a ON a.id = d.fixed_asset_id AND a.company_id = d.company_id
+      WHERE d.company_id = ? ORDER BY d.disposal_date DESC, d.serial_number DESC LIMIT ?`
+  ).bind(companyId, limit).all();
+  return json(results);
+}
+
+async function disposeFixedAsset(id, request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const {
+    mode, proceeds_paise, client_ref, disposal_date, party_id = null,
+    sale_cgst_paise = 0, sale_sgst_paise = 0, sale_igst_paise = 0,
+    itc_claimed = false, itc_invoice_date = null, itc_original_paise = 0,
+    itc_reduced_paise = 0, additional_cgst_paise = 0, additional_sgst_paise = 0,
+    additional_igst_paise = 0, narration = '',
+  } = body ?? {};
+  if (typeof id !== 'string' || id.length < 1 || id.length > 128) return json({ error: 'invalid fixed asset id' }, 400);
+  if (!['cash', 'bank', 'upi', 'card', 'cheque', 'credit'].includes(mode)) {
+    return json({ error: 'mode must be cash, bank, upi, card, cheque, or credit' }, 400);
+  }
+  if (!Number.isSafeInteger(proceeds_paise) || proceeds_paise <= 0) return json({ error: 'proceeds_paise must be a positive integer in paise' }, 400);
+  if (typeof client_ref !== 'string' || client_ref.trim() !== client_ref || client_ref.length < 1 || client_ref.length > 128) {
+    return json({ error: 'client_ref must contain 1 to 128 characters' }, 400);
+  }
+  const date = refundDate(disposal_date);
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(disposal_date ?? '')) return json({ error: 'disposal_date must be a valid YYYY-MM-DD date' }, 400);
+  if (typeof narration !== 'string' || narration.length > 500) return json({ error: 'narration must be at most 500 characters' }, 400);
+  const taxAmounts = [sale_cgst_paise, sale_sgst_paise, sale_igst_paise,
+    itc_original_paise, itc_reduced_paise, additional_cgst_paise, additional_sgst_paise, additional_igst_paise];
+  if (taxAmounts.some(value => !Number.isSafeInteger(value) || value < 0)) {
+    return json({ error: 'GST and ITC figures must be non-negative integer paise' }, 400);
+  }
+  if (sale_igst_paise > 0 && (sale_cgst_paise > 0 || sale_sgst_paise > 0)) {
+    return json({ error: 'sale tax cannot mix IGST with CGST or SGST' }, 400);
+  }
+  if ((sale_cgst_paise > 0) !== (sale_sgst_paise > 0)) {
+    return json({ error: 'intra-state sale tax must include both CGST and SGST' }, 400);
+  }
+  const claimed = itc_claimed === true || itc_claimed === 1;
+  if (!claimed && itc_claimed !== false && itc_claimed !== 0) return json({ error: 'itc_claimed must be true or false' }, 400);
+  const invoiceDate = claimed ? refundDate(itc_invoice_date) : null;
+  if (claimed && (!invoiceDate || !/^\d{4}-\d{2}-\d{2}$/.test(itc_invoice_date ?? '') ||
+      itc_original_paise <= 0 || itc_reduced_paise > itc_original_paise)) {
+    return json({ error: 'claimed ITC requires its valid original invoice date and CA-confirmed original/reduced ITC figures' }, 400);
+  }
+  if (!claimed && (itc_invoice_date != null || itc_original_paise !== 0 || itc_reduced_paise !== 0 ||
+      additional_cgst_paise !== 0 || additional_sgst_paise !== 0 || additional_igst_paise !== 0)) {
+    return json({ error: 'ITC reversal figures require itc_claimed=true' }, 400);
+  }
+  const saleTaxPaise = sale_cgst_paise + sale_sgst_paise + sale_igst_paise;
+  const additionalTaxPaise = additional_cgst_paise + additional_sgst_paise + additional_igst_paise;
+  if (![saleTaxPaise, additionalTaxPaise, proceeds_paise + saleTaxPaise].every(Number.isSafeInteger)) {
+    return json({ error: 'sale tax totals exceed the safe integer paise range' }, 400);
+  }
+  if (claimed && additionalTaxPaise !== Math.max(0, itc_reduced_paise - saleTaxPaise)) {
+    return json({ error: 'additional GST components must equal the CA-confirmed Section 18(6) liability above sale GST' }, 400);
+  }
+  if (additional_igst_paise > 0 && (additional_cgst_paise > 0 || additional_sgst_paise > 0)) {
+    return json({ error: 'additional tax cannot mix IGST with CGST or SGST' }, 400);
+  }
+  if ((additional_cgst_paise > 0) !== (additional_sgst_paise > 0)) {
+    return json({ error: 'additional intra-state tax must include both CGST and SGST' }, 400);
+  }
+  if ((mode === 'credit' && (!Number.isSafeInteger(party_id) || party_id <= 0)) ||
+      (mode !== 'credit' && party_id != null)) {
+    return json({ error: 'party_id is required only for a credit sale' }, 400);
+  }
+  const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
+  if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
+  if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
+
+  const companyId = companyIdFor(env);
+  const fingerprint = JSON.stringify({ id, mode, proceeds_paise, disposal_date, party_id,
+    sale_cgst_paise, sale_sgst_paise, sale_igst_paise, itc_claimed: claimed,
+    itc_invoice_date, itc_original_paise, itc_reduced_paise, additional_cgst_paise,
+    additional_sgst_paise, additional_igst_paise, narration });
+  const prior = await env.DB.prepare(
+    'SELECT id, request_fingerprint, disposal_number FROM fixed_asset_disposals WHERE company_id = ? AND client_ref = ?'
+  ).bind(companyId, client_ref).first();
+  if (prior) {
+    if (prior.request_fingerprint !== fingerprint) return json({ error: 'client_ref already used for a different disposal' }, 409);
+    return json({ ok: true, duplicate: true, id: prior.id, disposal_number: prior.disposal_number, client_ref }, 200);
+  }
+  const asset = await env.DB.prepare(
+    `SELECT id, asset_name, cost_paise, accumulated_depreciation_paise, purchased_on, is_active
+       FROM fixed_assets WHERE id = ? AND company_id = ?`
+  ).bind(id, companyId).first();
+  if (!asset) return json({ error: 'unknown fixed asset' }, 404);
+  if (asset.is_active !== 1) return json({ error: 'fixed asset is already disposed or inactive' }, 409);
+  if (claimed && itc_invoice_date !== String(asset.purchased_on).slice(0, 10)) {
+    return json({ error: 'ITC invoice date must match the fixed asset purchase date on record' }, 409);
+  }
+  let party = null;
+  if (mode === 'credit') {
+    party = await env.DB.prepare(
+      `SELECT id FROM parties WHERE id = ? AND company_id = ? AND party_type = 'customer' AND is_active = 1`
+    ).bind(party_id, companyId).first();
+    if (!party) return json({ error: 'active customer party not found in this company' }, 404);
+  }
+  const settings = await loadSettings(env);
+  const fy = fyLabel(date, settings.fy_start ?? '04-01');
+  if (await env.DB.prepare('SELECT 1 FROM financial_year_locks WHERE company_id = ? AND fy = ?').bind(companyId, fy).first()) {
+    return json({ error: 'financial year is locked' }, 409);
+  }
+  const carryingValuePaise = asset.cost_paise - asset.accumulated_depreciation_paise;
+  const gainPaise = Math.max(0, proceeds_paise - carryingValuePaise);
+  const lossPaise = Math.max(0, carryingValuePaise - proceeds_paise);
+  let voucher;
+  try {
+    voucher = fixedAssetDisposalVoucherLines({ mode, proceedsPaise: proceeds_paise, costPaise: asset.cost_paise,
+      accumulatedDepreciationPaise: asset.accumulated_depreciation_paise,
+      saleCgstPaise: sale_cgst_paise, saleSgstPaise: sale_sgst_paise, saleIgstPaise: sale_igst_paise,
+      additionalCgstPaise: additional_cgst_paise, additionalSgstPaise: additional_sgst_paise,
+      additionalIgstPaise: additional_igst_paise });
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+  const txnDbDate = dbDate(date);
+  const entryId = crypto.randomUUID();
+  const disposalPrefix = `FAD/${fy}/`;
+  const statements = [
+    env.DB.prepare(`INSERT INTO fixed_asset_disposal_sequences (company_id, financial_year, last_number)
+      VALUES (?, ?, 1) ON CONFLICT(company_id, financial_year) DO UPDATE SET last_number = last_number + 1`).bind(companyId, fy),
+    env.DB.prepare(`INSERT INTO fixed_asset_disposals
+      (company_id, fixed_asset_id, party_id, mode, disposal_date, proceeds_paise,
+       sale_cgst_paise, sale_sgst_paise, sale_igst_paise, itc_claimed, itc_invoice_date,
+       itc_original_paise, itc_reduced_paise, additional_cgst_paise, additional_sgst_paise,
+       additional_igst_paise, cost_paise, accumulated_depreciation_paise, carrying_value_paise,
+       gain_paise, loss_paise, client_ref, voucher_ref, financial_year, serial_number,
+       disposal_number, request_fingerprint, actor_user_id)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, last_number,
+             ? || printf('%06d', last_number), ?, ?
+        FROM fixed_asset_disposal_sequences WHERE company_id = ? AND financial_year = ?`)
+      .bind(companyId, id, party_id, mode, txnDbDate, proceeds_paise,
+        sale_cgst_paise, sale_sgst_paise, sale_igst_paise, claimed ? 1 : 0,
+        claimed ? itc_invoice_date : null, claimed ? itc_original_paise : 0,
+        claimed ? itc_reduced_paise : 0, additional_cgst_paise, additional_sgst_paise,
+        additional_igst_paise, asset.cost_paise, asset.accumulated_depreciation_paise,
+        carryingValuePaise, gainPaise, lossPaise, client_ref, client_ref, fy,
+        disposalPrefix, fingerprint, Number.isSafeInteger(auth?.userId) ? auth.userId : null,
+        companyId, fy),
+    env.DB.prepare(`UPDATE fixed_assets SET is_active = 0
+      WHERE id = ? AND company_id = ? AND is_active = 1 AND accumulated_depreciation_paise = ?`)
+      .bind(id, companyId, asset.accumulated_depreciation_paise),
+    ...voucherStatements(env.DB, { type: 'fixed_asset_disposal', ref: client_ref,
+      narration: narration || `Dispose fixed asset ${asset.asset_name}`, date: txnDbDate }, voucher.lines, companyId),
+  ];
+  if (mode === 'credit') {
+    statements.push(env.DB.prepare(`INSERT INTO party_invoices (company_id, party_id, sale_ref, amount_paise, invoice_date)
+      VALUES (?, ?, ?, ?, ?)`).bind(companyId, party_id, `asset-disposal:${client_ref}`,
+      proceeds_paise + saleTaxPaise, txnDbDate));
+  }
+  if (cheque) {
+    const instrument = await chequeInstrumentInsert(env.DB, env, {
+      companyId, direction: 'received', sourceType: 'fixed_asset_disposal', sourceRef: client_ref,
+      partyId: party_id, amountPaise: proceeds_paise + saleTaxPaise, cheque,
+      actorId: auth?.userId == null ? null : String(auth.userId),
+    });
+    statements.push(instrument.statement);
+  }
+  statements.push(auditLogStatement(env.DB, companyId, { actorUserId: null,
+    action: 'fixed_asset.dispose', entityType: 'fixed_asset_disposal', entityId: entryId,
+    detail: JSON.stringify({ fixed_asset_id: id, proceeds_paise, carrying_value_paise: carryingValuePaise,
+      gain_paise: gainPaise, loss_paise: lossPaise, tax_adjusted: claimed }) }));
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
+      const concurrent = await env.DB.prepare('SELECT id, request_fingerprint, disposal_number FROM fixed_asset_disposals WHERE company_id = ? AND client_ref = ?')
+        .bind(companyId, client_ref).first();
+      if (concurrent?.request_fingerprint === fingerprint) return json({ ok: true, duplicate: true,
+        id: concurrent.id, disposal_number: concurrent.disposal_number, client_ref }, 200);
+      return json({ error: 'asset disposal already recorded or client_ref conflict' }, 409);
+    }
+    if (/fixed asset is inactive or changed during disposal/i.test(error?.message ?? '')) return json({ error: 'asset changed or was disposed; refresh and retry' }, 409);
+    throw error;
+  }
+  const created = await env.DB.prepare('SELECT id, disposal_number FROM fixed_asset_disposals WHERE company_id = ? AND client_ref = ?')
+    .bind(companyId, client_ref).first();
+  return json({ ok: true, id: created?.id, fixed_asset_id: id, disposal_number: created?.disposal_number,
+    proceeds_paise, sale_tax_paise: saleTaxPaise, carrying_value_paise: carryingValuePaise,
+    gain_paise: gainPaise, loss_paise: lossPaise, client_ref, disposal_date: txnDbDate }, 201);
 }
 
 /**
@@ -5291,6 +5661,273 @@ async function recordPartyTransaction(id, request, env, kind) {
 const recordPartyReceipt = (id, request, env) => recordPartyTransaction(id, request, env, 'receipt');
 const recordPartyPayment = (id, request, env) => recordPartyTransaction(id, request, env, 'payment');
 
+async function listPartyTransfers(url, env) {
+  const companyId = companyIdFor(env);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 500);
+  const { results } = await env.DB.prepare(
+    `SELECT id, from_party_id, to_party_id, amount_paise, txn_date, narration,
+            client_ref, financial_year, transfer_number
+       FROM party_transfers WHERE company_id = ?
+      ORDER BY txn_date DESC, id DESC LIMIT ?`
+  ).bind(companyId, limit).all();
+  return json({ transfers: results });
+}
+
+async function recordPartyTransfer(request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const { from_party_id, to_party_id, amount_paise, client_ref, narration = '' } = body ?? {};
+  if (!Number.isSafeInteger(from_party_id) || from_party_id <= 0 ||
+      !Number.isSafeInteger(to_party_id) || to_party_id <= 0 || from_party_id === to_party_id) {
+    return json({ error: 'two different valid party ids are required' }, 400);
+  }
+  if (!Number.isSafeInteger(amount_paise) || amount_paise <= 0) {
+    return json({ error: 'amount_paise must be a positive integer (paise)' }, 400);
+  }
+  if (typeof client_ref !== 'string' || client_ref.trim() !== client_ref ||
+      client_ref.length < 1 || client_ref.length > 128) {
+    return json({ error: 'client_ref must contain 1 to 128 characters' }, 400);
+  }
+  if (typeof narration !== 'string' || narration.length > 500) {
+    return json({ error: 'narration must be a string of at most 500 characters' }, 400);
+  }
+  const txnDate = refundDate(body?.txn_date);
+  if (!txnDate || !/^\d{4}-\d{2}-\d{2}$/.test(body?.txn_date ?? '')) {
+    return json({ error: 'txn_date must be a valid YYYY-MM-DD date' }, 400);
+  }
+  const txnDbDate = dbDate(txnDate);
+  const companyId = companyIdFor(env);
+  const prior = await env.DB.prepare(
+    `SELECT id, from_party_id, to_party_id, amount_paise, txn_date, narration, transfer_number
+       FROM party_transfers WHERE company_id = ? AND client_ref = ?`
+  ).bind(companyId, client_ref).first();
+  if (prior) {
+    if (prior.from_party_id !== from_party_id || prior.to_party_id !== to_party_id ||
+        prior.amount_paise !== amount_paise || prior.txn_date.slice(0, 10) !== txnDbDate.slice(0, 10) ||
+        prior.narration !== narration) {
+      return json({ error: 'client_ref already used for a different transfer' }, 409);
+    }
+    return json({ ok: true, duplicate: true, id: prior.id, transfer_number: prior.transfer_number,
+      amount_paise, client_ref }, 200);
+  }
+
+  const { results: parties } = await env.DB.prepare(
+    `SELECT id, party_type, is_active FROM parties
+      WHERE company_id = ? AND id IN (?, ?)`
+  ).bind(companyId, from_party_id, to_party_id).all();
+  if (parties.length !== 2) return json({ error: 'unknown party for this company' }, 404);
+  if (parties.some(party => party.is_active !== 1)) return json({ error: 'party is inactive' }, 409);
+  if (parties[0].party_type !== parties[1].party_type ||
+      !['customer', 'supplier'].includes(parties[0].party_type)) {
+    return json({ error: 'transfers require two customer parties or two supplier parties' }, 409);
+  }
+
+  const settings = await loadSettings(env);
+  const fy = fyLabel(txnDate, settings.fy_start ?? '04-01');
+  const locked = await env.DB.prepare(
+    'SELECT 1 AS locked FROM financial_year_locks WHERE company_id = ? AND fy = ?'
+  ).bind(companyId, fy).first();
+  if (locked) return json({ error: 'financial year is locked' }, 409);
+
+  let voucher;
+  try { voucher = partyTransferVoucherLines({ partyType: parties[0].party_type, amountPaise: amount_paise }); }
+  catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+  const transferNumber = `PT-${fy}-`;
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO party_transfer_sequences (company_id, financial_year, last_number)
+       VALUES (?, ?, 1)
+       ON CONFLICT(company_id, financial_year) DO UPDATE SET last_number = last_number + 1`
+    ).bind(companyId, fy),
+    env.DB.prepare(
+      `INSERT INTO party_transfers
+         (company_id, from_party_id, to_party_id, amount_paise, txn_date, narration,
+          client_ref, voucher_ref, actor_id, request_fingerprint, financial_year,
+          serial_number, transfer_number)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, last_number, ? || printf('%05d', last_number)
+         FROM party_transfer_sequences WHERE company_id = ? AND financial_year = ?`
+    ).bind(companyId, from_party_id, to_party_id, amount_paise, txnDbDate, narration,
+      client_ref, client_ref, auth?.userId == null ? null : String(auth.userId),
+      JSON.stringify({ from_party_id, to_party_id, amount_paise, txn_date: body.txn_date, narration }),
+      fy, transferNumber, companyId, fy),
+    ...voucherStatements(env.DB,
+      { type: 'party_transfer', ref: client_ref, narration: narration || `Party transfer ${from_party_id} to ${to_party_id}`, date: txnDbDate },
+      voucher.lines, companyId),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: null,
+      action: 'party.transfer', entityType: 'party_transfer',
+      entityId: client_ref, detail: JSON.stringify({ from_party_id, to_party_id, amount_paise, txn_date: body.txn_date }),
+    }),
+  ];
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
+      const concurrent = await env.DB.prepare(
+        `SELECT id, from_party_id, to_party_id, amount_paise, txn_date, narration, transfer_number
+           FROM party_transfers WHERE company_id = ? AND client_ref = ?`
+      ).bind(companyId, client_ref).first();
+      if (concurrent && concurrent.from_party_id === from_party_id && concurrent.to_party_id === to_party_id &&
+          concurrent.amount_paise === amount_paise && concurrent.txn_date.slice(0, 10) === txnDbDate.slice(0, 10) &&
+          concurrent.narration === narration) {
+        return json({ ok: true, duplicate: true, id: concurrent.id,
+          transfer_number: concurrent.transfer_number, amount_paise, client_ref }, 200);
+      }
+      return json({ error: 'party transfer idempotency conflict; retry' }, 409);
+    }
+    throw error;
+  }
+  const created = await env.DB.prepare(
+    'SELECT id, transfer_number FROM party_transfers WHERE company_id = ? AND client_ref = ?'
+  ).bind(companyId, client_ref).first();
+  return json({ ok: true, id: created?.id, from_party_id, to_party_id, amount_paise,
+    client_ref, transfer_number: created?.transfer_number, txn_date: body.txn_date }, 201);
+}
+
+const MANUAL_JOURNAL_CONTROL_ACCOUNTS = new Set([
+  ACC.CASH, ACC.BANK, ACC.CHEQUES_IN_HAND, ACC.DEBTORS, ACC.STOCK,
+  ACC.INPUT_CGST, ACC.INPUT_SGST, ACC.INPUT_IGST, ACC.CREDITORS,
+  ACC.CHEQUES_ISSUED, ACC.OUTPUT_CGST, ACC.OUTPUT_SGST, ACC.OUTPUT_IGST,
+  ACC.UNBILLED_REVENUE, ACC.WIP_SERVICES, ACC.ADVANCE_FROM_CUSTOMER,
+  ACC.DEFERRED_REVENUE, ACC.REFUND_LIABILITY, ACC.FIXED_ASSETS,
+  ACC.ACCUMULATED_DEPRECIATION, ACC.LOANS_PAYABLE,
+]);
+
+async function listJournalAccounts(env) {
+  const { results } = await env.DB.prepare('SELECT code, name, type FROM accounts ORDER BY code').all();
+  return json(results.filter(account => !MANUAL_JOURNAL_CONTROL_ACCOUNTS.has(account.code)));
+}
+
+async function listManualJournalEntries(url, env) {
+  const companyId = companyIdFor(env);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 500);
+  const { results } = await env.DB.prepare(
+    `SELECT id, client_ref, financial_year, entry_number, entry_date, narration
+       FROM manual_journal_entries WHERE company_id = ?
+      ORDER BY entry_date DESC, serial_number DESC LIMIT ?`
+  ).bind(companyId, limit).all();
+  return json(results);
+}
+
+async function recordManualJournalEntry(request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const { client_ref, entry_date, narration, lines } = body ?? {};
+  if (typeof client_ref !== 'string' || client_ref.trim() !== client_ref || client_ref.length < 1 || client_ref.length > 128) {
+    return json({ error: 'client_ref must contain 1 to 128 characters' }, 400);
+  }
+  if (typeof narration !== 'string' || narration.trim().length < 1 || narration.length > 500) {
+    return json({ error: 'narration must contain 1 to 500 characters' }, 400);
+  }
+  const date = refundDate(entry_date);
+  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(entry_date ?? '')) {
+    return json({ error: 'entry_date must be a valid YYYY-MM-DD date' }, 400);
+  }
+  if (!Array.isArray(lines) || lines.length < 2 || lines.length > 100) {
+    return json({ error: 'journal requires 2 to 100 lines' }, 400);
+  }
+  const normalizedLines = [];
+  const totalDebit = { value: 0 };
+  const totalCredit = { value: 0 };
+  for (const line of lines) {
+    if (!line || typeof line.account_code !== 'string' || !/^\d{4}$/.test(line.account_code)) {
+      return json({ error: 'each line requires a four-digit account_code' }, 400);
+    }
+    const debit = line.debit_paise ?? 0;
+    const credit = line.credit_paise ?? 0;
+    if (!Number.isSafeInteger(debit) || debit < 0 || !Number.isSafeInteger(credit) || credit < 0 ||
+        (debit === 0) === (credit === 0)) {
+      return json({ error: 'each journal line must contain exactly one positive integer debit or credit in paise' }, 400);
+    }
+    totalDebit.value += debit;
+    totalCredit.value += credit;
+    if (!Number.isSafeInteger(totalDebit.value) || !Number.isSafeInteger(totalCredit.value)) {
+      return json({ error: 'journal total exceeds the safe integer range' }, 400);
+    }
+    normalizedLines.push({ account_code: line.account_code, debit_paise: debit, credit_paise: credit });
+  }
+  if (totalDebit.value <= 0 || totalDebit.value !== totalCredit.value) {
+    return json({ error: 'journal debits and credits must be equal and positive' }, 400);
+  }
+  const accountCodes = [...new Set(normalizedLines.map(line => line.account_code))];
+  const placeholders = accountCodes.map(() => '?').join(', ');
+  const { results: accounts } = await env.DB.prepare(
+    `SELECT code FROM accounts WHERE code IN (${placeholders})`
+  ).bind(...accountCodes).all();
+  const found = new Set(accounts.map(account => account.code));
+  for (const code of accountCodes) {
+    if (!found.has(code)) return json({ error: `unknown account code ${code}` }, 400);
+    if (MANUAL_JOURNAL_CONTROL_ACCOUNTS.has(code)) return json({ error: `control account ${code} cannot be posted through a manual journal` }, 400);
+  }
+  const canonicalLines = [...normalizedLines].sort((a, b) =>
+    a.account_code.localeCompare(b.account_code) || a.debit_paise - b.debit_paise || a.credit_paise - b.credit_paise);
+  const fingerprint = JSON.stringify({ entry_date, narration: narration.trim(), lines: canonicalLines });
+  const companyId = companyIdFor(env);
+  const prior = await env.DB.prepare(
+    'SELECT id, request_fingerprint, entry_number FROM manual_journal_entries WHERE company_id = ? AND client_ref = ?'
+  ).bind(companyId, client_ref).first();
+  if (prior) {
+    if (prior.request_fingerprint !== fingerprint) return json({ error: 'client_ref already used for a different journal' }, 409);
+    return json({ ok: true, duplicate: true, id: prior.id, entry_number: prior.entry_number,
+      total_paise: totalDebit.value, client_ref }, 200);
+  }
+  const settings = await loadSettings(env);
+  const fy = fyLabel(date, settings.fy_start ?? '04-01');
+  if (await env.DB.prepare('SELECT 1 FROM financial_year_locks WHERE company_id = ? AND fy = ?')
+    .bind(companyId, fy).first()) return json({ error: 'financial year is locked' }, 409);
+
+  let voucher;
+  try {
+    voucher = buildVoucher(normalizedLines.map(line => ({
+      account: line.account_code, debit: line.debit_paise, credit: line.credit_paise,
+    })));
+  } catch (error) {
+    if (error instanceof UnbalancedVoucher) return json({ error: error.message }, 400);
+    throw error;
+  }
+  const id = crypto.randomUUID();
+  const txnDbDate = dbDate(date);
+  const entryNumberPrefix = `JV/${fy}/`;
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO manual_journal_sequences (company_id, financial_year, last_number)
+       VALUES (?, ?, 1) ON CONFLICT(company_id, financial_year) DO UPDATE SET last_number = last_number + 1`
+    ).bind(companyId, fy),
+    env.DB.prepare(
+      `INSERT INTO manual_journal_entries
+         (id, company_id, client_ref, financial_year, serial_number, entry_number,
+          entry_date, narration, request_fingerprint, actor_user_id)
+       SELECT ?, ?, ?, ?, last_number, ? || printf('%06d', last_number), ?, ?, ?, ?
+         FROM manual_journal_sequences WHERE company_id = ? AND financial_year = ?`
+    ).bind(id, companyId, client_ref, fy, entryNumberPrefix, txnDbDate, narration.trim(), fingerprint,
+      auth?.userId == null ? null : String(auth.userId), companyId, fy),
+    ...voucherStatements(env.DB, { type: 'journal', ref: client_ref, narration: narration.trim(), date: txnDbDate }, voucher.lines, companyId),
+    auditLogStatement(env.DB, companyId, { actorUserId: null, action: 'journal.create',
+      entityType: 'manual_journal_entry', entityId: id,
+      detail: JSON.stringify({ client_ref, entry_date, total_paise: totalDebit.value }) }),
+  ];
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
+      const concurrent = await env.DB.prepare(
+        'SELECT id, request_fingerprint, entry_number FROM manual_journal_entries WHERE company_id = ? AND client_ref = ?'
+      ).bind(companyId, client_ref).first();
+      if (concurrent?.request_fingerprint === fingerprint) return json({ ok: true, duplicate: true,
+        id: concurrent.id, entry_number: concurrent.entry_number, total_paise: totalDebit.value, client_ref }, 200);
+      return json({ error: 'journal idempotency conflict; retry' }, 409);
+    }
+    throw error;
+  }
+  const created = await env.DB.prepare('SELECT entry_number FROM manual_journal_entries WHERE company_id = ? AND id = ?')
+    .bind(companyId, id).first();
+  return json({ ok: true, id, client_ref, entry_number: created?.entry_number, total_paise: totalDebit.value,
+    entry_date: txnDbDate }, 201);
+}
+
 /**
  * Financial year string 'YYYY-YY' for an IST business date, April-start —
  * the only FY convention this codebase uses (see fyStartDate in reports.js,
@@ -5447,6 +6084,13 @@ async function partyLedger(id, url, env) {
       ORDER BY cn.note_date ASC, cn.client_ref ASC`
   ).bind(companyId, numeric).all();
 
+  const { results: transfers } = await env.DB.prepare(
+    `SELECT from_party_id, to_party_id, amount_paise, txn_date, narration, client_ref
+       FROM party_transfers WHERE company_id = ?
+        AND (from_party_id = ? OR to_party_id = ?)
+      ORDER BY txn_date ASC, id ASC`
+  ).bind(companyId, numeric, numeric).all();
+
   const isCustomer = party.party_type === 'customer';
 
   // Build one chronological list of movements. "+amount" increases the party's
@@ -5500,6 +6144,17 @@ async function partyLedger(id, url, env) {
       delta: -t.amount_paise,
       narration: t.narration,
       client_ref: t.client_ref,
+    });
+  }
+  for (const transfer of transfers) {
+    const outgoing = transfer.from_party_id === numeric;
+    movements.push({
+      type: outgoing ? 'transfer_out' : 'transfer_in',
+      date: transfer.txn_date,
+      amount_paise: transfer.amount_paise,
+      delta: outgoing ? -transfer.amount_paise : transfer.amount_paise,
+      narration: transfer.narration || (outgoing ? 'Party balance transferred out' : 'Party balance transferred in'),
+      client_ref: transfer.client_ref,
     });
   }
 
@@ -9442,6 +10097,12 @@ function refundDate(value) {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
+function isValidCalendarDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 function dbDate(date) {
   return date.toISOString().slice(0, 19).replace('T', ' ');
 }
@@ -9565,8 +10226,8 @@ async function recordCreditNoteAtomic(request, env) {
     return json({ error: 'cheque details require cheque refund mode' }, 400);
   if (stock_return_mode !== undefined && !STOCK_RETURN_MODES.has(stock_return_mode))
     return json({ error: 'stock_return_mode must be original_lot, new_lot, or none' }, 400);
-  if (tax_adjusted !== 0)
-    return json({ error: 'GST-adjusting credit notes are disabled until original-sale tax evidence is stored and approved' }, 409);
+  if (tax_adjusted !== 0 && tax_adjusted !== 1)
+    return json({ error: 'tax_adjusted must be 0 or 1' }, 400);
   if (!REFUND_REASONS.has(reason))
     return json({ error: 'reason must be return, deficient, or price_correction' }, 400);
   if (source !== 'web' && source !== 'android')
@@ -9620,6 +10281,65 @@ async function recordCreditNoteAtomic(request, env) {
     return json({ error: 'note_date cannot precede the original supply date' }, 400);
   if (!sale.invoice_no || !normalizeStateCode(sale.place_of_supply))
     return json({ error: 'original sale lacks required invoice and place-of-supply evidence' }, 409);
+
+  const incidenceNotPassed = body?.tax_incidence_not_passed === true;
+  const recipientItcStatus = body?.recipient_itc_status ?? 'unknown';
+  const annualReturnNotFiled = body?.annual_return_not_filed === true;
+  const suppliedAnnualReturnDate = body?.annual_return_filed_on ?? null;
+  let annualReturnFiledOn = null;
+  if (suppliedAnnualReturnDate !== null) {
+    if (typeof suppliedAnnualReturnDate !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(suppliedAnnualReturnDate) ||
+        !refundDate(suppliedAnnualReturnDate) ||
+        istDateKey(refundDate(suppliedAnnualReturnDate)) !== suppliedAnnualReturnDate) {
+      return json({ error: 'annual_return_filed_on must be a valid YYYY-MM-DD date' }, 400);
+    }
+    annualReturnFiledOn = suppliedAnnualReturnDate;
+  }
+  if (tax_adjusted === 1) {
+    if (!incidenceNotPassed)
+      return json({ error: 'confirm that the tax incidence was not passed on before adjusting GST' }, 400);
+    const registeredBuyer = Boolean(String(sale.customer_gstin ?? '').trim());
+    const validRecipientStatus = registeredBuyer
+      ? ['not_claimed', 'reversed'].includes(recipientItcStatus)
+      : recipientItcStatus === 'not_applicable';
+    if (!validRecipientStatus)
+      return json({ error: registeredBuyer
+        ? 'for a GST-registered buyer, record that ITC was not claimed or has been reversed'
+        : 'recipient_itc_status must be not_applicable for an unregistered buyer' }, 400);
+    if ((annualReturnFiledOn === null) !== annualReturnNotFiled)
+      return json({ error: 'record either that the relevant annual return is not filed or its filing date' }, 400);
+
+    const cutoffMmdd = settings.credit_note_cutoff_mmdd;
+    if (typeof cutoffMmdd !== 'string' || !/^\d{2}-\d{2}$/.test(cutoffMmdd) ||
+        !isValidCalendarDate(`2000-${cutoffMmdd}`)) {
+      return json({ error: 'credit-note tax adjustment cutoff is not configured correctly' }, 500);
+    }
+    const supplyKey = istDateKey(supplyDate);
+    const supplyFy = fyLabel(supplyDate, settings.fy_start ?? '04-01');
+    const annualReturnSetting = settings[`gstr9_filed_${supplyFy}`] ?? null;
+    if (annualReturnSetting !== null) {
+      if (annualReturnFiledOn !== null && annualReturnFiledOn !== annualReturnSetting)
+        return json({ error: 'annual-return filing date does not match the saved company record' }, 409);
+      if (annualReturnNotFiled)
+        return json({ error: 'the saved company record says the relevant annual return is filed' }, 409);
+      annualReturnFiledOn = annualReturnSetting;
+    }
+    if (!annualReturnFiledOn && !annualReturnNotFiled)
+      return json({ error: 'the relevant annual-return filing status is required for GST adjustment' }, 400);
+    const startMmdd = settings.fy_start ?? '04-01';
+    if (!/^\d{2}-\d{2}$/.test(startMmdd) || !isValidCalendarDate(`2000-${startMmdd}`))
+      return json({ error: 'financial-year start is not configured correctly' }, 500);
+    const supplyYear = Number(supplyKey.slice(0, 4));
+    const financialYearEnd = supplyYear + (supplyKey.slice(5) >= startMmdd ? 1 : 0);
+    const statutoryCutoff = `${financialYearEnd}-${cutoffMmdd}`;
+    const adjustmentCutoff = annualReturnFiledOn && annualReturnFiledOn < statutoryCutoff
+      ? annualReturnFiledOn : statutoryCutoff;
+    if (istDateKey(issuedDate) > adjustmentCutoff)
+      return json({ error: `GST adjustment is outside the filing window ending ${adjustmentCutoff}` }, 409);
+  } else if (incidenceNotPassed || recipientItcStatus !== 'unknown' || annualReturnNotFiled || annualReturnFiledOn) {
+    return json({ error: 'GST-adjustment evidence must only be sent when tax_adjusted is 1' }, 400);
+  }
 
   const { results: saleLines } = await env.DB.prepare(`
     SELECT id AS sale_line_id, product_id, name, kind, tax_code, unit, qty,
@@ -9759,8 +10479,9 @@ async function recordCreditNoteAtomic(request, env) {
          original_invoice_date, reason, registration, place_of_supply, customer_gstin,
          customer_registered, taxable_paise, cgst_paise, sgst_paise, igst_paise,
          round_off_paise, total_paise, cogs_reversed_paise, stock_return_mode,
-         tax_adjusted, gstr1_table, refund_mode, actor_id, business_date)
-      VALUES (?, ?, ?, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         tax_adjusted, gstr1_table, refund_mode, actor_id, business_date,
+         tax_incidence_not_passed, recipient_itc_status, annual_return_not_filed, annual_return_filed_on)
+      VALUES (?, ?, ?, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       client_ref, companyId, source, series, fy, companyId, series, fy, noteDateDb, original_sale_ref,
       sale.invoice_no ?? null, originalInvoiceDate, reason, registration,
@@ -9768,7 +10489,9 @@ async function recordCreditNoteAtomic(request, env) {
       String(sale.customer_gstin ?? '').trim() ? 1 : 0,
       taxablePaise, cgstPaise, sgstPaise, igstPaise, roundOffPaise, totalPaise,
       cogsReversedPaise, effectiveStockMode, tax_adjusted, gstr1Table, refund_mode,
-      actor_id ?? null, businessDate,
+      actor_id ?? null, businessDate, tax_adjusted === 1 ? 1 : 0,
+      tax_adjusted === 1 ? recipientItcStatus : 'unknown',
+      tax_adjusted === 1 && annualReturnNotFiled ? 1 : 0, annualReturnFiledOn,
     ),
     ...plannedLines.map(line => env.DB.prepare(`
       INSERT INTO credit_note_lines

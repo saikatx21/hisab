@@ -1174,6 +1174,25 @@ object PosApi {
         val active: Boolean,
     )
 
+    data class FixedAssetDisposalDraft(
+        val mode: String,
+        val proceedsPaise: Long,
+        val disposalDate: String,
+        val clientRef: String,
+        val partyId: Int? = null,
+        val saleCgstPaise: Long = 0,
+        val saleSgstPaise: Long = 0,
+        val saleIgstPaise: Long = 0,
+        val itcClaimed: Boolean = false,
+        val itcInvoiceDate: String? = null,
+        val itcOriginalPaise: Long = 0,
+        val itcReducedPaise: Long = 0,
+        val additionalCgstPaise: Long = 0,
+        val additionalSgstPaise: Long = 0,
+        val additionalIgstPaise: Long = 0,
+        val narration: String = "",
+    )
+
     data class LoanAccountRecord(
         val id: Long,
         val lenderName: String,
@@ -1200,6 +1219,7 @@ object PosApi {
     data class BusinessOrderRecord(
         val id: String,
         val orderType: String,
+        val documentKind: String,
         val orderDate: String,
         val deliveryDate: String?,
         val status: String,
@@ -1222,6 +1242,59 @@ object PosApi {
         val subtotalPaise: Long,
     )
 
+    data class SaleForReturnSummary(
+        val clientRef: String,
+        val invoiceNo: String?,
+        val soldAt: String,
+        val totalPaise: Long,
+    )
+
+    data class ReturnableSaleLine(
+        val saleLineId: Int,
+        val productId: String,
+        val name: String,
+        val unit: String,
+        val quantity: String,
+        val quantityReturnable: String,
+        val unitPricePaise: Long,
+    )
+
+    data class SaleForReturn(
+        val clientRef: String,
+        val invoiceNo: String?,
+        val soldAt: String,
+        val totalPaise: Long,
+        val customerGstin: String?,
+        val lines: List<ReturnableSaleLine>,
+    )
+
+    data class SaleReturnTaxEvidence(
+        val adjustTax: Boolean = false,
+        val taxIncidenceNotPassed: Boolean = false,
+        val recipientItcStatus: String = "unknown",
+        val annualReturnNotFiled: Boolean = false,
+        val annualReturnFiledOn: String? = null,
+    )
+
+    data class JournalAccount(val code: String, val name: String, val type: String)
+
+    data class JournalLineInput(val accountCode: String, val debitPaise: Long, val creditPaise: Long)
+
+    data class DeliveryChallanLineDraft(val productId: String, val quantity: String, val fromLocationId: String)
+
+    data class DeliveryChallanSummary(
+        val id: String,
+        val clientRef: String,
+        val challanNumber: String,
+        val issueDate: String,
+        val purpose: String,
+        val partyId: Int,
+        val partyName: String,
+        val lineCount: Int,
+        val quantityMilli: Long,
+        val fifoCostPaise: Long,
+    )
+
     data class PurchaseLineInput(
         val productId: String,
         val quantity: Int,
@@ -1240,6 +1313,7 @@ object PosApi {
                 BusinessOrderRecord(
                     id = row.getString("id"),
                     orderType = row.getString("order_type"),
+                    documentKind = row.optString("document_kind", "order"),
                     orderDate = row.getString("order_date"),
                     deliveryDate = if (row.isNull("delivery_date")) null else row.optString("delivery_date"),
                     status = row.getString("status"),
@@ -1250,6 +1324,187 @@ object PosApi {
                 )
             }
         }.getOrNull()
+    }
+
+    /** Admin-only source invoices and returnable quantities for a credit note. */
+    fun fetchSalesForReturn(limit: Int = 100): List<SaleForReturnSummary>? {
+        if (!signedIn || !isAdmin) return null
+        val body = fetchReport("/sales?limit=${limit.coerceIn(1, 500)}") ?: return null
+        return runCatching {
+            val rows = JSONObject(body).getJSONArray("sales")
+            List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                SaleForReturnSummary(
+                    clientRef = row.getString("client_ref"),
+                    invoiceNo = row.optString("invoice_no").takeIf { it.isNotBlank() && it != "null" },
+                    soldAt = row.getString("sold_at"),
+                    totalPaise = row.optLong("total_paise", row.optLong("total", 0L)),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun fetchSaleForReturn(clientRef: String): SaleForReturn? {
+        if (!signedIn || !isAdmin || clientRef.isBlank() || clientRef.length > 128) return null
+        val ref = java.net.URLEncoder.encode(clientRef, "UTF-8").replace("+", "%20")
+        val body = fetchReport("/admin/sales/$ref") ?: return null
+        return runCatching {
+            val sale = JSONObject(body).getJSONObject("sale")
+            val rows = sale.getJSONArray("lines")
+            val lines = List(rows.length()) { index ->
+                val line = rows.getJSONObject(index)
+                ReturnableSaleLine(
+                    saleLineId = line.getInt("sale_line_id"),
+                    productId = line.getString("product_id"),
+                    name = line.getString("name"),
+                    unit = line.optString("unit", "PCS"),
+                    quantity = line.optString("qty"),
+                    quantityReturnable = line.optString("qty_returnable", "0"),
+                    unitPricePaise = line.optLong("price_paise", 0L),
+                )
+            }
+            SaleForReturn(
+                clientRef = sale.getString("client_ref"),
+                invoiceNo = sale.optString("invoice_no").takeIf { it.isNotBlank() && it != "null" },
+                soldAt = sale.getString("sold_at"),
+                totalPaise = sale.optLong("total_paise", sale.optLong("total", 0L)),
+                customerGstin = sale.optString("customer_gstin").takeIf { it.isNotBlank() && it != "null" },
+                lines = lines,
+            )
+        }.getOrNull()
+    }
+
+    fun recordSaleReturn(
+        sourceSaleRef: String,
+        clientRef: String,
+        lines: List<Pair<Int, String>>,
+        refundMode: String,
+        taxEvidence: SaleReturnTaxEvidence = SaleReturnTaxEvidence(),
+    ): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (sourceSaleRef.isBlank() || sourceSaleRef.length > 128 || clientRef.isBlank() || clientRef.length > 128) {
+            return WriteResult.Rejected(400, "Sale return reference is invalid")
+        }
+        if (lines.isEmpty() || lines.size > 100 || lines.any { it.first <= 0 || it.second.isBlank() }) {
+            return WriteResult.Rejected(400, "Choose a valid return quantity")
+        }
+        if (refundMode !in setOf("cash", "bank", "upi", "card", "credit", "cheque")) {
+            return WriteResult.Rejected(400, "Refund mode is invalid")
+        }
+        val body = JSONObject()
+            .put("client_ref", clientRef)
+            .put("original_sale_ref", sourceSaleRef)
+            .put("reason", "return")
+            .put("source", "android")
+            .put("refund_mode", refundMode)
+            .put("stock_return_mode", "original_lot")
+            .put("tax_adjusted", if (taxEvidence.adjustTax) 1 else 0)
+            .put("tax_incidence_not_passed", taxEvidence.taxIncidenceNotPassed)
+            .put("recipient_itc_status", taxEvidence.recipientItcStatus)
+            .put("annual_return_not_filed", taxEvidence.annualReturnNotFiled)
+            .put("lines", JSONArray().apply {
+                lines.forEach { (saleLineId, quantity) ->
+                    val canonicalQuantity = runCatching {
+                        java.math.BigDecimal(quantity.trim()).stripTrailingZeros().toPlainString()
+                    }.getOrNull() ?: return WriteResult.Rejected(400, "Return quantity is invalid")
+                    put(JSONObject().put("sale_line_id", saleLineId).put("qty", canonicalQuantity))
+                }
+            })
+        taxEvidence.annualReturnFiledOn?.let { body.put("annual_return_filed_on", it) }
+        return sessionPost("/credit-notes", body.toString())
+    }
+
+    fun fetchJournalAccounts(): List<JournalAccount>? {
+        if (!signedIn || !isAdmin) return null
+        val body = fetchReport("/journal-accounts") ?: return null
+        return runCatching {
+            val rows = JSONArray(body)
+            List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                JournalAccount(row.getString("code"), row.getString("name"), row.getString("type"))
+            }
+        }.getOrNull()
+    }
+
+    fun recordJournalEntry(
+        clientRef: String,
+        entryDate: String,
+        narration: String,
+        lines: List<JournalLineInput>,
+    ): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (clientRef.isBlank() || clientRef.length > 128 || narration.isBlank() || narration.length > 500 ||
+            lines.size !in 2..100
+        ) return WriteResult.Rejected(400, "Journal details are invalid")
+        val body = JSONObject()
+            .put("client_ref", clientRef)
+            .put("entry_date", entryDate)
+            .put("narration", narration)
+            .put("lines", JSONArray().apply {
+                lines.forEach { line ->
+                    put(JSONObject()
+                        .put("account_code", line.accountCode)
+                        .put("debit_paise", line.debitPaise)
+                        .put("credit_paise", line.creditPaise))
+                }
+            })
+        return sessionPost("/journal-entries", body.toString())
+    }
+
+    fun fetchDeliveryChallans(limit: Int = 100): List<DeliveryChallanSummary>? {
+        if (!signedIn || !isAdmin) return null
+        val body = fetchReport("/delivery-challans?limit=${limit.coerceIn(1, 500)}") ?: return null
+        return runCatching {
+            val rows = JSONArray(body)
+            List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                DeliveryChallanSummary(
+                    id = row.getString("id"),
+                    clientRef = row.getString("client_ref"),
+                    challanNumber = row.getString("challan_number"),
+                    issueDate = row.getString("issue_date"),
+                    purpose = row.getString("purpose"),
+                    partyId = row.getInt("party_id"),
+                    partyName = row.optString("party_name"),
+                    lineCount = row.optInt("line_count"),
+                    quantityMilli = row.optLong("quantity_milli"),
+                    fifoCostPaise = row.optLong("fifo_cost_paise"),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun recordDeliveryChallan(
+        clientRef: String,
+        partyId: Int,
+        issueDate: String,
+        purpose: String,
+        narration: String,
+        lines: List<DeliveryChallanLineDraft>,
+    ): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        if (clientRef.isBlank() || clientRef.length > 128 || partyId <= 0 || issueDate.isBlank() ||
+            purpose.isBlank() || purpose.length > 120 || narration.length > 500 || lines.isEmpty() || lines.size > 100 ||
+            lines.any { it.productId.isBlank() || it.quantity.isBlank() || it.fromLocationId.isBlank() }
+        ) return WriteResult.Rejected(400, "Delivery challan details are invalid")
+        val body = JSONObject()
+            .put("client_ref", clientRef)
+            .put("party_id", partyId)
+            .put("issue_date", issueDate)
+            .put("purpose", purpose)
+            .put("narration", narration)
+            .put("lines", JSONArray().apply {
+                lines.forEach { line ->
+                    put(JSONObject()
+                        .put("product_id", line.productId)
+                        .put("qty", line.quantity)
+                        .put("from_location_id", line.fromLocationId))
+                }
+            })
+        return sessionPost("/delivery-challans", body.toString())
     }
 
     fun cancelBusinessOrder(orderId: String): WriteResult {
@@ -1304,6 +1559,7 @@ object PosApi {
         if (clientRef.isBlank() || clientRef.length > 128) return WriteResult.Rejected(400, "Order reference is invalid")
         val body = JSONObject()
             .put("order_type", draft.orderType)
+            .put("document_kind", draft.documentKind)
             .put("order_date", draft.orderDate)
             .put("party_id", draft.partyId)
             .put("client_ref", clientRef)
@@ -2996,6 +3252,38 @@ object PosApi {
         return sessionPost("/fixed-assets", body.toString())
     }
 
+    /** Dispose one fixed asset through the server ledger and sale-tax controls. */
+    fun disposeFixedAsset(
+        assetId: String,
+        draft: FixedAssetDisposalDraft,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+    ): WriteResult {
+        if (draft.mode == "cheque" && cheque == null) return WriteResult.Rejected(400, "Cheque details are required")
+        if (draft.mode != "cheque" && cheque != null) return WriteResult.Rejected(400, "Cheque details require cheque mode")
+        val body = JSONObject()
+            .put("mode", draft.mode)
+            .put("proceeds_paise", draft.proceedsPaise)
+            .put("disposal_date", draft.disposalDate)
+            .put("client_ref", draft.clientRef)
+            .put("sale_cgst_paise", draft.saleCgstPaise)
+            .put("sale_sgst_paise", draft.saleSgstPaise)
+            .put("sale_igst_paise", draft.saleIgstPaise)
+            .put("itc_claimed", draft.itcClaimed)
+            .put("itc_original_paise", draft.itcOriginalPaise)
+            .put("itc_reduced_paise", draft.itcReducedPaise)
+            .put("additional_cgst_paise", draft.additionalCgstPaise)
+            .put("additional_sgst_paise", draft.additionalSgstPaise)
+            .put("additional_igst_paise", draft.additionalIgstPaise)
+            .put("narration", draft.narration)
+        draft.partyId?.let { body.put("party_id", it) }
+        draft.itcInvoiceDate?.let { body.put("itc_invoice_date", it) }
+        if (cheque != null) body.put("cheque", JSONObject()
+            .put("instrument_number", cheque.instrumentNumber)
+            .put("instrument_date", cheque.instrumentDate)
+            .put("bank_name", cheque.bankName))
+        return sessionPost("/fixed-assets/${android.net.Uri.encode(assetId)}/dispose", body.toString())
+    }
+
     /** List parties (admin.all). Returns null on failure/not-signed-in. */
     fun fetchParties(activeOnly: Boolean = false): List<Party>? {
         val t = sessionToken ?: return null
@@ -3263,6 +3551,28 @@ object PosApi {
                 )
             }
         }.getOrNull()
+    }
+
+    data class PartyTransferDraft(
+        val fromPartyId: Int,
+        val toPartyId: Int,
+        val amountPaise: Long,
+        val txnDate: String,
+        val narration: String,
+        val clientRef: String,
+    )
+
+    fun recordPartyTransfer(draft: PartyTransferDraft): WriteResult {
+        if (sessionToken == null) return WriteResult.NotSignedIn
+        val body = JSONObject()
+            .put("from_party_id", draft.fromPartyId)
+            .put("to_party_id", draft.toPartyId)
+            .put("amount_paise", draft.amountPaise)
+            .put("txn_date", draft.txnDate)
+            .put("narration", draft.narration)
+            .put("client_ref", draft.clientRef)
+            .toString()
+        return sessionPost("/party-transfers", body)
     }
 
     fun recordPartyReceipt(

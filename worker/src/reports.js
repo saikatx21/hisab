@@ -323,6 +323,14 @@ export async function reportPartyBalances(db, options = {}) {
       SELECT party_id, -amount_paise
       FROM party_transactions
       WHERE company_id = ?
+      UNION ALL
+      SELECT from_party_id AS party_id, -amount_paise
+      FROM party_transfers
+      WHERE company_id = ?
+      UNION ALL
+      SELECT to_party_id AS party_id, amount_paise
+      FROM party_transfers
+      WHERE company_id = ?
     ), balances AS (
       SELECT party_id, SUM(delta_paise) AS outstanding_paise
       FROM movements
@@ -335,7 +343,7 @@ export async function reportPartyBalances(db, options = {}) {
     WHERE p.company_id = ? AND p.party_type = ?
       AND COALESCE(b.outstanding_paise, 0) != 0
     ORDER BY ABS(COALESCE(b.outstanding_paise, 0)) DESC, p.name COLLATE NOCASE, p.id
-  `).bind(companyId, companyId, companyId, companyId, companyId, companyId, partyType).all();
+  `).bind(companyId, companyId, companyId, companyId, companyId, companyId, companyId, companyId, partyType).all();
 
   return { party_type: partyType, parties: results };
 }

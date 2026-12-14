@@ -24,4 +24,21 @@ class OrderDraftPolicyTest {
         assertNull(OrderDraftPolicy.validate("purchase", 1, "supplier", "2026-12-08", "2026-12-07", listOf(line)))
         assertNull(OrderDraftPolicy.validate("purchase", 1, "supplier", "2026-12-08", null, emptyList()))
     }
+
+    @Test fun estimatesAndProformasAreSaleSideNonPostingDrafts() {
+        val line = OrderLineDraft("item-1", 1_000, 101)
+        for (kind in listOf("estimate", "proforma_invoice")) {
+            val draft = OrderDraftPolicy.validate(
+                "sale", 1, "customer", "2026-12-08", null, listOf(line), documentKind = kind,
+            )
+            assertEquals("sale", draft?.orderType)
+            assertEquals(kind, draft?.documentKind)
+        }
+        assertNull(OrderDraftPolicy.validate(
+            "purchase", 1, "supplier", "2026-12-08", null, listOf(line), documentKind = "estimate",
+        ))
+        assertNull(OrderDraftPolicy.validate(
+            "sale", 1, "customer", "2026-12-08", null, listOf(line), documentKind = "delivery_challan",
+        ))
+    }
 }

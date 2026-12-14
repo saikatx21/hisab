@@ -3301,6 +3301,172 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         dialog.show()
     }
 
+    private fun showSaleAssetDisposal() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.home_add_transaction_sale_asset)
+            .setMessage(R.string.business_asset_disposal_loading)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val assets = withContext(Dispatchers.IO) { PosApi.fetchFixedAssets() }
+            val parties = withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+            if (!isAdded) return@launch
+            loading.dismiss()
+            if (assets == null || parties == null) {
+                Snackbar.make(b.root, R.string.business_asset_disposal_load_failed, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            val active = assets.filter { it.active }
+            if (active.isEmpty()) {
+                Snackbar.make(b.root, R.string.business_asset_disposal_no_assets, Snackbar.LENGTH_LONG).show()
+                return@launch
+            }
+            val labels = active.map { asset ->
+                "${displayName(asset.assetName)} · ${getString(R.string.business_asset_disposal_book_value, IndianNumberPolicy.currencyFromPaise((asset.costPaise - asset.accumulatedDepreciationPaise).coerceAtLeast(0)))}"
+            }.toTypedArray()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.business_asset_disposal_choose_asset)
+                .setItems(labels) { _, index -> showFixedAssetDisposalDialog(active[index], parties.filter { it.partyType == "customer" }) }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun showFixedAssetDisposalDialog(asset: PosApi.FixedAssetRecord, customers: List<PosApi.Party>) {
+        val form = financeForm()
+        form.addView(text(
+            getString(R.string.business_asset_disposal_book_value,
+                IndianNumberPolicy.currencyFromPaise((asset.costPaise - asset.accumulatedDepreciationPaise).coerceAtLeast(0))),
+            R.style.TextAppearance_Hisab_Body,
+        ))
+        val proceeds = financeInput(form, getString(R.string.business_asset_disposal_proceeds), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val date = financeInput(form, getString(R.string.business_asset_disposal_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
+            .apply { setText(currentIsoDate()) }
+        val mode = Spinner(requireContext()).apply {
+            adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_dropdown_item, listOf(
+                getString(R.string.party_mode_bank), getString(R.string.party_mode_cash), getString(R.string.party_mode_cheque),
+                getString(R.string.business_asset_disposal_upi), getString(R.string.business_asset_disposal_card),
+                getString(R.string.business_asset_disposal_credit),
+            ))
+        }
+        form.addView(mode, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
+        val partySpinner = Spinner(requireContext()).apply {
+            adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_dropdown_item,
+                listOf(getString(R.string.business_asset_disposal_choose_customer)) + customers.map { displayName(it.name) })
+            visibility = View.GONE
+        }
+        form.addView(partySpinner, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)))
+        val chequeFields = financeChequeFields(form, mode)
+        fun chequesEnabled() = mode.selectedItemPosition == 2
+        // This dedicated mode selector keeps existing cheque detail validation intact.
+        mode.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, rowId: Long) {
+                partySpinner.visibility = if (position == 5) View.VISIBLE else View.GONE
+                chequeFields.number.parent.parent.let { container ->
+                    (container as? View)?.visibility = if (position == 2) View.VISIBLE else View.GONE
+                }
+            }
+        }
+        val taxNote = TextView(requireContext()).apply {
+            setText(R.string.business_asset_disposal_tax_note)
+            setTextAppearance(R.style.TextAppearance_Hisab_Body)
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        form.addView(taxNote)
+        val saleCgst = financeInput(form, getString(R.string.business_asset_disposal_cgst), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        val saleSgst = financeInput(form, getString(R.string.business_asset_disposal_sgst), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        val saleIgst = financeInput(form, getString(R.string.business_asset_disposal_igst), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        val itcCheck = CheckBox(requireContext()).apply { setText(R.string.business_asset_disposal_itc_claimed) }
+        form.addView(itcCheck)
+        val itcPanel = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        form.addView(itcPanel)
+        val itcDate = financeInput(itcPanel, getString(R.string.business_asset_disposal_itc_date), InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE)
+            .apply { setText(asset.purchasedOn) }
+        val itcOriginal = financeInput(itcPanel, getString(R.string.business_asset_disposal_itc_original), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        val itcReduced = financeInput(itcPanel, getString(R.string.business_asset_disposal_itc_reduced), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        val additionalCgst = financeInput(itcPanel, getString(R.string.business_asset_disposal_additional_cgst), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        val additionalSgst = financeInput(itcPanel, getString(R.string.business_asset_disposal_additional_sgst), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        val additionalIgst = financeInput(itcPanel, getString(R.string.business_asset_disposal_additional_igst), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL).apply { setText("0") }
+        itcCheck.setOnCheckedChangeListener { _, checked -> itcPanel.visibility = if (checked) View.VISIBLE else View.GONE }
+        val error = financeError(form)
+        val clientRef = java.util.UUID.randomUUID().toString()
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.home_add_transaction_sale_asset)
+            .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.finance_create_transaction, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val proceedsPaise = parseFinancePaise(proceeds.text?.toString().orEmpty())
+                fun optionalPaise(field: TextInputEditText): Long? {
+                    val raw = field.text?.toString()?.trim().orEmpty()
+                    if (raw.isEmpty() || raw == "0" || raw == "0.0" || raw == "0.00") return 0L
+                    return parseFinancePaise(raw)
+                }
+                val saleTax = listOf(saleCgst, saleSgst, saleIgst).map(::optionalPaise)
+                val itcAmounts = listOf(itcOriginal, itcReduced, additionalCgst, additionalSgst, additionalIgst).map(::optionalPaise)
+                val modeWire = when (mode.selectedItemPosition) {
+                    1 -> "cash"
+                    2 -> "cheque"
+                    3 -> "upi"
+                    4 -> "card"
+                    5 -> "credit"
+                    else -> "bank"
+                }
+                val chequeError = if (chequesEnabled()) financeChequeError(mode, chequeFields) else null
+                val selectedParty = customers.getOrNull(partySpinner.selectedItemPosition - 1)
+                val issue = when {
+                    proceedsPaise == null -> getString(R.string.finance_error_amount)
+                    !isIsoDate(date.text?.toString().orEmpty()) -> getString(R.string.finance_error_date)
+                    saleTax.any { it == null } || itcAmounts.any { it == null } -> getString(R.string.business_asset_disposal_invalid_amounts)
+                    modeWire == "credit" && selectedParty == null -> getString(R.string.business_asset_disposal_choose_customer)
+                    itcCheck.isChecked && (!isIsoDate(itcDate.text?.toString().orEmpty()) || itcDate.text?.toString() != asset.purchasedOn) -> getString(R.string.business_asset_disposal_itc_date_error)
+                    chequeError != null -> getString(chequeError)
+                    else -> null
+                }
+                if (issue != null) { error.text = issue; return@setOnClickListener }
+                val draft = PosApi.FixedAssetDisposalDraft(
+                    mode = modeWire, proceedsPaise = proceedsPaise!!, disposalDate = date.text.toString(),
+                    clientRef = clientRef, partyId = if (modeWire == "credit") selectedParty?.id else null,
+                    saleCgstPaise = saleTax[0]!!, saleSgstPaise = saleTax[1]!!, saleIgstPaise = saleTax[2]!!,
+                    itcClaimed = itcCheck.isChecked, itcInvoiceDate = if (itcCheck.isChecked) itcDate.text.toString() else null,
+                    itcOriginalPaise = if (itcCheck.isChecked) itcAmounts[0]!! else 0,
+                    itcReducedPaise = if (itcCheck.isChecked) itcAmounts[1]!! else 0,
+                    additionalCgstPaise = if (itcCheck.isChecked) itcAmounts[2]!! else 0,
+                    additionalSgstPaise = if (itcCheck.isChecked) itcAmounts[3]!! else 0,
+                    additionalIgstPaise = if (itcCheck.isChecked) itcAmounts[4]!! else 0,
+                )
+                val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+                button.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        PosApi.disposeFixedAsset(asset.id.toString(), draft, if (chequesEnabled()) financeChequeDetails(mode, chequeFields) else null)
+                    }
+                    if (!isAdded) return@launch
+                    button.isEnabled = true
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.business_asset_disposed))
+                            showFixedAssets()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.parties_network_error)
+                        is PosApi.WriteResult.Rejected -> error.text = serverErrorDisplayName(result.message)
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun showFixedAssets() {
         showAdminReadOnlyList(
             titleRes = R.string.report_fixed_assets,
@@ -3621,7 +3787,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 return@launch
             }
             val labels = orders.map { order ->
-                "${displayName(order.clientRef)} · ${masterRecordName(order.partyName)} · ${displayName(order.orderType)} · ${IndianNumberPolicy.currencyFromPaise(order.subtotalPaise)} · ${displayName(order.status)}"
+                val kindLabel = when (order.documentKind) {
+                    "estimate" -> getString(R.string.home_add_transaction_estimate)
+                    "proforma_invoice" -> getString(R.string.home_add_transaction_proforma)
+                    else -> getString(if (order.orderType == "purchase") R.string.order_purchase else R.string.order_sale)
+                }
+                "${displayName(order.clientRef)} · ${masterRecordName(order.partyName)} · $kindLabel · ${IndianNumberPolicy.currencyFromPaise(order.subtotalPaise)} · ${displayName(order.status)}"
             }.toTypedArray()
             val builder = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.order_register_title)
@@ -3695,14 +3866,927 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         if (!PosApi.signedIn || !PosApi.isAdmin) return
         when (action) {
             AddTransactionMenuPolicy.Action.SALE_ORDER -> showOrderCreation("sale")
+            AddTransactionMenuPolicy.Action.SALE_RETURN -> showSaleReturn()
+            AddTransactionMenuPolicy.Action.DELIVERY_CHALLAN -> showDeliveryChallan()
+            AddTransactionMenuPolicy.Action.ESTIMATE -> showOrderCreation("estimate")
+            AddTransactionMenuPolicy.Action.PROFORMA_INVOICE -> showOrderCreation("proforma_invoice")
             AddTransactionMenuPolicy.Action.PURCHASE_ORDER -> showOrderCreation("purchase")
             AddTransactionMenuPolicy.Action.PURCHASE -> showPurchaseInvoice()
             AddTransactionMenuPolicy.Action.PURCHASE_RETURN -> showPurchaseReturn()
             AddTransactionMenuPolicy.Action.PURCHASE_ASSET -> showCreateFixedAssetDialog()
+            AddTransactionMenuPolicy.Action.SALE_ASSET -> showSaleAssetDisposal()
+            AddTransactionMenuPolicy.Action.JOURNAL -> showJournalEntry()
+            AddTransactionMenuPolicy.Action.PARTY_TRANSFER -> showPartyTransfer()
             AddTransactionMenuPolicy.Action.EXPENSE -> showExpenseCategories()
             AddTransactionMenuPolicy.Action.OTHER_INCOME -> showOtherIncomeTransactions()
             else -> Unit
         }
+    }
+
+    private fun showPartyTransfer() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.home_add_transaction_admin_required, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_transfer_title)
+            .setMessage(R.string.report_loading_body)
+            .setCancelable(false)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val parties = withContext(Dispatchers.IO) { PosApi.fetchParties(activeOnly = true) }
+            if (!isAdded) { loading.dismiss(); return@launch }
+            loading.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                !PosApi.signedIn || !PosApi.isAdmin
+            ) return@launch
+            if (parties == null || parties.size < 2) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.party_transfer_title)
+                    .setMessage(R.string.party_transfer_load_failed)
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showPartyTransfer() }
+                    .show()
+                return@launch
+            }
+
+            val form = financeForm()
+            form.addView(TextView(requireContext()).apply {
+                setText(R.string.party_transfer_scope_note)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                setPadding(dp(12), dp(4), dp(12), dp(12))
+            })
+            val types = arrayOf("customer", "supplier")
+            val typeLabels = arrayOf(
+                getString(R.string.party_transfer_customer),
+                getString(R.string.party_transfer_supplier),
+            )
+            val type = android.widget.Spinner(requireContext()).apply {
+                adapter = android.widget.ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, typeLabels)
+                    .also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                minimumHeight = dp(52)
+            }
+            val from = android.widget.Spinner(requireContext()).apply { minimumHeight = dp(52) }
+            val to = android.widget.Spinner(requireContext()).apply { minimumHeight = dp(52) }
+            form.addView(type)
+            form.addView(TextView(requireContext()).apply { setText(R.string.party_transfer_from) })
+            form.addView(from)
+            form.addView(TextView(requireContext()).apply { setText(R.string.party_transfer_to) })
+            form.addView(to)
+            var filtered = parties.filter { it.partyType == "customer" }
+            fun updatePartyOptions(partyType: String) {
+                filtered = parties.filter { it.partyType == partyType }
+                val labels = filtered.map { "${masterRecordName(it.name)} · ${it.code}" }
+                val fromOld = from.selectedItemPosition
+                val toOld = to.selectedItemPosition
+                listOf(from, to).forEach { spinner ->
+                    spinner.adapter = android.widget.ArrayAdapter(
+                        requireContext(), android.R.layout.simple_spinner_item, labels,
+                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                }
+                if (filtered.size > 1) {
+                    from.setSelection(fromOld.coerceIn(filtered.indices))
+                    to.setSelection((toOld.takeIf { it in filtered.indices && it != from.selectedItemPosition } ?: 1)
+                        .coerceIn(filtered.indices))
+                }
+            }
+            updatePartyOptions(types[type.selectedItemPosition])
+            type.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    updatePartyOptions(types[position.coerceIn(types.indices)])
+                }
+            }
+            val date = financeInput(form, getString(R.string.party_transfer_date)).apply {
+                setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
+            }
+            val amount = financeInput(
+                form, getString(R.string.party_transfer_amount),
+                InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+            )
+            val narration = financeInput(form, getString(R.string.party_transfer_narration))
+            val error = financeError(form)
+            var pendingDraft: PosApi.PartyTransferDraft? = null
+            var saving = false
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.party_transfer_title)
+                .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.party_transfer_save, null)
+                .create()
+            dialog.setOnShowListener {
+                val save = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+                save.setOnClickListener {
+                    if (saving) return@setOnClickListener
+                    val source = filtered.getOrNull(from.selectedItemPosition)
+                    val destination = filtered.getOrNull(to.selectedItemPosition)
+                    val amountPaise = runCatching {
+                        java.math.BigDecimal(amount.text?.toString()?.trim().orEmpty())
+                            .movePointRight(2).setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
+                    }.getOrNull()?.takeIf { it > 0 }
+                    val dateText = date.text?.toString()?.trim().orEmpty()
+                    if (source == null || destination == null || source.id == destination.id || amountPaise == null ||
+                        !runCatching { java.time.LocalDate.parse(dateText) }.isSuccess
+                    ) {
+                        error.setText(R.string.party_transfer_invalid)
+                        return@setOnClickListener
+                    }
+                    if (pendingDraft == null) {
+                        pendingDraft = PosApi.PartyTransferDraft(
+                            fromPartyId = source.id,
+                            toPartyId = destination.id,
+                            amountPaise = amountPaise,
+                            txnDate = dateText,
+                            narration = narration.text?.toString()?.trim().orEmpty(),
+                            clientRef = "party-transfer-${java.util.UUID.randomUUID()}",
+                        )
+                    }
+                    saving = true
+                    save.isEnabled = false
+                    error.text = ""
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val result = withContext(Dispatchers.IO) { PosApi.recordPartyTransfer(pendingDraft!!) }
+                        if (!isAdded) return@launch
+                        if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                            !PosApi.signedIn || !PosApi.isAdmin
+                        ) {
+                            dialog.dismiss()
+                            return@launch
+                        }
+                        when (result) {
+                            is PosApi.WriteResult.Ok -> {
+                                dialog.dismiss()
+                                Sections.success(b.pageBody, getString(R.string.party_transfer_created))
+                            }
+                            is PosApi.WriteResult.Rejected -> {
+                                pendingDraft = null
+                                error.text = result.message
+                                saving = false
+                                save.isEnabled = true
+                            }
+                            PosApi.WriteResult.NotSignedIn -> {
+                                error.setText(R.string.finance_session_required)
+                                saving = false
+                                save.isEnabled = true
+                            }
+                            PosApi.WriteResult.NetworkError -> {
+                                error.setText(R.string.parties_network_error)
+                                saving = false
+                                save.isEnabled = true
+                            }
+                        }
+                    }
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private data class JournalRowUi(
+        val account: android.widget.Spinner,
+        val side: android.widget.Spinner,
+        val amount: EditText,
+    )
+
+    private fun showJournalEntry() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.home_add_transaction_admin_required, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.journal_entry_title)
+            .setMessage(R.string.report_loading_body)
+            .setCancelable(false)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val accounts = withContext(Dispatchers.IO) { PosApi.fetchJournalAccounts() }
+            if (!isAdded) { loading.dismiss(); return@launch }
+            loading.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                !PosApi.signedIn || !PosApi.isAdmin
+            ) return@launch
+            if (accounts.isNullOrEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.journal_entry_title)
+                    .setMessage(R.string.journal_entry_accounts_unavailable)
+                    .setPositiveButton(R.string.close, null)
+                    .setNeutralButton(R.string.company_users_retry) { _, _ -> showJournalEntry() }
+                    .show()
+                return@launch
+            }
+
+            val form = financeForm()
+            form.addView(TextView(requireContext()).apply {
+                text = getString(R.string.journal_entry_control_account_note)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                setPadding(dp(12), dp(4), dp(12), dp(12))
+            })
+            val date = financeInput(form, getString(R.string.journal_entry_date)).apply {
+                setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
+            }
+            val narration = financeInput(form, getString(R.string.journal_entry_narration))
+            val rowsContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+            form.addView(rowsContainer)
+            val rowUis = mutableListOf<JournalRowUi>()
+            val accountLabels = accounts.map { "${displayName(it.name)} · ${it.code}" }
+            val sides = arrayOf(getString(R.string.journal_entry_debit), getString(R.string.journal_entry_credit))
+            fun addLine(defaultAccount: Int = 0, defaultSide: Int = 0) {
+                val lineCard = MaterialCardView(requireContext()).apply {
+                    radius = dp(12).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+                    setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+                    setContentPadding(dp(12), dp(8), dp(12), dp(8))
+                }
+                val lineForm = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+                val account = android.widget.Spinner(requireContext()).apply {
+                    adapter = android.widget.ArrayAdapter(
+                        requireContext(), android.R.layout.simple_spinner_item, accountLabels,
+                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    minimumHeight = dp(48)
+                    setSelection(defaultAccount.coerceIn(0, accounts.lastIndex))
+                }
+                val side = android.widget.Spinner(requireContext()).apply {
+                    adapter = android.widget.ArrayAdapter(
+                        requireContext(), android.R.layout.simple_spinner_item, sides,
+                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    minimumHeight = dp(48)
+                    setSelection(defaultSide.coerceIn(0, sides.lastIndex))
+                }
+                val amount = EditText(requireContext()).apply {
+                    hint = getString(R.string.journal_entry_amount)
+                    inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    setSingleLine(true)
+                    minHeight = dp(52)
+                }
+                lineForm.addView(account)
+                lineForm.addView(side)
+                lineForm.addView(amount)
+                lineCard.addView(lineForm)
+                rowsContainer.addView(lineCard, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(4), 0, dp(8)) })
+                rowUis += JournalRowUi(account, side, amount)
+            }
+            addLine()
+            addLine(defaultAccount = minOf(1, accounts.lastIndex), defaultSide = 1)
+            form.addView(android.widget.Button(requireContext()).apply {
+                setText(R.string.journal_entry_add_line)
+                setOnClickListener { if (rowUis.size < 100) addLine() }
+            })
+            val error = financeError(form)
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.journal_entry_title)
+                .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.order_save, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val dateText = date.text?.toString()?.trim().orEmpty()
+                    val narrationText = narration.text?.toString()?.trim().orEmpty()
+                    val inputs = rowUis.mapNotNull { row ->
+                        val account = accounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
+                        val raw = row.amount.text?.toString()?.trim().orEmpty()
+                        val amountPaise = runCatching {
+                            java.math.BigDecimal(raw).movePointRight(2)
+                                .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
+                        }.getOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                        if (row.side.selectedItemPosition == 0) {
+                            PosApi.JournalLineInput(account.code, amountPaise, 0L)
+                        } else {
+                            PosApi.JournalLineInput(account.code, 0L, amountPaise)
+                        }
+                    }
+                    val debit = inputs.fold(0L) { total, line ->
+                        runCatching { Math.addExact(total, line.debitPaise) }.getOrDefault(Long.MAX_VALUE)
+                    }
+                    val credit = inputs.fold(0L) { total, line ->
+                        runCatching { Math.addExact(total, line.creditPaise) }.getOrDefault(Long.MAX_VALUE)
+                    }
+                    if (dateText.length != 10 || narrationText.isBlank() || inputs.size != rowUis.size ||
+                        inputs.size < 2 || debit <= 0L || debit != credit
+                    ) {
+                        error.setText(R.string.journal_entry_balance_error)
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    submitJournalEntry(
+                        java.util.UUID.randomUUID().toString(), dateText, narrationText, inputs, companyId, sessionId,
+                    )
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun submitJournalEntry(
+        clientRef: String,
+        entryDate: String,
+        narration: String,
+        lines: List<PosApi.JournalLineInput>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.journal_entry_title)
+            .setMessage(R.string.report_loading_body)
+            .setCancelable(false)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                PosApi.recordJournalEntry(clientRef, entryDate, narration, lines)
+            }
+            if (!isAdded) { loading.dismiss(); return@launch }
+            loading.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            when (result) {
+                PosApi.WriteResult.Ok -> Sections.success(b.root, getString(R.string.journal_entry_saved))
+                PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.login_signed_out, Toast.LENGTH_LONG).show()
+                PosApi.WriteResult.NetworkError -> MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.journal_entry_title)
+                    .setMessage(getString(R.string.order_save_failed) + "\n\n" + getString(R.string.journal_entry_retry_note))
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ ->
+                        submitJournalEntry(clientRef, entryDate, narration, lines, companyId, sessionId)
+                    }
+                    .show()
+                is PosApi.WriteResult.Rejected -> MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.journal_entry_title)
+                    .setMessage(result.message)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+            }
+        }
+    }
+
+    private data class DeliveryChallanRowUi(
+        val item: android.widget.Spinner,
+        val location: android.widget.Spinner,
+        val quantity: EditText,
+    )
+
+    private fun showDeliveryChallan() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.home_add_transaction_admin_required, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.delivery_challan_title)
+            .setMessage(R.string.report_loading_body)
+            .setCancelable(false)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    Triple(PosApi.fetchProducts(), PosApi.fetchParties(activeOnly = true), PosApi.fetchStockLocations())
+                }.getOrNull()
+            }
+            if (!isAdded) { loading.dismiss(); return@launch }
+            loading.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                !PosApi.signedIn || !PosApi.isAdmin
+            ) return@launch
+            val products = loaded?.first?.filter { it.kind == "good" }.orEmpty()
+            val parties = loaded?.second?.filter { it.partyType == "customer" || it.partyType == "supplier" }.orEmpty()
+            val locations = loaded?.third?.filter { it.active }.orEmpty()
+            if (loaded == null || products.isEmpty() || parties.isEmpty() || locations.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.delivery_challan_title)
+                    .setMessage(R.string.delivery_challan_load_failed)
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showDeliveryChallan() }
+                    .show()
+                return@launch
+            }
+
+            val form = financeForm()
+            form.addView(TextView(requireContext()).apply {
+                setText(R.string.delivery_challan_stock_note)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                setPadding(dp(12), dp(4), dp(12), dp(12))
+            })
+            val party = android.widget.Spinner(requireContext()).apply {
+                adapter = android.widget.ArrayAdapter(
+                    requireContext(), android.R.layout.simple_spinner_item,
+                    parties.map { "${masterRecordName(it.name)} · ${it.code}" },
+                ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                minimumHeight = dp(52)
+            }
+            form.addView(party)
+            val date = financeInput(form, getString(R.string.delivery_challan_date)).apply {
+                setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
+            }
+            val purposeLabels = arrayOf(
+                getString(R.string.delivery_challan_purpose_customer),
+                getString(R.string.delivery_challan_purpose_job_work),
+                getString(R.string.delivery_challan_purpose_approval),
+                getString(R.string.delivery_challan_purpose_other),
+            )
+            val purposeValues = arrayOf("Customer delivery", "Job work", "Sale or return / approval", "Other movement")
+            val purpose = android.widget.Spinner(requireContext()).apply {
+                adapter = android.widget.ArrayAdapter(
+                    requireContext(), android.R.layout.simple_spinner_item, purposeLabels,
+                ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                minimumHeight = dp(52)
+            }
+            form.addView(purpose)
+            val narration = financeInput(form, getString(R.string.delivery_challan_narration))
+            val linesContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+            form.addView(linesContainer)
+            val rowUis = mutableListOf<DeliveryChallanRowUi>()
+            val itemLabels = products.map { "${masterRecordName(it.name)} · ${it.unit}" }
+            val locationLabels = locations.map { masterRecordName(it.name) }
+            fun addLine() {
+                if (rowUis.size >= 100) return
+                val card = MaterialCardView(requireContext()).apply {
+                    radius = dp(12).toFloat()
+                    cardElevation = 0f
+                    strokeWidth = dp(1)
+                    setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+                    setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+                    setContentPadding(dp(12), dp(8), dp(12), dp(8))
+                }
+                val content = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+                val item = android.widget.Spinner(requireContext()).apply {
+                    adapter = android.widget.ArrayAdapter(
+                        requireContext(), android.R.layout.simple_spinner_item, itemLabels,
+                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    minimumHeight = dp(48)
+                }
+                val location = android.widget.Spinner(requireContext()).apply {
+                    adapter = android.widget.ArrayAdapter(
+                        requireContext(), android.R.layout.simple_spinner_item, locationLabels,
+                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    minimumHeight = dp(48)
+                }
+                val quantity = EditText(requireContext()).apply {
+                    hint = getString(R.string.delivery_challan_quantity)
+                    inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    setSingleLine(true)
+                    minHeight = dp(52)
+                }
+                content.addView(item)
+                content.addView(location)
+                content.addView(quantity)
+                card.addView(content)
+                linesContainer.addView(card, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { setMargins(0, dp(4), 0, dp(8)) })
+                rowUis += DeliveryChallanRowUi(item, location, quantity)
+            }
+            addLine()
+            form.addView(android.widget.Button(requireContext()).apply {
+                setText(R.string.delivery_challan_add_line)
+                setOnClickListener { addLine() }
+            })
+            val error = financeError(form)
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.delivery_challan_title)
+                .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.delivery_challan_save, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val selectedParty = parties.getOrNull(party.selectedItemPosition)
+                    val dateText = date.text?.toString()?.trim().orEmpty()
+                    val purposeIndex = purpose.selectedItemPosition.coerceIn(purposeValues.indices)
+                    val narrationText = narration.text?.toString()?.trim().orEmpty()
+                    val lines = rowUis.mapNotNull { row ->
+                        val item = products.getOrNull(row.item.selectedItemPosition) ?: return@mapNotNull null
+                        val location = locations.getOrNull(row.location.selectedItemPosition) ?: return@mapNotNull null
+                        val rawQuantity = row.quantity.text?.toString()?.trim().orEmpty()
+                        val decimal = runCatching { java.math.BigDecimal(rawQuantity) }.getOrNull()
+                            ?.takeIf { it.signum() > 0 && it.scale().coerceAtLeast(0) <= 3 }
+                            ?: return@mapNotNull null
+                        PosApi.DeliveryChallanLineDraft(
+                            productId = item.id,
+                            quantity = decimal.stripTrailingZeros().toPlainString(),
+                            fromLocationId = location.id,
+                        )
+                    }
+                    val duplicateLine = lines.groupingBy { "${it.productId}\u0000${it.fromLocationId}" }
+                        .eachCount().values.any { it > 1 }
+                    if (selectedParty == null || dateText.length != 10 || lines.size != rowUis.size || duplicateLine) {
+                        error.setText(R.string.delivery_challan_invalid)
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    submitDeliveryChallan(
+                        clientRef = java.util.UUID.randomUUID().toString(),
+                        partyId = selectedParty.id,
+                        issueDate = dateText,
+                        purpose = purposeValues[purposeIndex],
+                        narration = narrationText,
+                        lines = lines,
+                        companyId = companyId,
+                        sessionId = sessionId,
+                    )
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun submitDeliveryChallan(
+        clientRef: String,
+        partyId: Int,
+        issueDate: String,
+        purpose: String,
+        narration: String,
+        lines: List<PosApi.DeliveryChallanLineDraft>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.delivery_challan_title)
+            .setMessage(R.string.report_loading_body)
+            .setCancelable(false)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                PosApi.recordDeliveryChallan(clientRef, partyId, issueDate, purpose, narration, lines)
+            }
+            if (!isAdded) { loading.dismiss(); return@launch }
+            loading.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            when (result) {
+                PosApi.WriteResult.Ok -> {
+                    val saved = withContext(Dispatchers.IO) {
+                        PosApi.fetchDeliveryChallans()?.firstOrNull { it.clientRef == clientRef }
+                    }
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.delivery_challan_title)
+                        .setMessage(getString(R.string.delivery_challan_saved, saved?.challanNumber.orEmpty()))
+                        .setPositiveButton(R.string.close, null)
+                        .show()
+                }
+                PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.login_signed_out, Toast.LENGTH_LONG).show()
+                PosApi.WriteResult.NetworkError -> MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.delivery_challan_title)
+                    .setMessage(getString(R.string.order_save_failed) + "\n\n" + getString(R.string.journal_entry_retry_note))
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ ->
+                        submitDeliveryChallan(clientRef, partyId, issueDate, purpose, narration, lines, companyId, sessionId)
+                    }
+                    .show()
+                is PosApi.WriteResult.Rejected -> MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.delivery_challan_title)
+                    .setMessage(result.message)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+            }
+        }
+    }
+
+    private fun showSaleReturn() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) {
+            Snackbar.make(b.root, R.string.home_add_transaction_admin_required, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sale_return_choose_invoice)
+            .setMessage(R.string.report_loading_body)
+            .setCancelable(false)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val sales = withContext(Dispatchers.IO) { PosApi.fetchSalesForReturn() }
+            if (!isAdded) return@launch
+            loading.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                !PosApi.signedIn || !PosApi.isAdmin
+            ) return@launch
+            if (sales == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_choose_invoice)
+                    .setMessage(R.string.sale_return_invoice_unavailable)
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> showSaleReturn() }
+                    .show()
+                return@launch
+            }
+            val eligible = sales.filter { !it.invoiceNo.isNullOrBlank() && it.totalPaise > 0 }
+            if (eligible.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_choose_invoice)
+                    .setMessage(R.string.sale_return_no_eligible_sales)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val labels = eligible.map { sale ->
+                "${displayName(sale.invoiceNo.orEmpty())} · ${sale.soldAt.take(10)} · ${IndianNumberPolicy.currencyFromPaise(sale.totalPaise)}"
+            }.toTypedArray()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.sale_return_choose_invoice)
+                .setItems(labels) { _, index ->
+                    val selected = eligible.getOrNull(index) ?: return@setItems
+                    openSaleReturnLines(selected.clientRef, companyId, sessionId)
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun openSaleReturnLines(saleRef: String, companyId: String?, sessionId: String?) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val sale = withContext(Dispatchers.IO) { PosApi.fetchSaleForReturn(saleRef) }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            if (sale == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_title)
+                    .setMessage(R.string.sale_return_invoice_unavailable)
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ -> openSaleReturnLines(saleRef, companyId, sessionId) }
+                    .show()
+                return@launch
+            }
+            val returnable = sale.lines.filter { line ->
+                runCatching { java.math.BigDecimal(line.quantityReturnable).signum() > 0 }.getOrDefault(false)
+            }
+            if (returnable.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_title)
+                    .setMessage(R.string.sale_return_no_eligible_sales)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
+            val form = financeForm()
+            form.addView(TextView(requireContext()).apply {
+                text = getString(R.string.sale_return_tax_notice)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                setPadding(dp(12), dp(4), dp(12), dp(12))
+            })
+            val selections = returnable.map { line ->
+                val check = android.widget.CheckBox(requireContext()).apply {
+                    text = "${displayName(line.name)} · ${getString(R.string.sale_return_quantity)} ${line.quantityReturnable} ${line.unit}"
+                }
+                val quantity = financeInput(
+                    form,
+                    getString(R.string.sale_return_quantity),
+                    InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+                ).apply {
+                    setText(line.quantityReturnable)
+                    isEnabled = false
+                }
+                check.setOnCheckedChangeListener { _, checked -> quantity.isEnabled = checked }
+                form.addView(check)
+                form.addView(quantity)
+                Triple(line, check, quantity)
+            }
+            val error = financeError(form)
+            val invoiceLabel = sale.invoiceNo ?: sale.clientRef
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle("${getString(R.string.sale_return_title)} · ${displayName(invoiceLabel)}")
+                .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.order_choose_item, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val selected = selections.filter { it.second.isChecked }.mapNotNull { (line, _, input) ->
+                        val requested = runCatching { java.math.BigDecimal(input.text?.toString().orEmpty().trim()) }.getOrNull()
+                        val maximum = runCatching { java.math.BigDecimal(line.quantityReturnable) }.getOrNull()
+                        if (requested == null || maximum == null || requested.signum() <= 0 || requested > maximum ||
+                            requested.scale().coerceAtLeast(0) > 3
+                        ) null else line.saleLineId to requested.stripTrailingZeros().toPlainString()
+                    }
+                    if (selected.isEmpty() || selected.size != selections.count { it.second.isChecked }) {
+                        error.text = getString(R.string.sale_return_select_line)
+                        return@setOnClickListener
+                    }
+                    dialog.dismiss()
+                    chooseSaleReturnMode(sale, selected, companyId, sessionId)
+                }
+            }
+            dialog.show()
+        }
+    }
+
+    private fun chooseSaleReturnMode(
+        sale: PosApi.SaleForReturn,
+        lines: List<Pair<Int, String>>,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val modes = listOf("cash", "credit")
+        val labels = arrayOf(getString(R.string.purchase_mode_cash), getString(R.string.sale_return_party_credit))
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sale_return_refund_mode)
+            .setItems(labels) { _, index ->
+                val mode = modes.getOrNull(index) ?: return@setItems
+                val ref = java.util.UUID.randomUUID().toString()
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_title)
+                    .setMessage(getString(R.string.sale_return_confirm, sale.invoiceNo ?: sale.clientRef))
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.order_save) { _, _ ->
+                        chooseSaleReturnTaxTreatment(sale, ref, lines, mode, companyId, sessionId)
+                    }
+                    .show()
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun chooseSaleReturnTaxTreatment(
+        sale: PosApi.SaleForReturn,
+        clientRef: String,
+        lines: List<Pair<Int, String>>,
+        mode: String,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val options = arrayOf(
+            getString(R.string.sale_return_tax_commercial),
+            getString(R.string.sale_return_tax_adjust),
+        )
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sale_return_tax_treatment_title)
+            .setMessage(R.string.sale_return_tax_treatment_prompt)
+            .setItems(options) { _, index ->
+                if (index == 0) {
+                    submitSaleReturn(sale.clientRef, clientRef, lines, mode, companyId, sessionId)
+                } else {
+                    showSaleReturnTaxEvidence(sale, clientRef, lines, mode, companyId, sessionId)
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showSaleReturnTaxEvidence(
+        sale: PosApi.SaleForReturn,
+        clientRef: String,
+        lines: List<Pair<Int, String>>,
+        mode: String,
+        companyId: String?,
+        sessionId: String?,
+    ) {
+        val form = financeForm()
+        form.addView(TextView(requireContext()).apply {
+            text = getString(R.string.sale_return_tax_evidence_notice)
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(12), dp(4), dp(12), dp(12))
+        })
+        val incidence = android.widget.CheckBox(requireContext()).apply {
+            text = getString(R.string.sale_return_tax_incidence)
+        }
+        form.addView(incidence)
+
+        val registeredBuyer = !sale.customerGstin.isNullOrBlank()
+        val recipientStatusGroup = android.widget.RadioGroup(requireContext()).apply {
+            orientation = android.widget.RadioGroup.VERTICAL
+        }
+        var recipientItcStatus = "not_applicable"
+        if (registeredBuyer) {
+            form.addView(TextView(requireContext()).apply {
+                text = getString(R.string.sale_return_tax_itc_title)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                setPadding(dp(12), dp(12), dp(12), dp(4))
+            })
+            listOf(
+                "not_claimed" to R.string.sale_return_tax_itc_not_claimed,
+                "reversed" to R.string.sale_return_tax_itc_reversed,
+            ).forEach { (status, label) ->
+                val option = android.widget.RadioButton(requireContext()).apply {
+                    id = View.generateViewId()
+                    text = getString(label)
+                    tag = status
+                }
+                recipientStatusGroup.addView(option)
+            }
+            recipientStatusGroup.setOnCheckedChangeListener { group, checkedId ->
+                recipientItcStatus = group.findViewById<android.widget.RadioButton>(checkedId)
+                    ?.tag as? String ?: "unknown"
+            }
+            form.addView(recipientStatusGroup)
+        }
+
+        val annualNotFiled = android.widget.CheckBox(requireContext()).apply {
+            text = getString(R.string.sale_return_tax_annual_not_filed)
+        }
+        form.addView(annualNotFiled)
+        val annualFiledDate = financeInput(
+            form,
+            getString(R.string.sale_return_tax_annual_filed_date),
+            InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+        )
+        val error = financeError(form)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sale_return_tax_treatment_title)
+            .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.order_save, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val filedDateText = annualFiledDate.text?.toString()?.trim().orEmpty()
+                val filedDate = filedDateText.takeIf { it.isNotEmpty() }
+                val hasFilingState = annualNotFiled.isChecked.xor(filedDate != null)
+                val recipientSelected = !registeredBuyer || recipientStatusGroup.checkedRadioButtonId != -1
+                val dateValid = filedDate == null || Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(filedDate)
+                if (!incidence.isChecked || !recipientSelected || !hasFilingState || !dateValid) {
+                    error.text = getString(R.string.sale_return_tax_evidence_required)
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                submitSaleReturn(
+                    sale.clientRef, clientRef, lines, mode, companyId, sessionId,
+                    PosApi.SaleReturnTaxEvidence(
+                        adjustTax = true,
+                        taxIncidenceNotPassed = true,
+                        recipientItcStatus = recipientItcStatus,
+                        annualReturnNotFiled = annualNotFiled.isChecked,
+                        annualReturnFiledOn = filedDate,
+                    ),
+                )
+            }
+        }
+        dialog.show()
+    }
+
+    private fun submitSaleReturn(
+        saleRef: String,
+        clientRef: String,
+        lines: List<Pair<Int, String>>,
+        mode: String,
+        companyId: String?,
+        sessionId: String?,
+        taxEvidence: PosApi.SaleReturnTaxEvidence = PosApi.SaleReturnTaxEvidence(),
+    ) {
+        val loading = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.sale_return_title)
+            .setMessage(R.string.report_loading_body)
+            .setCancelable(false)
+            .create()
+        loading.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                PosApi.recordSaleReturn(saleRef, clientRef, lines, mode, taxEvidence)
+            }
+            if (!isAdded) return@launch
+            loading.dismiss()
+            if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            when (result) {
+                PosApi.WriteResult.Ok -> MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_title)
+                    .setMessage(R.string.sale_return_recorded)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.login_signed_out, Toast.LENGTH_LONG).show()
+                PosApi.WriteResult.NetworkError -> MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_title)
+                    .setMessage(getString(R.string.order_save_failed) + "\n\n" + getString(R.string.sale_return_retry_same_reference))
+                    .setNegativeButton(R.string.close, null)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ ->
+                        submitSaleReturn(saleRef, clientRef, lines, mode, companyId, sessionId, taxEvidence)
+                    }
+                    .show()
+                is PosApi.WriteResult.Rejected -> MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.sale_return_failed)
+                    .setMessage(result.message)
+                    .setPositiveButton(R.string.close, null)
+                    .setNeutralButton(R.string.company_users_retry) { _, _ ->
+                        openSaleReturnLines(saleRef, companyId, sessionId)
+                    }
+                    .show()
+            }
+        }
+    }
+
+    private fun isSaleDocumentType(type: String): Boolean =
+        type == "sale" || type == "estimate" || type == "proforma_invoice"
+
+    private fun orderDocumentTitle(type: String): Int = when (type) {
+        "estimate" -> R.string.home_add_transaction_estimate
+        "proforma_invoice" -> R.string.home_add_transaction_proforma
+        "purchase" -> R.string.order_purchase
+        else -> R.string.order_sale
+    }
+
+    private fun orderDraftTitle(draft: OrderDraft): Int = when (draft.documentKind) {
+        "estimate" -> R.string.home_add_transaction_estimate
+        "proforma_invoice" -> R.string.home_add_transaction_proforma
+        else -> if (draft.orderType == "purchase") R.string.order_purchase else R.string.order_sale
     }
 
     private fun showPurchaseInvoice() {
@@ -4235,7 +5319,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         companyId: String?,
         sessionId: String?,
     ) {
-        val requiredType = if (type == "sale") "customer" else "supplier"
+        val requiredType = if (isSaleDocumentType(type)) "customer" else "supplier"
         val eligible = parties.filter { it.partyType == requiredType }
         if (eligible.isEmpty()) {
             MaterialAlertDialogBuilder(requireContext())
@@ -4274,7 +5358,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         })
         val error = financeError(form)
         val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(if (type == "sale") R.string.order_sale else R.string.order_purchase)
+            .setTitle(orderDocumentTitle(type))
             .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.order_choose_item, null)
@@ -4337,7 +5421,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val form = financeForm()
         val quantity = financeInput(form, getString(R.string.order_quantity), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
             .apply { setText("1") }
-        val defaultPaise = if (type == "sale") product.pricePaise.toLong() else product.purchasePricePaise
+        val defaultPaise = if (isSaleDocumentType(type)) product.pricePaise.toLong() else product.purchasePricePaise
         val defaultPrice = defaultPaise?.let { java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString() }.orEmpty()
         val price = financeInput(form, getString(R.string.order_unit_price), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
             .apply { if (defaultPrice.isNotEmpty()) setText(defaultPrice) }
@@ -4387,7 +5471,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
         }
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("${getString(R.string.order_create_title)} · ${masterRecordName(party.name)}")
+            .setTitle("${getString(orderDocumentTitle(type))} · ${masterRecordName(party.name)}")
             .setMessage(summary)
             .setNegativeButton(R.string.close, null)
             .setNeutralButton(R.string.order_add_another) {
@@ -4395,7 +5479,19 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             .setPositiveButton(R.string.order_save) {
                     _, _ ->
-                val draft = OrderDraftPolicy.validate(type, party.id, party.partyType, date, deliveryDate, lines)
+                val draft = OrderDraftPolicy.validate(
+                    orderType = if (isSaleDocumentType(type)) "sale" else type,
+                    partyId = party.id,
+                    partyType = party.partyType,
+                    orderDate = date,
+                    deliveryDate = deliveryDate,
+                    lines = lines,
+                    documentKind = when (type) {
+                        "estimate" -> "estimate"
+                        "proforma_invoice" -> "proforma_invoice"
+                        else -> "order"
+                    },
+                )
                 if (draft == null) Toast.makeText(requireContext(), R.string.order_invalid_fields, Toast.LENGTH_SHORT).show()
                 else saveBusinessOrder(draft, java.util.UUID.randomUUID().toString(), companyId, sessionId)
             }
@@ -4409,7 +5505,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         sessionId: String?,
     ) {
         val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.order_create_title)
+            .setTitle(orderDraftTitle(draft))
             .setMessage(R.string.order_save_failed)
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.order_save, null)

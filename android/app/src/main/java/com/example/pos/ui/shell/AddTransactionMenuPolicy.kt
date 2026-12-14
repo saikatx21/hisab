@@ -3,6 +3,7 @@ package com.example.pos.ui.shell
 /** Home transaction shortcuts that are backed by complete client flows today. */
 internal object AddTransactionMenuPolicy {
     enum class Group { SALE, PURCHASE, OTHER }
+    enum class PrimaryCta { ADD_PARTY, START_SALE }
 
     enum class Action {
         PAY_IN, SALE_RETURN, DELIVERY_CHALLAN, ESTIMATE, PROFORMA_INVOICE,
@@ -13,10 +14,16 @@ internal object AddTransactionMenuPolicy {
 
     data class Entry(val group: Group, val action: Action, val available: Boolean)
 
+    fun primaryCta(isPartiesTab: Boolean): PrimaryCta =
+        if (isPartiesTab) PrimaryCta.ADD_PARTY else PrimaryCta.START_SALE
+
     private val supported = setOf(
-        Action.PAY_IN, Action.PURCHASE_RETURN, Action.SALE_ORDER, Action.SALE_INVOICE,
+        Action.PAY_IN, Action.SALE_RETURN, Action.DELIVERY_CHALLAN, Action.PURCHASE_RETURN, Action.SALE_ORDER, Action.SALE_INVOICE,
+        Action.SALE_ASSET,
+        Action.ESTIMATE, Action.PROFORMA_INVOICE,
         Action.PAY_OUT, Action.PURCHASE, Action.PURCHASE_ORDER, Action.PURCHASE_ASSET,
-        Action.EXPENSE, Action.OTHER_INCOME,
+        Action.JOURNAL, Action.EXPENSE, Action.OTHER_INCOME,
+        Action.PARTY_TRANSFER,
     )
 
     fun entries(isAdmin: Boolean): List<Entry> = listOf(
