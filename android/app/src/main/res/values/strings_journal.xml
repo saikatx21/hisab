@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="journal_entry_totals">Debit %1$s  ·  Credit %2$s</string>
+    <string name="journal_entry_duplicate_account">Use Each Ledger Only Once In A Journal. Combine Repeated Lines Before Saving.</string>
+</resources>

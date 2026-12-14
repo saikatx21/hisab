@@ -32,7 +32,6 @@ import com.example.pos.ui.masterRecordName
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
-import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
@@ -869,12 +868,26 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         if (!PosApi.signedIn || !PosApi.isAdmin) return
         val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
-        val dialog = BottomSheetDialog(requireContext())
+        val dialog = android.app.Dialog(requireContext())
         val content = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(20))
+            setBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_base))
         }
-        content.addView(text(getString(R.string.party_network_title), R.style.TextAppearance_Hisab_SectionTitle))
+        val header = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(text(getString(R.string.party_network_title), R.style.TextAppearance_Hisab_SectionTitle),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        MaterialButton(requireContext()).apply {
+            text = getString(R.string.close)
+            isAllCaps = false
+            minHeight = dp(48)
+            setOnClickListener { dialog.dismiss() }
+            header.addView(this)
+        }
+        content.addView(header)
         val actions = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -906,7 +919,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         content.addView(scroll, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(360),
+            0,
+            1f,
         ))
         dialog.setContentView(content)
 
@@ -1000,6 +1014,10 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         action(R.string.party_network_invite_action) { showInvitePartyDialog(load) }
         action(R.string.party_network_accept_action) { showAcceptPartyInviteDialog(load) }
         retry.setOnClickListener { load() }
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setWindowAnimations(R.style.TransactionWindowAnimation)
+        }
         dialog.show()
         load()
     }
@@ -1201,10 +1219,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             }
         }
 
-        val dialog = BottomSheetDialog(requireContext())
+        val dialog = android.app.Dialog(requireContext())
         val content = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(24))
+            setBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_base))
         }
         val heading = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1271,19 +1290,46 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             })
         }
         content.addView(grid)
-        dialog.setContentView(content)
+        dialog.setContentView(androidx.core.widget.NestedScrollView(requireContext()).apply {
+            isFillViewport = true
+            addView(content)
+        })
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setWindowAnimations(R.style.TransactionWindowAnimation)
+        }
         dialog.show()
     }
 
     private fun showAddTransactionOptions() {
-        val dialog = BottomSheetDialog(requireContext())
+        val dialog = android.app.Dialog(requireContext())
+        val root = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_base))
+        }
+        val header = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        MaterialButton(requireContext()).apply {
+            text = getString(R.string.close)
+            isAllCaps = false
+            minHeight = dp(48)
+            setOnClickListener { dialog.dismiss() }
+            header.addView(this)
+        }
+        header.addView(text(getString(R.string.home_add_transaction_title), R.style.TextAppearance_Hisab_SectionTitle),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(12)
+            })
+        root.addView(header)
         val content = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(20))
+            setPadding(dp(16), 0, dp(16), dp(24))
         }
-        content.addView(text(getString(R.string.home_add_transaction_title), R.style.TextAppearance_Hisab_SectionTitle))
         val scroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
-            isFillViewport = false
+            isFillViewport = true
             addView(content)
         }
         val labels = mapOf(
@@ -1365,7 +1411,13 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             }
             content.addView(grid)
         }
-        dialog.setContentView(scroll)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        dialog.setContentView(root)
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setWindowAnimations(R.style.TransactionWindowAnimation)
+        }
         dialog.show()
     }
 

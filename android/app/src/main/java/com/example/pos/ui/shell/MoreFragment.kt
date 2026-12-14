@@ -4112,6 +4112,41 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val rowUis = mutableListOf<JournalRowUi>()
             val accountLabels = accounts.map { "${displayName(it.name)} · ${it.code}" }
             val sides = arrayOf(getString(R.string.journal_entry_debit), getString(R.string.journal_entry_credit))
+            val totals = TextView(requireContext()).apply {
+                setTextAppearance(R.style.TextAppearance_Hisab_Title)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setBackgroundResource(R.drawable.panel_background)
+            }
+            form.addView(totals)
+            fun rowAmountPaise(row: JournalRowUi): Long = runCatching {
+                java.math.BigDecimal(row.amount.text?.toString()?.trim().orEmpty())
+                    .movePointRight(2).setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
+                    .takeIf { it > 0L } ?: 0L
+            }.getOrDefault(0L)
+            fun updateTotals() {
+                var debit = 0L
+                var credit = 0L
+                rowUis.forEach { row ->
+                    val amount = rowAmountPaise(row)
+                    if (row.side.selectedItemPosition == 0) {
+                        debit = runCatching { Math.addExact(debit, amount) }.getOrDefault(Long.MAX_VALUE)
+                    } else {
+                        credit = runCatching { Math.addExact(credit, amount) }.getOrDefault(Long.MAX_VALUE)
+                    }
+                }
+                val currency = java.text.NumberFormat.getCurrencyInstance(java.util.Locale("en", "IN")).apply {
+                    minimumFractionDigits = 2
+                    maximumFractionDigits = 2
+                }
+                totals.text = getString(
+                    R.string.journal_entry_totals,
+                    currency.format(java.math.BigDecimal.valueOf(debit, 2)),
+                    currency.format(java.math.BigDecimal.valueOf(credit, 2)),
+                )
+                totals.setTextColor(ContextCompat.getColor(
+                    requireContext(), if (debit > 0L && debit == credit) R.color.color_success else R.color.color_text_primary,
+                ))
+            }
             fun addLine(defaultAccount: Int = 0, defaultSide: Int = 0) {
                 val lineCard = MaterialCardView(requireContext()).apply {
                     radius = dp(12).toFloat()
@@ -4150,6 +4185,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { setMargins(0, dp(4), 0, dp(8)) })
                 rowUis += JournalRowUi(account, side, amount)
+                amount.doAfterTextChanged { updateTotals() }
+                side.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                    override fun onItemSelected(
+                        parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long,
+                    ) = updateTotals()
+                }
+                updateTotals()
             }
             addLine()
             addLine(defaultAccount = minOf(1, accounts.lastIndex), defaultSide = 1)
@@ -4158,13 +4201,23 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setOnClickListener { if (rowUis.size < 100) addLine() }
             })
             val error = financeError(form)
+            val journalScroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
+                isFillViewport = true
+                setBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_base))
+                addView(form)
+            }
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.journal_entry_title)
-                .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+                .setView(journalScroll)
                 .setNegativeButton(R.string.close, null)
                 .setPositiveButton(R.string.order_save, null)
                 .create()
+            dialog.window?.setWindowAnimations(R.style.TransactionWindowAnimation)
             dialog.setOnShowListener {
+                dialog.window?.apply {
+                    setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                    setBackgroundDrawableResource(android.R.color.transparent)
+                }
                 dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val dateText = date.text?.toString()?.trim().orEmpty()
                     val narrationText = narration.text?.toString()?.trim().orEmpty()
@@ -4187,6 +4240,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val credit = inputs.fold(0L) { total, line ->
                         runCatching { Math.addExact(total, line.creditPaise) }.getOrDefault(Long.MAX_VALUE)
                     }
+                    val repeatedLedger = inputs.groupingBy { it.accountCode }.eachCount().values.any { it > 1 }
+                    if (repeatedLedger) {
+                        error.setText(R.string.journal_entry_duplicate_account)
+                        return@setOnClickListener
+                    }
                     if (dateText.length != 10 || narrationText.isBlank() || inputs.size != rowUis.size ||
                         inputs.size < 2 || debit <= 0L || debit != credit
                     ) {
@@ -4195,7 +4253,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                     dialog.dismiss()
                     submitJournalEntry(
-                        java.util.UUID.randomUUID().toString(), dateText, narrationText, inputs, companyId, sessionId,
+                        java.util.UUID.randomUUID().toString(), dateText, narrationText,
+                        inputs.sortedBy { if (it.debitPaise > 0L) 0 else 1 }, companyId, sessionId,
                     )
                 }
             }
@@ -6963,8 +7022,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
 
         dialog.setContentView(root)
-        dialog.setOnShowListener {
-            dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        dialog.window?.apply {
+            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setWindowAnimations(R.style.TransactionWindowAnimation)
         }
         dialog.show()
         viewLifecycleOwner.lifecycleScope.launch {
