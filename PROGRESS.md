@@ -1,9 +1,10 @@
 ## Current resume card — Stable rollback release (2026-12-14)
 
 ### Roll back v1.1.56
-- Prepare v1.1.57 from the exact v1.1.55 stable source (`05841d2`) so Android can install it as an update with a higher version code. This removes the v1.1.56 transaction-window feature code while keeping installation/update compatibility.
-- The v1.1.56 GitHub Release and tag were removed, but its first-writer-wins OTA publication cannot be retracted in place. Publishing v1.1.57 is the forward correction.
-- Journal account category/subcategory flow is a separate requested change. Confirm whether users should create a new ledger under an existing category/subcategory or select existing ledgers grouped by those categories before changing ledger API/schema behavior.
+- Published stable v1.1.57 from the exact v1.1.55 stable source (`05841d2`), with Android version code `1001057` so it installs as an update over v1.1.56. This removes the v1.1.56 transaction-window feature code while keeping installation/update compatibility.
+- Android tests, signed APK assembly and validation, OTA publication, and GitHub Release upload passed in workflow run `49357338439`. APK: `https://github.com/saikatx21/hisab/releases/download/v1.1.57/hisab-v1.1.57-release.apk`.
+- The v1.1.56 GitHub Release and tag were removed, but its first-writer-wins OTA publication cannot be retracted in place. v1.1.57 is the forward correction.
+- Journal account creation is a separate requested change. The user confirmed new ledgers should be created under existing categories/subcategories. Before implementation, agree on the category tree: the current schema has five account natures (`asset`, `liability`, `equity`, `income`, `expense`) and a limited `parent_code` relationship, but no general company-scoped group/subgroup catalog. Account creation needs company isolation through the journal-account API and schema; no ledger posts occur at account creation.
 
 ## Previous resume card — Screenshot transaction settings (2026-12-14)
 
