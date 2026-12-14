@@ -101,6 +101,7 @@ object PosApi {
     /** True when the signed-in user carries admin privileges (owner/admin). */
     val isAdmin: Boolean
         get() = session?.let { com.example.pos.auth.SessionAuthPolicy.isAdmin(it.role) } == true
+    val isSalesUser: Boolean get() = session?.role == "sales"
 
     /** Matches server inventory.write, including the dedicated inventory role. */
     val canWriteInventory: Boolean
@@ -526,6 +527,12 @@ object PosApi {
     /** Revoke the current session server-side and clear it locally. */
     fun logout(): Boolean {
         val t = sessionToken ?: return true
+        persistenceContext?.let { context ->
+            if (isSalesUser) {
+                com.example.pos.geofence.PartyGeofenceManager.stopShift(context)
+                runCatching { updatePartyGeofenceState(action = "shift_end") }
+            }
+        }
         val req = Request.Builder()
             .url("$BASE/auth/logout")
             .header("Authorization", "Bearer $t")
@@ -3095,6 +3102,26 @@ object PosApi {
         val networkLinked: Boolean = false,
     )
 
+    /** Company-scoped customer and saved-location projection for opt-in geofencing. */
+    data class PartyGeofenceEntry(
+        val id: Int,
+        val code: String,
+        val name: String,
+        val latitudeE7: Long?,
+        val longitudeE7: Long?,
+        val radiusM: Int?,
+        val captureAccuracyM: Int?,
+        val capturedAt: String?,
+    )
+
+    data class PartyGeofenceState(
+        val policyVersion: String?,
+        val consentedAt: String?,
+        val revokedAt: String?,
+        val shiftStartedAt: String?,
+        val shiftExpiresAt: String?,
+    )
+
     data class PartyReminderSettings(
         val enabled: Boolean,
         val firstAfterDays: Int?,
@@ -3422,6 +3449,88 @@ object PosApi {
                 }
             }
         }.getOrNull()
+    }
+
+    fun fetchPartyGeofences(): List<PartyGeofenceEntry>? {
+        if (!signedIn || !isSalesUser) return null
+        val token = sessionToken ?: return null
+        val request = Request.Builder().url("$BASE/party-geofences")
+            .header("Authorization", "Bearer $token").build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val rows = JSONArray(response.body?.string().orEmpty())
+                List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    PartyGeofenceEntry(
+                        id = row.getInt("id"),
+                        code = row.optString("code", ""),
+                        name = row.optString("name", ""),
+                        latitudeE7 = if (row.isNull("latitude_e7")) null else row.optLong("latitude_e7"),
+                        longitudeE7 = if (row.isNull("longitude_e7")) null else row.optLong("longitude_e7"),
+                        radiusM = if (row.isNull("radius_m")) null else row.optInt("radius_m"),
+                        captureAccuracyM = if (row.isNull("capture_accuracy_m")) null else row.optInt("capture_accuracy_m"),
+                        capturedAt = row.optString("captured_at").takeUnless { it == "null" || it.isBlank() },
+                    )
+                }
+            }
+        }.getOrNull()
+    }
+
+    fun savePartyGeofence(
+        partyId: Int,
+        latitude: Double,
+        longitude: Double,
+        radiusM: Int,
+        accuracyM: Int,
+    ): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isSalesUser || partyId <= 0) return WriteResult.Rejected(403, "Sales role is required")
+        val body = JSONObject()
+            .put("latitude", latitude)
+            .put("longitude", longitude)
+            .put("radius_m", radiusM)
+            .put("accuracy_m", accuracyM)
+        return sessionPut("/party-geofences/$partyId", body.toString())
+    }
+
+    fun deletePartyGeofence(partyId: Int): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isSalesUser || partyId <= 0) return WriteResult.Rejected(403, "Sales role is required")
+        return sessionDelete("/party-geofences/$partyId")
+    }
+
+    fun fetchPartyGeofenceState(): PartyGeofenceState? {
+        if (!signedIn || !isSalesUser) return null
+        val token = sessionToken ?: return null
+        val request = Request.Builder().url("$BASE/party-geofence-state")
+            .header("Authorization", "Bearer $token").build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val row = JSONObject(response.body?.string().orEmpty())
+                PartyGeofenceState(
+                    policyVersion = row.optNullableString("policy_version"),
+                    consentedAt = row.optNullableString("consented_at"),
+                    revokedAt = row.optNullableString("revoked_at"),
+                    shiftStartedAt = row.optNullableString("shift_started_at"),
+                    shiftExpiresAt = row.optNullableString("shift_expires_at"),
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun updatePartyGeofenceState(
+        action: String,
+        granted: Boolean? = null,
+        policyVersion: String? = null,
+    ): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isSalesUser) return WriteResult.Rejected(403, "Sales role is required")
+        val body = JSONObject().put("action", action)
+        granted?.let { body.put("granted", it) }
+        policyVersion?.let { body.put("policy_version", it) }
+        return sessionPost("/party-geofence-state", body.toString())
     }
 
     /** Read company-scoped reminder preferences; no reminder messages are sent by this API. */

@@ -128,6 +128,10 @@ data class CachedPartyEntity(
     val phone: String?,
     @ColumnInfo(name = "group_id") val groupId: Int?,
     @ColumnInfo(name = "last_transaction_date") val lastTransactionDate: String?,
+    @ColumnInfo(name = "latitude_e7") val latitudeE7: Long? = null,
+    @ColumnInfo(name = "longitude_e7") val longitudeE7: Long? = null,
+    @ColumnInfo(name = "radius_m") val radiusM: Int? = null,
+    @ColumnInfo(name = "capture_accuracy_m") val captureAccuracyM: Int? = null,
 )
 
 /** Company-scoped, read-only response snapshot for dashboard and report screens. */
@@ -181,9 +185,25 @@ interface PosDao {
     suspend fun clearReportSnapshots(scope: String)
 
     @androidx.room.Transaction
-    suspend fun replaceCompanyParties(scope: String, parties: List<CachedPartyEntity>) {
+    suspend fun replaceCompanyParties(
+        scope: String,
+        parties: List<CachedPartyEntity>,
+        preserveGeofencePins: Boolean = true,
+    ) {
+        val rows = if (preserveGeofencePins) {
+            val existing = companyParties(scope).associateBy(CachedPartyEntity::id)
+            parties.map { party ->
+                val old = existing[party.id]
+                party.copy(
+                    latitudeE7 = party.latitudeE7 ?: old?.latitudeE7,
+                    longitudeE7 = party.longitudeE7 ?: old?.longitudeE7,
+                    radiusM = party.radiusM ?: old?.radiusM,
+                    captureAccuracyM = party.captureAccuracyM ?: old?.captureAccuracyM,
+                )
+            }
+        } else parties
         clearCompanyParties(scope)
-        upsertCompanyParties(parties)
+        upsertCompanyParties(rows)
     }
 
     /** Replace one entity's minimal customer projection atomically. */
@@ -446,7 +466,17 @@ val MIGRATION_9_10 = object : Migration(9, 10) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class], version = 10)
+/** Schema version 11 caches company-scoped party geofences for offline sale lookup. */
+val MIGRATION_10_11 = object : Migration(10, 11) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE company_parties ADD COLUMN latitude_e7 INTEGER")
+        db.execSQL("ALTER TABLE company_parties ADD COLUMN longitude_e7 INTEGER")
+        db.execSQL("ALTER TABLE company_parties ADD COLUMN radius_m INTEGER")
+        db.execSQL("ALTER TABLE company_parties ADD COLUMN capture_accuracy_m INTEGER")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class], version = 11)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -460,7 +490,7 @@ abstract class PosDb : RoomDatabase() {
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
             instance ?: Room.databaseBuilder(
                 context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 .build().also { instance = it }
         }
 

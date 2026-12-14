@@ -29,7 +29,7 @@
 #      never replace `hisab-upload-key`. Generate it privately with keytool and
 #      keep an independent backup; never commit the keystore or passwords.
 #
-# `android-fast-verify` builds the stable signed release for the active Phase 6
+# `android-fast-verify` builds the stable signed release for the active Phase 7
 # feature branch and for version tags. Branch builds retain the APK as a
 # Codemagic artifact; tagged builds publish OTA updates to R2. It uses the
 # permanent `hisab-upload-key` and free individual-plan
@@ -117,6 +117,8 @@ workflows:
         - tag
       branch_patterns:
         - pattern: feat/p6-secure-onboarding
+          include: true
+        - pattern: feat/p7-party-geofencing
           include: true
       tag_patterns:
         - pattern: 'v*'

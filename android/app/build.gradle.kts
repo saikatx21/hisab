@@ -207,6 +207,9 @@ dependencies {
     // Deferred background sync with a "network connected" constraint
     implementation("androidx.work:work-runtime-ktx:2.9.1")
 
+    // Battery-optimized background party geofencing and foreground fixes.
+    implementation("com.google.android.gms:play-services-location:21.4.0")
+
     // HTTP to the POS Worker API. JSON handled by org.json, which is in the platform.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 

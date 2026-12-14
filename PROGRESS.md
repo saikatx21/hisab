@@ -1,4 +1,12 @@
-## Current resume card — Screenshot transaction settings (2026-12-14)
+## Current resume card — Phase 7 party geofencing (2026-12-15)
+
+- User approved a sales-rep-only, opt-in party geofencing feature with background alerts and the `play-services-location` dependency. Active work is on `feat/p7-party-geofencing`.
+- Implemented in the worktree: additive D1 migration `0085_party_geofencing.sql`; company-scoped pin CRUD plus consent/shift state endpoints; Room party pin cache; start-sale party selection window; nearby ranking that incorporates GPS accuracy; current-location calibration with a selectable radius; background GeofencingClient registration/notifications; and boot re-registration. Starting a sale does not silently choose a party, and a walk-in/skip option remains available.
+- Location is limited to the `sales` role, requires an in-app disclosure and opt-in, and background registration ends with the explicit shift or after 12 hours. The schema stores saved party-business pins and consent/shift state, never the salesperson's live location or movement history. This feature does not alter accounting/posting logic.
+- Verification: `node --check worker/src/index.js` and `git diff --check` passed. Android build is delegated to the signed Codemagic `android-fast-verify` workflow because this checkout has no Gradle wrapper and the host has neither Java nor Gradle on PATH. Version is advanced to 1.1.58 for the requested feature APK. The migration remains unapplied; no production deployment or OTA/GitHub release tag is part of this task. Preserve the unrelated modified `instructions` file and untracked user artifacts.
+- Platform constraint: Android can delay background geofence transitions; notification delivery also depends on Android notification permission. Location pin calibration and party selection use the local Room cache offline; saving a new pin requires a connection.
+
+## Previous resume card — Screenshot transaction settings (2026-12-14)
 
 ### Add Journal and transaction windows (2026-12-14)
 - Home Add Transaction and More Options now open full-screen animated windows. The Add Journal form also opens full-screen, shows live debit/credit totals, blocks repeated ledger accounts, and submits debit lines before credit lines. Transaction Settings already used a full-height window; it now uses the same transition animation.

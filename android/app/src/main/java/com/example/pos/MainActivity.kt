@@ -1,6 +1,10 @@
 package com.example.pos
 
 import android.annotation.SuppressLint
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -14,6 +18,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.Button
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
@@ -31,6 +36,10 @@ import com.example.pos.data.CustomerEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
+import com.example.pos.data.CachedPartyEntity
+import com.example.pos.geofence.PartyGeofenceManager
+import com.example.pos.geofence.PartyGeofencePolicy
+import com.example.pos.geofence.PartyGeofenceStore
 import com.example.pos.databinding.ActivityMainBinding
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerCachePolicy
@@ -59,6 +68,9 @@ import com.example.pos.ui.CountDisplayPolicy
 import com.example.pos.ui.SaleDiscountPolicy
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.chip.Chip
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import com.google.android.gms.location.CancellationTokenSource
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
@@ -197,10 +209,17 @@ class MainActivity : AppCompatActivity() {
     private var selectedCustomerName: String? = null
     private var selectedCustomerSessionId: String? = null
     private var customerLookupLoading = false
+    private var selectedSalePartyId: Int? = null
+    private var selectedSalePartyName: String? = null
+    private var pendingGeoPermissionFlow = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val openSalesQueueOnLaunch = intent.getBooleanExtra(EXTRA_OPEN_SALES_QUEUE, false)
+        val openPartyPickerOnLaunch = intent.getBooleanExtra(EXTRA_START_WITH_PARTY_PICKER, false)
+        val notificationPartyIds = intent.getIntArrayExtra(EXTRA_NEARBY_PARTY_IDS)?.toSet().orEmpty()
         intent.removeExtra(EXTRA_OPEN_SALES_QUEUE)
+        intent.removeExtra(EXTRA_START_WITH_PARTY_PICKER)
+        intent.removeExtra(EXTRA_NEARBY_PARTY_IDS)
         themeManager = ThemeManager(this)
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
@@ -281,7 +300,11 @@ class MainActivity : AppCompatActivity() {
             showSalePreview()
         } else {
             showItemSelection()
+            if (savedInstanceState == null && openPartyPickerOnLaunch) {
+                b.root.post { showPartySelection(notificationPartyIds) }
+            }
         }
+        PartyGeofenceManager.prepareCurrentSession(this)
         loadCatalog()
         SyncWorker.enqueue(this)   // drain anything left from last session
         if (openSalesQueueOnLaunch) b.root.post { showSyncQueue() }
@@ -449,7 +472,7 @@ class MainActivity : AppCompatActivity() {
     private fun showItemSelection() {
         isReviewingSale = false
         b.previewBack.isVisible = false
-        b.posTitle.setText(R.string.app_name)
+        b.posTitle.text = selectedSalePartyName ?: getString(R.string.app_name)
         b.entryCard.isVisible = true
         b.quantityShortcut.isVisible = true
         b.saleHeading.isVisible = false
@@ -460,6 +483,311 @@ class MainActivity : AppCompatActivity() {
         b.reviewSale.isVisible = true
         b.paymentCard.isVisible = false
         b.entry.requestFocus()
+    }
+
+    /** Party choice is the first step after Start Sale; suggestions remain advisory. */
+    private fun showPartySelection(preferredIds: Set<Int> = emptySet()) {
+        if (isFinishing || cart.isNotEmpty()) return
+        val scope = PosApi.customerCacheScope ?: return
+        lifecycleScope.launch {
+            val parties = withContext(Dispatchers.IO) { dao.companyParties(scope) }
+                .filter { it.partyType == "customer" }
+            if (isFinishing) return@launch
+            renderPartySelection(parties, preferredIds)
+            lifecycleScope.launch(Dispatchers.IO) {
+                val latest = PosApi.fetchPartyGeofences() ?: return@launch
+                if (scope != PosApi.customerCacheScope) return@launch
+                val rows = latest.map { entry ->
+                    CachedPartyEntity(scope, entry.id, entry.code, entry.name, "customer", null, null, null, null,
+                        entry.latitudeE7, entry.longitudeE7, entry.radiusM, entry.captureAccuracyM)
+                }
+                dao.replaceCompanyParties(scope, rows, preserveGeofencePins = false)
+                PartyGeofenceManager.refreshRegistration(this@MainActivity, scope, latest)
+            }
+        }
+    }
+
+    private fun renderPartySelection(parties: List<CachedPartyEntity>, preferredIds: Set<Int>) {
+        val scope = PosApi.customerCacheScope ?: return
+        val stateScope = PartyGeofenceManager.currentScope()
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 20, 24, 16)
+        }
+        root.addView(TextView(this).apply {
+            text = "Choose a party"
+            textSize = 22f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        root.addView(TextView(this).apply {
+            text = if (PosApi.isSalesUser) "Nearby matches use saved party pins and current GPS accuracy. Confirm the party before continuing." else "Select a customer for this sale, or continue as a walk-in."
+            textSize = 14f
+            setPadding(0, 8, 0, 12)
+        })
+
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        lateinit var pickerDialog: AlertDialog
+        val scroller = ScrollView(this).apply { addView(list) }
+        root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        fun showRows(candidates: List<Pair<CachedPartyEntity, Int?>>) {
+            list.removeAllViews()
+            candidates.forEach { (party, distance) ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(4, 8, 4, 8)
+                }
+                val label = TextView(this).apply {
+                    text = buildString {
+                        append(party.name)
+                        if (distance != null) append(" · ${distance} m away")
+                        if (party.id in preferredIds) append(" · entered geofence")
+                    }
+                    textSize = 16f
+                    setPadding(8, 8, 8, 8)
+                }
+                row.addView(label, LinearLayout.LayoutParams(0, -2, 1f))
+                if (PosApi.isSalesUser) {
+                    row.addView(Button(this).apply {
+                        text = "Pin"
+                        setOnClickListener { calibrateParty(party) }
+                    })
+                }
+                row.setOnClickListener {
+                    selectedSalePartyId = party.id
+                    selectedSalePartyName = party.name
+                    pickerDialog.dismiss()
+                    showItemSelection()
+                }
+                row.setOnLongClickListener { if (PosApi.isSalesUser) calibrateParty(party); true }
+                list.addView(row)
+            }
+            if (candidates.isEmpty()) list.addView(TextView(this).apply {
+                text = "No cached parties yet. Connect once to download the customer list."
+                setPadding(8, 18, 8, 18)
+            })
+        }
+
+        val prioritized = parties.sortedWith(
+            compareByDescending<CachedPartyEntity> { it.id in preferredIds }.thenBy { it.name.lowercase() },
+        )
+        showRows(prioritized.map { it to null })
+        val nearbyButton = Button(this).apply {
+            text = "Find nearby parties"
+            visibility = if (PosApi.isSalesUser) android.view.View.VISIBLE else android.view.View.GONE
+            setOnClickListener {
+                if (stateScope == null || !PartyGeofenceStore.isConsented(this@MainActivity, stateScope)) {
+                    stateScope?.let(::showLocationDisclosure)
+                    return@setOnClickListener
+                }
+                if (!PartyGeofenceManager.hasForegroundLocation(this@MainActivity)) {
+                    stateScope?.let(::showLocationDisclosure)
+                    return@setOnClickListener
+                }
+                LocationServices.getFusedLocationProviderClient(this@MainActivity)
+                    .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
+                    .addOnSuccessListener { location ->
+                        val ranked = location?.let {
+                            PartyGeofencePolicy.rankNearby(parties, it.latitude, it.longitude, it.accuracy)
+                        }.orEmpty()
+                        if (ranked.isEmpty()) {
+                            showRows(prioritized.map { it to null })
+                            toast("No precise nearby match. Showing the full party list.")
+                        } else {
+                            val matching = ranked.associate { it.party.id to it.distanceMeters }
+                            showRows(ranked.map { it.party to matching[it.party.id] })
+                        }
+                    }
+                    .addOnFailureListener { toast("Location is unavailable. Choose a party manually.") }
+            }
+        }
+        if (PosApi.isSalesUser && parties.isEmpty()) root.addView(Button(this).apply {
+            text = "Download customer list"
+            setOnClickListener {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val latest = PosApi.fetchPartyGeofences() ?: return@launch
+                    if (scope != PosApi.customerCacheScope) return@launch
+                    val rows = latest.map { entry ->
+                        CachedPartyEntity(scope, entry.id, entry.code, entry.name, "customer", null, null, null, null,
+                            entry.latitudeE7, entry.longitudeE7, entry.radiusM, entry.captureAccuracyM)
+                    }
+                    dao.replaceCompanyParties(scope, rows, preserveGeofencePins = false)
+                    withContext(Dispatchers.Main) { showRows(rows.map { it to null }) }
+                }
+            }
+        })
+        root.addView(nearbyButton)
+        if (PosApi.isSalesUser && stateScope != null) {
+            root.addView(Button(this).apply {
+                text = if (PartyGeofenceStore.isShiftActive(this@MainActivity, stateScope)) "End background nearby alerts" else "Set up background nearby alerts"
+                setOnClickListener {
+                    if (PartyGeofenceStore.isShiftActive(this@MainActivity, stateScope)) {
+                        PartyGeofenceManager.stopShift(this@MainActivity)
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            PosApi.updatePartyGeofenceState(action = "shift_end")
+                        }
+                        toast("Background nearby alerts ended")
+                        renderPartySelection(parties, preferredIds)
+                    } else showLocationDisclosure(stateScope)
+                }
+            })
+            if (PartyGeofenceStore.isConsented(this, stateScope)) root.addView(Button(this).apply {
+                text = "Revoke location consent"
+                setOnClickListener {
+                    PartyGeofenceManager.revokeConsent(this@MainActivity)
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        PosApi.updatePartyGeofenceState(action = "consent", granted = false)
+                    }
+                    toast("Location consent revoked")
+                    renderPartySelection(parties, preferredIds)
+                }
+            })
+        }
+        pickerDialog = MaterialAlertDialogBuilder(this)
+            .setView(root)
+            .setNegativeButton("Walk-in / skip") { _, _ ->
+                selectedSalePartyId = null
+                selectedSalePartyName = null
+                showItemSelection()
+            }
+            .create()
+        pickerDialog.setOnShowListener {
+            pickerDialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        }
+        pickerDialog.show()
+        pickerDialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        if (PosApi.isSalesUser && stateScope != null && PartyGeofenceStore.isConsented(this, stateScope) &&
+            PartyGeofenceManager.hasForegroundLocation(this)
+        ) nearbyButton.performClick()
+    }
+
+    private fun showLocationDisclosure(scope: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Nearby party alerts")
+            .setMessage("With your permission, Hisab checks party locations only while you have an active sales shift (up to 12 hours). It uses location in the background to alert you when you enter a saved party area. Your movement history is not stored. You can end alerts at any time; Android may delay background alerts.")
+            .setNegativeButton("Not now", null)
+            .setPositiveButton("Agree and continue") { _, _ ->
+                PartyGeofenceStore.grantConsent(this, scope)
+                requestGeofencePermissions(scope)
+            }
+            .show()
+    }
+
+    private fun requestGeofencePermissions(scope: String) {
+        PartyGeofenceStore.prepareScope(this, scope)
+        requestPermissions(
+            arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION),
+            REQUEST_GEOFENCE_FOREGROUND,
+        )
+    }
+
+    @Deprecated("Uses the platform permission result for the staged geofence opt-in flow")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode !in setOf(REQUEST_GEOFENCE_FOREGROUND, REQUEST_GEOFENCE_BACKGROUND, REQUEST_GEOFENCE_NOTIFICATIONS)) return
+        val scope = PartyGeofenceManager.currentScope() ?: return
+        if (!PartyGeofenceManager.hasForegroundLocation(this)) {
+            toast("Location permission is needed for nearby matching. Manual party selection remains available.")
+            return
+        }
+        if (!PartyGeofenceManager.hasBackgroundLocation(this)) {
+            if (android.os.Build.VERSION.SDK_INT == 29 && requestCode != REQUEST_GEOFENCE_BACKGROUND) {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQUEST_GEOFENCE_BACKGROUND)
+                return
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 30) pendingGeoPermissionFlow = true
+            MaterialAlertDialogBuilder(this)
+                .setMessage("Allow background location in app settings to receive alerts while Hisab is closed. Nearby matching while the app is open still works without it.")
+                .setNegativeButton("Skip", null)
+                .setPositiveButton("Open settings") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+                .show()
+            return
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !PartyGeofenceManager.hasNotificationPermission(this)) {
+            if (requestCode == REQUEST_GEOFENCE_NOTIFICATIONS) {
+                toast("Notifications are needed for background party alerts")
+                return
+            }
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_GEOFENCE_NOTIFICATIONS)
+            return
+        }
+        activateGeofenceShift(scope)
+    }
+
+    private fun activateGeofenceShift(scope: String) {
+        if (scope != PartyGeofenceManager.currentScope()) return
+        if (!PartyGeofenceManager.hasNotificationPermission(this)) {
+            toast("Allow notifications to see party arrival alerts")
+            return
+        }
+        PartyGeofenceStore.startShift(this, scope)
+        lifecycleScope.launch(Dispatchers.IO) {
+            PosApi.updatePartyGeofenceState(
+                action = "consent",
+                granted = true,
+                policyVersion = PartyGeofenceStore.POLICY_VERSION,
+            )
+            PosApi.updatePartyGeofenceState(action = "shift_start")
+            PartyGeofenceManager.refreshFromCache(this@MainActivity, PartyGeofenceManager.currentCacheScope())
+        }
+        toast("Nearby party alerts active for this sales shift")
+    }
+
+    private fun calibrateParty(party: CachedPartyEntity) {
+        val scope = PartyGeofenceManager.currentScope()
+        if (scope == null || !PartyGeofenceStore.isConsented(this, scope)) {
+            if (scope != null) showLocationDisclosure(scope)
+            else toast("Sign in to calibrate a party location")
+            return
+        }
+        if (!PosApi.isSalesUser || !PartyGeofenceManager.hasForegroundLocation(this)) {
+            showLocationDisclosure(scope)
+            return
+        }
+        LocationServices.getFusedLocationProviderClient(this)
+            .getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, CancellationTokenSource().token)
+            .addOnSuccessListener { location ->
+                if (location == null || location.accuracy > 100f) {
+                    toast("GPS accuracy is too low to save this party location. Try outdoors.")
+                    return@addOnSuccessListener
+                }
+                val radii = intArrayOf(50, 75, 100, 150, 200).filter { it >= location.accuracy * 2f }.toIntArray()
+                if (radii.isEmpty()) {
+                    toast("GPS accuracy is not sufficient to place a reliable party pin")
+                    return@addOnSuccessListener
+                }
+                val defaultRadiusIndex = radii.indexOfFirst { it >= PartyGeofencePolicy.DEFAULT_RADIUS_METERS }
+                    .takeIf { it >= 0 } ?: radii.lastIndex
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Pin ${party.name}")
+                    .setMessage("Current GPS accuracy: ±${location.accuracy.toInt()} m. Choose the arrival area radius.")
+                    .setSingleChoiceItems(radii.map { "$it m" }.toTypedArray(), defaultRadiusIndex, null)
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Save pin") { d, _ ->
+                        val index = (d as AlertDialog).listView.checkedItemPosition.coerceIn(radii.indices)
+                        val radius = radii[index]
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            val result = PosApi.savePartyGeofence(party.id, location.latitude, location.longitude, radius, location.accuracy.toInt())
+                            when (result) {
+                                PosApi.WriteResult.Ok -> {
+                                    val scope = PosApi.customerCacheScope ?: return@launch
+                                    val fresh = PosApi.fetchPartyGeofences().orEmpty()
+                                    val rows = fresh.map { e -> CachedPartyEntity(scope, e.id, e.code, e.name, "customer", null, null, null, null, e.latitudeE7, e.longitudeE7, e.radiusM, e.captureAccuracyM) }
+                                    dao.replaceCompanyParties(scope, rows, preserveGeofencePins = false)
+                                    PartyGeofenceManager.refreshRegistration(this@MainActivity, scope, fresh)
+                                    withContext(Dispatchers.Main) { toast("Party location saved") }
+                                }
+                                is PosApi.WriteResult.Rejected -> withContext(Dispatchers.Main) { toast(result.message) }
+                                else -> withContext(Dispatchers.Main) { toast("Could not save party location. Check your connection and try again.") }
+                            }
+                        }
+                    }
+                    .show()
+            }
+            .addOnFailureListener { toast("Could not get a GPS fix") }
     }
 
     private fun showSalePreview() {
@@ -964,6 +1292,8 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.action_clear) { _, _ ->
                 cart.clear()
+                selectedSalePartyId = null
+                selectedSalePartyName = null
                 invoiceDiscountPaise = 0
                 clearCartScope()
                 splitPayments = emptyList()
@@ -1169,7 +1499,7 @@ class MainActivity : AppCompatActivity() {
         } else UUID.randomUUID().toString()
         pendingUpiClientRef = null
         pendingUpiFingerprint = null
-        val customerId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId)
+        val customerId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId) ?: selectedSalePartyId
         val sale = SaleEntity(
             clientRef = ref,
             totalPaise = total,
@@ -1208,6 +1538,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             cart.clear()
+            selectedSalePartyId = null
+            selectedSalePartyName = null
             invoiceDiscountPaise = 0
             clearCartScope()
             splitPayments = emptyList()
@@ -1821,6 +2153,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (pendingGeoPermissionFlow && PartyGeofenceManager.hasForegroundLocation(this) && PartyGeofenceManager.hasBackgroundLocation(this)) {
+            pendingGeoPermissionFlow = false
+            val scope = PartyGeofenceManager.currentScope()
+            if (scope != null && android.os.Build.VERSION.SDK_INT >= 33 && !PartyGeofenceManager.hasNotificationPermission(this)) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_GEOFENCE_NOTIFICATIONS)
+            } else if (scope != null) activateGeofenceShift(scope)
+        }
         inactivityLock.onResume()
         lifecycleScope.launch(Dispatchers.IO) { PosApi.refreshSessionOnForeground() }
         updatePaymentControls()
@@ -1833,6 +2172,17 @@ class MainActivity : AppCompatActivity() {
         // server records and prints another. Skipped when a cart is open so a
         // sale in progress is never repriced under the cashier.
         if (cart.isEmpty()) loadCatalog()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_START_WITH_PARTY_PICKER, false)) {
+            val ids = intent.getIntArrayExtra(EXTRA_NEARBY_PARTY_IDS)?.toSet().orEmpty()
+            intent.removeExtra(EXTRA_START_WITH_PARTY_PICKER)
+            intent.removeExtra(EXTRA_NEARBY_PARTY_IDS)
+            if (cart.isEmpty()) b.root.post { showPartySelection(ids) }
+        }
     }
 
     override fun onPause() {
@@ -1890,6 +2240,8 @@ class MainActivity : AppCompatActivity() {
         outState.putInt(KEY_CUSTOMER_ID, selectedCustomerId ?: 0)
         outState.putString(KEY_CUSTOMER_NAME, selectedCustomerName)
         outState.putString(KEY_CUSTOMER_SESSION, selectedCustomerSessionId)
+        outState.putInt(KEY_SALE_PARTY_ID, selectedSalePartyId ?: 0)
+        outState.putString(KEY_SALE_PARTY_NAME, selectedSalePartyName)
         outState.putString(KEY_CART, cartSnapshot())
         outState.putString(KEY_CART_COMPANY, cartCompanyId)
         outState.putString(KEY_CART_SESSION, cartSessionScopeId)
@@ -1933,6 +2285,8 @@ class MainActivity : AppCompatActivity() {
             ?.takeIf { selectedCustomerId != null }
             ?.let(::displayName)
         selectedCustomerSessionId = state.getString(KEY_CUSTOMER_SESSION)
+        selectedSalePartyId = state.getInt(KEY_SALE_PARTY_ID, 0).takeIf { it > 0 }
+        selectedSalePartyName = state.getString(KEY_SALE_PARTY_NAME).takeIf { selectedSalePartyId != null }
         discardStaleCreditCustomer()
         if (!CreditSalePolicy.requiresCustomer(paymentDraft.selectedMode)) {
             clearCreditCustomer()
@@ -2010,6 +2364,11 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_OPEN_SALES_QUEUE = "com.hisab.pos.extra.OPEN_SALES_QUEUE"
+        const val EXTRA_START_WITH_PARTY_PICKER = "com.hisab.pos.extra.START_WITH_PARTY_PICKER"
+        const val EXTRA_NEARBY_PARTY_IDS = "com.hisab.pos.extra.NEARBY_PARTY_IDS"
+        private const val REQUEST_GEOFENCE_FOREGROUND = 7317
+        private const val REQUEST_GEOFENCE_BACKGROUND = 7318
+        private const val REQUEST_GEOFENCE_NOTIFICATIONS = 7319
         private const val ALL_CATEGORIES = "__all_categories__"
         private const val KEY_CATEGORY = "selected_category"
         private const val KEY_PAYMENT_MODE = "payment_mode"
@@ -2018,6 +2377,8 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_CUSTOMER_ID = "credit_customer_id"
         private const val KEY_CUSTOMER_NAME = "credit_customer_name"
         private const val KEY_CUSTOMER_SESSION = "credit_customer_login_scope"
+        private const val KEY_SALE_PARTY_ID = "sale_party_id"
+        private const val KEY_SALE_PARTY_NAME = "sale_party_name"
         private const val KEY_CART = "cart_snapshot"
         private const val KEY_CART_COMPANY = "cart_company_scope"
         private const val KEY_CART_SESSION = "cart_session_scope"

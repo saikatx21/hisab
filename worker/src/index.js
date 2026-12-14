@@ -328,6 +328,11 @@ export default {
         route('/timesheets', 'POST', 'inventory.write', () => createTimesheet(request, env)) ??
         route('/customers', 'GET', null, () => listCustomers(env, auth)) ??
         route('/parties', 'GET', 'admin.all', () => listParties(url, env)) ??
+        route('/party-geofences', 'GET', 'party.geofence.read', () => listPartyGeofences(env, auth)) ??
+        routeId('/party-geofences/:id', 'PUT', 'party.geofence.write', p => savePartyGeofence(p.id, request, env, auth)) ??
+        routeId('/party-geofences/:id', 'DELETE', 'party.geofence.write', p => deletePartyGeofence(p.id, env, auth)) ??
+        route('/party-geofence-state', 'GET', 'party.geofence.read', () => getPartyGeofenceState(env, auth)) ??
+        route('/party-geofence-state', 'POST', 'party.geofence.write', () => updatePartyGeofenceState(request, env, auth)) ??
         route('/party-transfers', 'GET', 'admin.all', () => listPartyTransfers(url, env)) ??
         route('/party-transfers', 'POST', 'admin.all', () => recordPartyTransfer(request, env, auth)) ??
         route('/party-network', 'GET', 'admin.all', () => listPartyNetwork(env)) ??
@@ -5023,6 +5028,218 @@ async function decryptPartyGstin(row, env) {
     row.company_id ?? companyIdFor(env), 'parties', 'gstin', row.code,
   );
   return { ...row, gstin: await decryptStoredField(row.gstin, env, context) };
+}
+
+const PARTY_GEOFENCE_POLICY_VERSION = 'party-geofence-v1';
+const PARTY_GEOFENCE_SHIFT_MAX_MS = 12 * 60 * 60 * 1000;
+
+function isPartyGeofenceSalesUser(auth) {
+  return auth?.authType === 'session' && Number(auth.roleId) === 3 && Number.isSafeInteger(auth.userId);
+}
+
+function partyGeofencePartyId(value) {
+  const id = Number(value);
+  return /^[1-9][0-9]*$/.test(String(value)) && Number.isSafeInteger(id) ? id : null;
+}
+
+async function listPartyGeofences(env, auth) {
+  if (!isPartyGeofenceSalesUser(auth)) return json({ error: 'sales role required' }, 403);
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.code, p.name, p.party_type,
+            g.latitude_e7, g.longitude_e7, g.radius_m,
+            g.capture_accuracy_m, g.captured_at, g.updated_at
+       FROM parties p
+       LEFT JOIN party_geofence_locations g
+         ON g.company_id = p.company_id AND g.party_id = p.id
+      WHERE p.company_id = ? AND p.party_type = 'customer' AND p.is_active = 1
+      ORDER BY p.name COLLATE NOCASE, p.id`
+  ).bind(companyIdFor(env)).all();
+  return json(results);
+}
+
+async function savePartyGeofence(rawId, request, env, auth) {
+  if (!isPartyGeofenceSalesUser(auth)) return json({ error: 'sales role required' }, 403);
+  const partyId = partyGeofencePartyId(rawId);
+  if (partyId === null) return json({ error: 'invalid party id' }, 400);
+  const body = await readJson(request);
+  if (!body) return json({ error: 'invalid JSON body' }, 400);
+  const latitude = Number(body.latitude);
+  const longitude = Number(body.longitude);
+  const radiusM = body.radius_m;
+  const accuracyM = body.accuracy_m;
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+      !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+    return json({ error: 'latitude and longitude are out of range' }, 400);
+  }
+  if (!Number.isInteger(radiusM) || radiusM < 30 || radiusM > 500) {
+    return json({ error: 'radius_m must be an integer between 30 and 500' }, 400);
+  }
+  if (!Number.isInteger(accuracyM) || accuracyM < 0 || accuracyM > 1000) {
+    return json({ error: 'accuracy_m must be an integer between 0 and 1000' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const party = await env.DB.prepare(
+    `SELECT id FROM parties
+      WHERE id = ? AND company_id = ? AND party_type = 'customer' AND is_active = 1`
+  ).bind(partyId, companyId).first();
+  if (!party) return json({ error: 'active customer party not found' }, 404);
+  const before = await env.DB.prepare(
+    `SELECT latitude_e7, longitude_e7, radius_m, capture_accuracy_m
+       FROM party_geofence_locations WHERE company_id = ? AND party_id = ?`
+  ).bind(companyId, partyId).first();
+  const latitudeE7 = Math.round(latitude * 10_000_000);
+  const longitudeE7 = Math.round(longitude * 10_000_000);
+  const capturedAt = new Date().toISOString();
+  const after = {
+    latitude_e7: latitudeE7,
+    longitude_e7: longitudeE7,
+    radius_m: radiusM,
+    capture_accuracy_m: accuracyM,
+  };
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO party_geofence_locations
+         (company_id, party_id, latitude_e7, longitude_e7, radius_m,
+          capture_accuracy_m, captured_at, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(company_id, party_id) DO UPDATE SET
+         latitude_e7 = excluded.latitude_e7,
+         longitude_e7 = excluded.longitude_e7,
+         radius_m = excluded.radius_m,
+         capture_accuracy_m = excluded.capture_accuracy_m,
+         captured_at = excluded.captured_at,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`
+    ).bind(companyId, partyId, latitudeE7, longitudeE7, radiusM, accuracyM, capturedAt, auth.userId, capturedAt),
+    env.DB.prepare(
+      `INSERT INTO party_geofence_location_audit
+         (company_id, party_id, actor_user_id, action,
+          old_latitude_e7, old_longitude_e7, old_radius_m, old_capture_accuracy_m,
+          new_latitude_e7, new_longitude_e7, new_radius_m, new_capture_accuracy_m)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(companyId, partyId, auth.userId, before ? 'update' : 'create',
+      before?.latitude_e7 ?? null, before?.longitude_e7 ?? null,
+      before?.radius_m ?? null, before?.capture_accuracy_m ?? null,
+      after.latitude_e7, after.longitude_e7, after.radius_m, after.capture_accuracy_m),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: auth.userId,
+      action: before ? 'party.geofence.update' : 'party.geofence.create',
+      entityType: 'party_geofence_location',
+      entityId: partyId,
+      detail: `radius_m=${radiusM}; accuracy_m=${accuracyM}`,
+    }),
+  ]);
+  return json({ ok: true, party_id: partyId, ...after, captured_at: capturedAt });
+}
+
+async function deletePartyGeofence(rawId, env, auth) {
+  if (!isPartyGeofenceSalesUser(auth)) return json({ error: 'sales role required' }, 403);
+  const partyId = partyGeofencePartyId(rawId);
+  if (partyId === null) return json({ error: 'invalid party id' }, 400);
+  const companyId = companyIdFor(env);
+  const before = await env.DB.prepare(
+    `SELECT latitude_e7, longitude_e7, radius_m, capture_accuracy_m
+       FROM party_geofence_locations WHERE company_id = ? AND party_id = ?`
+  ).bind(companyId, partyId).first();
+  if (!before) return json({ ok: true, removed: false });
+  await env.DB.batch([
+    env.DB.prepare(
+      'DELETE FROM party_geofence_locations WHERE company_id = ? AND party_id = ?'
+    ).bind(companyId, partyId),
+    env.DB.prepare(
+      `INSERT INTO party_geofence_location_audit
+         (company_id, party_id, actor_user_id, action,
+          old_latitude_e7, old_longitude_e7, old_radius_m, old_capture_accuracy_m)
+       VALUES (?, ?, ?, 'delete', ?, ?, ?, ?)`
+    ).bind(companyId, partyId, auth.userId, before.latitude_e7, before.longitude_e7,
+      before.radius_m, before.capture_accuracy_m),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: auth.userId, action: 'party.geofence.delete',
+      entityType: 'party_geofence_location', entityId: partyId,
+    }),
+  ]);
+  return json({ ok: true, removed: true });
+}
+
+async function getPartyGeofenceState(env, auth) {
+  if (!isPartyGeofenceSalesUser(auth)) return json({ error: 'sales role required' }, 403);
+  const state = await env.DB.prepare(
+    `SELECT policy_version, consented_at, revoked_at, shift_started_at, shift_expires_at
+       FROM party_geofence_user_state WHERE company_id = ? AND user_id = ?`
+  ).bind(companyIdFor(env), auth.userId).first();
+  return json(state ?? {
+    policy_version: null, consented_at: null, revoked_at: null,
+    shift_started_at: null, shift_expires_at: null,
+  });
+}
+
+async function updatePartyGeofenceState(request, env, auth) {
+  if (!isPartyGeofenceSalesUser(auth)) return json({ error: 'sales role required' }, 403);
+  const body = await readJson(request);
+  if (!body || !['consent', 'shift_start', 'shift_end'].includes(body.action)) {
+    return json({ error: 'invalid geofence state action' }, 400);
+  }
+  const companyId = companyIdFor(env);
+  const before = await env.DB.prepare(
+    `SELECT policy_version, consented_at, revoked_at, shift_started_at, shift_expires_at
+       FROM party_geofence_user_state WHERE company_id = ? AND user_id = ?`
+  ).bind(companyId, auth.userId).first() ?? {};
+  const now = new Date();
+  const nowIso = now.toISOString();
+  let statement;
+  if (body.action === 'consent') {
+    if (body.granted === true && body.policy_version !== PARTY_GEOFENCE_POLICY_VERSION) {
+      return json({ error: 'current consent disclosure is required' }, 409);
+    }
+    if (body.granted === true) {
+      statement = env.DB.prepare(
+        `INSERT INTO party_geofence_user_state
+           (company_id, user_id, policy_version, consented_at, revoked_at, shift_started_at, shift_expires_at, updated_at)
+         VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?)
+         ON CONFLICT(company_id, user_id) DO UPDATE SET
+           policy_version = excluded.policy_version, consented_at = excluded.consented_at,
+           revoked_at = NULL, shift_started_at = NULL, shift_expires_at = NULL, updated_at = excluded.updated_at`
+      ).bind(companyId, auth.userId, PARTY_GEOFENCE_POLICY_VERSION, nowIso, nowIso);
+    } else if (body.granted === false) {
+      statement = env.DB.prepare(
+        `INSERT INTO party_geofence_user_state
+           (company_id, user_id, policy_version, consented_at, revoked_at, shift_started_at, shift_expires_at, updated_at)
+         VALUES (?, ?, NULL, NULL, ?, NULL, NULL, ?)
+         ON CONFLICT(company_id, user_id) DO UPDATE SET
+           policy_version = NULL, revoked_at = excluded.revoked_at,
+           shift_started_at = NULL, shift_expires_at = NULL, updated_at = excluded.updated_at`
+      ).bind(companyId, auth.userId, nowIso, nowIso);
+    } else {
+      return json({ error: 'granted must be boolean' }, 400);
+    }
+  } else if (body.action === 'shift_start') {
+    if (!before.consented_at || before.revoked_at || before.policy_version !== PARTY_GEOFENCE_POLICY_VERSION) {
+      return json({ error: 'geofence consent is required before starting a shift' }, 409);
+    }
+    const expiresAt = new Date(now.getTime() + PARTY_GEOFENCE_SHIFT_MAX_MS).toISOString();
+    statement = env.DB.prepare(
+      `UPDATE party_geofence_user_state
+          SET shift_started_at = ?, shift_expires_at = ?, updated_at = ?
+        WHERE company_id = ? AND user_id = ? AND consented_at IS NOT NULL AND revoked_at IS NULL`
+    ).bind(nowIso, expiresAt, nowIso, companyId, auth.userId);
+  } else {
+    statement = env.DB.prepare(
+      `UPDATE party_geofence_user_state
+          SET shift_started_at = NULL, shift_expires_at = NULL, updated_at = ?
+        WHERE company_id = ? AND user_id = ?`
+    ).bind(nowIso, companyId, auth.userId);
+  }
+  await env.DB.batch([
+    statement,
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: auth.userId,
+      action: `party.geofence.${body.action}`,
+      entityType: 'party_geofence_user_state',
+      entityId: auth.userId,
+      detail: body.action === 'consent' ? `granted=${body.granted === true}; policy=${body.granted === true ? PARTY_GEOFENCE_POLICY_VERSION : 'revoked'}` : body.action,
+    }),
+  ]);
+  return await getPartyGeofenceState(env, auth);
 }
 
 async function listParties(url, env) {

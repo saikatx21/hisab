@@ -513,7 +513,7 @@ class ShellActivity : AppCompatActivity() {
 
     private fun openTill() {
         openingTill = true
-        startActivity(Intent(this, MainActivity::class.java))
+        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_START_WITH_PARTY_PICKER, true))
     }
 
     /** Open the existing local recovery view directly from Home's sync status. */

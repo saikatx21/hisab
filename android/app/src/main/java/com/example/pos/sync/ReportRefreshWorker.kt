@@ -11,6 +11,7 @@ import androidx.work.WorkerParameters
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
+import com.example.pos.geofence.PartyGeofenceManager
 import com.example.pos.net.PosApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -30,28 +31,69 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
 
     private suspend fun refreshCompanySnapshots(): Result {
         PosApi.restoreSession(applicationContext)
-        if (!PosApi.signedIn || !PosApi.isAdmin) return Result.success()
+        if (!PosApi.signedIn || (!PosApi.isAdmin && !PosApi.isSalesUser)) return Result.success()
         val scope = PosApi.customerCacheScope ?: return Result.success()
         val db = PosDb.get(applicationContext)
         withContext(Dispatchers.IO) { PosDb.switchCatalogScope(applicationContext, scope) }
         val dao = db.dao()
         var failed = false
 
-        val products = try {
+        val products = if (PosApi.isAdmin) try {
             withContext(Dispatchers.IO) { PosApi.fetchProducts() }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
-        }
-        if (products != null && scope == PosApi.customerCacheScope) {
+        } else null
+        if (PosApi.isAdmin && products != null && scope == PosApi.customerCacheScope) {
             withContext(Dispatchers.IO) { dao.replaceCatalogWhenSalesQueueIsClear(products) }
-        } else {
+        } else if (PosApi.isAdmin) {
             failed = true
         }
 
-        val parties = try {
-            withContext(Dispatchers.IO) { PosApi.fetchParties() }
+        val geofenceParties = try {
+            if (PosApi.isSalesUser) withContext(Dispatchers.IO) { PosApi.fetchPartyGeofences() } else null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        val parties = if (geofenceParties != null) {
+            geofenceParties.map { entry ->
+                CachedPartyEntity(
+                    scope = scope,
+                    id = entry.id,
+                    code = entry.code,
+                    name = entry.name,
+                    partyType = "customer",
+                    gstin = null,
+                    phone = null,
+                    groupId = null,
+                    lastTransactionDate = null,
+                    latitudeE7 = entry.latitudeE7,
+                    longitudeE7 = entry.longitudeE7,
+                    radiusM = entry.radiusM,
+                    captureAccuracyM = entry.captureAccuracyM,
+                )
+            }
+        } else if (PosApi.isSalesUser) {
+            null
+        } else try {
+            withContext(Dispatchers.IO) {
+                PosApi.fetchParties()?.map { party ->
+                    CachedPartyEntity(
+                        scope = scope,
+                        id = party.id,
+                        code = party.code,
+                        name = party.name,
+                        partyType = party.partyType,
+                        gstin = party.gstin,
+                        phone = party.phone,
+                        groupId = party.groupId,
+                        lastTransactionDate = party.lastTransactionDate,
+                    )
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -59,26 +101,18 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
         }
         if (parties != null && scope == PosApi.customerCacheScope) {
             withContext(Dispatchers.IO) {
-                dao.replaceCompanyParties(
-                    scope,
-                    parties.map { party ->
-                        CachedPartyEntity(
-                            scope = scope,
-                            id = party.id,
-                            code = party.code,
-                            name = party.name,
-                            partyType = party.partyType,
-                            gstin = party.gstin,
-                            phone = party.phone,
-                            groupId = party.groupId,
-                            lastTransactionDate = party.lastTransactionDate,
-                        )
-                    },
-                )
+                dao.replaceCompanyParties(scope, parties, preserveGeofencePins = geofenceParties == null)
+            }
+            geofenceParties?.let {
+                PartyGeofenceManager.refreshRegistration(applicationContext, scope, it)
             }
         } else {
             failed = true
         }
+
+        // Sales reps need the party pin cache, but report snapshots and product
+        // catalog refresh remain admin-only.
+        if (!PosApi.isAdmin) return if (failed) Result.retry() else Result.success()
 
         val snapshots = dao.recentReportSnapshots(scope)
 
