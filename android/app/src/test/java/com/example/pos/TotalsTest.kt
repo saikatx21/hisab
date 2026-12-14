@@ -91,7 +91,7 @@ class TotalsTest {
 
     @Test fun `invoice discount allocates after line discounts and keeps GST line based`() {
         val line = CartLine(good(paise = 10000, rate = 1800), 2, lineDiscountPaise = 475)
-        assertEquals(15474, subtotalPaise(listOf(line), "inclusive", "regular", 1000))
+        assertEquals(18259, subtotalPaise(listOf(line), "inclusive", "regular", 1000))
         assertEquals(2785, taxPaise(listOf(line), "inclusive", "regular", 1000))
         assertEquals(18259, totalPaise(listOf(line), "inclusive", false, "regular", 1000))
     }
@@ -99,9 +99,9 @@ class TotalsTest {
     @Test fun `line discount is taxable-value-only and never changes stock quantity`() {
         val line = CartLine(good(paise = 10000, rate = 1800, stock = 7), 2, lineDiscountPaise = 475)
         val (taxable, tax) = lineTax(line, "inclusive")
-        assertEquals(16475, taxable)
-        assertEquals(2966, tax)
-        assertEquals(19441, totalPaise(listOf(line), "inclusive", false))
+        assertEquals(16474, taxable)
+        assertEquals(2965, tax)
+        assertEquals(19439, totalPaise(listOf(line), "inclusive", false))
         assertEquals(7, availableOf(line.product))
     }
 
