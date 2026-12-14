@@ -111,6 +111,10 @@ test('a credit note cannot see a sale from another company', async t => {
 
 test('creates an atomic credit note against a real sale', async t => {
   const f = fixture(t);
+  const prefixUpdate = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { credit_note_series: 'CRN' },
+  });
+  assert.equal(prefixUpdate.status, 200);
   f.sqlite.prepare(`INSERT INTO products
     (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
     VALUES ('refund-good', 'Refund good', 250, 'refunds', 'good', '2106', 1800, 'PCS')`).run();
@@ -145,7 +149,11 @@ test('creates an atomic credit note against a real sale', async t => {
   const response = await f.call('/credit-notes', { method: 'POST', body });
   assert.equal(response.status, 201);
   const result = await response.json();
-  assert.match(result.credit_note_no, /^CN\/\d{2}-\d{2}\/\d{4}$/);
+  assert.match(result.credit_note_no, /^CRN\/\d{2}-\d{2}\/\d{4}$/);
+  assert.equal(
+    f.sqlite.prepare("SELECT last_no FROM invoice_series WHERE series = 'CRN'").get().last_no,
+    1,
+  );
 
   const note = f.sqlite.prepare(
     'SELECT * FROM credit_notes WHERE client_ref = ?'

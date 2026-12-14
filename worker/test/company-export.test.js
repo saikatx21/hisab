@@ -137,6 +137,7 @@ test('company backup scopes every business table to the server company', async (
   assert.ok(Array.isArray(backup.datasets.purchase_lines));
   for (const table of [
     'party_reminder_settings', 'cheque_instruments', 'financial_year_locks',
+    'party_transaction_allocations',
     'e_invoice_documents', 'e_invoice_attempts', 'e_invoice_events',
     'business_orders', 'business_order_lines', 'business_order_events',
   ]) {
@@ -236,6 +237,16 @@ test('company restore preserves newer non-conflicting current rows', async () =>
   const result = await restoreCompanyBackup(dbWithNewRow, {}, 'tenant-a', backup);
   assert.deepEqual(result, { status: 200, body: { restored_rows: 0 } });
   assert.equal(dbWithNewRow.batchCount, 2, 'the unchanged restore is audited without rewriting current rows');
+});
+
+test('company restore accepts a legacy snapshot without transaction allocations', async () => {
+  const { restoreCompanyBackup } = await import('../src/company-restore.js');
+  const db = fakeDb();
+  const backup = await buildCompanyExport(db, {}, 'tenant-a');
+  delete backup.datasets.party_transaction_allocations;
+  const result = await restoreCompanyBackup(db, {}, 'tenant-a', backup);
+  assert.equal(result.status, 200);
+  assert.equal(result.body.restored_rows, 0);
 });
 
 test('company restore rejects child rows linked to a parent outside the company snapshot', async () => {

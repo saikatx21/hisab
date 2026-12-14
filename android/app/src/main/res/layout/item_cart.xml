@@ -81,6 +81,20 @@
             android:textColor="@color/color_text_primary"
             android:textSize="17sp" />
 
+        <Button
+            android:id="@+id/count"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:layout_marginStart="4dp"
+            android:insetTop="4dp"
+            android:insetBottom="4dp"
+            android:minWidth="64dp"
+            android:paddingHorizontal="8dp"
+            android:text="Count"
+            android:textColor="@color/color_text_primary"
+            android:textSize="12sp" />
+
         <Space
             android:layout_width="0dp"
             android:layout_height="1dp"
@@ -99,4 +113,19 @@
             android:textColor="@color/color_text_secondary"
             android:textSize="20sp" />
     </LinearLayout>
+
+    <Button
+        android:id="@+id/discount"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="wrap_content"
+        android:layout_height="40dp"
+        android:layout_marginTop="2dp"
+        android:insetTop="2dp"
+        android:insetBottom="2dp"
+        android:minWidth="0dp"
+        android:paddingHorizontal="8dp"
+        android:text="Line discount"
+        android:textColor="@color/color_text_primary"
+        android:textSize="11sp"
+        android:visibility="gone" />
 </LinearLayout>

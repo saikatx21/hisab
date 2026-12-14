@@ -230,6 +230,7 @@ export default {
         route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env)) ??
         route('/purchases/returnable', 'GET', 'reports.view', () => listReturnablePurchases(env)) ??
         route('/debit-notes', 'POST', 'purchases.return', () => recordDebitNoteAtomic(request, env)) ??
+        route('/reports/sale-profit-preview', 'POST', 'reports.view', () => previewSaleProfit(request, env, Boolean(adminOnly))) ??
         route('/reports/stock', 'GET', 'reports.view', () => reportStock(url, env)) ??
         route('/reports/trial-balance', 'GET', 'reports.view', () => reportResponse(url, env, buildTrialBalance)) ??
         route('/reports/profit-loss', 'GET', 'reports.view', () => reportResponse(url, env, reportProfitLoss)) ??
@@ -443,6 +444,14 @@ const TENANT_DEFAULT_SETTINGS = Object.freeze({
   fy_start: '04-01',
   credit_note_cutoff_mmdd: '11-30',
   invoice_series: 'A',
+  credit_note_series: 'CN',
+  sale_order_series: 'SO',
+  purchase_order_series: 'PO',
+  estimate_series: 'EST',
+  proforma_invoice_series: 'PI',
+  delivery_challan_series: 'DC',
+  sale_asset_series: 'FAD',
+  payment_in_series: 'RCV',
   composition_rate_bps: '100',
   round_off_enabled: '1',
   display_purchase_price: '1',
@@ -461,6 +470,11 @@ const TENANT_DEFAULT_SETTINGS = Object.freeze({
   add_time_on_transactions: '0',
   show_last_five_sale_prices: '0',
   share_transaction_as: 'html',
+  count_label: 'Pcs/Pack',
+  transaction_discount_enabled: '0',
+  discount_during_payment_enabled: '0',
+  link_payments_to_invoices_enabled: '1',
+  show_profit_while_selling: '0',
 });
 
 const fieldEncryptionContext = (companyId, table, field, recordId) => ({
@@ -564,6 +578,11 @@ async function getShop(env) {
     print_place_of_supply_enabled: s.print_place_of_supply_enabled !== '0',
     add_time_on_transactions: s.add_time_on_transactions === '1',
     show_last_five_sale_prices: s.show_last_five_sale_prices === '1',
+    count_label: s.count_label ?? 'Pcs/Pack',
+    transaction_discount_enabled: s.transaction_discount_enabled === '1',
+    discount_during_payment_enabled: s.discount_during_payment_enabled === '1',
+    link_payments_to_invoices_enabled: s.link_payments_to_invoices_enabled !== '0',
+    show_profit_while_selling: s.show_profit_while_selling === '1',
     share_transaction_as: s.share_transaction_as === 'text' ? 'text' : 'html',
     bill_format: s.bill_format ?? '58mm',
     merchant_upi_vpa: s.merchant_upi_vpa ?? '',
@@ -1711,7 +1730,9 @@ async function authSwitchCompany(request, env, auth) {
  */
 const WRITABLE_SETTINGS = new Set([
   'gst_registration', 'gstin', 'state_code', 'legal_name', 'price_mode',
-  'fy_start', 'invoice_series', 'composition_rate_bps', 'round_off_enabled',
+  'fy_start', 'invoice_series', 'credit_note_series', 'sale_order_series', 'purchase_order_series',
+  'estimate_series', 'proforma_invoice_series', 'delivery_challan_series', 'sale_asset_series', 'composition_rate_bps', 'round_off_enabled',
+  'payment_in_series',
   'display_purchase_price', 'barcode_scanning_enabled', 'print_time_on_invoices',
   'bill_footer_enabled',
   'cash_sale_default', 'invoice_preview_enabled',
@@ -1719,6 +1740,11 @@ const WRITABLE_SETTINGS = new Set([
   'share_transaction_as', 'payment_terms_enabled', 'customer_po_details_enabled',
   'additional_details_enabled', 'transportation_details_enabled',
   'eway_bill_number_enabled', 'print_place_of_supply_enabled',
+  'count_label',
+  'transaction_discount_enabled',
+  'discount_during_payment_enabled',
+  'link_payments_to_invoices_enabled',
+  'show_profit_while_selling',
   // Phase 2: what the bill looks like and what it says.
   'bill_format', 'bill_footer', 'address', 'phone',
   // Additional company-card contact fields. These are descriptive only and do
@@ -1761,6 +1787,7 @@ const settingValue = (key, v) => {
   // putSettings has already validated the shape.
   if (key === 'merchant_upi_vpa') return String(v).trim().toLowerCase();
   if (key === 'gstin') return String(v).trim().toUpperCase();
+  if (key === 'count_label') return String(v).trim();
   if (key === 'upi_bank_account_id' || key === 'card_bank_account_id') return String(v).trim();
   return String(v);
 };
@@ -1818,6 +1845,11 @@ async function putSettings(request, env) {
       (typeof body.bill_footer !== 'string' || body.bill_footer.length > 500 || /\u0000/.test(body.bill_footer))) {
     return json({ error: 'bill_footer must be text up to 500 characters' }, 400);
   }
+  if (body.count_label !== undefined &&
+      (typeof body.count_label !== 'string' || body.count_label.trim().length < 1 ||
+       body.count_label.trim().length > 30 || /\u0000/.test(body.count_label))) {
+    return json({ error: 'count_label must contain 1 to 30 characters' }, 400);
+  }
 
   // Merchant UPI VPA: shape-check before storing, so a malformed VPA never
   // reaches the QR builder. settingValue stores the canonical lower-case form.
@@ -1860,6 +1892,10 @@ async function putSettings(request, env) {
     'print_party_name_on_invoices', 'add_time_on_transactions', 'show_last_five_sale_prices',
     'payment_terms_enabled', 'customer_po_details_enabled', 'additional_details_enabled',
     'transportation_details_enabled', 'eway_bill_number_enabled', 'print_place_of_supply_enabled',
+    'transaction_discount_enabled',
+    'discount_during_payment_enabled',
+    'link_payments_to_invoices_enabled',
+    'show_profit_while_selling',
   ]) {
     if (body[key] !== undefined && typeof body[key] !== 'boolean') {
       return json({ error: `${key} must be a boolean` }, 400);
@@ -1894,6 +1930,17 @@ async function putSettings(request, env) {
       !/^[A-Za-z0-9/-]{1,5}$/.test(String(body.invoice_series))) {
     return json({
       error: 'invoice_series must be 1-5 characters of letters, digits, - or /',
+    }, 400);
+  }
+  for (const key of ['sale_order_series', 'purchase_order_series', 'estimate_series', 'proforma_invoice_series', 'delivery_challan_series', 'sale_asset_series', 'payment_in_series']) {
+    if (body[key] !== undefined && !/^[A-Za-z0-9/-]{1,5}$/.test(String(body[key]))) {
+      return json({ error: `${key} must be 1-5 characters of letters, digits, - or /` }, 400);
+    }
+  }
+  if (body.credit_note_series !== undefined &&
+      !/^[A-Za-z0-9/-]{1,5}$/.test(String(body.credit_note_series))) {
+    return json({
+      error: 'credit_note_series must be 1-5 characters of letters, digits, - or /',
     }, 400);
   }
   if (!entries.length) return json({ error: 'no settings given' }, 400);
@@ -3183,7 +3230,7 @@ async function listBusinessOrders(url, env) {
   const companyId = companyIdFor(env);
   const where = orderWhere(filters, companyId);
   const rows = await env.DB.prepare(`
-    SELECT o.id, o.order_type, o.document_kind, o.party_id, p.name AS party_name, o.order_date,
+    SELECT o.id, o.order_type, o.document_kind, o.document_no, o.party_id, p.name AS party_name, o.order_date,
            o.delivery_date, o.status, o.subtotal_paise, o.client_ref, o.created_at
       FROM business_orders o
       JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
@@ -3237,16 +3284,17 @@ async function createBusinessOrder(request, env, auth) {
   }
 
   const companyId = companyIdFor(env);
+  const settings = await loadSettings(env);
   const fingerprint = JSON.stringify(order);
   const prior = await env.DB.prepare(`
-    SELECT id, status, subtotal_paise, request_fingerprint
+    SELECT id, status, subtotal_paise, document_no, request_fingerprint
       FROM business_orders WHERE company_id = ? AND client_ref = ?
   `).bind(companyId, order.clientRef).first();
   if (prior) {
     if (prior.request_fingerprint !== fingerprint) {
       return json({ error: 'client_ref already used for a different order' }, 409);
     }
-    return json({ ok: true, duplicate: true, id: prior.id, status: prior.status, subtotal_paise: prior.subtotal_paise }, 200);
+    return json({ ok: true, duplicate: true, id: prior.id, status: prior.status, subtotal_paise: prior.subtotal_paise, document_no: prior.document_no }, 200);
   }
 
   const expectedPartyType = order.orderType === 'sale' ? 'customer' : 'supplier';
@@ -3270,13 +3318,31 @@ async function createBusinessOrder(request, env, auth) {
 
   const id = crypto.randomUUID();
   const actorUserId = auth?.authType === 'legacy_admin' ? null : (auth?.userId ?? null);
-  const statements = [env.DB.prepare(`
+  const seriesSetting = order.documentKind === 'estimate'
+    ? 'estimate_series'
+    : order.documentKind === 'proforma_invoice'
+      ? 'proforma_invoice_series'
+      : order.orderType === 'purchase' ? 'purchase_order_series' : 'sale_order_series';
+  const series = settings[seriesSetting] ?? TENANT_DEFAULT_SETTINGS[seriesSetting];
+  const fy = fyLabel(new Date(`${order.orderDate}T00:00:00.000Z`), settings.fy_start ?? '04-01');
+  if (`${series}/${fy}/9999`.length > 16) {
+    return json({ error: `${seriesSetting} would produce a document number longer than 16 characters` }, 500);
+  }
+  const documentNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
+    FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?)`;
+  const statements = [
+    env.DB.prepare(`INSERT INTO invoice_series (company_id, series, fy, last_no) VALUES (?, ?, ?, 1)
+      ON CONFLICT(company_id, series, fy) DO UPDATE SET last_no = last_no + 1`)
+      .bind(companyId, series, fy),
+    env.DB.prepare(`
     INSERT INTO business_orders
       (id, company_id, order_type, document_kind, party_id, order_date, delivery_date, status,
-       subtotal_paise, client_ref, request_fingerprint, actor_user_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)
+       subtotal_paise, client_ref, request_fingerprint, actor_user_id, document_no)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?, ${documentNo})
   `).bind(id, companyId, order.orderType, order.documentKind, order.partyId, order.orderDate,
-    order.deliveryDate, order.totalPaise, order.clientRef, fingerprint, actorUserId)];
+    order.deliveryDate, order.totalPaise, order.clientRef, fingerprint, actorUserId,
+    series, fy, companyId, series, fy),
+  ];
   for (const line of snapshots) {
     statements.push(env.DB.prepare(`
       INSERT INTO business_order_lines
@@ -3304,7 +3370,9 @@ async function createBusinessOrder(request, env, auth) {
     }
     throw error;
   }
-  return json({ ok: true, id, status: 'open', subtotal_paise: order.totalPaise, client_ref: order.clientRef }, 201);
+  const saved = await env.DB.prepare('SELECT document_no FROM business_orders WHERE company_id = ? AND id = ?')
+    .bind(companyId, id).first();
+  return json({ ok: true, id, status: 'open', subtotal_paise: order.totalPaise, client_ref: order.clientRef, document_no: saved?.document_no ?? null }, 201);
 }
 
 async function cancelBusinessOrder(id, request, env, auth) {
@@ -3340,7 +3408,7 @@ async function reportOrders(url, env, reportKind) {
   const where = orderWhere(filters, companyId);
   if (reportKind === 'transactions') {
     const rows = await env.DB.prepare(`
-      SELECT o.id, o.order_type, o.document_kind, o.order_date, o.delivery_date, o.status, o.subtotal_paise,
+      SELECT o.id, o.order_type, o.document_kind, o.document_no, o.order_date, o.delivery_date, o.status, o.subtotal_paise,
              o.client_ref, o.party_id, p.name AS party_name, p.party_type
         FROM business_orders o
         JOIN parties p ON p.id = o.party_id AND p.company_id = o.company_id
@@ -3784,9 +3852,10 @@ async function recordDeliveryChallan(request, env, auth) {
       `INSERT INTO delivery_challans
          (id, company_id, party_id, client_ref, financial_year, serial_number, challan_number,
           issue_date, purpose, narration, request_fingerprint, actor_user_id)
-       SELECT ?, ?, ?, ?, ?, ${serial}, 'DC/' || ? || '/' || printf('%06d', ${serial}),
+        SELECT ?, ?, ?, ?, ?, ${serial}, ? || '/' || ? || '/' || printf('%06d', ${serial}),
               ?, ?, ?, ?, ?`
-    ).bind(id, companyId, party_id, client_ref, fy, companyId, fy, fy, companyId, fy,
+     ).bind(id, companyId, party_id, client_ref, fy, companyId, fy,
+       settings.delivery_challan_series ?? 'DC', fy, companyId, fy,
       txnDbDate, purpose.trim(), narration, fingerprint,
       null),
     ...plans.map(({ item, line, quantity, plan }, index) => env.DB.prepare(
@@ -3990,7 +4059,7 @@ async function disposeFixedAsset(id, request, env, auth) {
   }
   const txnDbDate = dbDate(date);
   const entryId = crypto.randomUUID();
-  const disposalPrefix = `FAD/${fy}/`;
+  const disposalPrefix = `${settings.sale_asset_series ?? 'FAD'}/${fy}/`;
   const statements = [
     env.DB.prepare(`INSERT INTO fixed_asset_disposal_sequences (company_id, financial_year, last_number)
       VALUES (?, ?, 1) ON CONFLICT(company_id, financial_year) DO UPDATE SET last_number = last_number + 1`).bind(companyId, fy),
@@ -5533,15 +5602,51 @@ async function recordPartyTransaction(id, request, env, kind) {
   // from a customer. amount_paise remains the GROSS figure that settles the
   // full payable; tds_paise (resolved here, never trusted from the client)
   // reduces what actually leaves the bank.
-  const { mode, amount_paise, client_ref, narration = '', actor_id = null, business_date = null, tds_section_code = null } = body ?? {};
+  const {
+    mode, amount_paise, discount_paise = 0, client_ref, narration = '', actor_id = null,
+    business_date = null, tds_section_code = null,
+  } = body ?? {};
+  const hasExplicitAllocations = body != null && Object.hasOwn(body, 'allocations');
+  let explicitAllocations = [];
+  let allocationTotalPaise = 0;
+  if (hasExplicitAllocations) {
+    if (!Array.isArray(body.allocations) || body.allocations.length > 100) {
+      return json({ error: 'allocations must be an array of at most 100 documents' }, 400);
+    }
+    const seenDocuments = new Set();
+    for (const allocation of body.allocations) {
+      if (!allocation || typeof allocation !== 'object' || Array.isArray(allocation)
+        || typeof allocation.document_ref !== 'string' || allocation.document_ref.length < 1
+        || allocation.document_ref.length > 128 || !Number.isSafeInteger(allocation.amount_paise)
+        || allocation.amount_paise <= 0) {
+        return json({ error: 'each allocation needs a document_ref and positive integer amount_paise' }, 400);
+      }
+      if (seenDocuments.has(allocation.document_ref)) {
+        return json({ error: 'a document may appear only once in allocations' }, 400);
+      }
+      seenDocuments.add(allocation.document_ref);
+      allocationTotalPaise += allocation.amount_paise;
+      if (!Number.isSafeInteger(allocationTotalPaise) || allocationTotalPaise > amount_paise) {
+        return json({ error: 'allocations cannot exceed the transaction amount' }, 400);
+      }
+      explicitAllocations.push({ document_ref: allocation.document_ref, amount_paise: allocation.amount_paise });
+    }
+    explicitAllocations.sort((a, b) => a.document_ref.localeCompare(b.document_ref));
+  }
   const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
   if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque mode' }, 400);
   if (mode !== 'cheque' && body?.cheque != null) return json({ error: 'cheque details require cheque mode' }, 400);
   if (typeof client_ref !== 'string' || client_ref.length < 1 || client_ref.length > 128) {
     return json({ error: 'client_ref must be a string (1-128 chars)' }, 400);
   }
-  if (!Number.isInteger(amount_paise) || amount_paise <= 0) {
-    return json({ error: 'amount_paise must be a positive integer' }, 400);
+  if (!Number.isSafeInteger(amount_paise) || amount_paise <= 0) {
+    return json({ error: 'amount_paise must be a positive safe integer' }, 400);
+  }
+  if (!Number.isSafeInteger(discount_paise) || discount_paise < 0 || discount_paise >= amount_paise) {
+    return json({ error: 'discount_paise must be a non-negative integer smaller than amount_paise' }, 400);
+  }
+  if (discount_paise > 0 && tds_section_code !== null) {
+    return json({ error: 'settlement discounts cannot be combined with vendor TDS until the accounting treatment is confirmed' }, 409);
   }
   const txnDate = refundDate(body?.txn_date ?? business_date);
   if (!txnDate) return json({ error: 'txn_date must be a valid date' }, 400);
@@ -5553,16 +5658,40 @@ async function recordPartyTransaction(id, request, env, kind) {
   }
 
   const companyId = companyIdFor(env);
+  const settings = await loadSettings(env);
+  const allocationsEnabled = settings.link_payments_to_invoices_enabled !== '0';
+  const effectiveHasAllocations = hasExplicitAllocations || !allocationsEnabled;
+  if (!allocationsEnabled && explicitAllocations.length > 0) {
+    return json({ error: 'invoice allocations are disabled for this company' }, 409);
+  }
 
   // Idempotency: a prior transaction with this client_ref short-circuits.
-  const prior = await env.DB.prepare(
-    'SELECT id, kind, party_id, amount_paise, mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
+  const prior = await env.DB.prepare(kind === 'receipt'
+    ? 'SELECT id, kind, party_id, amount_paise, discount_paise, mode, payment_in_no, allocation_mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
+    : 'SELECT id, kind, party_id, amount_paise, discount_paise, mode, allocation_mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
-    if (prior.party_id !== numeric || prior.kind !== kind || prior.amount_paise !== amount_paise || prior.mode !== mode) {
+    if (prior.party_id !== numeric || prior.kind !== kind || prior.amount_paise !== amount_paise ||
+        (prior.discount_paise ?? 0) !== discount_paise || prior.mode !== mode) {
       return json({ error: 'client_ref already used for a different transaction' }, 409);
     }
-    return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
+    const requestedMode = effectiveHasAllocations ? 'manual' : 'fifo';
+    if ((prior.allocation_mode ?? 'fifo') !== requestedMode) {
+      return json({ error: 'client_ref already used with different invoice allocations' }, 409);
+    }
+    if (requestedMode === 'manual') {
+      const saved = (await env.DB.prepare(`
+        SELECT document_ref, amount_paise FROM party_transaction_allocations
+        WHERE company_id = ? AND client_ref = ? ORDER BY document_ref
+      `).bind(companyId, client_ref).all()).results.map(row => ({
+        document_ref: row.document_ref, amount_paise: Number(row.amount_paise),
+      }));
+      if (JSON.stringify(saved) !== JSON.stringify(explicitAllocations)) {
+        return json({ error: 'client_ref already used with different invoice allocations' }, 409);
+      }
+    }
+    return json({ ok: true, duplicate: true, id: prior.id, client_ref,
+      ...(kind === 'receipt' ? { payment_in_no: prior.payment_in_no ?? null } : {}) }, 200);
   }
 
   const party = await env.DB.prepare(
@@ -5574,6 +5703,40 @@ async function recordPartyTransaction(id, request, env, kind) {
   const requiredType = kind === 'receipt' ? 'customer' : 'supplier';
   if (party.party_type !== requiredType) {
     return json({ error: `a ${kind} requires a ${requiredType} party` }, 409);
+  }
+  if (discount_paise > 0 && settings.discount_during_payment_enabled !== '1') {
+    return json({ error: 'discount during payment is not enabled for this company' }, 409);
+  }
+  if (discount_paise > 0 && (!effectiveHasAllocations || explicitAllocations.length === 0)) {
+    return json({ error: 'a settlement discount requires explicit allocations to fully settled invoices' }, 409);
+  }
+
+  if (effectiveHasAllocations && explicitAllocations.length > 0) {
+    const balanceReport = await reportPartyInvoiceBalances(env.DB, {
+      companyId, from: '1970-01-01', to: istDateKey(txnDate), as_of: istDateKey(txnDate),
+    });
+    const documents = kind === 'receipt' ? balanceReport.invoices : balanceReport.purchases;
+    for (const allocation of explicitAllocations) {
+      const document = documents.find(row => kind === 'receipt'
+        ? row.sale_ref === allocation.document_ref && row.party_id === numeric
+        : String(row.purchase_id) === allocation.document_ref && row.party_id === numeric && row.payment_mode === 'credit');
+      if (!document) return json({ error: 'allocation document is not an open invoice for this party' }, 409);
+      if (!Number.isSafeInteger(document.outstanding_paise) || allocation.amount_paise > document.outstanding_paise) {
+        return json({ error: 'allocation exceeds the invoice outstanding balance' }, 409);
+      }
+      if (discount_paise > 0 && allocation.amount_paise !== document.outstanding_paise) {
+        return json({ error: 'a settlement discount is allowed only when each allocated invoice is settled in full' }, 409);
+      }
+    }
+  }
+  if (discount_paise > 0 && allocationTotalPaise !== amount_paise) {
+    return json({ error: 'a settlement discount cannot leave any amount on account' }, 409);
+  }
+  const allocatedForPostingPaise = hasExplicitAllocations || !allocationsEnabled
+    ? allocationTotalPaise
+    : amount_paise;
+  if (tds_section_code && allocatedForPostingPaise !== amount_paise) {
+    return json({ error: 'vendor TDS requires the full payment amount to be allocated to invoices' }, 409);
   }
 
   let tdsPaise = 0;
@@ -5593,12 +5756,16 @@ async function recordPartyTransaction(id, request, env, kind) {
     tdsPaise = divRound(amount_paise * resolvedSection.rate_bps, 10000);
   }
   const netPaise = amount_paise - tdsPaise;
+  const cashPaise = amount_paise - discount_paise - tdsPaise;
 
   let voucher;
   try {
     voucher = tds_section_code
       ? vendorPaymentTdsVoucherLines({ mode, netPaise, tdsPaise, grossPaise: amount_paise })
-      : partyReceiptPaymentVoucherLines({ kind, mode, amountPaise: amount_paise });
+      : partyReceiptPaymentVoucherLines({
+          kind, mode, amountPaise: amount_paise, discountPaise: discount_paise,
+          allocatedPaise: allocatedForPostingPaise,
+        });
   } catch (err) {
     if (err instanceof UnbalancedVoucher) return json({ error: err.message }, 400);
     throw err;
@@ -5606,22 +5773,57 @@ async function recordPartyTransaction(id, request, env, kind) {
 
   const voucherType = kind === 'receipt' ? 'party_receipt' : 'party_payment';
   const txnDbDate = dbDate(txnDate);
-  const statements = [
-    env.DB.prepare(
-      `INSERT INTO party_transactions
-         (company_id, party_id, kind, mode, amount_paise, txn_date, narration,
-          client_ref, voucher_ref, actor_id, business_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).bind(
-      companyId, numeric, kind, mode, amount_paise, txnDbDate, narration,
-      client_ref, client_ref, actor_id, business_date,
-    ),
-  ];
+  let paymentInNo = null;
+  const statements = [];
+  if (kind === 'receipt') {
+    const series = settings.payment_in_series ?? TENANT_DEFAULT_SETTINGS.payment_in_series;
+    const fy = fyLabel(new Date(`${txnDbDate.slice(0, 10)}T00:00:00.000Z`), settings.fy_start ?? '04-01');
+    if (`${series}/${fy}/9999`.length > 16) {
+      return json({ error: 'payment_in_series would produce a number longer than 16 characters' }, 500);
+    }
+    paymentInNo = `${series}/${fy}/`;
+    statements.push(
+      env.DB.prepare(`INSERT INTO invoice_series (company_id, series, fy, last_no) VALUES (?, ?, ?, 1)
+        ON CONFLICT(company_id, series, fy) DO UPDATE SET last_no = last_no + 1`)
+        .bind(companyId, series, fy),
+    );
+  }
+  if (kind === 'receipt') {
+    const series = settings.payment_in_series ?? TENANT_DEFAULT_SETTINGS.payment_in_series;
+    const fy = fyLabel(new Date(`${txnDbDate.slice(0, 10)}T00:00:00.000Z`), settings.fy_start ?? '04-01');
+    statements.push(env.DB.prepare(`
+      INSERT INTO party_transactions
+         (company_id, party_id, kind, mode, amount_paise, discount_paise, txn_date, narration,
+          client_ref, voucher_ref, actor_id, business_date, payment_in_no, allocation_mode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+        (SELECT ? || printf('%04d', last_no) FROM invoice_series
+          WHERE company_id = ? AND series = ? AND fy = ?), ?)
+    `).bind(companyId, numeric, kind, mode, amount_paise, discount_paise, txnDbDate, narration,
+      client_ref, client_ref, actor_id, business_date, paymentInNo, companyId, series, fy,
+      effectiveHasAllocations ? 'manual' : 'fifo'));
+  } else {
+    statements.push(env.DB.prepare(`
+      INSERT INTO party_transactions
+         (company_id, party_id, kind, mode, amount_paise, discount_paise, txn_date, narration,
+          client_ref, voucher_ref, actor_id, business_date, allocation_mode)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(companyId, numeric, kind, mode, amount_paise, discount_paise, txnDbDate, narration,
+      client_ref, client_ref, actor_id, business_date, effectiveHasAllocations ? 'manual' : 'fifo'));
+  }
+  if (hasExplicitAllocations) {
+    const documentKind = kind === 'receipt' ? 'sale_invoice' : 'purchase_invoice';
+    for (const allocation of explicitAllocations) {
+      statements.push(env.DB.prepare(`
+        INSERT INTO party_transaction_allocations (company_id, client_ref, document_kind, document_ref, amount_paise)
+        VALUES (?, ?, ?, ?, ?)
+      `).bind(companyId, client_ref, documentKind, allocation.document_ref, allocation.amount_paise));
+    }
+  }
   if (cheque) {
     const instrument = await chequeInstrumentInsert(env.DB, env, {
       companyId, direction: kind === 'receipt' ? 'received' : 'issued',
       sourceType: kind === 'receipt' ? 'party_receipt' : 'party_payment', sourceRef: client_ref,
-      partyId: numeric, amountPaise: kind === 'receipt' ? amount_paise : netPaise, cheque, actorId: actor_id,
+      partyId: numeric, amountPaise: cashPaise, cheque, actorId: actor_id,
     });
     statements.push(instrument.statement);
   }
@@ -5651,8 +5853,15 @@ async function recordPartyTransaction(id, request, env, kind) {
     }
     throw err;
   }
+  if (kind === 'receipt') {
+    const saved = await env.DB.prepare(
+      'SELECT payment_in_no FROM party_transactions WHERE company_id = ? AND client_ref = ?'
+    ).bind(companyId, client_ref).first();
+    paymentInNo = saved?.payment_in_no ?? null;
+  }
   return json({
     ok: true, kind, party_id: numeric, mode, amount_paise, client_ref,
+    ...(kind === 'receipt' ? { payment_in_no: paymentInNo } : {}),
     ...(tds_section_code ? { tds_section_code: resolvedSection.section_code, tds_paise: tdsPaise, net_paise: netPaise } : {}),
     txn_date: txnDbDate,
   }, 201);
@@ -6059,7 +6268,7 @@ async function partyLedger(id, url, env) {
   if (!party) return json({ error: 'unknown party' }, 404);
 
   const { results: txns } = await env.DB.prepare(
-    `SELECT kind, mode, amount_paise, txn_date, narration, client_ref
+    `SELECT kind, mode, amount_paise, discount_paise, txn_date, narration, client_ref, payment_in_no
        FROM party_transactions
       WHERE company_id = ? AND party_id = ?
       ORDER BY txn_date ASC, id ASC`
@@ -6140,7 +6349,10 @@ async function partyLedger(id, url, env) {
       type: t.kind,
       date: t.txn_date,
       mode: t.mode,
+      payment_in_no: t.payment_in_no,
       amount_paise: t.amount_paise,
+      discount_paise: Number(t.discount_paise ?? 0),
+      cash_amount_paise: Number(t.amount_paise) - Number(t.discount_paise ?? 0),
       delta: -t.amount_paise,
       narration: t.narration,
       client_ref: t.client_ref,
@@ -6175,6 +6387,11 @@ async function partyLedger(id, url, env) {
       balance_paise: balance, narration: m.narration,
     };
     if (m.mode) e.mode = m.mode;
+    if (m.discount_paise) {
+      e.discount_paise = m.discount_paise;
+      e.cash_amount_paise = m.cash_amount_paise;
+    }
+    if (m.payment_in_no) e.payment_in_no = m.payment_in_no;
     if (m.sale_ref) e.sale_ref = m.sale_ref;
     if (m.client_ref) e.client_ref = m.client_ref;
     return e;
@@ -10880,6 +11097,86 @@ async function reportStock(url, env) {
     value_paise: paiseTotal(items.map(row => row.value_paise)),
   };
   return json({ ...report, items, categories, totals, totalValuePaise: totals.value_paise });
+}
+
+/**
+ * Read-only, admin-only estimate for the selected goods in a draft sale.
+ * The client supplies the current taxable sale values; FIFO cost is read and
+ * planned by the Worker. No stock update, voucher, or saved transaction is
+ * created. Service-line costs are not represented in this estimate.
+ */
+async function previewSaleProfit(request, env, adminOnly) {
+  if (!adminOnly) return json({ error: 'admin access is required' }, 403);
+  const settings = await loadSettings(env);
+  if (settings.show_profit_while_selling !== '1') {
+    return json({ error: 'sale profit preview is disabled for this company' }, 409);
+  }
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  if (!Array.isArray(body?.lines) || body.lines.length < 1 || body.lines.length > 200) {
+    return json({ error: 'lines must contain 1 to 200 sale rows' }, 400);
+  }
+  const lines = [];
+  for (const row of body.lines) {
+    if (!row || typeof row.product_id !== 'string' || row.product_id.length < 1 || row.product_id.length > 100 ||
+        !Number.isSafeInteger(row.taxable_paise) || row.taxable_paise < 0) {
+      return json({ error: 'each line requires a product_id and non-negative integer taxable_paise' }, 400);
+    }
+    let qtyMilli;
+    try { qtyMilli = parseQuantityMilli(row.qty, { allowZero: false, maxMilli: 100_000_000 }); }
+    catch { return json({ error: 'each line requires a valid positive quantity' }, 400); }
+    lines.push({ productId: row.product_id, qtyMilli, taxablePaise: row.taxable_paise });
+  }
+  const productIds = [...new Set(lines.map(line => line.productId))];
+  const placeholders = productIds.map(() => '?').join(',');
+  const { results: products } = await env.DB.prepare(
+    `SELECT id, kind, is_active FROM products WHERE company_id = ? AND id IN (${placeholders})`
+  ).bind(companyIdFor(env), ...productIds).all();
+  const byId = new Map(products.map(product => [product.id, product]));
+  const quantities = new Map();
+  let goodsRevenuePaise = 0;
+  let excludedServiceLines = 0;
+  for (const line of lines) {
+    const product = byId.get(line.productId);
+    if (!product || product.is_active !== 1) return json({ error: 'an item is unavailable in this company' }, 404);
+    if (product.kind === 'service') {
+      excludedServiceLines++;
+      continue;
+    }
+    if (product.kind !== 'good') return json({ error: 'unsupported item kind' }, 400);
+    if (!Number.isSafeInteger(goodsRevenuePaise + line.taxablePaise)) {
+      return json({ error: 'sale value exceeds safe integer range' }, 400);
+    }
+    goodsRevenuePaise += line.taxablePaise;
+    const next = (quantities.get(line.productId) ?? 0) + line.qtyMilli;
+    if (!Number.isSafeInteger(next) || next > 100_000_000) {
+      return json({ error: 'combined item quantity exceeds the supported range' }, 400);
+    }
+    quantities.set(line.productId, next);
+  }
+  let fifoCostPaise = 0;
+  try {
+    for (const [productId, qtyMilli] of quantities) {
+      const plan = await planConsume(env.DB, byId.get(productId), quantityFromMilli(qtyMilli), companyIdFor(env));
+      if (!Number.isSafeInteger(fifoCostPaise + plan.cogsPaise)) {
+        return json({ error: 'FIFO cost exceeds safe integer range' }, 400);
+      }
+      fifoCostPaise += plan.cogsPaise;
+    }
+  } catch (error) {
+    if (error instanceof InsufficientStock) {
+      return json({ error: 'FIFO cost estimate is unavailable for the current stock' }, 409);
+    }
+    throw error;
+  }
+  return json({
+    goods_revenue_paise: goodsRevenuePaise,
+    fifo_cost_paise: fifoCostPaise,
+    estimated_goods_gross_profit_paise: goodsRevenuePaise - fifoCostPaise,
+    excluded_service_lines: excludedServiceLines,
+    estimate_only: true,
+  });
 }
 
 /** Sum report quantities in milli-units, converting to a JSON number only once. */

@@ -4,6 +4,10 @@ import android.os.Bundle
 import android.net.Uri
 import android.view.View
 import android.widget.ArrayAdapter
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
@@ -21,6 +25,7 @@ import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.ViewPartyFiltersBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ui.IndianDatePolicy
+import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.party.PartyGroupPolicy
 import com.example.pos.party.PartyPolicy
@@ -33,6 +38,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.math.BigDecimal
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -667,7 +674,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             } else {
                 ledger.entries.joinToString("\n") { entry ->
                     val mode = entry.mode?.let { " · ${displayName(it)}" }.orEmpty()
-                    "${IndianDatePolicy.display(entry.date)} · ${displayName(entry.type.replace('_', ' '))}$mode · ${money(entry.amountPaise)} → ${money(entry.balancePaise)}\n${entry.narration}"
+                    val receiptNumber = entry.paymentInNo?.let { " · $it" }.orEmpty()
+                    val settlement = if (entry.discountPaise > 0 && entry.cashAmountPaise != null) {
+                        "${money(entry.amountPaise)} (cash ${money(entry.cashAmountPaise)}, discount ${money(entry.discountPaise)})"
+                    } else money(entry.amountPaise)
+                    "${IndianDatePolicy.display(entry.date)} · ${displayName(entry.type.replace('_', ' '))}$mode$receiptNumber · $settlement → ${money(entry.balancePaise)}\n${entry.narration}"
                 }
             }
 
@@ -876,9 +887,55 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         val content = DialogPartyTransactionBinding.inflate(layoutInflater)
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         var mode = PartyTransactionPolicy.Mode.CASH
+        var allocationDocuments: List<PartyTransactionPolicy.OpenDocument>? = null
+        var allocationDate: String? = null
+        var selectedAllocations: List<PartyTransactionPolicy.InvoiceAllocation>? = null
+        val cachedShop = PosApi.cachedShopForCurrentScope()
+        var discountEnabled = cachedShop?.discountDuringPaymentEnabled == true
+        var linkPaymentsEnabled = cachedShop?.linkPaymentsToInvoicesEnabled ?: true
+        fun companySessionIsCurrent(): Boolean = CustomerLookupPolicy.isCurrentScope(
+            companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
+        )
+        fun updateDiscountVisibility() {
+            val visible = discountEnabled && linkPaymentsEnabled && PosApi.isAdmin
+            content.partyTransactionDiscountLayout.visibility = if (visible) View.VISIBLE else View.GONE
+            content.partyTransactionDiscountPreview.visibility = if (visible) View.VISIBLE else View.GONE
+        }
+        fun updateAllocationVisibility() {
+            content.partyTransactionAllocate.visibility = if (linkPaymentsEnabled) View.VISIBLE else View.GONE
+            if (linkPaymentsEnabled) {
+                content.partyTransactionAllocationSummary.visibility =
+                    if (selectedAllocations == null) View.GONE else View.VISIBLE
+            } else {
+                allocationDocuments = emptyList()
+                allocationDate = today
+                selectedAllocations = emptyList()
+                content.partyTransactionAllocationSummary.visibility = View.VISIBLE
+                content.partyTransactionAllocationSummary.setText(R.string.party_allocation_disabled_on_account)
+            }
+            updateDiscountVisibility()
+        }
         content.partyModeCash.isChecked = true
         content.partyTransactionDate.setText(today)
         content.partyChequeDate.setText(today)
+        updateAllocationVisibility()
+        fun updateDiscountPreview() {
+            val total = PartyTransactionPolicy.amountToPaise(content.partyTransactionAmount.text?.toString().orEmpty())
+            val discountText = content.partyTransactionDiscount.text?.toString().orEmpty()
+            val discount = if (discountText.isBlank()) 0 else PartyTransactionPolicy.amountToPaise(discountText)
+            content.partyTransactionDiscountPreview.text = if (total != null && discount != null && discount < total) {
+                getString(R.string.party_transaction_cash_after_discount, formatPaise(total - discount))
+            } else {
+                getString(R.string.party_transaction_discount_help)
+            }
+        }
+        val discountWatcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = updateDiscountPreview()
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
+        }
+        content.partyTransactionAmount.addTextChangedListener(discountWatcher)
+        content.partyTransactionDiscount.addTextChangedListener(discountWatcher)
         fun updateChequeFields() {
             val visibility = if (mode == PartyTransactionPolicy.Mode.CHEQUE) View.VISIBLE else View.GONE
             content.partyChequeNumberLayout.visibility = visibility
@@ -896,6 +953,45 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
             updateChequeFields()
         }
+        content.partyTransactionAllocate.setOnClickListener {
+            if (!linkPaymentsEnabled) return@setOnClickListener
+            if (!companySessionIsCurrent()) return@setOnClickListener
+            val amountPaise = PartyTransactionPolicy.amountToPaise(
+                content.partyTransactionAmount.text?.toString().orEmpty(),
+            )?.toLong()
+            val txnDate = content.partyTransactionDate.text?.toString().orEmpty()
+            if (amountPaise == null || !PartyTransactionPolicy.isValidIsoDate(txnDate)) {
+                content.partyTransactionStatus.visibility = View.VISIBLE
+                content.partyTransactionStatus.text = getString(R.string.party_allocation_invalid)
+                return@setOnClickListener
+            }
+            content.partyTransactionStatus.visibility = View.VISIBLE
+            content.partyTransactionStatus.setText(R.string.parties_posting_transaction)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val documents = withContext(Dispatchers.IO) {
+                    fetchOpenAllocationDocuments(party.id, isCustomer, txnDate)
+                }
+                if (!isAdded || !companySessionIsCurrent()) return@launch
+                if (documents == null) {
+                    content.partyTransactionStatus.setText(R.string.party_allocation_load_failed)
+                    return@launch
+                }
+                allocationDocuments = documents
+                allocationDate = txnDate
+                showAllocationEditor(amountPaise, documents, selectedAllocations) { allocations ->
+                    selectedAllocations = allocations
+                    val allocated = allocations.sumOf { it.amountPaise }
+                    content.partyTransactionAllocationSummary.visibility = View.VISIBLE
+                    content.partyTransactionAllocationSummary.text = getString(
+                        R.string.party_allocation_saved,
+                        formatPaise(allocated), formatPaise(amountPaise - allocated),
+                    )
+                    content.partyTransactionStatus.visibility = View.GONE
+                }
+                if (documents.isEmpty()) content.partyTransactionStatus.setText(R.string.party_allocation_none)
+                else content.partyTransactionStatus.visibility = View.GONE
+            }
+        }
 
         val clientRef = UUID.randomUUID().toString()
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -904,10 +1000,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .setPositiveButton(R.string.parties_post_transaction, null)
             .setNegativeButton(R.string.close, null)
             .create()
-        fun transactionScopeIsCurrent(): Boolean = dialog.isShowing &&
-            CustomerLookupPolicy.isCurrentScope(
-                companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
-            )
+        fun transactionScopeIsCurrent(): Boolean = dialog.isShowing && companySessionIsCurrent()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 if (!transactionScopeIsCurrent()) {
@@ -942,14 +1035,68 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     details
                 } else null
                 val amountPaise = PartyTransactionPolicy.amountToPaise(amount) ?: return@setOnClickListener
+                val discountText = content.partyTransactionDiscount.text?.toString().orEmpty()
+                val discountPaise = if (discountText.isBlank()) 0
+                    else PartyTransactionPolicy.amountToPaise(discountText)
+                if (discountPaise == null || discountPaise < 0 || discountPaise >= amountPaise) {
+                    content.partyTransactionStatus.visibility = View.VISIBLE
+                    content.partyTransactionStatus.setText(R.string.party_transaction_discount_invalid)
+                    return@setOnClickListener
+                }
                 content.partyTransactionStatus.visibility = View.VISIBLE
                 content.partyTransactionStatus.setText(R.string.parties_posting_transaction)
                 viewLifecycleOwner.lifecycleScope.launch {
+                    val allocationsAndDocuments = if (!linkPaymentsEnabled) {
+                        emptyList<PartyTransactionPolicy.OpenDocument>() to
+                            emptyList<PartyTransactionPolicy.InvoiceAllocation>()
+                    } else withContext(Dispatchers.IO) {
+                        val documents = allocationDocuments.takeIf { allocationDate == date }
+                            ?: fetchOpenAllocationDocuments(party.id, isCustomer, date)
+                        documents?.let { rows ->
+                            val allocations = selectedAllocations
+                                ?: PartyTransactionPolicy.fifoProposal(amountPaise.toLong(), rows)
+                            rows to allocations
+                        }
+                    }
+                    if (!isAdded || !transactionScopeIsCurrent()) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    if (allocationsAndDocuments == null) {
+                        content.partyTransactionStatus.setText(R.string.party_allocation_load_failed)
+                        return@launch
+                    }
+                    val (documents, allocations) = allocationsAndDocuments
+                    if (!PartyTransactionPolicy.validAllocations(amountPaise.toLong(), documents, allocations)) {
+                        content.partyTransactionStatus.setText(R.string.party_allocation_invalid)
+                        return@launch
+                    }
+                    if (discountPaise > 0 && !PartyTransactionPolicy.validFullSettlement(
+                            amountPaise.toLong(), documents, allocations,
+                        )
+                    ) {
+                        content.partyTransactionStatus.visibility = View.VISIBLE
+                        content.partyTransactionStatus.setText(R.string.party_transaction_discount_full_invoice)
+                        return@launch
+                    }
+                    allocationDocuments = documents
+                    allocationDate = date
+                    selectedAllocations = allocations
+                    val allocated = allocations.sumOf { it.amountPaise }
+                    content.partyTransactionAllocationSummary.visibility = View.VISIBLE
+                    content.partyTransactionAllocationSummary.text = getString(
+                        R.string.party_allocation_saved,
+                        formatPaise(allocated), formatPaise(amountPaise.toLong() - allocated),
+                    )
                     val result = withContext(Dispatchers.IO) {
                         if (isCustomer) {
-                            PosApi.recordPartyReceipt(party.id, mode, amountPaise, date, clientRef, narration, cheque)
+                            PosApi.recordPartyReceipt(
+                                party.id, mode, amountPaise, date, clientRef, narration, cheque, allocations, discountPaise,
+                            )
                         } else {
-                            PosApi.recordPartyPayment(party.id, mode, amountPaise, date, clientRef, narration, cheque)
+                            PosApi.recordPartyPayment(
+                                party.id, mode, amountPaise, date, clientRef, narration, cheque, allocations, discountPaise,
+                            )
                         }
                     }
                     if (!isAdded || !transactionScopeIsCurrent()) {
@@ -973,7 +1120,132 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
         }
         dialog.show()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val current = withContext(Dispatchers.IO) { PosApi.fetchShop() }
+            if (!isAdded || !dialog.isShowing || !companySessionIsCurrent()) return@launch
+            if (current != null) {
+                discountEnabled = current.discountDuringPaymentEnabled
+                val wasLinkingEnabled = linkPaymentsEnabled
+                linkPaymentsEnabled = current.linkPaymentsToInvoicesEnabled
+                if (!wasLinkingEnabled && linkPaymentsEnabled) {
+                    allocationDocuments = null
+                    allocationDate = null
+                    selectedAllocations = null
+                }
+                updateAllocationVisibility()
+            }
+        }
     }
+
+    private fun fetchOpenAllocationDocuments(
+        partyId: Int,
+        isCustomer: Boolean,
+        asOfDate: String,
+    ): List<PartyTransactionPolicy.OpenDocument>? {
+        val source = if (isCustomer) "invoices" else "purchases"
+        val raw = PosApi.fetchReport(
+            "/reports/party-invoice-balances?from=1970-01-01&to=$asOfDate&as_of=$asOfDate",
+        ) ?: return null
+        return runCatching {
+            val rows = JSONObject(raw).optJSONArray(source) ?: return null
+            buildList {
+                for (index in 0 until rows.length()) {
+                    val row = rows.optJSONObject(index) ?: continue
+                    if (row.optInt("party_id") != partyId) continue
+                    val outstanding = row.optLong("outstanding_paise")
+                    if (outstanding <= 0L) continue
+                    val reference = if (isCustomer) row.optString("sale_ref")
+                    else row.optLong("purchase_id").takeIf { it > 0 }?.toString().orEmpty()
+                    if (reference.isBlank()) continue
+                    add(PartyTransactionPolicy.OpenDocument(
+                        reference,
+                        row.optString(if (isCustomer) "invoice_date" else "purchase_date"),
+                        outstanding,
+                    ))
+                }
+            }.sortedWith(compareBy<PartyTransactionPolicy.OpenDocument> { it.date }.thenBy { it.reference })
+        }.getOrNull()
+    }
+
+    private fun showAllocationEditor(
+        amountPaise: Long,
+        documents: List<PartyTransactionPolicy.OpenDocument>,
+        current: List<PartyTransactionPolicy.InvoiceAllocation>?,
+        onSave: (List<PartyTransactionPolicy.InvoiceAllocation>) -> Unit,
+    ) {
+        if (documents.isEmpty()) return
+        val saved = current?.associateBy { it.documentRef }
+            ?: PartyTransactionPolicy.fifoProposal(amountPaise, documents).associateBy { it.documentRef }
+        val fields = mutableListOf<Pair<PartyTransactionPolicy.OpenDocument, EditText>>()
+        val rows = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        rows.addView(TextView(requireContext()).apply {
+            text = getString(R.string.party_allocation_help)
+            setPadding(0, 0, 0, dp(8))
+        })
+        for (document in documents) {
+            rows.addView(TextView(requireContext()).apply {
+                text = getString(
+                    R.string.party_allocation_row,
+                    document.reference,
+                    document.date,
+                    IndianNumberPolicy.currencyFromPaise(document.outstandingPaise),
+                )
+                setPadding(0, dp(8), 0, 0)
+            })
+            val input = com.google.android.material.textfield.TextInputEditText(requireContext()).apply {
+                hint = getString(R.string.party_allocation_amount_hint)
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.NUMBER_FLAG_DECIMAL
+                val value = saved[document.reference]?.amountPaise
+                if (value != null && value > 0) setText(BigDecimal.valueOf(value, 2).toPlainString())
+            }
+            val field = com.google.android.material.textfield.TextInputLayout(requireContext()).apply {
+                addView(input)
+            }
+            rows.addView(field)
+            fields += document to input
+        }
+        val scroll = ScrollView(requireContext()).apply {
+            addView(rows)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(420))
+        }
+        val editor = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.party_allocation_title)
+            .setView(scroll)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        editor.setOnShowListener {
+            editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val allocations = mutableListOf<PartyTransactionPolicy.InvoiceAllocation>()
+                for ((document, field) in fields) {
+                    val value = field.text?.toString()?.trim().orEmpty()
+                    if (value.isEmpty()) continue
+                    val paise = PartyTransactionPolicy.amountToPaise(value)?.toLong()
+                        ?: run {
+                            field.error = getString(R.string.party_allocation_invalid)
+                            return@setOnClickListener
+                        }
+                    field.error = null
+                    allocations += PartyTransactionPolicy.InvoiceAllocation(document.reference, paise)
+                }
+                if (!PartyTransactionPolicy.validAllocations(amountPaise, documents, allocations)) {
+                    rows.announceForAccessibility(getString(R.string.party_allocation_invalid))
+                    return@setOnClickListener
+                }
+                editor.dismiss()
+                onSave(allocations)
+            }
+        }
+        editor.show()
+    }
+
+    private fun formatPaise(value: Long): String =
+        IndianNumberPolicy.currencyFromPaise(value)
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun importCsv(uri: Uri) {
         MaterialAlertDialogBuilder(requireContext())

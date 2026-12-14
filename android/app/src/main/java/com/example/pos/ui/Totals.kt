@@ -22,8 +22,13 @@ private fun divRound(numerator: Long, denominator: Long): Long =
 
 private const val BPS = 10_000L
 
-fun subtotalPaise(lines: Collection<CartLine>): Int =
-    lines.sumOf { it.product.pricePaise.toLong() * it.qty }.toInt()
+fun subtotalPaise(
+    lines: Collection<CartLine>,
+    defaultPriceMode: String = "inclusive",
+    registration: String = "regular",
+    invoiceDiscountPaise: Int = 0,
+): Int = discountedLines(lines, defaultPriceMode, registration, invoiceDiscountPaise)
+    .sumOf { it.first.toLong() + it.second }.toInt()
 
 /**
  * Only a regular dealer charges GST.
@@ -53,23 +58,65 @@ fun lineTax(
     line: CartLine,
     defaultPriceMode: String,
     registration: String = "regular",
+    additionalDiscountPaise: Int = 0,
 ): Pair<Int, Int> {
     val gross = line.product.pricePaise.toLong() * line.qty
+    val discount = line.lineDiscountPaise.toLong() + additionalDiscountPaise
+    require(discount >= 0)
 
     // Not a regular dealer: no tax, and the gross IS the taxable value.
-    if (!chargesTax(registration)) return gross.toInt() to 0
+    if (!chargesTax(registration)) {
+        require(discount <= gross) { "Line discount exceeds line value" }
+        return (gross - discount).toInt() to 0
+    }
 
     val rate = line.product.gstRateBps.toLong()
     val mode = line.product.priceMode ?: defaultPriceMode
 
-    return if (mode == "exclusive") {
+    val (taxableBeforeDiscount, taxBeforeDiscount) = if (mode == "exclusive") {
         val tax = divRound(gross * rate, BPS)
         gross.toInt() to tax.toInt()
     } else {
         val taxable = divRound(gross * BPS, BPS + rate)
         taxable.toInt() to (gross - taxable).toInt()
     }
+    require(discount <= taxableBeforeDiscount.toLong()) { "Line discount exceeds taxable value" }
+    val taxable = taxableBeforeDiscount.toLong() - discount
+    val tax = if (discount == 0L) taxBeforeDiscount.toLong() else divRound(taxable * rate, BPS)
+    return taxable.toInt() to tax.toInt()
 }
+
+private fun discountedLines(
+    lines: Collection<CartLine>,
+    defaultPriceMode: String,
+    registration: String,
+    invoiceDiscountPaise: Int,
+): List<Pair<Int, Int>> {
+    require(invoiceDiscountPaise >= 0)
+    val rows = lines.toList()
+    if (rows.isEmpty()) return emptyList()
+    val taxableBeforeDiscount = rows.map { lineTax(it.copy(lineDiscountPaise = 0), defaultPriceMode, registration).first }
+    val allocations = SaleDiscountPolicy.allocateInvoiceDiscount(
+        taxableBeforeDiscount,
+        rows.map { it.lineDiscountPaise },
+        invoiceDiscountPaise,
+    )
+    return rows.mapIndexed { index, line ->
+        lineTax(line, defaultPriceMode, registration, allocations[index])
+    }
+}
+
+/** Taxable amount that can still be discounted after per-line discounts. */
+fun remainingDiscountCapacityPaise(
+    lines: Collection<CartLine>,
+    defaultPriceMode: String = "inclusive",
+    registration: String = "regular",
+): Int = lines.sumOf { line ->
+    val taxableBeforeLineDiscount = lineTax(
+        line.copy(lineDiscountPaise = 0), defaultPriceMode, registration,
+    ).first
+    (taxableBeforeLineDiscount - line.lineDiscountPaise).coerceAtLeast(0).toLong()
+}.toInt()
 
 /**
  * Invoice total: line figures summed as-is, then rounded to the nearest rupee.
@@ -83,10 +130,10 @@ fun totalPaise(
     defaultPriceMode: String = "inclusive",
     roundToRupee: Boolean = true,
     registration: String = "regular",
+    invoiceDiscountPaise: Int = 0,
 ): Int {
     var sum = 0L
-    for (line in lines) {
-        val (taxable, tax) = lineTax(line, defaultPriceMode, registration)
+    for ((taxable, tax) in discountedLines(lines, defaultPriceMode, registration, invoiceDiscountPaise)) {
         sum += taxable + tax
     }
     return if (roundToRupee) (divRound(sum, 100) * 100).toInt() else sum.toInt()
@@ -97,8 +144,9 @@ fun taxPaise(
     lines: Collection<CartLine>,
     defaultPriceMode: String = "inclusive",
     registration: String = "regular",
-): Int =
-    lines.sumOf { lineTax(it, defaultPriceMode, registration).second.toLong() }.toInt()
+    invoiceDiscountPaise: Int = 0,
+): Int = discountedLines(lines, defaultPriceMode, registration, invoiceDiscountPaise)
+    .sumOf { it.second.toLong() }.toInt()
 
 /** Paise -> Indian-formatted rupee currency for display. */
 fun formatMoney(paise: Int): String = formatMoney(paise.toLong())

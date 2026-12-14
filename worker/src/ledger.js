@@ -18,6 +18,7 @@ export const ACC = {
   BANK: '1010',
   CHEQUES_IN_HAND: '1020',
   DEBTORS: '1100',
+  SUPPLIER_ADVANCES: '1120',
   STOCK: '1200',
   INPUT_CGST: '1300',
   INPUT_SGST: '1310',
@@ -58,6 +59,8 @@ export const ACC = {
   DEPRECIATION_EXPENSE: '5200',
   FIXED_ASSET_DISPOSAL_GAIN: '4210',
   FIXED_ASSET_DISPOSAL_LOSS: '5210',
+  DISCOUNT_RECEIVED: '4220',
+  DISCOUNT_ALLOWED: '5220',
   INTEREST_EXPENSE: '5300',
   OPERATING_EXPENSES: '5400', // parent for user-named expense categories
 };
@@ -534,20 +537,40 @@ export function partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise })
  */
 const PARTY_SETTLEMENT_MODES = new Set(['cash', 'bank', 'upi', 'card', 'cheque']);
 
-export function partyReceiptPaymentVoucherLines({ kind, mode, amountPaise }) {
+export function partyReceiptPaymentVoucherLines({
+  kind, mode, amountPaise, discountPaise = 0, allocatedPaise = amountPaise,
+}) {
   if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
     throw new UnbalancedVoucher('receipt/payment amount must be a positive integer in paise');
+  }
+  if (!Number.isSafeInteger(discountPaise) || discountPaise < 0 || discountPaise >= amountPaise) {
+    throw new UnbalancedVoucher('settlement discount must be a non-negative integer smaller than the amount');
+  }
+  if (!Number.isSafeInteger(allocatedPaise) || allocatedPaise < 0 || allocatedPaise > amountPaise) {
+    throw new UnbalancedVoucher('allocated amount must be an integer from zero to the amount');
   }
   if (!PARTY_SETTLEMENT_MODES.has(mode)) {
     throw new UnbalancedVoucher(`unsupported party settlement mode: ${mode}`);
   }
+  const cashPaise = amountPaise - discountPaise;
+  const onAccountPaise = amountPaise - allocatedPaise;
   if (kind === 'receipt') {
     const settlement = receiptSettlementAccount(mode);
-    return buildVoucher([dr(settlement, amountPaise), cr(ACC.DEBTORS, amountPaise)]);
+    return buildVoucher([
+      dr(settlement, cashPaise),
+      ...(discountPaise ? [dr(ACC.DISCOUNT_ALLOWED, discountPaise)] : []),
+      ...(allocatedPaise ? [cr(ACC.DEBTORS, allocatedPaise)] : []),
+      ...(onAccountPaise ? [cr(ACC.ADVANCE_FROM_CUSTOMER, onAccountPaise)] : []),
+    ]);
   }
   if (kind === 'payment') {
     const settlement = issueSettlementAccount(mode);
-    return buildVoucher([dr(ACC.CREDITORS, amountPaise), cr(settlement, amountPaise)]);
+    return buildVoucher([
+      ...(allocatedPaise ? [dr(ACC.CREDITORS, allocatedPaise)] : []),
+      ...(onAccountPaise ? [dr(ACC.SUPPLIER_ADVANCES, onAccountPaise)] : []),
+      cr(settlement, cashPaise),
+      ...(discountPaise ? [cr(ACC.DISCOUNT_RECEIVED, discountPaise)] : []),
+    ]);
   }
   throw new UnbalancedVoucher(`unknown party transaction kind: ${kind}`);
 }

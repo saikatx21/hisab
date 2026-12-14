@@ -54,6 +54,10 @@ const migrations = [
   '0073_sale_line_display_and_discount.sql',
   '0074_sales_document_kinds.sql', '0075_manual_journal_entries.sql',
   '0076_delivery_challans.sql', '0077_party_transfers.sql',
+  '0081_party_receipt_numbering.sql',
+  '0082_party_transaction_allocations.sql',
+  '0083_party_settlement_discounts.sql',
+  '0084_supplier_advances.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -149,6 +153,235 @@ test('a customer cash receipt posts Dr Cash / Cr Debtors, trial balance net 0', 
   const v = f.sqlite.prepare("SELECT type, ref FROM vouchers").get();
   assert.equal(v.type, 'party_receipt');
   assert.equal(v.ref, 'RCPT-1');
+});
+
+test('payment settlement discounts require a full invoice allocation and post without changing invoice GST', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  await creditSale(f, id, { client_ref: 'SALE-DISCOUNT-01', business_date: '2026-04-01' });
+  const invoice = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?')
+    .get('SALE-DISCOUNT-01');
+  const invoiceTax = f.sqlite.prepare('SELECT total_paise FROM sales WHERE client_ref = ?')
+    .get('SALE-DISCOUNT-01').total_paise;
+  const disabled = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: invoice.amount_paise, discount_paise: 100,
+      client_ref: 'RCPT-DISCOUNT-DISABLED', txn_date: '2026-04-02',
+      allocations: [{ document_ref: 'SALE-DISCOUNT-01', amount_paise: invoice.amount_paise }],
+    },
+  });
+  assert.equal(disabled.status, 409, await disabled.text());
+
+  const setting = await f.call('/settings', { method: 'PUT', body: { discount_during_payment_enabled: true } });
+  assert.equal(setting.status, 200, await setting.text());
+  const shop = await (await f.call('/shop')).json();
+  assert.equal(shop.discount_during_payment_enabled, true);
+
+  const partial = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: invoice.amount_paise, discount_paise: 100,
+      client_ref: 'RCPT-DISCOUNT-PARTIAL', txn_date: '2026-04-02',
+      allocations: [{ document_ref: 'SALE-DISCOUNT-01', amount_paise: invoice.amount_paise - 100 }],
+    },
+  });
+  assert.equal(partial.status, 409, await partial.text());
+
+  const receipt = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: invoice.amount_paise, discount_paise: 100,
+      client_ref: 'RCPT-DISCOUNT-FULL', txn_date: '2026-04-02',
+      allocations: [{ document_ref: 'SALE-DISCOUNT-01', amount_paise: invoice.amount_paise }],
+    },
+  });
+  assert.equal(receipt.status, 201, await receipt.text());
+  assert.equal(acc(f.sqlite, '1000', 'debit_paise'), invoice.amount_paise - 100);
+  assert.equal(acc(f.sqlite, '5220', 'debit_paise'), 100);
+  assert.equal(acc(f.sqlite, '1100', 'credit_paise'), invoice.amount_paise);
+  assert.equal(trialNet(f.sqlite), 0);
+  assert.equal(f.sqlite.prepare('SELECT total_paise FROM sales WHERE client_ref = ?')
+    .get('SALE-DISCOUNT-01').total_paise, invoiceTax);
+  assert.equal(f.sqlite.prepare('SELECT discount_paise FROM party_transactions WHERE client_ref = ?')
+    .get('RCPT-DISCOUNT-FULL').discount_paise, 100);
+  const report = await (await f.call('/reports/party-invoice-balances?from=1970-01-01&to=2099-12-31&as_of=2099-12-31')).json();
+  assert.equal(report.invoices.find(row => row.sale_ref === 'SALE-DISCOUNT-01').outstanding_paise, 0);
+  assert.equal(report.transactions.find(row => row.client_ref === 'RCPT-DISCOUNT-FULL').discount_paise, 100);
+  const statement = await (await f.call(`/parties/${id}/ledger?as_of=2099-12-31`)).json();
+  const statementReceipt = statement.entries.find(row => row.client_ref === 'RCPT-DISCOUNT-FULL');
+  assert.equal(statementReceipt.amount_paise, invoice.amount_paise);
+  assert.equal(statementReceipt.cash_amount_paise, invoice.amount_paise - 100);
+  assert.equal(statementReceipt.discount_paise, 100);
+
+  await makeParty(f, { code: 'SUP-DISC', name: 'Supplier', party_type: 'supplier' });
+  const supplierId = partyId(f, 'SUP-DISC');
+  const purchaseResponse = await f.call('/purchases', {
+    method: 'POST', body: {
+      party_id: supplierId, supplier_name: 'Supplier', supplier_inv_no: 'DISC-SUP-1',
+      payment_mode: 'credit', business_date: '2026-04-01',
+      lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 10000 }],
+    },
+  });
+  assert.equal(purchaseResponse.status, 201, await purchaseResponse.text());
+  const purchase = f.sqlite.prepare('SELECT id, total_paise FROM purchases WHERE supplier_inv_no = ?')
+    .get('DISC-SUP-1');
+  const tdsConflict = await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: {
+      mode: 'bank', amount_paise: purchase.total_paise, discount_paise: 200,
+      tds_section_code: '194C', client_ref: 'PAY-DISCOUNT-TDS', txn_date: '2026-04-02',
+      allocations: [{ document_ref: String(purchase.id), amount_paise: purchase.total_paise }],
+    },
+  });
+  assert.equal(tdsConflict.status, 409, await tdsConflict.text());
+  const payout = await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: {
+      mode: 'bank', amount_paise: purchase.total_paise, discount_paise: 200,
+      client_ref: 'PAY-DISCOUNT-FULL', txn_date: '2026-04-02',
+      allocations: [{ document_ref: String(purchase.id), amount_paise: purchase.total_paise }],
+    },
+  });
+  assert.equal(payout.status, 201, await payout.text());
+  assert.equal(acc(f.sqlite, '2000', 'debit_paise'), purchase.total_paise);
+  assert.equal(acc(f.sqlite, '1010', 'credit_paise'), purchase.total_paise - 200);
+  assert.equal(acc(f.sqlite, '4220', 'credit_paise'), 200);
+  assert.equal(trialNet(f.sqlite), 0);
+  const paidPurchase = await (await f.call('/reports/party-invoice-balances?from=1970-01-01&to=2099-12-31&as_of=2099-12-31')).json();
+  assert.equal(paidPurchase.purchases.find(row => row.purchase_id === purchase.id).outstanding_paise, 0);
+  assert.equal(paidPurchase.transactions.find(row => row.client_ref === 'PAY-DISCOUNT-FULL').cash_amount_paise,
+    purchase.total_paise - 200);
+});
+
+test('Link Payments to Invoices gates allocations and posts customer/vendor advances separately', async t => {
+  const f = fixture(t);
+  assert.equal(f.sqlite.prepare('SELECT type FROM accounts WHERE code = ?').get('1120')?.type, 'asset');
+  assert.equal(f.sqlite.prepare('SELECT type FROM accounts WHERE code = ?').get('2010')?.type, 'liability');
+  await makeParty(f);
+  const id = partyId(f);
+  await creditSale(f, id, { client_ref: 'SALE-LINK-SETTING', business_date: '2026-04-01' });
+  const invoice = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?')
+    .get('SALE-LINK-SETTING');
+
+  assert.equal((await (await f.call('/shop')).json()).link_payments_to_invoices_enabled, true);
+  const setting = await f.call('/settings', {
+    method: 'PUT', body: { link_payments_to_invoices_enabled: false },
+  });
+  assert.equal(setting.status, 200, await setting.text());
+
+  const blockedAllocation = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: invoice.amount_paise,
+      client_ref: 'RCPT-LINK-SETTING-BLOCKED', txn_date: '2026-04-02',
+      allocations: [{ document_ref: 'SALE-LINK-SETTING', amount_paise: invoice.amount_paise }],
+    },
+  });
+  assert.equal(blockedAllocation.status, 409, await blockedAllocation.text());
+
+  const onAccount = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: 100, client_ref: 'RCPT-LINK-SETTING-ONACCOUNT',
+      txn_date: '2026-04-02', allocations: [],
+    },
+  });
+  assert.equal(onAccount.status, 201, await onAccount.text());
+  assert.equal(f.sqlite.prepare(`SELECT COUNT(*) AS n FROM party_transaction_allocations
+    WHERE company_id = ? AND client_ref = ?`)
+    .get('default', 'RCPT-LINK-SETTING-ONACCOUNT').n, 0);
+  assert.equal(f.sqlite.prepare('SELECT allocation_mode FROM party_transactions WHERE client_ref = ?')
+    .get('RCPT-LINK-SETTING-ONACCOUNT').allocation_mode, 'manual');
+
+  const customerLines = f.sqlite.prepare(`
+    SELECT vl.account_code, vl.debit_paise, vl.credit_paise
+      FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+     WHERE v.company_id = ? AND v.ref = ? ORDER BY vl.id
+  `).all('default', 'RCPT-LINK-SETTING-ONACCOUNT');
+  assert.deepEqual(customerLines.map(row => [row.account_code, row.debit_paise, row.credit_paise]), [
+    ['1000', 100, 0], ['2010', 0, 100],
+  ]);
+
+  await makeParty(f, { code: 'SUP-ONACCOUNT', name: 'Supplier', party_type: 'supplier' });
+  const supplierId = partyId(f, 'SUP-ONACCOUNT');
+  const purchase = await f.call('/purchases', {
+    method: 'POST', body: {
+      party_id: supplierId, supplier_name: 'Supplier', supplier_inv_no: 'SUP-ONACCOUNT-1',
+      payment_mode: 'credit', business_date: '2026-04-01',
+      lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 10000 }],
+    },
+  });
+  assert.equal(purchase.status, 201, await purchase.text());
+  const payout = await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: {
+      mode: 'bank', amount_paise: 100, client_ref: 'PAY-LINK-SETTING-ONACCOUNT',
+      txn_date: '2026-04-02', allocations: [],
+    },
+  });
+  assert.equal(payout.status, 201, await payout.text());
+  const supplierLines = f.sqlite.prepare(`
+    SELECT vl.account_code, vl.debit_paise, vl.credit_paise
+      FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+     WHERE v.company_id = ? AND v.ref = ? ORDER BY vl.id
+  `).all('default', 'PAY-LINK-SETTING-ONACCOUNT');
+  assert.deepEqual(supplierLines.map(row => [row.account_code, row.debit_paise, row.credit_paise]), [
+    ['1120', 100, 0], ['1010', 0, 100],
+  ]);
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('Payment-In numbers use the company prefix and FY counter and remain idempotent', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const configured = await f.call('/settings', {
+    method: 'PUT', body: { payment_in_series: 'RCV' },
+  });
+  assert.equal(configured.status, 200, await configured.text());
+  const invalid = await f.call('/settings', {
+    method: 'PUT', body: { payment_in_series: 'not valid' },
+  });
+  assert.equal(invalid.status, 400);
+  const body = { mode: 'cash', amount_paise: 500, client_ref: 'numbered-1', txn_date: '2026-04-10' };
+  const first = await f.call(`/parties/${id}/receipts`, { method: 'POST', body });
+  const firstJson = await first.json();
+  assert.equal(first.status, 201);
+  assert.equal(firstJson.payment_in_no, 'RCV/26-27/0001');
+  assert.equal(f.sqlite.prepare('SELECT payment_in_no FROM party_transactions WHERE client_ref = ?').get(body.client_ref).payment_in_no,
+    'RCV/26-27/0001');
+  assert.equal(trialNet(f.sqlite), 0, 'adding a document number leaves the posted voucher balanced');
+
+  const duplicate = await f.call(`/parties/${id}/receipts`, { method: 'POST', body });
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json()).payment_in_no, 'RCV/26-27/0001');
+
+  const next = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { ...body, client_ref: 'numbered-2' },
+  });
+  assert.equal(next.status, 201);
+  assert.equal((await next.json()).payment_in_no, 'RCV/26-27/0002');
+
+  const report = await f.call('/reports/party-invoice-balances?from=2026-04-01&to=2026-04-30&as_of=2026-04-30');
+  assert.equal(report.status, 200);
+  const reportBody = await report.json();
+  assert.equal(reportBody.transactions.find(row => row.client_ref === 'numbered-1')?.payment_in_no,
+    'RCV/26-27/0001');
+  const ledger = await f.call(`/parties/${id}/ledger?as_of=2026-04-30`);
+  assert.equal(ledger.status, 200);
+  assert.equal((await ledger.json()).entries.find(row => row.client_ref === 'numbered-1')?.payment_in_no,
+    'RCV/26-27/0001');
+
+  f.env.COMPANY_ID = 'other-company';
+  await makeParty(f, { code: 'OTHER', name: 'Other tenant' });
+  const otherId = f.sqlite.prepare("SELECT id FROM parties WHERE code = 'OTHER' AND company_id = 'other-company'").get().id;
+  const otherReceipt = await f.call(`/parties/${otherId}/receipts`, {
+    method: 'POST', body: { ...body, client_ref: 'other-company-receipt' },
+  });
+  assert.equal(otherReceipt.status, 201);
+  assert.equal((await otherReceipt.json()).payment_in_no, 'RCV/26-27/0001');
+
+  f.env.COMPANY_ID = 'default';
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const payment = await f.call(`/parties/${partyId(f, 'SUP')}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: 500, client_ref: 'payment-no-series', txn_date: '2026-04-10' },
+  });
+  assert.equal(payment.status, 201);
+  assert.equal((await payment.json()).payment_in_no, undefined);
 });
 
 test('a supplier bank payment posts Dr Creditors / Cr Bank', async t => {
@@ -585,6 +818,98 @@ test('party invoice balance report exposes FIFO-used payins and completed payout
   ], JSON.stringify(result));
   assert.ok(result.purchases.every(row => row.purchase_id !== remotePurchase.lastInsertRowid), 'purchase balances must stay company-scoped');
   assert.deepEqual(result.transactions.map(row => row.transaction_date), ['2026-04-12', '2026-04-13', '2026-04-14', '2026-04-15']);
+});
+
+test('receipts and payouts preserve editable invoice allocations and unapplied amounts', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  await makeParty(f, { code: 'SUP', name: 'Supplier', party_type: 'supplier' });
+  const customerId = partyId(f);
+  const supplierId = partyId(f, 'SUP');
+  await creditSale(f, customerId, { client_ref: 'SALE-ALLOC-OLD01', business_date: '2026-04-01' });
+  await creditSale(f, customerId, { client_ref: 'SALE-ALLOC-NEW01', business_date: '2026-04-02' });
+  const oldInvoice = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-ALLOC-OLD01');
+  const newInvoice = f.sqlite.prepare('SELECT amount_paise FROM party_invoices WHERE sale_ref = ?').get('SALE-ALLOC-NEW01');
+  const receiptAmount = 500;
+  const receipt = await f.call(`/parties/${customerId}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: receiptAmount, client_ref: 'RCPT-MANUAL-ALLOC', txn_date: '2026-04-10',
+      allocations: [{ document_ref: 'SALE-ALLOC-NEW01', amount_paise: 300 }],
+    },
+  });
+  assert.equal(receipt.status, 201, await receipt.text());
+
+  const purchaseResponse = await f.call('/purchases', {
+    method: 'POST', body: {
+      party_id: supplierId, supplier_name: 'Supplier', supplier_inv_no: 'ALLOC-SUP-1',
+      payment_mode: 'credit', business_date: '2026-04-03',
+      lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 10000 }],
+    },
+  });
+  assert.equal(purchaseResponse.status, 201, await purchaseResponse.text());
+  const purchase = f.sqlite.prepare('SELECT id, total_paise FROM purchases WHERE supplier_inv_no = ?').get('ALLOC-SUP-1');
+  const payout = await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: {
+      mode: 'bank', amount_paise: 700, client_ref: 'PAY-MANUAL-ALLOC', txn_date: '2026-04-11',
+      allocations: [{ document_ref: String(purchase.id), amount_paise: 400 }],
+    },
+  });
+  assert.equal(payout.status, 201, await payout.text());
+
+  const report = await f.call('/reports/party-invoice-balances?from=1970-01-01&to=2099-12-31&as_of=2099-12-31');
+  assert.equal(report.status, 200, await report.clone().text());
+  const result = await report.json();
+  const invoiceRows = Object.fromEntries(result.invoices.map(row => [row.sale_ref, row]));
+  assert.equal(invoiceRows['SALE-ALLOC-OLD01'].outstanding_paise, oldInvoice.amount_paise);
+  assert.equal(invoiceRows['SALE-ALLOC-NEW01'].outstanding_paise, newInvoice.amount_paise - 300);
+  const receiptRow = result.transactions.find(row => row.client_ref === 'RCPT-MANUAL-ALLOC');
+  assert.equal(receiptRow.used_paise, 300);
+  assert.equal(receiptRow.unused_paise, 200);
+  assert.equal(receiptRow.allocation_mode, 'manual');
+  assert.deepEqual(receiptRow.allocations, [{
+    document_kind: 'sale_invoice', document_ref: 'SALE-ALLOC-NEW01', amount_paise: 300,
+  }]);
+  const purchaseRow = result.purchases.find(row => row.purchase_id === purchase.id);
+  assert.equal(purchaseRow.outstanding_paise, purchase.total_paise - 400);
+  const payoutRow = result.transactions.find(row => row.client_ref === 'PAY-MANUAL-ALLOC');
+  assert.equal(payoutRow.used_paise, 400);
+  assert.equal(payoutRow.unused_paise, 300);
+  assert.deepEqual(payoutRow.allocations, [{
+    document_kind: 'purchase_invoice', document_ref: String(purchase.id), amount_paise: 400,
+  }]);
+  assert.equal(trialNet(f.sqlite), 0);
+
+  const duplicateWithChangedAllocation = await f.call(`/parties/${customerId}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: receiptAmount, client_ref: 'RCPT-MANUAL-ALLOC', txn_date: '2026-04-10',
+      allocations: [{ document_ref: 'SALE-ALLOC-OLD01', amount_paise: 300 }],
+    },
+  });
+  assert.equal(duplicateWithChangedAllocation.status, 409);
+  const foreignAllocation = await f.call(`/parties/${customerId}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: 100, client_ref: 'RCPT-FOREIGN-ALLOC', txn_date: '2026-04-10',
+      allocations: [{ document_ref: 'SALE-FOREIGN-001', amount_paise: 100 }],
+    },
+  });
+  assert.equal(foreignAllocation.status, 409);
+  const onAccount = await f.call(`/parties/${customerId}/receipts`, {
+    method: 'POST', body: {
+      mode: 'cash', amount_paise: 123, client_ref: 'RCPT-ON-ACCOUNT', txn_date: '2026-04-10', allocations: [],
+    },
+  });
+  assert.equal(onAccount.status, 201, await onAccount.text());
+  const onAccountReport = await (await f.call(
+    '/reports/party-invoice-balances?from=1970-01-01&to=2099-12-31&as_of=2099-12-31',
+  )).json();
+  const onAccountRow = onAccountReport.transactions.find(row => row.client_ref === 'RCPT-ON-ACCOUNT');
+  assert.equal(onAccountRow.allocation_mode, 'manual');
+  assert.deepEqual(onAccountRow.allocations, []);
+  assert.equal(onAccountRow.used_paise, 0);
+  assert.equal(onAccountRow.unused_paise, 123);
+  assert.throws(() => f.sqlite.prepare(`UPDATE party_transaction_allocations
+    SET amount_paise = 250 WHERE company_id = 'default' AND client_ref = 'RCPT-MANUAL-ALLOC'`).run(),
+  /immutable/);
 });
 
 test('an unpaid old invoice ages into 90_plus', async t => {

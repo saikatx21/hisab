@@ -90,6 +90,20 @@ test('asset disposal posts carrying value and gain/loss, closes asset, and exact
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'fixed_asset.dispose'").get().n, 1);
 });
 
+test('fixed-asset sale uses the configured company prefix and keeps its FY sequence on retry', async t => {
+  const f = fixture(t); seed(f);
+  const settings = await f.call('/settings', { method: 'PUT', body: { sale_asset_series: 'SFA' } });
+  assert.equal(settings.status, 200);
+  const body = disposal({ client_ref: 'asset-disposal-prefixed' });
+  const response = await f.call('/fixed-assets/asset-a/dispose', { method: 'POST', body });
+  assert.equal(response.status, 201);
+  const created = await response.json();
+  assert.equal(created.disposal_number, 'SFA/26-27/000001');
+  const retry = await f.call('/fixed-assets/asset-a/dispose', { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).disposal_number, created.disposal_number);
+});
+
 test('credit disposal records customer receivable and accountant-confirmed Section 18(6) extra tax', async t => {
   const f = fixture(t); seed(f);
   const response = await f.call('/fixed-assets/asset-a/dispose', { method: 'POST', body: disposal({

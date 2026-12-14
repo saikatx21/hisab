@@ -479,6 +479,48 @@ test('a customer cash receipt debits Cash and credits Debtors', () => {
   assert.equal(db.get('SELECT SUM(credit_paise) c FROM voucher_lines WHERE account_code = ?', ACC.DEBTORS).c, 50000);
 });
 
+test('settlement discounts balance to separate income and expense accounts', () => {
+  const receipt = partyReceiptPaymentVoucherLines({
+    kind: 'receipt', mode: 'cheque', amountPaise: 10000, discountPaise: 500,
+  });
+  assert.deepEqual(receipt.lines.map(line => [line.account, line.debit, line.credit]), [
+    [ACC.CHEQUES_IN_HAND, 9500, 0],
+    [ACC.DISCOUNT_ALLOWED, 500, 0],
+    [ACC.DEBTORS, 0, 10000],
+  ]);
+  const payment = partyReceiptPaymentVoucherLines({
+    kind: 'payment', mode: 'bank', amountPaise: 10000, discountPaise: 500,
+  });
+  assert.deepEqual(payment.lines.map(line => [line.account, line.debit, line.credit]), [
+    [ACC.CREDITORS, 10000, 0],
+    [ACC.BANK, 0, 9500],
+    [ACC.DISCOUNT_RECEIVED, 0, 500],
+  ]);
+  assert.throws(() => partyReceiptPaymentVoucherLines({
+    kind: 'receipt', mode: 'cash', amountPaise: 100, discountPaise: 100,
+  }), UnbalancedVoucher);
+});
+
+test('unallocated party receipts and payouts use advance asset and liability accounts', () => {
+  const receipt = partyReceiptPaymentVoucherLines({
+    kind: 'receipt', mode: 'cash', amountPaise: 1000, allocatedPaise: 600,
+  });
+  assert.deepEqual(receipt.lines.map(line => [line.account, line.debit, line.credit]), [
+    [ACC.CASH, 1000, 0],
+    [ACC.DEBTORS, 0, 600],
+    [ACC.ADVANCE_FROM_CUSTOMER, 0, 400],
+  ]);
+
+  const payout = partyReceiptPaymentVoucherLines({
+    kind: 'payment', mode: 'bank', amountPaise: 1000, allocatedPaise: 600,
+  });
+  assert.deepEqual(payout.lines.map(line => [line.account, line.debit, line.credit]), [
+    [ACC.CREDITORS, 600, 0],
+    [ACC.SUPPLIER_ADVANCES, 400, 0],
+    [ACC.BANK, 0, 1000],
+  ]);
+});
+
 test('a customer bank/upi/card receipt lands in Bank', () => {
   for (const mode of ['bank', 'upi', 'card']) {
     const v = partyReceiptPaymentVoucherLines({ kind: 'receipt', mode, amountPaise: 1200 });

@@ -83,6 +83,26 @@ test('invalid invoice series are rejected before any database access', async () 
   }
 });
 
+test('invalid credit note series are rejected before any database access', async () => {
+  for (const credit_note_series of ['TOOLONG', 'A B', 'A@B', '', 'ABCDEF']) {
+    await assertSettingsRejectedWithoutDatabase(
+      { credit_note_series, legal_name: 'must not persist' },
+      'credit_note_series must be 1-5 characters of letters, digits, - or /',
+    );
+  }
+});
+
+test('invalid non-posting document series are rejected before any database access', async () => {
+  for (const key of ['sale_order_series', 'purchase_order_series', 'estimate_series', 'proforma_invoice_series', 'delivery_challan_series', 'sale_asset_series']) {
+    for (const value of ['TOOLONG', 'A B', 'A@B', '', 'ABCDEF']) {
+      await assertSettingsRejectedWithoutDatabase(
+        { [key]: value, legal_name: 'must not persist' },
+        `${key} must be 1-5 characters of letters, digits, - or /`,
+      );
+    }
+  }
+});
+
 test('an empty settings update is rejected before any database access', async () => {
   await assertSettingsRejectedWithoutDatabase({}, 'no settings given');
 });

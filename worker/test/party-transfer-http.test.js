@@ -18,6 +18,9 @@ const migrations = [
   '0053_company_purge_immutable_guard.sql', '0064_business_orders.sql',
   '0074_sales_document_kinds.sql', '0075_manual_journal_entries.sql',
   '0077_party_transfers.sql',
+  '0081_party_receipt_numbering.sql',
+  '0082_party_transaction_allocations.sql',
+  '0083_party_settlement_discounts.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'company-a') {

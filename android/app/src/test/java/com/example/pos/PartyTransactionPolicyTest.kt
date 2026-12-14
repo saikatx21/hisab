@@ -2,6 +2,7 @@ package com.example.pos
 
 import com.example.pos.party.PartyTransactionPolicy
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -99,5 +100,77 @@ class PartyTransactionPolicyTest {
         assertEquals("₹ 0.01", PartyTransactionPolicy.formatPaise(1))
         assertEquals("₹ 125.05", PartyTransactionPolicy.formatPaise(12505))
         assertEquals("-₹ 5.00", PartyTransactionPolicy.formatPaise(-500))
+    }
+
+    @Test fun `FIFO proposal sorts oldest first and leaves excess on account`() {
+        val documents = listOf(
+            PartyTransactionPolicy.OpenDocument("new", "2026-04-02", 250),
+            PartyTransactionPolicy.OpenDocument("old", "2026-04-01", 100),
+        )
+        assertEquals(
+            listOf(
+                PartyTransactionPolicy.InvoiceAllocation("old", 100),
+                PartyTransactionPolicy.InvoiceAllocation("new", 150),
+            ),
+            PartyTransactionPolicy.fifoProposal(250, documents),
+        )
+    }
+
+    @Test fun `manual allocation validation rejects overpayment and unknown documents`() {
+        val documents = listOf(PartyTransactionPolicy.OpenDocument("INV-1", "2026-04-01", 300))
+        assertTrue(PartyTransactionPolicy.validAllocations(
+            500, documents, listOf(PartyTransactionPolicy.InvoiceAllocation("INV-1", 250)),
+        ))
+        assertFalse(PartyTransactionPolicy.validAllocations(
+            500, documents, listOf(PartyTransactionPolicy.InvoiceAllocation("INV-1", 301)),
+        ))
+        assertFalse(PartyTransactionPolicy.validAllocations(
+            500, documents, listOf(PartyTransactionPolicy.InvoiceAllocation("OTHER", 100)),
+        ))
+    }
+
+    @Test fun `request body includes confirmed allocations and preserves on-account remainder`() {
+        val body = PartyTransactionPolicy.requestBody(
+            PartyTransactionPolicy.Kind.RECEIPT,
+            PartyTransactionPolicy.Mode.BANK,
+            500,
+            "2026-10-22",
+            "fixed-ref",
+            "Partly applied",
+            allocations = listOf(PartyTransactionPolicy.InvoiceAllocation("INV-1", 300)),
+        )
+        assertTrue(body.contains("\"allocations\":[{\"document_ref\":\"INV-1\",\"amount_paise\":300}]"))
+    }
+
+    @Test fun `settlement discount is sent and requires full allocated invoices`() {
+        val documents = listOf(
+            PartyTransactionPolicy.OpenDocument("INV-1", "2026-04-01", 300),
+            PartyTransactionPolicy.OpenDocument("INV-2", "2026-04-02", 200),
+        )
+        val full = listOf(
+            PartyTransactionPolicy.InvoiceAllocation("INV-1", 300),
+            PartyTransactionPolicy.InvoiceAllocation("INV-2", 200),
+        )
+        assertTrue(PartyTransactionPolicy.validFullSettlement(500, documents, full))
+        assertFalse(PartyTransactionPolicy.validFullSettlement(
+            500, documents, listOf(PartyTransactionPolicy.InvoiceAllocation("INV-1", 300)),
+        ))
+        assertFalse(PartyTransactionPolicy.validFullSettlement(
+            500, documents, listOf(
+                PartyTransactionPolicy.InvoiceAllocation("INV-1", 299),
+                PartyTransactionPolicy.InvoiceAllocation("INV-2", 201),
+            ),
+        ))
+        val body = PartyTransactionPolicy.requestBody(
+            PartyTransactionPolicy.Kind.RECEIPT,
+            PartyTransactionPolicy.Mode.BANK,
+            500,
+            "2026-10-22",
+            "discount-ref",
+            "Settled with discount",
+            allocations = full,
+            discountPaise = 25,
+        )
+        assertTrue(body.contains("\"discount_paise\":25"))
     }
 }

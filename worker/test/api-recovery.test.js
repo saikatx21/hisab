@@ -122,6 +122,7 @@ test('till credentials cannot reach books, settings, purchases, refunds or inven
   const routes = [
     ['GET', '/sales'], ['GET', '/settings'], ['PUT', '/settings'],
     ['GET', '/reports/stock'], ['GET', '/reports/trial-balance'],
+    ['POST', '/reports/sale-profit-preview'],
     ['GET', '/reports/profit-loss'], ['GET', '/reports/sales-register'], ['GET', '/reports/bill-wise-profit'],
     ['GET', '/reports/gst-rate-summary'],
     ['GET', '/reports/sales-trend'],
@@ -136,6 +137,53 @@ test('till credentials cannot reach books, settings, purchases, refunds or inven
     assert.deepEqual(await response.json(), { error: 'unauthorized' });
   }
   assert.deepEqual(f.queries, [], 'denied requests must not access the database');
+});
+
+test('sale profit preview is company-scoped, admin-only, read-only and FIFO-priced', async t => {
+  const f = fixture(t);
+  const denied = await f.call('/reports/sale-profit-preview', {
+    token: TOKEN, method: 'POST', body: { lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 1000 }] },
+  });
+  assert.equal(denied.status, 401);
+
+  const disabled = await f.call('/reports/sale-profit-preview', {
+    token: ADMIN, method: 'POST', body: { lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 1000 }] },
+  });
+  assert.equal(disabled.status, 409);
+  const enabled = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { show_profit_while_selling: true },
+  });
+  assert.equal(enabled.status, 200, await enabled.text());
+
+  f.sqlite.prepare(`INSERT INTO products (id, name, price, stock, category, company_id, kind, is_active)
+    SELECT 'remote-espresso', name, price, stock, category, 'other-company', kind, is_active
+      FROM products WHERE id = 'espresso' AND company_id = 'default'`).run();
+  const foreign = await f.call('/reports/sale-profit-preview', {
+    token: ADMIN, method: 'POST', body: { lines: [{ product_id: 'remote-espresso', qty: 1, taxable_paise: 1000 }] },
+  });
+  assert.equal(foreign.status, 404);
+
+  const stockBefore = f.sqlite.prepare(`SELECT SUM(qty_remaining_milli) AS qty_milli,
+    SUM(cost_remaining_paise) AS cost_paise FROM stock_lots WHERE company_id = 'default' AND product_id = 'espresso'`).get();
+  const vouchersBefore = f.sqlite.prepare(`SELECT COUNT(*) AS count FROM vouchers WHERE company_id = 'default'`).get().count;
+  const response = await f.call('/reports/sale-profit-preview', {
+    token: ADMIN, method: 'POST', body: { lines: [{ product_id: 'espresso', qty: 1, taxable_paise: 1000 }] },
+  });
+  assert.equal(response.status, 200, await response.clone().text());
+  const preview = await response.json();
+  assert.equal(preview.goods_revenue_paise, 1000);
+  assert.ok(Number.isSafeInteger(preview.fifo_cost_paise) && preview.fifo_cost_paise >= 0);
+  assert.equal(preview.estimated_goods_gross_profit_paise, 1000 - preview.fifo_cost_paise);
+  assert.equal(preview.excluded_service_lines, 0);
+  assert.equal(preview.estimate_only, true);
+  assert.deepEqual(f.sqlite.prepare(`SELECT SUM(qty_remaining_milli) AS qty_milli,
+    SUM(cost_remaining_paise) AS cost_paise FROM stock_lots WHERE company_id = 'default' AND product_id = 'espresso'`).get(), stockBefore);
+  assert.equal(f.sqlite.prepare(`SELECT COUNT(*) AS count FROM vouchers WHERE company_id = 'default'`).get().count, vouchersBefore);
+
+  const malformed = await f.call('/reports/sale-profit-preview', {
+    token: ADMIN, method: 'POST', body: { lines: [{ product_id: 'espresso', qty: -1, taxable_paise: 1000 }] },
+  });
+  assert.equal(malformed.status, 400);
 });
 
 test('till can create and reprint a sale by reference without sales-history access', async t => {
@@ -343,12 +391,15 @@ test('legacy settings update succeeds without activating the draft audit schema'
       payment_terms_enabled: true, customer_po_details_enabled: true,
       additional_details_enabled: true, transportation_details_enabled: true,
       eway_bill_number_enabled: true, print_place_of_supply_enabled: false,
+      transaction_discount_enabled: true,
+      credit_note_series: 'CRN',
     },
   });
   assert.equal(response.status, 200);
   const settings = await response.json();
   assert.equal(settings.price_mode, 'exclusive');
   assert.equal(settings.round_off_enabled, '0');
+  assert.equal(settings.credit_note_series, 'CRN');
   assert.equal(settings.display_purchase_price, '0');
   assert.equal(settings.barcode_scanning_enabled, '0');
   assert.equal(settings.print_time_on_invoices, '0');
@@ -370,6 +421,19 @@ test('legacy settings update succeeds without activating the draft audit schema'
   assert.equal(shop.transportation_details_enabled, true);
   assert.equal(shop.eway_bill_number_enabled, true);
   assert.equal(shop.print_place_of_supply_enabled, false);
+  assert.equal(shop.transaction_discount_enabled, true);
+  assert.equal((await f.call('/settings', { token: ADMIN })).status, 200);
+  assert.equal(shop.count_label, 'Pcs/Pack');
+  const countLabel = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { count_label: 'Box' },
+  });
+  assert.equal(countLabel.status, 200);
+  assert.equal((await countLabel.json()).count_label, 'Box');
+  assert.equal((await (await f.call('/shop', { token: ADMIN })).json()).count_label, 'Box');
+  const invalidCountLabel = await f.call('/settings', {
+    token: ADMIN, method: 'PUT', body: { count_label: ' '.repeat(31) },
+  });
+  assert.equal(invalidCountLabel.status, 400);
   const invalid = await f.call('/settings', {
     token: ADMIN, method: 'PUT', body: { barcode_scanning_enabled: 'disabled' },
   });
@@ -390,13 +454,27 @@ test('transaction display settings remain isolated between companies', async t =
   const f = fixture(t);
   f.env.COMPANY_ID = 'shop-a';
   assert.equal((await f.call('/settings', {
-    token: ADMIN, method: 'PUT', body: { display_purchase_price: false },
+    token: ADMIN, method: 'PUT', body: {
+      display_purchase_price: false, count_label: 'Box', transaction_discount_enabled: true,
+      show_profit_while_selling: true, link_payments_to_invoices_enabled: false,
+      credit_note_series: 'CRN',
+    },
   })).status, 200);
   const a = await (await f.call('/shop', { token: ADMIN })).json();
   assert.equal(a.display_purchase_price, false);
+  assert.equal(a.count_label, 'Box');
+  assert.equal(a.transaction_discount_enabled, true);
+  assert.equal(a.show_profit_while_selling, true);
+  assert.equal(a.link_payments_to_invoices_enabled, false);
+  assert.equal((await (await f.call('/settings', { token: ADMIN })).json()).credit_note_series, 'CRN');
   f.env.COMPANY_ID = 'shop-b';
   const b = await (await f.call('/shop', { token: ADMIN })).json();
   assert.equal(b.display_purchase_price, true);
+  assert.equal(b.count_label, 'Pcs/Pack');
+  assert.equal(b.transaction_discount_enabled, false);
+  assert.equal(b.show_profit_while_selling, false);
+  assert.equal(b.link_payments_to_invoices_enabled, true);
+  assert.equal((await (await f.call('/settings', { token: ADMIN })).json()).credit_note_series, 'CN');
   assert.equal(b.cash_sale_default, true);
   assert.equal(b.invoice_preview_enabled, false);
 });

@@ -34,6 +34,7 @@ import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.databinding.DialogLoginBinding
 import com.example.pos.databinding.DialogCompanyCreateBinding
+import com.example.pos.databinding.DialogInvoiceNumberingBinding
 import com.example.pos.databinding.DialogPartyAccessBinding
 import com.example.pos.databinding.DialogUpiSettingsBinding
 import com.example.pos.databinding.FragmentPageBinding
@@ -3793,7 +3794,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     "proforma_invoice" -> getString(R.string.home_add_transaction_proforma)
                     else -> getString(if (order.orderType == "purchase") R.string.order_purchase else R.string.order_sale)
                 }
-                "${displayName(order.clientRef)} · ${masterRecordName(order.partyName)} · $kindLabel · ${IndianNumberPolicy.currencyFromPaise(order.subtotalPaise)} · ${displayName(order.status)}"
+                val number = order.documentNumber?.let { "${getString(R.string.order_document_number)}: ${displayName(it)}" }
+                    ?: displayName(order.clientRef)
+                "$number · ${masterRecordName(order.partyName)} · $kindLabel · ${IndianNumberPolicy.currencyFromPaise(order.subtotalPaise)} · ${displayName(order.status)}"
             }.toTypedArray()
             val builder = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.order_register_title)
@@ -3811,6 +3814,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         sessionId: String?,
     ) {
         val details = buildString {
+            order.documentNumber?.let {
+                append(getString(R.string.order_document_number))
+                append(": ")
+                append(displayName(it))
+                append("\n")
+            }
             append(getString(R.string.order_date))
             append(": ")
             append(order.orderDate)
@@ -6537,6 +6546,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             valueViews["billing_name"]?.text = current?.printPartyNameOnInvoices?.let { if (it) "On" else "Off" } ?: "—"
             valueViews["transaction_time"]?.text = current?.addTimeOnTransactions?.let { if (it) "On" else "Off" } ?: "—"
             valueViews["last_prices"]?.text = current?.showLastFiveSalePrices?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["count_label"]?.text = current?.countLabel ?: "—"
+            valueViews["transaction_discount"]?.text = current?.transactionDiscountEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["discount_during_payment"]?.text = current?.discountDuringPaymentEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["link_payments"]?.text = current?.linkPaymentsToInvoicesEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["show_profit"]?.text = current?.showProfitWhileSelling?.let { if (it) "On · Admin only" else "Off" } ?: "—"
             valueViews["share_format"]?.text = when (current?.shareTransactionAs) { "text" -> "Text"; "html" -> "HTML"; else -> "—" }
             valueViews["customer_po"]?.text = current?.customerPoDetailsEnabled?.let { if (it) "On" else "Off" } ?: "—"
             valueViews["payment_terms"]?.text = current?.paymentTermsEnabled?.let { if (it) "On" else "Off" } ?: "—"
@@ -6548,7 +6562,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val option = row.tag as? TransactionSettingsCatalog.Option
                 val behavior = option?.behavior
                 val available = PosApi.isAdmin && option?.statusLabel == null && when (behavior) {
-                    TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> true
+                    TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING,
+                    TransactionSettingsCatalog.Behavior.CREDIT_NOTE_NUMBERING -> true
                     TransactionSettingsCatalog.Behavior.PRICE_MODE,
                     TransactionSettingsCatalog.Behavior.ROUND_OFF,
                     TransactionSettingsCatalog.Behavior.PURCHASE_PRICE,
@@ -6568,6 +6583,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS,
                     TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY,
                     TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> shop != null
+                    TransactionSettingsCatalog.Behavior.COUNT_DISPLAY -> shop != null
+                    TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT -> shop != null
+                    TransactionSettingsCatalog.Behavior.DISCOUNT_DURING_PAYMENT -> shop != null
+                    TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES -> shop != null
+                    TransactionSettingsCatalog.Behavior.SHOW_PROFIT -> shop != null
                     TransactionSettingsCatalog.Behavior.UNAVAILABLE, null -> false
                 }
                 row.isEnabled = available
@@ -6604,7 +6624,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     setTextAppearance(R.style.TextAppearance_Hisab_Label)
                 })
                 val detail = when (option.behavior) {
-                    TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> "Configure document number series"
+                    TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> "Set the sale and service invoice prefixes"
+                    TransactionSettingsCatalog.Behavior.CREDIT_NOTE_NUMBERING -> "Set the credit note prefix; the financial-year counter remains gap-free"
+                    TransactionSettingsCatalog.Behavior.ORDER_NUMBERING -> "Set the ${option.title.lowercase()} prefix; numbering is company-specific and follows the financial year"
+                    TransactionSettingsCatalog.Behavior.ESTIMATE_NUMBERING -> "Set the estimate prefix; numbering is company-specific and follows the financial year"
+                    TransactionSettingsCatalog.Behavior.PROFORMA_NUMBERING -> "Set the proforma invoice prefix; numbering is company-specific and follows the financial year"
+                    TransactionSettingsCatalog.Behavior.DELIVERY_CHALLAN_NUMBERING -> "Set the delivery challan prefix; its existing financial-year counter remains gap-free"
+                    TransactionSettingsCatalog.Behavior.PAYMENT_IN_NUMBERING -> "Set the Payment-In prefix; receipt numbers use a separate company and financial-year counter"
+                    TransactionSettingsCatalog.Behavior.SALE_ASSET_NUMBERING -> "Set the fixed-asset sale prefix; the existing financial-year counter remains gap-free"
                     TransactionSettingsCatalog.Behavior.PRICE_MODE -> "Choose whether item rates include GST"
                     TransactionSettingsCatalog.Behavior.ROUND_OFF -> "Use the company round-off setting on sale totals"
                     TransactionSettingsCatalog.Behavior.PURCHASE_PRICE -> "Show or hide purchase price in the catalogue"
@@ -6624,6 +6651,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS -> "Capture optional transportation notes"
                     TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY -> "Print the saved place of supply; tax is still calculated from the existing GST rules"
                     TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> "Capture and print an externally issued e-way bill number"
+                    TransactionSettingsCatalog.Behavior.COUNT_DISPLAY -> "Set an optional per-line count label; entered counts print on the invoice and never change stock"
+                    TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT -> "Enable a pre-supply invoice discount in POS; the Worker allocates it over taxable item lines before recalculating GST"
+                    TransactionSettingsCatalog.Behavior.SHOW_PROFIT -> "Show a read-only FIFO gross-profit estimate to admins during sale entry; service costs are excluded"
+                    TransactionSettingsCatalog.Behavior.DISCOUNT_DURING_PAYMENT -> "Allow full-invoice settlement discounts; the original invoice GST stays unchanged"
+                    TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES -> "Propose FIFO invoice links, allow edits, and keep unallocated value on-account"
                     TransactionSettingsCatalog.Behavior.UNAVAILABLE -> option.statusDescription
                         ?: TransactionSettingsCatalog.unavailableReason(option.title)
                 }
@@ -6636,7 +6668,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 row.addView(textColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
                 val value = TextView(requireContext()).apply {
                     text = option.statusLabel ?: when (option.behavior) {
-                        TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> "Open"
+                        TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING,
+                        TransactionSettingsCatalog.Behavior.CREDIT_NOTE_NUMBERING,
+                        TransactionSettingsCatalog.Behavior.ORDER_NUMBERING,
+                        TransactionSettingsCatalog.Behavior.ESTIMATE_NUMBERING,
+                        TransactionSettingsCatalog.Behavior.PROFORMA_NUMBERING -> "Open"
+                        TransactionSettingsCatalog.Behavior.DELIVERY_CHALLAN_NUMBERING -> "Open"
+                        TransactionSettingsCatalog.Behavior.SALE_ASSET_NUMBERING -> "Open"
                         TransactionSettingsCatalog.Behavior.PRICE_MODE,
                         TransactionSettingsCatalog.Behavior.ROUND_OFF,
                         TransactionSettingsCatalog.Behavior.PURCHASE_PRICE,
@@ -6656,6 +6694,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS,
                         TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY,
                         TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> "Loading"
+                        TransactionSettingsCatalog.Behavior.COUNT_DISPLAY -> "Loading"
+                        TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT -> "Loading"
+                        TransactionSettingsCatalog.Behavior.DISCOUNT_DURING_PAYMENT -> "Loading"
+                        TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES -> "Loading"
+                        TransactionSettingsCatalog.Behavior.SHOW_PROFIT -> "Loading"
                         TransactionSettingsCatalog.Behavior.UNAVAILABLE -> "Soon"
                     }
                     setTextAppearance(R.style.TextAppearance_Hisab_Label)
@@ -6684,6 +6727,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS -> "transportation"
                     TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY -> "state_of_supply"
                     TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> "eway_bill_number"
+                    TransactionSettingsCatalog.Behavior.COUNT_DISPLAY -> "count_label"
+                    TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT -> "transaction_discount"
+                    TransactionSettingsCatalog.Behavior.SHOW_PROFIT -> "show_profit"
+                    TransactionSettingsCatalog.Behavior.DISCOUNT_DURING_PAYMENT -> "discount_during_payment"
+                    TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES -> "link_payments"
                     else -> null
                 }
                 if (key != null) valueViews[key] = value
@@ -6694,7 +6742,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     row.isFocusable = true
                     row.setOnClickListener {
                         when (option.behavior) {
-                            TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING -> showInvoiceNumberingSettings()
+                            TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING,
+                            TransactionSettingsCatalog.Behavior.CREDIT_NOTE_NUMBERING,
+                            TransactionSettingsCatalog.Behavior.ORDER_NUMBERING,
+                            TransactionSettingsCatalog.Behavior.ESTIMATE_NUMBERING,
+                            TransactionSettingsCatalog.Behavior.PROFORMA_NUMBERING,
+                            TransactionSettingsCatalog.Behavior.DELIVERY_CHALLAN_NUMBERING,
+                            TransactionSettingsCatalog.Behavior.PAYMENT_IN_NUMBERING,
+                            TransactionSettingsCatalog.Behavior.SALE_ASSET_NUMBERING -> showInvoiceNumberingSettings()
                             TransactionSettingsCatalog.Behavior.PRICE_MODE -> {
                                 val selected = if (shop?.priceMode == "exclusive") 1 else 0
                                 MaterialAlertDialogBuilder(requireContext())
@@ -6828,6 +6883,63 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                 saveTransactionCalculationSetting(dialog, companyId, sessionId, shop, status,
                                     ewayBillNumberEnabled = enabled) { shop = it; updateDisplayedValues() }
                             }
+                            TransactionSettingsCatalog.Behavior.COUNT_DISPLAY -> {
+                                val current = shop ?: return@setOnClickListener
+                                val input = android.widget.EditText(requireContext()).apply {
+                                    setText(current.countLabel)
+                                    hint = "Pcs/Pack"
+                                    maxLines = 1
+                                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                                        android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS
+                                }
+                                MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle("Count label")
+                                    .setMessage("This label is printed beside an optional display-only count. It does not affect stock.")
+                                    .setView(input)
+                                    .setPositiveButton(R.string.save) { _, _ ->
+                                        val label = com.example.pos.ui.CountDisplayPolicy.normalizeLabel(
+                                            input.text?.toString().orEmpty(),
+                                        )
+                                        if (label == null) {
+                                            status.visibility = View.VISIBLE
+                                            status.text = "Enter a label from 1 to 30 characters."
+                                            return@setPositiveButton
+                                        }
+                                        saveTransactionCalculationSetting(
+                                            dialog, companyId, sessionId, current, status, countLabel = label,
+                                        ) { shop = it; updateDisplayedValues() }
+                                    }
+                                    .setNegativeButton(R.string.close, null)
+                                    .show()
+                            }
+                            TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT -> {
+                                val enabled = shop?.transactionDiscountEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(
+                                    dialog, companyId, sessionId, shop, status,
+                                    transactionDiscountEnabled = enabled,
+                                ) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.SHOW_PROFIT -> {
+                                val enabled = shop?.showProfitWhileSelling?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(
+                                    dialog, companyId, sessionId, shop, status,
+                                    showProfitWhileSelling = enabled,
+                                ) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.DISCOUNT_DURING_PAYMENT -> {
+                                val enabled = shop?.discountDuringPaymentEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(
+                                    dialog, companyId, sessionId, shop, status,
+                                    discountDuringPaymentEnabled = enabled,
+                                ) { shop = it; updateDisplayedValues() }
+                            }
+                            TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES -> {
+                                val enabled = shop?.linkPaymentsToInvoicesEnabled?.not() ?: return@setOnClickListener
+                                saveTransactionCalculationSetting(
+                                    dialog, companyId, sessionId, shop, status,
+                                    linkPaymentsToInvoicesEnabled = enabled,
+                                ) { shop = it; updateDisplayedValues() }
+                            }
                             TransactionSettingsCatalog.Behavior.UNAVAILABLE -> Unit
                         }
                     }
@@ -6885,6 +6997,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         transportationDetailsEnabled: Boolean? = null,
         printPlaceOfSupplyEnabled: Boolean? = null,
         ewayBillNumberEnabled: Boolean? = null,
+        countLabel: String? = null,
+        transactionDiscountEnabled: Boolean? = null,
+        showProfitWhileSelling: Boolean? = null,
+        discountDuringPaymentEnabled: Boolean? = null,
+        linkPaymentsToInvoicesEnabled: Boolean? = null,
         onSaved: (PosApi.Shop) -> Unit,
     ) {
         if (!PosApi.signedIn || !PosApi.isAdmin || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return
@@ -6898,7 +7015,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     cashSaleDefault, invoicePreviewEnabled,
                     printPartyNameOnInvoices, addTimeOnTransactions, showLastFiveSalePrices, shareTransactionAs,
                     paymentTermsEnabled, customerPoDetailsEnabled, additionalDetailsEnabled, transportationDetailsEnabled,
-                    printPlaceOfSupplyEnabled, ewayBillNumberEnabled,
+                    printPlaceOfSupplyEnabled, ewayBillNumberEnabled, countLabel, transactionDiscountEnabled,
+                    showProfitWhileSelling, discountDuringPaymentEnabled, linkPaymentsToInvoicesEnabled,
                 )
             }
             if (!isAdded || !dialog.isShowing) return@launch
@@ -6928,6 +7046,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         transportationDetailsEnabled = transportationDetailsEnabled ?: previous.transportationDetailsEnabled,
                         printPlaceOfSupplyEnabled = printPlaceOfSupplyEnabled ?: previous.printPlaceOfSupplyEnabled,
                         ewayBillNumberEnabled = ewayBillNumberEnabled ?: previous.ewayBillNumberEnabled,
+                        countLabel = countLabel ?: previous.countLabel,
+                        transactionDiscountEnabled = transactionDiscountEnabled ?: previous.transactionDiscountEnabled,
+                        showProfitWhileSelling = showProfitWhileSelling ?: previous.showProfitWhileSelling,
+                        discountDuringPaymentEnabled = discountDuringPaymentEnabled ?: previous.discountDuringPaymentEnabled,
+                        linkPaymentsToInvoicesEnabled = linkPaymentsToInvoicesEnabled ?: previous.linkPaymentsToInvoicesEnabled,
                     )
                     if (updated != null) onSaved(updated)
                     status.visibility = View.GONE
@@ -6941,14 +7064,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     }
 
     private fun showInvoiceNumberingSettings() {
-        val content = DialogCompanyCreateBinding.inflate(layoutInflater)
-        // Reuse this simple two-field layout's text inputs by relabeling them,
-        // same trick as showLinkCompany reusing DialogLoginBinding — no new
-        // layout file for one settings dialog with two short text fields.
-        content.companyLegalName.hint = getString(R.string.invoice_series_hint)
-        content.companyUsername.hint = getString(R.string.service_invoice_series_hint)
-        content.companyCode.visibility = View.GONE
-        content.companyPassword.visibility = View.GONE
+        val content = DialogInvoiceNumberingBinding.inflate(layoutInflater)
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.invoice_numbering_dialog_title)
             .setView(content.root)
@@ -6988,8 +7104,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     content.companyStatus.setOnClickListener { loadNumbering() }
                     return@launch
                 }
-                content.companyLegalName.setText(current.invoiceSeries)
-                content.companyUsername.setText(current.serviceInvoiceSeries)
+                content.saleInvoiceSeries.setText(current.invoiceSeries)
+                content.serviceInvoiceSeries.setText(current.serviceInvoiceSeries)
+                content.creditNoteSeries.setText(current.creditNoteSeries)
+                content.saleOrderSeries.setText(current.saleOrderSeries)
+                content.purchaseOrderSeries.setText(current.purchaseOrderSeries)
+                content.estimateSeries.setText(current.estimateSeries)
+                content.proformaInvoiceSeries.setText(current.proformaInvoiceSeries)
+                content.deliveryChallanSeries.setText(current.deliveryChallanSeries)
+                content.saleAssetSeries.setText(current.saleAssetSeries)
+                content.paymentInSeries.setText(current.paymentInSeries)
                 loaded = true
                 content.companyStatus.visibility = View.GONE
                 save.isEnabled = true
@@ -7000,14 +7124,29 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             save.isEnabled = false
             save.setOnClickListener {
                 if (!loaded) return@setOnClickListener
-                val series = content.companyLegalName.text?.toString()?.trim().orEmpty()
-                val serviceSeries = content.companyUsername.text?.toString()?.trim().orEmpty()
+                val series = content.saleInvoiceSeries.text?.toString()?.trim().orEmpty()
+                val serviceSeries = content.serviceInvoiceSeries.text?.toString()?.trim().orEmpty()
+                val creditNoteSeries = content.creditNoteSeries.text?.toString()?.trim().orEmpty()
+                val saleOrderSeries = content.saleOrderSeries.text?.toString()?.trim().orEmpty()
+                val purchaseOrderSeries = content.purchaseOrderSeries.text?.toString()?.trim().orEmpty()
+                val estimateSeries = content.estimateSeries.text?.toString()?.trim().orEmpty()
+                val proformaInvoiceSeries = content.proformaInvoiceSeries.text?.toString()?.trim().orEmpty()
+                val deliveryChallanSeries = content.deliveryChallanSeries.text?.toString()?.trim().orEmpty()
+                val saleAssetSeries = content.saleAssetSeries.text?.toString()?.trim().orEmpty()
+                val paymentInSeries = content.paymentInSeries.text?.toString()?.trim().orEmpty()
                 save.isEnabled = false
                 content.companyStatus.visibility = View.VISIBLE
                 content.companyStatus.setText(R.string.invoice_numbering_saving)
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = try {
-                        withContext(Dispatchers.IO) { PosApi.updateInvoiceNumbering(series, serviceSeries) }
+                        withContext(Dispatchers.IO) {
+                            PosApi.updateInvoiceNumbering(
+                                series, serviceSeries, creditNoteSeries,
+                                saleOrderSeries, purchaseOrderSeries, estimateSeries, proformaInvoiceSeries,
+                                deliveryChallanSeries, saleAssetSeries,
+                                paymentInSeries,
+                            )
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {

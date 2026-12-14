@@ -12,7 +12,7 @@ const migrations = [
   '0069_auth_session_refresh_tokens.sql', '0019_parties.sql',
   '0025_core_catalog_company_scope.sql', '0026_core_financial_company_scope.sql',
   '0046_security.sql', '0053_company_purge_immutable_guard.sql', '0064_business_orders.sql',
-  '0074_sales_document_kinds.sql',
+  '0074_sales_document_kinds.sql', '0080_business_order_numbering.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'company-a') {
@@ -87,13 +87,16 @@ test('orders are idempotent, reportable, tenant-scoped and never post stock or l
   const result = await created.json();
   assert.equal(result.status, 'open');
   assert.equal(result.subtotal_paise, 135);
+  assert.equal(result.document_no, 'SO/26-27/0001');
   assert.throws(() => f.sqlite.prepare('UPDATE business_orders SET subtotal_paise = 999 WHERE id = ?').run(result.id), /only open-order cancellation is allowed/);
   assert.throws(() => f.sqlite.prepare('UPDATE business_order_lines SET quantity_milli = 2000 WHERE order_id = ?').run(result.id), /business order lines are immutable/);
   assert.throws(() => f.sqlite.prepare('DELETE FROM business_order_events WHERE order_id = ?').run(result.id), /business order events are append-only/);
 
   const duplicate = await f.call('/orders', { method: 'POST', body: saleOrder(partyId) });
   assert.equal(duplicate.status, 200);
-  assert.equal((await duplicate.json()).duplicate, true);
+  const duplicateResult = await duplicate.json();
+  assert.equal(duplicateResult.duplicate, true);
+  assert.equal(duplicateResult.document_no, result.document_no);
   const conflict = await f.call('/orders', {
     method: 'POST', body: {
       ...saleOrder(partyId), lines: [{ product_id: 'item-a', quantity: '2', unit_price_paise: 101 }],
@@ -109,6 +112,7 @@ test('orders are idempotent, reportable, tenant-scoped and never post stock or l
   assert.equal(orderPage.has_more, false);
   assert.equal(orders[0].party_name, 'customer C-1');
   assert.equal(orders[0].subtotal_paise, 135);
+  assert.equal(orders[0].document_no, result.document_no);
 
   const itemReport = await f.call('/reports/order-items');
   const itemPage = await itemReport.json();
@@ -146,6 +150,7 @@ test('estimates and proforma invoices are distinct non-posting sale documents', 
   const response = await f.call('/orders', { method: 'POST', body: document });
   assert.equal(response.status, 201);
   const created = await response.json();
+  assert.equal(created.document_no, 'EST/26-27/0001');
   assert.equal(f.sqlite.prepare('SELECT document_kind FROM business_orders WHERE id = ?').get(created.id).document_kind, 'estimate');
   assert.equal((await (await f.call(`/orders/${created.id}`)).json()).document_kind, 'estimate');
   const page = await (await f.call('/reports/order-transactions?type=sale')).json();
@@ -156,11 +161,45 @@ test('estimates and proforma invoices are distinct non-posting sale documents', 
     ...saleOrder(partyId, 'proforma-1'), document_kind: 'proforma_invoice',
   } });
   assert.equal(proforma.status, 201);
+  assert.equal((await proforma.json()).document_no, 'PI/26-27/0001');
   const wrongType = await f.call('/orders', { method: 'POST', body: {
     ...saleOrder(partyId, 'purchase-estimate'), order_type: 'purchase', document_kind: 'estimate',
   } });
   assert.equal(wrongType.status, 400);
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM vouchers').get().n, vouchersBefore);
+});
+
+test('order, estimate, and proforma prefixes are company settings with independent FY counters', async t => {
+  const f = fixture(t);
+  const customerId = seedParty(f.sqlite, 'company-a', 'C-SERIES', 'customer');
+  const supplierId = seedParty(f.sqlite, 'company-a', 'S-SERIES', 'supplier');
+  seedItem(f.sqlite, 'company-a', 'item-a', 'Bolt');
+  const settings = await f.call('/settings', { method: 'PUT', body: {
+    sale_order_series: 'SOX', purchase_order_series: 'POX', estimate_series: 'QTE', proforma_invoice_series: 'PFX',
+  } });
+  assert.equal(settings.status, 200);
+
+  const sale = await f.call('/orders', { method: 'POST', body: saleOrder(customerId, 'series-sale') });
+  assert.equal((await sale.json()).document_no, 'SOX/26-27/0001');
+  const purchase = await f.call('/orders', { method: 'POST', body: {
+    ...saleOrder(supplierId, 'series-purchase'), order_type: 'purchase',
+  } });
+  assert.equal((await purchase.json()).document_no, 'POX/26-27/0001');
+  const estimate = await f.call('/orders', { method: 'POST', body: {
+    ...saleOrder(customerId, 'series-estimate'), document_kind: 'estimate',
+  } });
+  assert.equal((await estimate.json()).document_no, 'QTE/26-27/0001');
+  const proforma = await f.call('/orders', { method: 'POST', body: {
+    ...saleOrder(customerId, 'series-proforma'), document_kind: 'proforma_invoice',
+  } });
+  assert.equal((await proforma.json()).document_no, 'PFX/26-27/0001');
+  const report = await f.call('/reports/order-transactions');
+  assert.deepEqual((await report.json()).orders.map(row => row.document_no).sort(), [
+    'PFX/26-27/0001', 'POX/26-27/0001', 'QTE/26-27/0001', 'SOX/26-27/0001',
+  ]);
+  const otherTenant = f.callAs('company-b');
+  const tenantSettings = await otherTenant('/settings');
+  assert.equal((await tenantSettings.json()).sale_order_series, 'SO');
 });
 
 test('orders require an active company-matched party and goods item; cancellation is audited', async t => {

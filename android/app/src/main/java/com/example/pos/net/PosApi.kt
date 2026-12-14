@@ -790,6 +790,11 @@ object PosApi {
                 transportationDetailsEnabled = o.optBoolean("transportation_details_enabled", false),
                 ewayBillNumberEnabled = o.optBoolean("eway_bill_number_enabled", false),
                 printPlaceOfSupplyEnabled = o.optBoolean("print_place_of_supply_enabled", true),
+                countLabel = o.optString("count_label", com.example.pos.ui.CountDisplayPolicy.DEFAULT_LABEL),
+                transactionDiscountEnabled = o.optBoolean("transaction_discount_enabled", false),
+                discountDuringPaymentEnabled = o.optBoolean("discount_during_payment_enabled", false),
+                linkPaymentsToInvoicesEnabled = o.optBoolean("link_payments_to_invoices_enabled", true),
+                showProfitWhileSelling = o.optBoolean("show_profit_while_selling", false),
             ).also { shop ->
                 if (requestedScope == (currentCompanyId to currentSessionScopeId)) {
                     cachedShop = shop
@@ -843,11 +848,20 @@ object PosApi {
         transportationDetailsEnabled: Boolean? = null,
         printPlaceOfSupplyEnabled: Boolean? = null,
         ewayBillNumberEnabled: Boolean? = null,
+        countLabel: String? = null,
+        transactionDiscountEnabled: Boolean? = null,
+        showProfitWhileSelling: Boolean? = null,
+        discountDuringPaymentEnabled: Boolean? = null,
+        linkPaymentsToInvoicesEnabled: Boolean? = null,
     ): WriteResult {
         val token = sessionToken ?: return WriteResult.NotSignedIn
         if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
         if (priceMode != null && priceMode !in setOf("inclusive", "exclusive")) {
             return WriteResult.Rejected(400, "Price mode is invalid")
+        }
+        val normalizedCountLabel = countLabel?.let { com.example.pos.ui.CountDisplayPolicy.normalizeLabel(it) }
+        if (countLabel != null && normalizedCountLabel == null) {
+            return WriteResult.Rejected(400, "Count label must contain 1 to 30 characters")
         }
         if (priceMode == null && roundOffEnabled == null && displayPurchasePrice == null &&
             barcodeScanningEnabled == null && printTimeOnInvoices == null &&
@@ -856,7 +870,9 @@ object PosApi {
             addTimeOnTransactions == null && showLastFiveSalePrices == null && shareTransactionAs == null &&
             paymentTermsEnabled == null && customerPoDetailsEnabled == null && additionalDetailsEnabled == null &&
             transportationDetailsEnabled == null && printPlaceOfSupplyEnabled == null &&
-            ewayBillNumberEnabled == null
+            ewayBillNumberEnabled == null && countLabel == null && transactionDiscountEnabled == null &&
+            showProfitWhileSelling == null && discountDuringPaymentEnabled == null &&
+            linkPaymentsToInvoicesEnabled == null
         ) {
             return WriteResult.Rejected(400, "No transaction setting was provided")
         }
@@ -880,6 +896,11 @@ object PosApi {
             transportationDetailsEnabled?.let { put("transportation_details_enabled", it) }
             printPlaceOfSupplyEnabled?.let { put("print_place_of_supply_enabled", it) }
             ewayBillNumberEnabled?.let { put("eway_bill_number_enabled", it) }
+            normalizedCountLabel?.let { put("count_label", it) }
+            transactionDiscountEnabled?.let { put("transaction_discount_enabled", it) }
+            showProfitWhileSelling?.let { put("show_profit_while_selling", it) }
+            discountDuringPaymentEnabled?.let { put("discount_during_payment_enabled", it) }
+            linkPaymentsToInvoicesEnabled?.let { put("link_payments_to_invoices_enabled", it) }
         }.toString()
         val req = Request.Builder()
             .url("$BASE/settings")
@@ -912,6 +933,11 @@ object PosApi {
                             transportationDetailsEnabled = transportationDetailsEnabled ?: current.transportationDetailsEnabled,
                             printPlaceOfSupplyEnabled = printPlaceOfSupplyEnabled ?: current.printPlaceOfSupplyEnabled,
                             ewayBillNumberEnabled = ewayBillNumberEnabled ?: current.ewayBillNumberEnabled,
+                            countLabel = normalizedCountLabel ?: current.countLabel,
+                            transactionDiscountEnabled = transactionDiscountEnabled ?: current.transactionDiscountEnabled,
+                            showProfitWhileSelling = showProfitWhileSelling ?: current.showProfitWhileSelling,
+                            discountDuringPaymentEnabled = discountDuringPaymentEnabled ?: current.discountDuringPaymentEnabled,
+                            linkPaymentsToInvoicesEnabled = linkPaymentsToInvoicesEnabled ?: current.linkPaymentsToInvoicesEnabled,
                         )
                     }
                     WriteResult.Ok
@@ -1046,7 +1072,47 @@ object PosApi {
         val transportationDetailsEnabled: Boolean = false,
         val ewayBillNumberEnabled: Boolean = false,
         val printPlaceOfSupplyEnabled: Boolean = true,
+        val countLabel: String = com.example.pos.ui.CountDisplayPolicy.DEFAULT_LABEL,
+        val transactionDiscountEnabled: Boolean = false,
+        val showProfitWhileSelling: Boolean = false,
+        val discountDuringPaymentEnabled: Boolean = false,
+        val linkPaymentsToInvoicesEnabled: Boolean = true,
     )
+
+    data class SaleProfitPreviewLine(val productId: String, val quantity: String, val taxablePaise: Long)
+    data class SaleProfitPreview(
+        val goodsRevenuePaise: Long,
+        val fifoCostPaise: Long,
+        val estimatedGoodsGrossProfitPaise: Long,
+        val excludedServiceLines: Int,
+    )
+
+    /** Admin-only and read-only; the Worker plans FIFO cost without posting or consuming it. */
+    fun previewSaleProfit(lines: List<SaleProfitPreviewLine>): SaleProfitPreview? {
+        val token = sessionToken ?: return null
+        if (!isAdmin || lines.isEmpty() || lines.size > 200) return null
+        val rows = JSONArray().apply {
+            lines.forEach { line ->
+                put(JSONObject().put("product_id", line.productId).put("qty", line.quantity)
+                    .put("taxable_paise", line.taxablePaise))
+            }
+        }
+        val req = Request.Builder().url("$BASE/reports/sale-profit-preview")
+            .header("Authorization", "Bearer $token")
+            .post(JSONObject().put("lines", rows).toString().toRequestBody(JSON)).build()
+        return runCatching {
+            http.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = JSONObject(response.body?.string().orEmpty())
+                SaleProfitPreview(
+                    goodsRevenuePaise = body.getLong("goods_revenue_paise"),
+                    fifoCostPaise = body.getLong("fifo_cost_paise"),
+                    estimatedGoodsGrossProfitPaise = body.getLong("estimated_goods_gross_profit_paise"),
+                    excludedServiceLines = body.optInt("excluded_service_lines"),
+                )
+            }
+        }.getOrNull()
+    }
 
     data class RecentItemSalePrice(
         val soldAt: String,
@@ -1220,6 +1286,7 @@ object PosApi {
         val id: String,
         val orderType: String,
         val documentKind: String,
+        val documentNumber: String?,
         val orderDate: String,
         val deliveryDate: String?,
         val status: String,
@@ -1314,6 +1381,7 @@ object PosApi {
                     id = row.getString("id"),
                     orderType = row.getString("order_type"),
                     documentKind = row.optString("document_kind", "order"),
+                    documentNumber = row.optString("document_no").takeIf { it.isNotBlank() && it != "null" },
                     orderDate = row.getString("order_date"),
                     deliveryDate = if (row.isNull("delivery_date")) null else row.optString("delivery_date"),
                     status = row.getString("status"),
@@ -1978,7 +2046,18 @@ object PosApi {
     }
 
     /** Invoice/document numbering prefixes (admin-only to read/write, same gate as settings). */
-    data class InvoiceNumbering(val invoiceSeries: String, val serviceInvoiceSeries: String)
+    data class InvoiceNumbering(
+        val invoiceSeries: String,
+        val serviceInvoiceSeries: String,
+        val creditNoteSeries: String,
+        val saleOrderSeries: String,
+        val purchaseOrderSeries: String,
+        val estimateSeries: String,
+        val proformaInvoiceSeries: String,
+        val deliveryChallanSeries: String,
+        val saleAssetSeries: String,
+        val paymentInSeries: String,
+    )
 
     fun fetchInvoiceNumbering(): InvoiceNumbering? {
         val t = sessionToken ?: return null
@@ -1991,17 +2070,44 @@ object PosApi {
                 InvoiceNumbering(
                     invoiceSeries = o.optString("invoice_series", ""),
                     serviceInvoiceSeries = o.optString("service_invoice_series", ""),
+                    creditNoteSeries = o.optString("credit_note_series", "CN"),
+                    saleOrderSeries = o.optString("sale_order_series", "SO"),
+                    purchaseOrderSeries = o.optString("purchase_order_series", "PO"),
+                    estimateSeries = o.optString("estimate_series", "EST"),
+                    proformaInvoiceSeries = o.optString("proforma_invoice_series", "PI"),
+                    deliveryChallanSeries = o.optString("delivery_challan_series", "DC"),
+                    saleAssetSeries = o.optString("sale_asset_series", "FAD"),
+                    paymentInSeries = o.optString("payment_in_series", "RCV"),
                 )
             }
         }.getOrNull()
     }
 
-    /** Server validates 1-5 chars of letters/digits/-// ; this just forwards the write. */
-    fun updateInvoiceNumbering(invoiceSeries: String, serviceInvoiceSeries: String): WriteResult {
+    /** Server validates each prefix and preserves its separate financial-year counter. */
+    fun updateInvoiceNumbering(
+        invoiceSeries: String,
+        serviceInvoiceSeries: String,
+        creditNoteSeries: String,
+        saleOrderSeries: String,
+        purchaseOrderSeries: String,
+        estimateSeries: String,
+        proformaInvoiceSeries: String,
+        deliveryChallanSeries: String,
+        saleAssetSeries: String,
+        paymentInSeries: String,
+    ): WriteResult {
         val t = sessionToken ?: return WriteResult.NotSignedIn
         val body = JSONObject()
             .put("invoice_series", invoiceSeries)
             .put("service_invoice_series", serviceInvoiceSeries)
+            .put("credit_note_series", creditNoteSeries)
+            .put("sale_order_series", saleOrderSeries)
+            .put("purchase_order_series", purchaseOrderSeries)
+            .put("estimate_series", estimateSeries)
+            .put("proforma_invoice_series", proformaInvoiceSeries)
+            .put("delivery_challan_series", deliveryChallanSeries)
+            .put("sale_asset_series", saleAssetSeries)
+            .put("payment_in_series", paymentInSeries)
             .toString()
         val req = Request.Builder()
             .url("$BASE/settings")
@@ -2373,12 +2479,17 @@ object PosApi {
      * @throws PermanentRejection for 4xx, which retrying will never fix.
      */
     fun pushSale(sale: SaleEntity): Boolean {
+        val documentDetails = runCatching { JSONObject(sale.documentDetailsJson) }
+            .getOrDefault(JSONObject())
+        val invoiceDiscountPaise = documentDetails.optInt("_invoice_discount_paise", 0).coerceAtLeast(0)
+        documentDetails.remove("_invoice_discount_paise")
         val payload = JSONObject()
             .put("client_ref", sale.clientRef)
             .put("source", "android")
             .put("total", sale.totalPaise)
             .put("items", JSONArray(sale.itemsJson))
-            .put("document_details", runCatching { JSONObject(sale.documentDetailsJson) }.getOrDefault(JSONObject()))
+            .put("invoice_discount_paise", invoiceDiscountPaise)
+            .put("document_details", documentDetails)
             // A legacy sale uses one payment_mode. Split sales carry their exact
             // settlement allocations so the server can debit each account.
             .apply {
@@ -3496,6 +3607,9 @@ object PosApi {
         val balancePaise: Int,
         val narration: String,
         val mode: String?,
+        val paymentInNo: String?,
+        val cashAmountPaise: Int?,
+        val discountPaise: Int,
     )
 
     data class PartyLedger(
@@ -3545,6 +3659,9 @@ object PosApi {
                             balancePaise = e.optInt("balance_paise", 0),
                             narration = e.optString("narration", ""),
                             mode = if (e.isNull("mode")) null else e.optString("mode").ifEmpty { null },
+                            paymentInNo = e.optString("payment_in_no").takeIf { it.isNotBlank() },
+                            cashAmountPaise = if (e.has("cash_amount_paise")) e.optInt("cash_amount_paise") else null,
+                            discountPaise = e.optInt("discount_paise", 0),
                         )
                     },
                     asOf = root.optString("as_of", ""),
@@ -3583,8 +3700,10 @@ object PosApi {
         clientRef: String,
         narration: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+        allocations: List<com.example.pos.party.PartyTransactionPolicy.InvoiceAllocation>? = null,
+        discountPaise: Int = 0,
     ): WriteResult = recordPartyTransaction(
-        "/parties/$partyId/receipts", mode, amountPaise, date, clientRef, narration, cheque,
+        "/parties/$partyId/receipts", mode, amountPaise, date, clientRef, narration, cheque, allocations, discountPaise,
     )
 
     fun recordPartyPayment(
@@ -3595,8 +3714,10 @@ object PosApi {
         clientRef: String,
         narration: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+        allocations: List<com.example.pos.party.PartyTransactionPolicy.InvoiceAllocation>? = null,
+        discountPaise: Int = 0,
     ): WriteResult = recordPartyTransaction(
-        "/parties/$partyId/payments", mode, amountPaise, date, clientRef, narration, cheque,
+        "/parties/$partyId/payments", mode, amountPaise, date, clientRef, narration, cheque, allocations, discountPaise,
     )
 
     private fun recordPartyTransaction(
@@ -3607,12 +3728,15 @@ object PosApi {
         clientRef: String,
         narration: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails?,
+        allocations: List<com.example.pos.party.PartyTransactionPolicy.InvoiceAllocation>?,
+        discountPaise: Int,
     ): WriteResult = sessionPost(
         path,
         com.example.pos.party.PartyTransactionPolicy.requestBody(
             if (path.endsWith("/receipts")) com.example.pos.party.PartyTransactionPolicy.Kind.RECEIPT
             else com.example.pos.party.PartyTransactionPolicy.Kind.PAYMENT,
             mode, amountPaise, date, clientRef, narration, cheque,
+            allocations, discountPaise,
         ),
     )
 

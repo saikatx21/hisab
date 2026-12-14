@@ -33,6 +33,7 @@ const COMPANY_RELATIONS = [
   ['business_order_lines', 'order_id', 'business_orders', 'id'],
   ['business_order_lines', 'product_id', 'products', 'id'],
   ['business_order_events', 'order_id', 'business_orders', 'id'],
+  ['party_transaction_allocations', 'client_ref', 'party_transactions', 'client_ref'],
 ];
 
 const stable = value => {
@@ -61,15 +62,21 @@ export async function restoreCompanyBackup(db, env, companyId, backup, actor = '
     return { status: 400, body: { error: 'Invalid backup or company does not match' } };
   }
   const expected = [...companyExportTables, 'accounts', 'companies'].sort();
-  const actual = Object.keys(backup.datasets).sort();
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+  const legacyExpected = expected.filter(table => table !== 'party_transaction_allocations');
+  const datasets = { ...backup.datasets };
+  const actual = Object.keys(datasets).sort();
+  if (JSON.stringify(actual) === JSON.stringify(legacyExpected)) {
+    // Pre-0082 backups have no settlement-link dataset. Older party
+    // transactions receive the schema default (FIFO); preserve compatibility.
+    datasets.party_transaction_allocations = [];
+  } else if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     return { status: 400, body: { error: 'Backup datasets do not match the supported format' } };
   }
   for (const table of companyExportTables) {
-    if (!Array.isArray(backup.datasets[table])) {
+    if (!Array.isArray(datasets[table])) {
       return { status: 400, body: { error: `Invalid ${table} dataset` } };
     }
-    for (const row of backup.datasets[table]) {
+    for (const row of datasets[table]) {
       if (!row || typeof row !== 'object' || Array.isArray(row) ||
           Object.keys(row).some(column => !IDENTIFIER.test(column)) ||
           ('company_id' in row && String(row.company_id) !== String(companyId))) {
@@ -77,18 +84,18 @@ export async function restoreCompanyBackup(db, env, companyId, backup, actor = '
       }
     }
   }
-  if (!Array.isArray(backup.datasets.accounts) || !Array.isArray(backup.datasets.companies) ||
-      backup.datasets.companies.length !== 1 ||
-      String(backup.datasets.companies[0]?.id) !== String(companyId)) {
+  if (!Array.isArray(datasets.accounts) || !Array.isArray(datasets.companies) ||
+      datasets.companies.length !== 1 ||
+      String(datasets.companies[0]?.id) !== String(companyId)) {
     return { status: 400, body: { error: 'Backup company metadata is invalid' } };
   }
 
   const current = await buildCompanyExport(db, env, companyId);
   for (const [childTable, childColumn, parentTable, parentColumn] of COMPANY_RELATIONS) {
     const parents = new Set([
-      ...current.datasets[parentTable], ...backup.datasets[parentTable],
+      ...current.datasets[parentTable], ...datasets[parentTable],
     ].map(row => String(row[parentColumn])));
-    for (const row of backup.datasets[childTable]) {
+    for (const row of datasets[childTable]) {
       const reference = row[childColumn];
       if (reference != null && !parents.has(String(reference))) {
         return { status: 400, body: { error: `Unmatched company reference in ${childTable}.${childColumn}` } };
@@ -97,7 +104,7 @@ export async function restoreCompanyBackup(db, env, companyId, backup, actor = '
   }
   const additions = [];
   for (const table of [...companyExportTables, 'accounts', 'companies']) {
-    const saved = backup.datasets[table];
+    const saved = datasets[table];
     const existing = current.datasets[table];
     if (READ_ONLY_DATASETS.has(table)) {
       if (JSON.stringify([...saved].map(rowKey).sort()) !== JSON.stringify([...existing].map(rowKey).sort())) {

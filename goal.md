@@ -1,5 +1,19 @@
 # Current Goal — Hisab Android Prompt Implementation
 
+## Current active goal — Transaction Settings (2026-12-14)
+
+This supersedes the older resume cards below for the active work. The user asked to finish the settings shown in `Screenshot_2026-12-13-13-12-03-589_in.android.vyapar.jpg`; the unrelated F-14 FIFO status work is not the current slice.
+
+- Scope audit: 38 actual screenshot entries, with Transaction-wise Tax intentionally omitted by the user's accounting decision. This leaves 37 in-scope settings. Current status: **21 confirmed working**, **13 implemented in the worktree awaiting Android CI**, and **3 not yet implemented**. This is 21/37 confirmed; 34/37 have implementation in the worktree.
+- The 13 pending Android verification slices are Count, Transaction-wise Discount, Credit Note prefix, Sale Order prefix, Purchase Order prefix, Estimate prefix, Proforma Invoice prefix, Delivery Challan prefix, Sale FA prefix, Show Profit while making Sale Invoice, Payment-In prefix, Link Payments to Invoices, and Discount during Payment. Android Kotlin/build verification is unavailable locally because Java/Gradle and an Android Gradle wrapper are absent.
+- Discount during Payment is implemented in the existing worktree. It requires explicit full invoice allocations, preserves invoice GST, rejects partial/on-account settlement, and rejects supplier TDS combinations pending CA guidance. Focused party-ledger tests pass 27/27 and the complete Worker unit suite passes 801/801. Android CI verification remains pending.
+- The three settings still without implementation are Free Item quantity, Additional Charges, and Reverse Charge. Follow `question_answered.md`, preserve ledger-first posting, and keep CA-dependent RCM policy/rates gated rather than guessing.
+- Link Payments to Invoices is implemented in this worktree, pending Android CI: additive migration `0082_party_transaction_allocations.sql` stores immutable company-scoped invoice links in the same atomic batch as the receipt/payment voucher; Worker validates party, tenant, invoice status, date, outstanding and idempotent retry; Android defaults to editable FIFO proposals and keeps unapplied balance on-account.
+- Current branch: `feat/p6-secure-onboarding`. Work is uncommitted and not pushed/released. Preserve unrelated user artifacts and stage only explicitly reviewed files.
+- Next: implement the remaining three settings in small verified slices, then obtain Android CI verification for the thirteen pending slices.
+
+- Updated: 2026-12-14
+
 - Approved long-idle fingerprint session recovery (2026-12-12): commit `da61820` is pushed to `feat/p6-secure-onboarding`. It adds migration 0069 for hash-only rotating refresh credentials, a public Worker exchange endpoint, and encrypted Android persistence/rotation after device unlock or foreground resume. Worker auth tests passed 89/89 and all Worker unit tests passed 770/770. GitHub Android run #320 (`48985440122`) failed with only the generic exit-code annotation; the log endpoint returns HTTP 403 without repository-owner authentication. The migration is not deployed. Sessions that expired before refresh credentials were issued need one password sign-in after upgrade.
 - F-97 Stock adjustment exception recovery (2026-12-12): commit `c4d3d54` is pushed. Unexpected posting exceptions now enter the existing uncertain-result path and retain the same idempotency key for safe retry; coroutine cancellation still propagates. Added regression tests for ordinary failures and cancellation. `git diff --check` passes. GitHub Android run #321 (`48986288583`) also failed generically; detailed logs require repository-owner authentication. No local Java/Gradle is installed, so this remains unverified.
 

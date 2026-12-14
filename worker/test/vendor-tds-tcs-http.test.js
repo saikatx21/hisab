@@ -45,6 +45,9 @@ const migrations = [
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0039_new_ledger_accounts.sql',
   '0047_vendor_tds_tcs.sql',
+  '0081_party_receipt_numbering.sql',
+  '0082_party_transaction_allocations.sql',
+  '0083_party_settlement_discounts.sql',
   '0049_import_template_fields.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 

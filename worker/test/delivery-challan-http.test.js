@@ -104,6 +104,23 @@ test('Delivery Challan moves fractional FIFO stock to transit without posting sa
   assert.equal((await detail.json()).lines[0].quantity, 1.25);
 });
 
+test('Delivery Challan uses the configured company prefix and preserves its FY sequence on retry', async t => {
+  const f = fixture(t);
+  seed(f);
+  const saved = await f.call('/settings', { method: 'PUT', body: { delivery_challan_series: 'OUT' } });
+  assert.equal(saved.status, 200);
+  const body = draft('dc-prefixed');
+  const created = await f.call('/delivery-challans', { method: 'POST', body });
+  assert.equal(created.status, 201);
+  const first = await created.json();
+  assert.equal(first.challan_number, 'OUT/26-27/000001');
+  const retry = await f.call('/delivery-challans', { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).challan_number, first.challan_number);
+  const otherTenant = f.callAs('company-b');
+  assert.equal((await (await otherTenant('/settings')).json()).delivery_challan_series, 'DC');
+});
+
 test('Delivery Challan retries are idempotent and changed payloads conflict', async t => {
   const f = fixture(t);
   seed(f);

@@ -55,6 +55,8 @@ import com.example.pos.sync.SyncWorker
 import com.example.pos.sync.catalogRefreshFailure
 import com.example.pos.sync.failedSalesAction
 import com.example.pos.stock.StockQuantityPolicy
+import com.example.pos.ui.CountDisplayPolicy
+import com.example.pos.ui.SaleDiscountPolicy
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.chip.Chip
 import com.example.pos.ui.BillPrinter
@@ -74,6 +76,8 @@ import com.example.pos.ui.parseEntry
 import com.example.pos.ui.subtotalPaise
 import com.example.pos.ui.taxPaise
 import com.example.pos.ui.totalPaise
+import com.example.pos.ui.remainingDiscountCapacityPaise
+import com.example.pos.ui.lineTax
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -148,7 +152,7 @@ class MainActivity : AppCompatActivity() {
         },
         onSwipeRight = ::chooseProductQuantity,
     )
-    private val cartView = CartAdapter(::changeQty)
+    private val cartView = CartAdapter(::changeQty, ::editDisplayCount, ::editLineDiscount)
 
     /**
      * Shop-wide pricing default, fetched from the server and overridden per item.
@@ -174,6 +178,11 @@ class MainActivity : AppCompatActivity() {
     private var transportationDetailsEnabled = false
     private var ewayBillNumberEnabled = false
     private var paymentTermsEnabled = false
+    private var countLabel = CountDisplayPolicy.DEFAULT_LABEL
+    private var transactionDiscountEnabled = false
+    private var showProfitWhileSelling = false
+    private var profitPreviewGeneration = 0L
+    private var invoiceDiscountPaise = 0
     private var pendingSaleDocumentDetails: JSONObject? = null
 
     /** The last sale, so the bill can be printed or reprinted. */
@@ -256,6 +265,8 @@ class MainActivity : AppCompatActivity() {
         }
         b.splitPayment.setOnClickListener { configureSplitPayment() }
         b.customerSelector.setOnClickListener { chooseCreditCustomer() }
+        b.invoiceDiscount.setOnClickListener { editInvoiceDiscount() }
+        b.profitPreview.setOnClickListener { loadSaleProfitPreview() }
 
         b.charge.setOnClickListener { charge() }
         b.print.setOnClickListener { bill(share = false) }
@@ -598,6 +609,9 @@ class MainActivity : AppCompatActivity() {
                         transportationDetailsEnabled = it.transportationDetailsEnabled
                         ewayBillNumberEnabled = it.ewayBillNumberEnabled
                         paymentTermsEnabled = it.paymentTermsEnabled
+                        countLabel = it.countLabel
+                        transactionDiscountEnabled = it.transactionDiscountEnabled
+                        showProfitWhileSelling = it.showProfitWhileSelling
                     }
                 }
 
@@ -755,6 +769,7 @@ class MainActivity : AppCompatActivity() {
             line.qty = want
         }
         clearCartScopeIfEmpty()
+        reconcileDraftDiscounts()
 
         cartView.lastId = p.id
         renderCart()
@@ -791,7 +806,154 @@ class MainActivity : AppCompatActivity() {
                 line.qty = qty
             }
         }
+        reconcileDraftDiscounts()
         renderCart()
+    }
+
+    private fun editDisplayCount(line: CartLine) {
+        val input = android.widget.EditText(this).apply {
+            hint = countLabel
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or
+                android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+            setText(line.displayCount.orEmpty())
+            setSelection(text.length)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Display-only count")
+            .setMessage("Optional invoice count. It does not change stock quantity or the sale total.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val entered = input.text?.toString().orEmpty()
+                if (entered.isBlank()) {
+                    line.displayCount = null
+                    line.countLabel = null
+                    renderCart()
+                    return@setPositiveButton
+                }
+                val normalized = CountDisplayPolicy.normalizeValue(entered)
+                if (normalized == null) {
+                    showSaleFeedback("Enter a count with up to 3 decimal places.", isError = true)
+                    return@setPositiveButton
+                }
+                line.displayCount = normalized
+                line.countLabel = countLabel
+                renderCart()
+            }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Clear") { _, _ ->
+                line.displayCount = null
+                line.countLabel = null
+                renderCart()
+            }
+            .show()
+    }
+
+    private fun editLineDiscount(line: CartLine) {
+        if ((!transactionDiscountEnabled && line.lineDiscountPaise == 0) || cart[line.product.id] !== line) return
+        val input = EditText(this).apply {
+            hint = "Amount in ₹"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+            isEnabled = transactionDiscountEnabled
+            setText(SaleDiscountPolicy.decimalText(line.lineDiscountPaise))
+            setSelection(text.length)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Line discount · ${masterRecordName(line.product.name)}")
+            .setMessage("This discount reduces this line’s taxable value and GST before or at supply.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val entered = input.text?.toString().orEmpty().trim()
+                val amount = if (entered.isEmpty()) 0 else SaleDiscountPolicy.parsePaise(entered)
+                if (amount == null) {
+                    showSaleFeedback("Enter a non-negative amount with up to two decimal places.", isError = true)
+                    return@setPositiveButton
+                }
+                val taxable = lineTax(line.copy(lineDiscountPaise = 0), priceMode, registration).first
+                if (amount > taxable) {
+                    showSaleFeedback("The line discount cannot exceed its taxable value.", isError = true)
+                    return@setPositiveButton
+                }
+                val candidate = cart.values.map {
+                    if (it.product.id == line.product.id) it.copy(lineDiscountPaise = amount) else it.copy()
+                }
+                if (invoiceDiscountPaise > remainingDiscountCapacityPaise(candidate, priceMode, registration)) {
+                    showSaleFeedback("Reduce the invoice discount before increasing this line discount.", isError = true)
+                    return@setPositiveButton
+                }
+                line.lineDiscountPaise = amount
+                invalidatePaymentDraftForAmountChange()
+                renderCart()
+            }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Clear") { _, _ ->
+                line.lineDiscountPaise = 0
+                invalidatePaymentDraftForAmountChange()
+                renderCart()
+            }
+            .show()
+    }
+
+    private fun editInvoiceDiscount() {
+        if ((!transactionDiscountEnabled && invoiceDiscountPaise == 0) || cart.isEmpty()) return
+        val input = EditText(this).apply {
+            hint = "Amount in ₹"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            setSingleLine(true)
+            isEnabled = transactionDiscountEnabled
+            setText(SaleDiscountPolicy.decimalText(invoiceDiscountPaise))
+            setSelection(text.length)
+        }
+        val capacity = remainingDiscountCapacityPaise(cart.values, priceMode, registration)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Transaction-wise discount")
+            .setMessage("Enter a discount given before or at supply. Maximum available: ${formatMoney(capacity)}.")
+            .setView(input)
+            .setPositiveButton("Save") { _, _ ->
+                val entered = input.text?.toString().orEmpty().trim()
+                val amount = if (entered.isEmpty()) 0 else SaleDiscountPolicy.parsePaise(entered)
+                if (amount == null || amount > capacity) {
+                    showSaleFeedback("Enter a discount from ₹0 up to ${formatMoney(capacity)}.", isError = true)
+                    return@setPositiveButton
+                }
+                invoiceDiscountPaise = amount
+                invalidatePaymentDraftForAmountChange()
+                renderCart()
+            }
+            .setNegativeButton("Cancel", null)
+            .setNeutralButton("Clear") { _, _ ->
+                invoiceDiscountPaise = 0
+                invalidatePaymentDraftForAmountChange()
+                renderCart()
+            }
+            .show()
+    }
+
+    private fun invalidatePaymentDraftForAmountChange() {
+        splitPayments = emptyList()
+        pendingUpiClientRef = null
+        pendingUpiFingerprint = null
+    }
+
+    private fun reconcileDraftDiscounts() {
+        var adjusted = false
+        cart.values.forEach { line ->
+            val taxable = lineTax(line.copy(lineDiscountPaise = 0), priceMode, registration).first
+            if (line.lineDiscountPaise > taxable) {
+                line.lineDiscountPaise = taxable
+                adjusted = true
+            }
+        }
+        val capacity = remainingDiscountCapacityPaise(cart.values, priceMode, registration)
+        if (invoiceDiscountPaise > capacity) {
+            invoiceDiscountPaise = capacity
+            adjusted = true
+        }
+        if (adjusted) {
+            invalidatePaymentDraftForAmountChange()
+            showSaleFeedback("Discount amounts were reduced to fit the updated sale quantities.")
+        }
     }
 
     private fun confirmClearSale() {
@@ -802,6 +964,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.action_clear) { _, _ ->
                 cart.clear()
+                invoiceDiscountPaise = 0
                 clearCartScope()
                 splitPayments = emptyList()
                 pendingUpiClientRef = null
@@ -816,23 +979,36 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderCart() {
+        profitPreviewGeneration++
         val lines = cart.values.toList()
+        cartView.discountEnabled = transactionDiscountEnabled || lines.any { it.lineDiscountPaise > 0 }
         cartView.submit(lines)
         b.cartEmpty.isVisible = lines.isEmpty()
         b.cart.isVisible = lines.isNotEmpty()
+        b.invoiceDiscount.isVisible = lines.isNotEmpty() && (transactionDiscountEnabled || invoiceDiscountPaise > 0)
+        b.invoiceDiscount.text = if (invoiceDiscountPaise > 0) {
+            "Invoice discount · ${formatMoney(invoiceDiscountPaise)}"
+        } else {
+            "Add invoice discount"
+        }
+        b.profitPreview.isVisible = showProfitWhileSelling && PosApi.isAdmin && lines.isNotEmpty()
+        b.profitPreview.isEnabled = true
+        b.profitPreview.setText(R.string.pos_profit_preview)
 
-        val total = totalPaise(lines, priceMode, roundOff, registration)
-        val tax = taxPaise(lines, priceMode, registration)
+        val total = totalPaise(lines, priceMode, roundOff, registration, invoiceDiscountPaise)
+        val tax = taxPaise(lines, priceMode, registration, invoiceDiscountPaise)
         val count = lines.sumOf { it.qty }
+        val discount = invoiceDiscountPaise + lines.sumOf { it.lineDiscountPaise }
 
         // A composition or unregistered dealer collects no tax, so a "GST 0.00"
         // line would be noise on a bill of supply.
-        b.breakdown.text = when {
+        val amounts = when {
             lines.isEmpty() -> ""
-            tax == 0 -> "$count item(s)   taxable ${formatMoney(subtotalPaise(lines))}"
+            tax == 0 -> "$count item(s)   taxable ${formatMoney(subtotalPaise(lines, priceMode, registration, invoiceDiscountPaise))}"
             else ->
-                "$count item(s)   taxable ${formatMoney(subtotalPaise(lines) - tax)}   GST ${formatMoney(tax)}"
+                "$count item(s)   taxable ${formatMoney(subtotalPaise(lines, priceMode, registration, invoiceDiscountPaise) - tax)}   GST ${formatMoney(tax)}"
         }
+        b.breakdown.text = if (discount > 0) "Discount ${formatMoney(discount)}   $amounts" else amounts
         b.total.text = getString(R.string.pos_total_amount, formatMoney(total))
         b.reviewSale.text = getString(R.string.pos_review_sale_action, count, formatMoney(total))
         b.reviewSale.isEnabled = lines.isNotEmpty()
@@ -842,6 +1018,49 @@ class MainActivity : AppCompatActivity() {
             showSaleFeedback(getString(R.string.pos_cart_scope_changed), isError = true)
         }
         updatePaymentControls()
+    }
+
+    private fun loadSaleProfitPreview() {
+        if (!PosApi.isAdmin || !showProfitWhileSelling || cart.isEmpty()) return
+        val requestedCompany = PosApi.currentCompanyId
+        val requestedSession = PosApi.customerLookupSessionId
+        val request = ++profitPreviewGeneration
+        val lines = cart.values.toList()
+        val taxableBeforeInvoiceDiscount = lines.map { line ->
+            lineTax(line.copy(lineDiscountPaise = 0), priceMode, registration).first
+        }
+        val invoiceAllocations = SaleDiscountPolicy.allocateInvoiceDiscount(
+            taxableBeforeInvoiceDiscount,
+            lines.map { it.lineDiscountPaise },
+            invoiceDiscountPaise,
+        )
+        val previewLines = lines.mapIndexed { index, line ->
+            PosApi.SaleProfitPreviewLine(
+                productId = line.product.id,
+                quantity = line.qty.toString(),
+                taxablePaise = lineTax(line, priceMode, registration, invoiceAllocations[index]).first.toLong(),
+            )
+        }
+        b.profitPreview.isEnabled = false
+        b.profitPreview.setText(R.string.pos_profit_preview_loading)
+        lifecycleScope.launch {
+            val preview = withContext(Dispatchers.IO) { PosApi.previewSaleProfit(previewLines) }
+            if (isFinishing || isDestroyed || request != profitPreviewGeneration ||
+                requestedCompany != PosApi.currentCompanyId || requestedSession != PosApi.customerLookupSessionId
+            ) return@launch
+            b.profitPreview.isEnabled = true
+            if (preview == null) {
+                b.profitPreview.setText(R.string.pos_profit_preview_unavailable)
+                return@launch
+            }
+            val excluded = if (preview.excludedServiceLines > 0) " · Services excluded" else ""
+            b.profitPreview.text = getString(
+                R.string.pos_profit_preview_result,
+                formatMoney(preview.estimatedGoodsGrossProfitPaise.toInt()),
+                formatMoney(preview.goodsRevenuePaise.toInt()),
+                formatMoney(preview.fifoCostPaise.toInt()),
+            ) + excluded
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -862,7 +1081,7 @@ class MainActivity : AppCompatActivity() {
         discardStaleCreditCustomer()
 
         val lines = cart.values.toList()
-        val total = totalPaise(lines, priceMode, roundOff, registration)
+        val total = totalPaise(lines, priceMode, roundOff, registration, invoiceDiscountPaise)
         val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
         CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId)?.let {
             showSaleFeedback(it, isError = true)
@@ -935,6 +1154,11 @@ class MainActivity : AppCompatActivity() {
                         .put("name", l.product.name)
                         .put("price", l.product.pricePaise)
                         .put("qty", l.qty)
+                        .put("discount_paise", l.lineDiscountPaise)
+                        .apply {
+                            l.displayCount?.let { put("display_count", it) }
+                            l.countLabel?.let { put("count_label", it) }
+                        }
                 )
             }
         }.toString()
@@ -954,7 +1178,9 @@ class MainActivity : AppCompatActivity() {
             paymentMode = selectedMode,
             paymentsJson = storedPaymentsJson,
             partyId = customerId,
-            documentDetailsJson = pendingSaleDocumentDetails?.toString().orEmpty().ifBlank { "{}" },
+            documentDetailsJson = (pendingSaleDocumentDetails ?: JSONObject()).apply {
+                put("_invoice_discount_paise", invoiceDiscountPaise)
+            }.toString(),
         )
 
         b.charge.isEnabled = false
@@ -982,6 +1208,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             cart.clear()
+            invoiceDiscountPaise = 0
             clearCartScope()
             splitPayments = emptyList()
             clearCreditCustomer()
@@ -1056,6 +1283,7 @@ class MainActivity : AppCompatActivity() {
     private fun showUpiPaymentQr(amountPaise: Int, selectedMode: String) {
         val fingerprint = buildString {
             append(selectedMode).append('|').append(amountPaise).append('|')
+            append(invoiceDiscountPaise).append('|')
             append(cartSnapshot()).append('|')
             append(splitPayments.joinToString(",") { "${it.paymentMode}:${it.amountPaise}" })
         }
@@ -1143,14 +1371,14 @@ class MainActivity : AppCompatActivity() {
         }
         b.splitPayment.isVisible = isSplit
         if (isSplit) {
-            val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+            val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration, invoiceDiscountPaise)
             b.splitPayment.text = if (validSplitPayments(splitPayments, total)) {
                 "Split payment set · ${formatMoney(total)}"
             } else {
                 "Set split payment"
             }
         }
-        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration, invoiceDiscountPaise)
         b.charge.isEnabled = serverCatalogLoaded && cart.isNotEmpty() && cartScopeIsCurrent() &&
             (!isSplit || validSplitPayments(splitPayments, total)) &&
             CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId) == null
@@ -1173,7 +1401,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearCartScopeIfEmpty() {
-        if (cart.isEmpty()) clearCartScope()
+        if (cart.isEmpty()) {
+            clearCartScope()
+            invoiceDiscountPaise = 0
+            invalidatePaymentDraftForAmountChange()
+        }
     }
 
     private fun cartScopeIsCurrent(): Boolean = CustomerLookupPolicy.isUnchangedScope(
@@ -1402,7 +1634,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun configureSplitPayment() {
         if (cart.isEmpty()) return
-        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration)
+        val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration, invoiceDiscountPaise)
         val fields = SINGLE_PAYMENT_MODES.associateWith { mode ->
             EditText(this).apply {
                 hint = getString(R.string.pos_payment_mode_amount_hint, displayName(mode))
@@ -1665,6 +1897,7 @@ class MainActivity : AppCompatActivity() {
         outState.putBoolean(KEY_REVIEWING_SALE, isReviewingSale)
         outState.putString(KEY_PENDING_UPI_CLIENT_REF, pendingUpiClientRef)
         outState.putString(KEY_PENDING_UPI_FINGERPRINT, pendingUpiFingerprint)
+        outState.putInt(KEY_INVOICE_DISCOUNT, invoiceDiscountPaise)
         outState.putString(KEY_PRICE_MODE, priceMode)
         outState.putBoolean(KEY_ROUND_OFF, roundOff)
         outState.putString(KEY_REGISTRATION, registration)
@@ -1687,11 +1920,12 @@ class MainActivity : AppCompatActivity() {
         }
         pendingUpiClientRef = state.getString(KEY_PENDING_UPI_CLIENT_REF)
         pendingUpiFingerprint = state.getString(KEY_PENDING_UPI_FINGERPRINT)
+        invoiceDiscountPaise = state.getInt(KEY_INVOICE_DISCOUNT, 0).coerceAtLeast(0)
         val paymentDraft = restorePaymentDraft(
             selectedMode = state.getString(KEY_PAYMENT_MODE),
             paymentModes = state.getStringArrayList(KEY_PAYMENT_MODES),
             amountsPaise = state.getIntegerArrayList(KEY_PAYMENT_AMOUNTS),
-            totalPaise = totalPaise(cart.values.toList(), priceMode, roundOff, registration),
+            totalPaise = totalPaise(cart.values.toList(), priceMode, roundOff, registration, invoiceDiscountPaise),
         )
         splitPayments = paymentDraft.payments
         selectedCustomerId = state.getInt(KEY_CUSTOMER_ID, 0).takeIf { it > 0 }
@@ -1716,6 +1950,9 @@ class MainActivity : AppCompatActivity() {
                     .put("name", product.name)
                     .put("price_paise", product.pricePaise)
                     .put("qty", line.qty)
+                    .put("discount_paise", line.lineDiscountPaise)
+                    .put("display_count", line.displayCount ?: JSONObject.NULL)
+                    .put("count_label", line.countLabel ?: JSONObject.NULL)
                     .put("stock", product.stockMilli?.let { StockQuantityPolicy.decimalText(it) } ?: JSONObject.NULL)
                     .put("kind", product.kind)
                     .put("tax_code", product.taxCode)
@@ -1754,7 +1991,13 @@ class MainActivity : AppCompatActivity() {
                     category = item.optString("category", "general"),
                     imageKey = item.optNullableString("image_key"),
                 )
-                cart[product.id] = CartLine(product, qty)
+                cart[product.id] = CartLine(
+                    product = product,
+                    qty = qty,
+                    displayCount = item.optNullableString("display_count"),
+                    countLabel = item.optNullableString("count_label"),
+                    lineDiscountPaise = item.optInt("discount_paise", 0).coerceAtLeast(0),
+                )
             }
         }.onFailure {
             // A malformed framework state must never block the till from opening.
@@ -1781,6 +2024,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_ADD_QUANTITY = "next_add_quantity"
         private const val KEY_REVIEWING_SALE = "reviewing_sale"
         private const val KEY_PENDING_UPI_CLIENT_REF = "pending_upi_client_ref"
+        private const val KEY_INVOICE_DISCOUNT = "invoice_discount_paise"
         private const val KEY_PENDING_UPI_FINGERPRINT = "pending_upi_fingerprint"
         private const val KEY_PRICE_MODE = "cart_price_mode"
         private const val KEY_ROUND_OFF = "cart_round_off"

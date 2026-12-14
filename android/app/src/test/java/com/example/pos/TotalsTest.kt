@@ -10,6 +10,7 @@ import com.example.pos.ui.formatMoney
 import com.example.pos.ui.inStock
 import com.example.pos.ui.lineTax
 import com.example.pos.ui.parseEntry
+import com.example.pos.ui.remainingDiscountCapacityPaise
 import com.example.pos.ui.subtotalPaise
 import com.example.pos.ui.taxPaise
 import com.example.pos.ui.totalPaise
@@ -79,6 +80,37 @@ class TotalsTest {
                 assertTrue("negative tax at $paise/$rate", tax >= 0)
             }
         }
+    }
+
+    @Test fun `invoice discount reduces taxable value and recalculates inclusive GST per line`() {
+        val lines = listOf(CartLine(good(paise = 10000, rate = 1800), 1))
+        assertEquals(8821, totalPaise(lines, "inclusive", false, "regular", 1000))
+        assertEquals(1346, taxPaise(lines, "inclusive", "regular", 1000))
+        assertEquals(8821, subtotalPaise(lines, "inclusive", "regular", 1000))
+    }
+
+    @Test fun `invoice discount allocates after line discounts and keeps GST line based`() {
+        val line = CartLine(good(paise = 10000, rate = 1800), 2, lineDiscountPaise = 475)
+        assertEquals(15474, subtotalPaise(listOf(line), "inclusive", "regular", 1000))
+        assertEquals(2785, taxPaise(listOf(line), "inclusive", "regular", 1000))
+        assertEquals(18259, totalPaise(listOf(line), "inclusive", false, "regular", 1000))
+    }
+
+    @Test fun `line discount is taxable-value-only and never changes stock quantity`() {
+        val line = CartLine(good(paise = 10000, rate = 1800, stock = 7), 2, lineDiscountPaise = 475)
+        val (taxable, tax) = lineTax(line, "inclusive")
+        assertEquals(16475, taxable)
+        assertEquals(2966, tax)
+        assertEquals(19441, totalPaise(listOf(line), "inclusive", false))
+        assertEquals(7, availableOf(line.product))
+    }
+
+    @Test fun `discount capacity is taxable value after existing line discounts`() {
+        val lines = listOf(
+            CartLine(good(id = "a", paise = 10000, rate = 1800), 1, lineDiscountPaise = 200),
+            CartLine(good(id = "b", paise = 5000, rate = 0), 1),
+        )
+        assertEquals(13275, remainingDiscountCapacityPaise(lines))
     }
 
     @Test fun `three fifty-rupee items come to exactly one fifty`() {

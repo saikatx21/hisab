@@ -19,7 +19,13 @@ import com.example.pos.net.PosApi
 import kotlin.math.abs
 
 /** One cart line: a product plus how many. */
-data class CartLine(val product: ProductEntity, var qty: Int)
+data class CartLine(
+    val product: ProductEntity,
+    var qty: Int,
+    var displayCount: String? = null,
+    var countLabel: String? = null,
+    var lineDiscountPaise: Int = 0,
+)
 
 /**
  * Catalog grid. Tapping a tile adds one to the cart.
@@ -146,11 +152,14 @@ class ProductAdapter(
 /** Cart list with +/- per line and a remove button. */
 class CartAdapter(
     private val onQtyChange: (CartLine, Int) -> Unit,
+    private val onDisplayCountClick: (CartLine) -> Unit = {},
+    private val onDiscountClick: (CartLine) -> Unit = {},
 ) : RecyclerView.Adapter<CartAdapter.VH>() {
 
     private var lines: List<CartLine> = emptyList()
     /** The line +/- keys act on, highlighted so it is never a guess. */
     var lastId: String? = null
+    var discountEnabled: Boolean = false
 
     fun submit(newLines: List<CartLine>) {
         lines = newLines
@@ -172,6 +181,9 @@ class CartAdapter(
         b.name.text = name
         b.qty.text = l.qty.toString()
         b.amount.text = formatMoney(l.product.pricePaise * l.qty)
+        b.count.text = l.displayCount?.let { "$it ${l.countLabel.orEmpty()}" } ?: "Count"
+        b.discount.visibility = if (discountEnabled) View.VISIBLE else View.GONE
+        b.discount.text = if (l.lineDiscountPaise > 0) "Discount ${formatMoney(l.lineDiscountPaise)}" else "Line discount"
         b.root.setBackgroundResource(
             if (l.product.id == lastId) R.drawable.cart_line_selected
             else R.drawable.cart_line_background
@@ -180,9 +192,14 @@ class CartAdapter(
         b.plus.setOnClickListener { onQtyChange(l, l.qty + 1) }
         b.minus.setOnClickListener { onQtyChange(l, l.qty - 1) }
         b.remove.setOnClickListener { onQtyChange(l, 0) }
+        b.count.setOnClickListener { onDisplayCountClick(l) }
+        b.discount.setOnClickListener { onDiscountClick(l) }
 
         b.plus.contentDescription = b.root.context.getString(R.string.cart_quantity_increase, name)
         b.minus.contentDescription = b.root.context.getString(R.string.cart_quantity_decrease, name)
         b.remove.contentDescription = b.root.context.getString(R.string.cart_remove_item, name)
+        b.count.contentDescription = l.displayCount?.let { "Display count $it ${l.countLabel.orEmpty()} for $name" }
+            ?: "Set display-only count for $name"
+        b.discount.contentDescription = "Set taxable discount for $name"
     }
 }

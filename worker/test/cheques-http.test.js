@@ -10,6 +10,9 @@ function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec(readFileSync(new URL('../migrations/0081_party_receipt_numbering.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0082_party_transaction_allocations.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0083_party_settlement_discounts.sql', import.meta.url), 'utf8'));
   sqlite.exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, company_id TEXT, actor_user_id TEXT, action TEXT, entity_type TEXT, entity_id TEXT, detail TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)');
   sqlite.prepare('INSERT INTO companies (id, code, legal_name) VALUES (?, ?, ?)').run('company-b', 'company-b', 'Other company');
   const statement = (sql, params = []) => ({ bind: (...values) => statement(sql, values), async all() { return { results: sqlite.prepare(sql).all(...params) }; }, async first() { return sqlite.prepare(sql).get(...params) ?? null; }, async run() { return sqlite.prepare(sql).run(...params); } });

@@ -369,11 +369,19 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
   `).bind(companyId, asOfPeriod.to_exclusive).all();
   const { results: partyTransactions } = await db.prepare(`
     SELECT t.id, t.party_id, p.name AS party_name, p.party_type, t.kind, t.mode,
-           t.amount_paise, t.txn_date, t.narration, t.client_ref, t.voucher_ref
+           t.amount_paise, t.discount_paise, t.txn_date, t.narration, t.client_ref, t.voucher_ref,
+           t.payment_in_no, t.allocation_mode
     FROM party_transactions t
     JOIN parties p ON p.id = t.party_id AND p.company_id = t.company_id
     WHERE t.company_id = ? AND t.txn_date < ?
     ORDER BY t.party_id, t.txn_date, t.id
+  `).bind(companyId, asOfPeriod.to_exclusive).all();
+  const { results: transactionAllocations } = await db.prepare(`
+    SELECT a.client_ref, a.document_kind, a.document_ref, a.amount_paise
+    FROM party_transaction_allocations a
+    JOIN party_transactions t ON t.company_id = a.company_id AND t.client_ref = a.client_ref
+    WHERE a.company_id = ? AND t.txn_date < ?
+    ORDER BY a.client_ref, a.document_kind, a.document_ref
   `).bind(companyId, asOfPeriod.to_exclusive).all();
   const { results: notes } = await db.prepare(`
     SELECT s.party_id, cn.sale_ref, cn.total_paise, cn.note_date, cn.client_ref
@@ -425,6 +433,16 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
   const resultPurchases = [];
   const receiptUsage = new Map();
   const paymentUsage = new Map();
+  const allocationsByTransaction = new Map();
+  for (const allocation of transactionAllocations) {
+    const rows = allocationsByTransaction.get(allocation.client_ref) ?? [];
+    rows.push({
+      document_kind: allocation.document_kind,
+      document_ref: allocation.document_ref,
+      amount_paise: Number(allocation.amount_paise),
+    });
+    allocationsByTransaction.set(allocation.client_ref, rows);
+  }
   const resultTransactions = [];
   const allTimeOpenInvoices = [];
   let allTimeOutstandingPaise = 0;
@@ -454,8 +472,24 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
       } else availableCredit += amount;
       if (amount > applied) creditSources.push({ kind: 'credit_note', remaining: amount - applied });
     }
+    // Explicit links are honoured before automatic FIFO credits. This keeps a
+    // user's saved invoice choice stable while unallocated value stays unused.
+    for (const receipt of partyReceipts.filter(r => r.txn_date <= asOf && r.allocation_mode === 'manual')) {
+      const allocations = allocationsByTransaction.get(receipt.client_ref) ?? [];
+      let used = 0;
+      for (const allocation of allocations) {
+        if (allocation.document_kind !== 'sale_invoice') continue;
+        const invoice = partyInvoices.find(row => row.sale_ref === allocation.document_ref);
+        if (!invoice) continue;
+        const applied = Math.min(invoice.remaining, allocation.amount_paise);
+        invoice.remaining -= applied;
+        used += applied;
+      }
+      receiptUsage.set(receipt.id, used);
+    }
     const credits = [
-      ...partyReceipts.filter(r => r.txn_date <= asOf).map(r => ({ date: r.txn_date, id: r.id, amount: Number(r.amount_paise) })),
+      ...partyReceipts.filter(r => r.txn_date <= asOf && r.allocation_mode !== 'manual')
+        .map(r => ({ date: r.txn_date, id: r.id, amount: Number(r.amount_paise) })),
     ].sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id);
     for (const credit of credits) {
       availableCredit += credit.amount;
@@ -537,9 +571,24 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
         if (excess > 0) purchaseCredits.push({ kind: 'debit_note', remaining: excess });
       }
       const payouts = partyTxns
-        .filter(txn => txn.kind === 'payment' && txn.txn_date <= asOf)
+        .filter(txn => txn.kind === 'payment' && txn.txn_date <= asOf && txn.allocation_mode === 'manual')
         .sort((a, b) => a.txn_date.localeCompare(b.txn_date) || a.id - b.id);
       for (const payout of payouts) {
+        let used = 0;
+        for (const allocation of allocationsByTransaction.get(payout.client_ref) ?? []) {
+          if (allocation.document_kind !== 'purchase_invoice') continue;
+          const purchase = partyPurchases.find(row => String(row.purchase_id) === allocation.document_ref);
+          if (!purchase || purchase.payment_mode !== 'credit') continue;
+          const applied = Math.min(purchase.remaining, allocation.amount_paise);
+          purchase.remaining -= applied;
+          used += applied;
+        }
+        paymentUsage.set(payout.id, used);
+      }
+      const payoutsFifo = partyTxns
+        .filter(txn => txn.kind === 'payment' && txn.txn_date <= asOf && txn.allocation_mode !== 'manual')
+        .sort((a, b) => a.txn_date.localeCompare(b.txn_date) || a.id - b.id);
+      for (const payout of payoutsFifo) {
         const amount = Number(payout.amount_paise);
         supplierAvailableCredit += amount;
         purchaseCredits.push({ kind: 'payment', paymentId: payout.id, remaining: amount });
@@ -605,6 +654,9 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
         transaction_id: txn.id,
         client_ref: txn.client_ref,
         voucher_ref: txn.voucher_ref,
+        payment_in_no: txn.payment_in_no ?? null,
+        allocation_mode: txn.allocation_mode ?? 'fifo',
+        allocations: allocationsByTransaction.get(txn.client_ref) ?? [],
         party_id: party.id,
         party_name: txn.party_name,
         party_type: txn.party_type,
@@ -613,6 +665,8 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
         transaction_date: txnDate,
         narration: txn.narration,
         amount_paise: amount,
+        discount_paise: Number(txn.discount_paise ?? 0),
+        cash_amount_paise: amount - Number(txn.discount_paise ?? 0),
         used_paise: used,
         unused_paise: unused,
         status: unused === 0 ? 'used' : used === 0 ? 'unused' : 'partially_used',

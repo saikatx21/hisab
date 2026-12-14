@@ -416,6 +416,10 @@
     <string name="home_transaction_recorded">Recorded</string>
     <string name="home_purchase_reference">Purchase · %1$s</string>
     <string name="home_transaction_purchase_paid">Purchase : Paid</string>
+    <string name="pos_profit_preview">Show Estimated Gross Profit</string>
+    <string name="pos_profit_preview_loading">Calculating FIFO Estimate…</string>
+    <string name="pos_profit_preview_unavailable">Estimate Unavailable · Sale Can Continue</string>
+    <string name="pos_profit_preview_result">Goods Gross Profit Estimate: %1$s · Sales %2$s · FIFO Cost %3$s</string>
     <string name="home_transaction_purchase_credited">Purchase : Credited</string>
     <string name="home_transaction_purchase_partial">Purchase : Partially Paid · %1$s Due</string>
     <string name="home_transaction_purchase_partial_credit">Purchase : Partially Credited · %1$s Due</string>
@@ -873,6 +877,7 @@
     <string name="order_party">Choose Party</string>
     <string name="order_no_parties">Add An Active Customer Or Supplier Before Creating An Order.</string>
     <string name="order_date">Order Date (YYYY-MM-DD)</string>
+    <string name="order_document_number">Document number</string>
     <string name="order_delivery_date">Requested Delivery Date (Optional)</string>
     <string name="order_choose_item">Choose Item</string>
     <string name="order_quantity">Quantity</string>
@@ -1245,6 +1250,15 @@
     <string name="invoice_numbering_dialog_title">Invoice Numbering</string>
     <string name="invoice_series_hint">Sale Invoice Series (E.G. INV)</string>
     <string name="service_invoice_series_hint">Service Invoice Series (E.G. Sv)</string>
+    <string name="credit_note_series_hint">Credit Note Series (E.G. CN)</string>
+    <string name="sale_order_series_hint">Sale Order prefix</string>
+    <string name="purchase_order_series_hint">Purchase Order prefix</string>
+    <string name="estimate_series_hint">Estimate prefix</string>
+    <string name="proforma_invoice_series_hint">Proforma Invoice prefix</string>
+    <string name="delivery_challan_series_hint">Delivery Challan prefix</string>
+    <string name="sale_asset_series_hint">Sale FA prefix</string>
+    <string name="payment_in_series_hint">Payment-In prefix</string>
+    <string name="invoice_numbering_body">Choose a short prefix for each numbered document. Each document keeps its own financial-year counter.</string>
     <string name="invoice_numbering_loading">Loading Invoice Numbering…</string>
     <string name="invoice_numbering_load_failed_retry">Could Not Load Numbering · Tap To Retry</string>
     <string name="invoice_numbering_invalid">Each Series Must Be 1-5 Letters, Digits, - Or /.</string>
