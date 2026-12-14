@@ -924,7 +924,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             val discountText = content.partyTransactionDiscount.text?.toString().orEmpty()
             val discount = if (discountText.isBlank()) 0 else PartyTransactionPolicy.amountToPaise(discountText)
             content.partyTransactionDiscountPreview.text = if (total != null && discount != null && discount < total) {
-                getString(R.string.party_transaction_cash_after_discount, formatPaise(total - discount))
+                getString(R.string.party_transaction_cash_after_discount, formatPaise((total - discount).toLong()))
             } else {
                 getString(R.string.party_transaction_discount_help)
             }
@@ -1197,7 +1197,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             })
             val input = com.google.android.material.textfield.TextInputEditText(requireContext()).apply {
                 hint = getString(R.string.party_allocation_amount_hint)
-                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.NUMBER_FLAG_DECIMAL
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
                 val value = saved[document.reference]?.amountPaise
                 if (value != null && value > 0) setText(BigDecimal.valueOf(value, 2).toPlainString())
             }

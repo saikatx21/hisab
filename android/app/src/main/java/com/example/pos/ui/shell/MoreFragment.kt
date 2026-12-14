@@ -6563,7 +6563,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val behavior = option?.behavior
                 val available = PosApi.isAdmin && option?.statusLabel == null && when (behavior) {
                     TransactionSettingsCatalog.Behavior.INVOICE_NUMBERING,
-                    TransactionSettingsCatalog.Behavior.CREDIT_NOTE_NUMBERING -> true
+                    TransactionSettingsCatalog.Behavior.CREDIT_NOTE_NUMBERING,
+                    TransactionSettingsCatalog.Behavior.ORDER_NUMBERING,
+                    TransactionSettingsCatalog.Behavior.ESTIMATE_NUMBERING,
+                    TransactionSettingsCatalog.Behavior.PROFORMA_NUMBERING,
+                    TransactionSettingsCatalog.Behavior.DELIVERY_CHALLAN_NUMBERING,
+                    TransactionSettingsCatalog.Behavior.PAYMENT_IN_NUMBERING,
+                    TransactionSettingsCatalog.Behavior.SALE_ASSET_NUMBERING -> true
                     TransactionSettingsCatalog.Behavior.PRICE_MODE,
                     TransactionSettingsCatalog.Behavior.ROUND_OFF,
                     TransactionSettingsCatalog.Behavior.PURCHASE_PRICE,
@@ -6672,7 +6678,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         TransactionSettingsCatalog.Behavior.CREDIT_NOTE_NUMBERING,
                         TransactionSettingsCatalog.Behavior.ORDER_NUMBERING,
                         TransactionSettingsCatalog.Behavior.ESTIMATE_NUMBERING,
-                        TransactionSettingsCatalog.Behavior.PROFORMA_NUMBERING -> "Open"
+                        TransactionSettingsCatalog.Behavior.PROFORMA_NUMBERING,
+                        TransactionSettingsCatalog.Behavior.PAYMENT_IN_NUMBERING -> "Open"
                         TransactionSettingsCatalog.Behavior.DELIVERY_CHALLAN_NUMBERING -> "Open"
                         TransactionSettingsCatalog.Behavior.SALE_ASSET_NUMBERING -> "Open"
                         TransactionSettingsCatalog.Behavior.PRICE_MODE,
