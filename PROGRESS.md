@@ -3,7 +3,7 @@
 ### Add Journal and transaction windows (2026-12-14)
 - Home Add Transaction and More Options now open full-screen animated windows. The Add Journal form also opens full-screen, shows live debit/credit totals, blocks repeated ledger accounts, and submits debit lines before credit lines. Transaction Settings already used a full-height window; it now uses the same transition animation.
 - Audited Home for `BottomSheetDialog`: Add Transaction, More Options, and Party Network now all open full-screen windows; no Home bottom-sheet flow remains. Native Android uses XML resources for styling/animations rather than web CSS.
-- Verification before remote build: `git diff --check` passed and new XML resources parsed. Local Android compile/build was unavailable because Java and Gradle are absent and this checkout has no wrapper. No tests were run locally, Worker posting rules are unchanged, and no migration was applied. Stable release version is `1.1.56`.
+- Verification: `git diff --check` passed and new XML resources parsed. Android compile/build not run because Java and Gradle are unavailable and this checkout has no wrapper. No tests added/run, Worker posting rules unchanged, no migration applied, and no push/release.
 
 ### Settlement discount verification (2026-12-14)
 - Discount during Payment is implemented in the existing worktree: a settlement discount posts through `partyReceiptPaymentVoucherLines()` to Discount Allowed/Discount Received, requires explicit invoice allocations that settle every allocated invoice in full, and cannot leave on-account value. Original invoice GST remains unchanged. Vendor TDS combinations return 409 pending CA confirmation.
