@@ -58,8 +58,9 @@ class AddTransactionMenuPolicyTest {
     }
 
     @Test
-    fun onlyImplementedAdminFlowsAreEnabledAndInvoiceRemainsAvailableToTill() {
+    fun implementedAdminFlowsAreEnabledAndInvoiceRemainsAvailableToTill() {
         val adminEntries = AddTransactionMenuPolicy.entries(isAdmin = true).associateBy { it.action }
+        assertTrue(adminEntries.values.all { it.available })
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.SALE_INVOICE).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PURCHASE).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PURCHASE_RETURN).available)
@@ -69,9 +70,7 @@ class AddTransactionMenuPolicyTest {
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.JOURNAL).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.DELIVERY_CHALLAN).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PARTY_TRANSFER).available)
-        listOf(
-            AddTransactionMenuPolicy.Action.SALE_ASSET,
-        ).forEach { action -> assertFalse(adminEntries.getValue(action).available) }
+        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.SALE_ASSET).available)
 
         val tillEntries = AddTransactionMenuPolicy.entries(isAdmin = false).associateBy { it.action }
         assertTrue(tillEntries.getValue(AddTransactionMenuPolicy.Action.SALE_INVOICE).available)
