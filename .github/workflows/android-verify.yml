@@ -16,6 +16,11 @@ on:
       - "worker/src/client-update.js"
       - "worker/src/index.js"
   workflow_dispatch:
+    inputs:
+      stable_version:
+        description: "Optional stable version to build without publishing a release (for example, v1.1.58)"
+        required: false
+        type: string
   pull_request:
     branches:
       - main
@@ -105,6 +110,7 @@ jobs:
         env:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
+          CM_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.stable_version || '' }}
         run: |
           gradle :app:testDebugUnitTest :app:assembleRelease \
             --no-daemon --build-cache --stacktrace --console=plain \
