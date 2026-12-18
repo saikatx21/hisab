@@ -13,15 +13,12 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.pos.ledger.LocalLedgerAccountSnapshotPolicy
 
 /**
- * Local storage. Two tables:
- *
- *  - [ProductEntity]: a cache of the server catalog so the terminal opens
- *    and sells with no network at all.
- *  - [SaleEntity]: the offline queue. Every sale lands here first, always,
- *    even when online. The sync worker is the only thing that talks to the
- *    server, so there is exactly one code path to get wrong.
+ * Local Room store for the till, cached company data, and the local-ledger
+ * foundation. Existing sale screens still use [SaleEntity] as a sync queue;
+ * they do not yet post through the local ledger.
  */
 
 @Entity(tableName = "products")
@@ -132,6 +129,9 @@ data class CachedPartyEntity(
     @ColumnInfo(name = "longitude_e7") val longitudeE7: Long? = null,
     @ColumnInfo(name = "radius_m") val radiusM: Int? = null,
     @ColumnInfo(name = "capture_accuracy_m") val captureAccuracyM: Int? = null,
+    @ColumnInfo(name = "opening_balance_paise", defaultValue = "0") val openingBalancePaise: Long = 0L,
+    @ColumnInfo(name = "opening_balance_dir", defaultValue = "'none'") val openingBalanceDir: String = "none",
+    @ColumnInfo(name = "opening_balance_as_on") val openingBalanceAsOn: String? = null,
 )
 
 /** Company-scoped, read-only response snapshot for dashboard and report screens. */
@@ -143,12 +143,457 @@ data class ReportSnapshotEntity(
     @ColumnInfo(name = "cached_at_millis") val cachedAtMillis: Long,
 )
 
+/** Company-scoped safe /shop response retained for offline till initialization. */
+@Entity(tableName = "local_shop_snapshots")
+data class LocalShopSnapshotEntity(
+    @PrimaryKey val scope: String,
+    @ColumnInfo(name = "company_id") val companyId: String,
+    @ColumnInfo(name = "settings_json") val settingsJson: String,
+    @ColumnInfo(name = "captured_at_millis") val capturedAtMillis: Long,
+)
+
+/** Records whether the required Day-1 offline master snapshot is complete for this company. */
+@Entity(tableName = "local_bootstrap_states")
+data class LocalBootstrapStateEntity(
+    @PrimaryKey val scope: String,
+    val ready: Boolean,
+    @ColumnInfo(name = "completed_at_millis") val completedAtMillis: Long?,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+)
+
+/** Company-scoped chart-of-accounts rows used by local voucher foreign keys. */
+@Entity(
+    tableName = "local_ledger_accounts",
+    primaryKeys = ["scope", "account_code"],
+    indices = [Index(value = ["scope", "name"], name = "index_local_ledger_accounts_scope_name")],
+)
+data class LocalLedgerAccountEntity(
+    val scope: String,
+    @ColumnInfo(name = "account_code") val accountCode: String,
+    val name: String,
+    val type: String,
+)
+
+/** Company-scoped FIFO stock provenance imported from the Worker for local posting. */
+@Entity(
+    tableName = "local_fifo_lots",
+    primaryKeys = ["scope", "lot_id"],
+    indices = [Index(value = ["scope", "product_id", "received_at", "lot_id"], name = "index_local_fifo_lots_scope_product_fifo")],
+)
+data class LocalFifoLotEntity(
+    val scope: String,
+    @ColumnInfo(name = "lot_id") val lotId: Long,
+    @ColumnInfo(name = "product_id") val productId: String,
+    @ColumnInfo(name = "location_id") val locationId: String?,
+    @ColumnInfo(name = "qty_remaining_milli") val qtyRemainingMilli: Long,
+    @ColumnInfo(name = "cost_remaining_paise") val costRemainingPaise: Long,
+    @ColumnInfo(name = "received_at") val receivedAt: String,
+)
+
+/** Complete immutable sale inputs/results retained locally for registers, audit, and daily verification. */
+@Entity(
+    tableName = "local_product_gst_rates",
+    primaryKeys = ["scope", "product_id", "effective_from"],
+)
+data class LocalProductGstRateEntity(
+    val scope: String,
+    @ColumnInfo(name = "product_id") val productId: String,
+    @ColumnInfo(name = "gst_rate_bps") val gstRateBps: Int,
+    @ColumnInfo(name = "effective_from") val effectiveFrom: String,
+)
+
+@Entity(
+    tableName = "local_sale_documents",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "document_number"], unique = true, name = "index_local_sale_documents_scope_document_number"),
+        Index(value = ["scope", "business_date", "created_at_millis"], name = "index_local_sale_documents_scope_business_date_created_at_millis"),
+        Index(value = ["scope", "device_id", "device_sequence"], unique = true, name = "index_local_sale_documents_scope_device_id_device_sequence"),
+    ],
+)
+data class LocalSaleDocumentEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "business_date") val businessDate: String,
+    @ColumnInfo(name = "document_number") val documentNumber: String,
+    @ColumnInfo(name = "total_paise") val totalPaise: Long,
+    @ColumnInfo(name = "payment_mode") val paymentMode: String,
+    @ColumnInfo(name = "party_id") val partyId: String?,
+    @ColumnInfo(name = "source_json") val sourceJson: String,
+    @ColumnInfo(name = "calculation_json") val calculationJson: String,
+    @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
+    @ColumnInfo(name = "device_id") val deviceId: String? = null,
+    @ColumnInfo(name = "device_sequence") val deviceSequence: Long? = null,
+)
+
+/** Durable verifier outbox, separate from the legacy per-sale posting queue. */
+@Entity(
+    tableName = "local_sale_verification_outbox",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [Index(value = ["scope", "business_date", "status", "created_at_millis"], name = "index_local_sale_verification_outbox_scope_business_date_status_created_at_millis")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalSaleDocumentEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalSaleVerificationOutboxEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "business_date") val businessDate: String,
+    @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
+    val status: String = "pending",
+    @ColumnInfo(name = "attempt_count") val attemptCount: Int = 0,
+    @ColumnInfo(name = "last_attempt_at_millis") val lastAttemptAtMillis: Long? = null,
+    @ColumnInfo(name = "last_error_code") val lastErrorCode: String? = null,
+    @ColumnInfo(name = "verified_at_millis") val verifiedAtMillis: Long? = null,
+)
+
+/** Immutable record of the FIFO cost removed by a local sale line. */
+@Entity(
+    tableName = "local_sale_fifo_allocations",
+    primaryKeys = ["scope", "client_ref", "line_number", "allocation_number"],
+    indices = [Index(value = ["scope", "lot_id"], name = "index_local_sale_fifo_allocations_scope_lot_id")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalSaleDocumentEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+        androidx.room.ForeignKey(
+            entity = LocalFifoLotEntity::class,
+            parentColumns = ["scope", "lot_id"],
+            childColumns = ["scope", "lot_id"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalSaleFifoAllocationEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "line_number") val lineNumber: Int,
+    @ColumnInfo(name = "allocation_number") val allocationNumber: Int,
+    @ColumnInfo(name = "lot_id") val lotId: Long,
+    @ColumnInfo(name = "qty_milli") val qtyMilli: Long,
+    @ColumnInfo(name = "cost_paise") val costPaise: Long,
+)
+
+/** Transactional per-company/FY/series counter; increment rolls back with the sale. */
+@Entity(
+    tableName = "local_voucher_counters",
+    primaryKeys = ["scope", "financial_year", "series"],
+)
+data class LocalVoucherCounterEntity(
+    val scope: String,
+    @ColumnInfo(name = "financial_year") val financialYear: String,
+    val series: String,
+    @ColumnInfo(name = "next_number") val nextNumber: Long,
+)
+
+/** Immutable header for a locally posted, double-entry voucher. */
+@Entity(
+    tableName = "local_ledger_vouchers",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [Index(value = ["scope", "voucher_date"], name = "index_local_ledger_vouchers_scope_voucher_date")],
+)
+data class LocalLedgerVoucherEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    val type: String,
+    val reference: String?,
+    val narration: String,
+    @ColumnInfo(name = "voucher_date") val date: String,
+    @ColumnInfo(name = "total_paise") val totalPaise: Long,
+    @ColumnInfo(name = "line_count") val lineCount: Int,
+    @ColumnInfo(name = "posted_at_millis") val postedAtMillis: Long,
+)
+
+/** Immutable integer-paise posting lines scoped to both voucher and account. */
+@Entity(
+    tableName = "local_ledger_lines",
+    primaryKeys = ["scope", "client_ref", "line_number"],
+    indices = [Index(value = ["scope", "account_code"], name = "index_local_ledger_lines_scope_account_code")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalLedgerVoucherEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+            deferred = true,
+        ),
+        androidx.room.ForeignKey(
+            entity = LocalLedgerAccountEntity::class,
+            parentColumns = ["scope", "account_code"],
+            childColumns = ["scope", "account_code"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalLedgerLineEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "line_number") val lineNumber: Int,
+    @ColumnInfo(name = "account_code") val accountCode: String,
+    @ColumnInfo(name = "debit_paise") val debitPaise: Long,
+    @ColumnInfo(name = "credit_paise") val creditPaise: Long,
+)
+
 @Dao
 interface PosDao {
 
+    @Query("SELECT * FROM local_shop_snapshots WHERE scope = :scope LIMIT 1")
+    suspend fun localShopSnapshot(scope: String): LocalShopSnapshotEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalShopSnapshot(snapshot: LocalShopSnapshotEntity)
+
+    @Query("DELETE FROM local_shop_snapshots WHERE scope = :scope")
+    suspend fun clearLocalShopSnapshot(scope: String)
+
+    @Query("SELECT * FROM local_bootstrap_states WHERE scope = :scope LIMIT 1")
+    suspend fun localBootstrapState(scope: String): LocalBootstrapStateEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalBootstrapState(state: LocalBootstrapStateEntity)
+
+    @Query("DELETE FROM local_bootstrap_states WHERE scope = :scope")
+    suspend fun clearLocalBootstrapState(scope: String)
+
+    // --- locally posted sale source and calculation-verifier outbox --------
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalSaleDocument(document: LocalSaleDocumentEntity)
+
+    @Query("SELECT * FROM local_sale_documents WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localSaleDocument(scope: String, clientRef: String): LocalSaleDocumentEntity?
+
+    @Query("SELECT * FROM local_sale_documents WHERE scope = :scope AND business_date >= :fromDate AND business_date < :toDate ORDER BY document_number")
+    suspend fun localSaleDocuments(scope: String, fromDate: String, toDate: String): List<LocalSaleDocumentEntity>
+
+    @Query("SELECT * FROM local_sale_documents WHERE scope = :scope ORDER BY business_date DESC, created_at_millis DESC LIMIT :limit")
+    suspend fun recentLocalSaleDocuments(scope: String, limit: Int): List<LocalSaleDocumentEntity>
+
+    @Query("SELECT MAX(device_sequence) FROM local_sale_documents WHERE scope = :scope AND device_id = :deviceId")
+    suspend fun lastLocalSaleDeviceSequence(scope: String, deviceId: String): Long?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalSaleOutbox(row: LocalSaleVerificationOutboxEntity)
+
+    @Query("SELECT * FROM local_sale_verification_outbox WHERE scope = :scope AND status = 'pending' AND business_date <= :throughDate ORDER BY business_date, created_at_millis")
+    suspend fun pendingLocalSaleOutbox(scope: String, throughDate: String): List<LocalSaleVerificationOutboxEntity>
+
+    @Query("SELECT o.* FROM local_sale_verification_outbox o INNER JOIN local_sale_documents d ON d.scope = o.scope AND d.client_ref = o.client_ref WHERE o.scope = :scope AND o.business_date = :businessDate AND o.created_at_millis <= :cutoffMillis AND d.device_id IS NOT NULL AND d.device_sequence IS NOT NULL AND o.status IN ('pending', 'verified', 'mismatch') ORDER BY d.device_sequence LIMIT 101")
+    suspend fun localSaleVerificationDay(
+        scope: String,
+        businessDate: String,
+        cutoffMillis: Long,
+    ): List<LocalSaleVerificationOutboxEntity>
+
+    @Query("UPDATE local_sale_verification_outbox SET attempt_count = attempt_count + 1, last_attempt_at_millis = :attemptedAtMillis, last_error_code = :errorCode WHERE scope = :scope AND client_ref = :clientRef AND status = 'pending'")
+    suspend fun recordLocalSaleVerificationAttempt(
+        scope: String,
+        clientRef: String,
+        attemptedAtMillis: Long,
+        errorCode: String?,
+    ): Int
+
+    @Query("UPDATE local_sale_verification_outbox SET status = :status, verified_at_millis = :verifiedAtMillis, last_error_code = :errorCode WHERE scope = :scope AND client_ref = :clientRef AND status = 'pending'")
+    suspend fun finishLocalSaleVerification(
+        scope: String,
+        clientRef: String,
+        status: String,
+        verifiedAtMillis: Long?,
+        errorCode: String?,
+    ): Int
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalSaleFifoAllocations(rows: List<LocalSaleFifoAllocationEntity>)
+
+    @Query("SELECT * FROM local_sale_fifo_allocations WHERE scope = :scope AND client_ref = :clientRef ORDER BY line_number, allocation_number")
+    suspend fun localSaleFifoAllocations(scope: String, clientRef: String): List<LocalSaleFifoAllocationEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalVoucherCounter(counter: LocalVoucherCounterEntity)
+
+    @Query("SELECT next_number FROM local_voucher_counters WHERE scope = :scope AND financial_year = :financialYear AND series = :series LIMIT 1")
+    suspend fun nextLocalVoucherNumber(scope: String, financialYear: String, series: String): Long?
+
+    @Query("SELECT * FROM local_voucher_counters WHERE scope = :scope ORDER BY financial_year DESC, series")
+    suspend fun localVoucherCounters(scope: String): List<LocalVoucherCounterEntity>
+
+    @Query("UPDATE local_voucher_counters SET next_number = :nextNumber WHERE scope = :scope AND financial_year = :financialYear AND series = :series AND next_number = :expectedNumber")
+    suspend fun advanceLocalVoucherCounter(
+        scope: String,
+        financialYear: String,
+        series: String,
+        expectedNumber: Long,
+        nextNumber: Long,
+    ): Int
+
+    @Query("SELECT COUNT(*) FROM local_sale_documents WHERE scope = :scope")
+    suspend fun localSaleDocumentCount(scope: String): Int
+
+    /** Refresh the server-supplied next number only until the first local sale is committed. */
+    @androidx.room.Transaction
+    suspend fun refreshLocalVoucherCounter(
+        scope: String,
+        financialYear: String,
+        series: String,
+        nextNumber: Long,
+    ): Boolean {
+        require(scope.isNotBlank() && financialYear.isNotBlank() && series.isNotBlank())
+        require(nextNumber > 0L) { "The server-supplied next voucher number must be positive" }
+        if (localSaleDocumentCount(scope) > 0) return false
+        val current = nextLocalVoucherNumber(scope, financialYear, series)
+        if (current == null) {
+            insertLocalVoucherCounter(LocalVoucherCounterEntity(scope, financialYear, series, nextNumber))
+        } else {
+            check(advanceLocalVoucherCounter(scope, financialYear, series, current, maxOf(current, nextNumber)) == 1) {
+                "Local invoice counter changed during bootstrap refresh"
+            }
+        }
+        return true
+    }
+
+    /** Allocate inside the caller's sale transaction so failed sale writes leave no numbering gap. */
+    @androidx.room.Transaction
+    suspend fun allocateLocalVoucherNumber(scope: String, financialYear: String, series: String): Long {
+        require(scope.isNotBlank() && financialYear.isNotBlank() && series.isNotBlank())
+        val current = nextLocalVoucherNumber(scope, financialYear, series)
+            ?: throw IllegalStateException("Invoice counter has not been seeded by company bootstrap")
+        require(current > 0L) { "Local voucher counter is invalid" }
+        val following = Math.addExact(current, 1L)
+        check(advanceLocalVoucherCounter(scope, financialYear, series, current, following) == 1) {
+            "Local voucher counter changed during allocation"
+        }
+        return current
+    }
+
+    // --- immutable local ledger -------------------------------------------
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalLedgerAccount(account: LocalLedgerAccountEntity)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalLedgerAccounts(accounts: List<LocalLedgerAccountEntity>)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun insertMissingLocalLedgerAccounts(accounts: List<LocalLedgerAccountEntity>)
+
+    @Query("SELECT * FROM local_ledger_accounts WHERE scope = :scope ORDER BY name, account_code")
+    suspend fun localLedgerAccounts(scope: String): List<LocalLedgerAccountEntity>
+
+    @Query("DELETE FROM local_ledger_accounts WHERE scope = :scope")
+    suspend fun clearLocalLedgerAccounts(scope: String)
+
+    @Query("UPDATE local_ledger_accounts SET name = :name, type = :type WHERE scope = :scope AND account_code = :accountCode")
+    suspend fun updateLocalLedgerAccount(scope: String, accountCode: String, name: String, type: String)
+
+    @Query("SELECT * FROM local_fifo_lots WHERE scope = :scope AND product_id = :productId AND qty_remaining_milli > 0 ORDER BY received_at, lot_id")
+    suspend fun fifoLots(scope: String, productId: String): List<LocalFifoLotEntity>
+
+    @Query("SELECT * FROM local_fifo_lots WHERE scope = :scope ORDER BY product_id, received_at, lot_id")
+    suspend fun allLocalFifoLots(scope: String): List<LocalFifoLotEntity>
+
+    @Query("UPDATE local_fifo_lots SET qty_remaining_milli = :qtyRemainingMilli, cost_remaining_paise = :costRemainingPaise WHERE scope = :scope AND lot_id = :lotId AND qty_remaining_milli = :expectedQtyMilli AND cost_remaining_paise = :expectedCostPaise")
+    suspend fun updateLocalFifoLotIfUnchanged(
+        scope: String,
+        lotId: Long,
+        expectedQtyMilli: Long,
+        expectedCostPaise: Long,
+        qtyRemainingMilli: Long,
+        costRemainingPaise: Long,
+    ): Int
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalFifoLots(lots: List<LocalFifoLotEntity>)
+
+    @Query("DELETE FROM local_fifo_lots WHERE scope = :scope")
+    suspend fun clearLocalFifoLots(scope: String)
+
+    @Query("SELECT COUNT(*) FROM local_ledger_vouchers WHERE scope = :scope")
+    suspend fun localLedgerVoucherCount(scope: String): Int
+
+    /** Never replace an inventory snapshot after a local sale could have consumed its lots. */
+    @androidx.room.Transaction
+    suspend fun replaceFifoLotSnapshotWhenPostingHasNotStarted(
+        scope: String,
+        lots: List<LocalFifoLotEntity>,
+    ): Boolean {
+        val snapshot = com.example.pos.ledger.LocalFifoLotSnapshotPolicy.validate(scope, lots)
+        if (pendingCount() > 0 || localLedgerVoucherCount(scope) > 0) return false
+        clearLocalFifoLots(scope)
+        upsertLocalFifoLots(snapshot)
+        return true
+    }
+
+    /** Replace bootstrap chart rows before posting; preserve the account snapshot once local books exist. */
+    @androidx.room.Transaction
+    suspend fun replaceLocalLedgerAccountsWhenPostingHasNotStarted(
+        scope: String,
+        accounts: List<LocalLedgerAccountEntity>,
+    ): Boolean {
+        val snapshot = LocalLedgerAccountSnapshotPolicy.validate(scope, accounts)
+        if (pendingCount() > 0 || localLedgerVoucherCount(scope) > 0) return false
+        clearLocalLedgerAccounts(scope)
+        insertLocalLedgerAccounts(snapshot)
+        return true
+    }
+
+    /** Merge the server chart without deleting accounts referenced by immutable local vouchers. */
+    @androidx.room.Transaction
+    suspend fun mergeLocalLedgerAccounts(scope: String, accounts: List<LocalLedgerAccountEntity>) {
+        val snapshot = LocalLedgerAccountSnapshotPolicy.validate(scope, accounts)
+        insertMissingLocalLedgerAccounts(snapshot)
+        snapshot.forEach { account ->
+            updateLocalLedgerAccount(scope, account.accountCode, account.name, account.type)
+        }
+    }
+
+    @Query("SELECT * FROM local_ledger_vouchers WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localLedgerVoucher(scope: String, clientRef: String): LocalLedgerVoucherEntity?
+
+    @Query("SELECT * FROM local_ledger_lines WHERE scope = :scope AND client_ref = :clientRef ORDER BY line_number")
+    suspend fun localLedgerLines(scope: String, clientRef: String): List<LocalLedgerLineEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalLedgerLines(lines: List<LocalLedgerLineEntity>)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalLedgerVoucher(voucher: LocalLedgerVoucherEntity)
+
     // --- catalog -----------------------------------------------------------
+    @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun insertLocalProductGstRates(rates: List<LocalProductGstRateEntity>)
+
+    @Query("SELECT * FROM local_product_gst_rates WHERE scope = :scope ORDER BY product_id, effective_from")
+    suspend fun localProductGstRates(scope: String): List<LocalProductGstRateEntity>
+
+    @androidx.room.Transaction
+    suspend fun mergeLocalProductGstRates(scope: String, rates: List<LocalProductGstRateEntity>) {
+        require(rates.all { it.scope == scope && it.productId.isNotBlank() && it.gstRateBps >= 0 })
+        require(rates.map { it.productId to it.effectiveFrom }.distinct().size == rates.size) {
+            "GST rate snapshot contains duplicate effective dates"
+        }
+        insertLocalProductGstRates(rates)
+        val saved = localProductGstRates(scope).associateBy { it.productId to it.effectiveFrom }
+        check(rates.all { saved[it.productId to it.effectiveFrom] == it }) {
+            "GST rate history conflicts with an immutable cached rate"
+        }
+    }
+
     @Query("SELECT * FROM products ORDER BY name")
     suspend fun products(): List<ProductEntity>
+
+    @Query("SELECT * FROM products WHERE id = :id LIMIT 1")
+    suspend fun product(id: String): ProductEntity?
 
     // --- customer lookup cache ---------------------------------------------
     @Query("SELECT * FROM customers WHERE scope = :scope ORDER BY name, id")
@@ -171,6 +616,9 @@ interface PosDao {
 
     @Query("SELECT * FROM report_snapshots WHERE scope = :scope AND cache_key = :cacheKey LIMIT 1")
     suspend fun reportSnapshot(scope: String, cacheKey: String): ReportSnapshotEntity?
+
+    @Query("DELETE FROM report_snapshots WHERE scope = :scope AND cache_key = :cacheKey")
+    suspend fun deleteReportSnapshot(scope: String, cacheKey: String)
 
     @Query("SELECT * FROM report_snapshots WHERE scope = :scope AND cache_key LIKE '/reports/%' ORDER BY cached_at_millis DESC LIMIT 12")
     suspend fun recentReportSnapshots(scope: String): List<ReportSnapshotEntity>
@@ -240,13 +688,31 @@ interface PosDao {
         upsertProducts(products)
     }
 
-    /** A server snapshot must not overwrite stock decrements for queued offline sales. */
+    /** A server snapshot must not overwrite stock decrements for queued or locally posted sales. */
     @androidx.room.Transaction
-    suspend fun replaceCatalogWhenSalesQueueIsClear(products: List<ProductEntity>): Boolean {
-        if (pendingCount() > 0) return false
+    suspend fun replaceCatalogWhenSalesQueueIsClear(scope: String, products: List<ProductEntity>): Boolean {
+        if (scope.isBlank()) return false
+        return replaceCatalogWhenLocalSalesAreClear(scope, products)
+    }
+
+    /** Also guards the legacy unscoped catalog path after a company session ends. */
+    @androidx.room.Transaction
+    suspend fun replaceCatalogWhenLocalSalesAreClear(scope: String?, products: List<ProductEntity>): Boolean {
+        val localVoucherCount = if (scope.isNullOrBlank()) {
+            localLedgerVoucherCountForAllCompanies()
+        } else {
+            localLedgerVoucherCountForCatalogRefresh(scope)
+        }
+        if (!CatalogScopePolicy.canReplaceCatalogSnapshot(pendingCount(), localVoucherCount)) return false
         replaceCatalog(products)
         return true
     }
+
+    @Query("SELECT COUNT(*) FROM local_ledger_vouchers WHERE scope = :scope")
+    suspend fun localLedgerVoucherCountForCatalogRefresh(scope: String): Int
+
+    @Query("SELECT COUNT(*) FROM local_ledger_vouchers")
+    suspend fun localLedgerVoucherCountForAllCompanies(): Int
 
     /**
      * Local stock decrement so an offline device stops selling air.
@@ -257,6 +723,10 @@ interface PosDao {
      */
     @Query("UPDATE products SET stock = MAX(0, stock - :qtyMilli) WHERE id = :id AND stock IS NOT NULL")
     suspend fun decrementStock(id: String, qtyMilli: Long)
+
+    /** Local sale projection update; zero rows means missing/unknown/insufficient cached stock. */
+    @Query("UPDATE products SET stock = stock - :qtyMilli WHERE id = :id AND stock IS NOT NULL AND stock >= :qtyMilli")
+    suspend fun decrementStockIfAvailable(id: String, qtyMilli: Long): Int
 
     // No per-term lookup queries here on purpose. A catalog is hundreds of rows,
     // the till already holds all of them in memory to draw the tiles, and
@@ -476,7 +946,308 @@ val MIGRATION_10_11 = object : Migration(10, 11) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class], version = 11)
+/** Schema version 12 adds the immutable, company-scoped local journal. */
+val MIGRATION_11_12 = object : Migration(11, 12) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE local_ledger_accounts (
+                 scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                 account_code TEXT NOT NULL CHECK(length(trim(account_code)) > 0),
+                 name TEXT NOT NULL CHECK(length(trim(name)) > 0),
+                 type TEXT NOT NULL CHECK(length(trim(type)) > 0),
+                 PRIMARY KEY (scope, account_code)
+               )"""
+        )
+        db.execSQL("CREATE INDEX index_local_ledger_accounts_scope_name ON local_ledger_accounts (scope, name)")
+        db.execSQL(
+            """CREATE TABLE local_ledger_vouchers (
+                 scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                 client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) > 0),
+                 type TEXT NOT NULL CHECK(length(trim(type)) > 0),
+                 reference TEXT,
+                 narration TEXT NOT NULL,
+                 voucher_date TEXT NOT NULL CHECK(length(trim(voucher_date)) > 0),
+                 total_paise INTEGER NOT NULL CHECK(total_paise > 0),
+                 line_count INTEGER NOT NULL CHECK(line_count > 0),
+                 posted_at_millis INTEGER NOT NULL,
+                 PRIMARY KEY (scope, client_ref)
+               )"""
+        )
+        db.execSQL("CREATE INDEX index_local_ledger_vouchers_scope_voucher_date ON local_ledger_vouchers (scope, voucher_date)")
+        db.execSQL(
+            """CREATE TABLE local_ledger_lines (
+                 scope TEXT NOT NULL,
+                 client_ref TEXT NOT NULL,
+                 line_number INTEGER NOT NULL CHECK(line_number >= 0),
+                 account_code TEXT NOT NULL CHECK(length(trim(account_code)) > 0),
+                 debit_paise INTEGER NOT NULL CHECK(debit_paise >= 0),
+                 credit_paise INTEGER NOT NULL CHECK(credit_paise >= 0),
+                 CHECK(debit_paise > 0 OR credit_paise > 0),
+                 PRIMARY KEY (scope, client_ref, line_number),
+                 FOREIGN KEY (scope, client_ref) REFERENCES local_ledger_vouchers (scope, client_ref)
+                   ON UPDATE RESTRICT ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
+                 FOREIGN KEY (scope, account_code) REFERENCES local_ledger_accounts (scope, account_code)
+                   ON UPDATE RESTRICT ON DELETE RESTRICT
+               )"""
+        )
+        db.execSQL("CREATE INDEX index_local_ledger_lines_scope_account_code ON local_ledger_lines (scope, account_code)")
+        db.execSQL(
+            """CREATE TRIGGER local_ledger_voucher_balance_check BEFORE INSERT ON local_ledger_vouchers
+               BEGIN
+                 SELECT CASE WHEN (SELECT COUNT(*) FROM local_ledger_lines
+                   WHERE scope = NEW.scope AND client_ref = NEW.client_ref) != NEW.line_count
+                   THEN RAISE(ABORT, 'local journal line count mismatch') END;
+                 SELECT CASE WHEN
+                   COALESCE((SELECT SUM(debit_paise) FROM local_ledger_lines
+                     WHERE scope = NEW.scope AND client_ref = NEW.client_ref), 0) != NEW.total_paise
+                   OR COALESCE((SELECT SUM(credit_paise) FROM local_ledger_lines
+                     WHERE scope = NEW.scope AND client_ref = NEW.client_ref), 0) != NEW.total_paise
+                   THEN RAISE(ABORT, 'local journal is unbalanced') END;
+               END"""
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_ledger_line_no_append_after_post
+               BEFORE INSERT ON local_ledger_lines
+               WHEN EXISTS (SELECT 1 FROM local_ledger_vouchers
+                 WHERE scope = NEW.scope AND client_ref = NEW.client_ref)
+               BEGIN SELECT RAISE(ABORT, 'posted local journal lines are immutable'); END"""
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_ledger_voucher_no_update BEFORE UPDATE ON local_ledger_vouchers
+               BEGIN SELECT RAISE(ABORT, 'posted local journals are immutable'); END"""
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_ledger_voucher_no_delete BEFORE DELETE ON local_ledger_vouchers
+               BEGIN SELECT RAISE(ABORT, 'posted local journals are immutable'); END"""
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_ledger_line_no_update BEFORE UPDATE ON local_ledger_lines
+               BEGIN SELECT RAISE(ABORT, 'posted local journal lines are immutable'); END"""
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_ledger_line_no_delete BEFORE DELETE ON local_ledger_lines
+               BEGIN SELECT RAISE(ABORT, 'posted local journal lines are immutable'); END"""
+        )
+    }
+}
+
+/** Schema version 13 caches costed FIFO lot provenance for offline sales/returns. */
+val MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE local_fifo_lots (
+                 scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                 lot_id INTEGER NOT NULL CHECK(lot_id != 0),
+                 product_id TEXT NOT NULL CHECK(length(trim(product_id)) > 0),
+                 location_id TEXT,
+                 qty_remaining_milli INTEGER NOT NULL CHECK(qty_remaining_milli >= 0),
+                 cost_remaining_paise INTEGER NOT NULL CHECK(cost_remaining_paise >= 0),
+                 received_at TEXT NOT NULL CHECK(length(trim(received_at)) > 0),
+                 PRIMARY KEY (scope, lot_id)
+               )""",
+        )
+        db.execSQL("CREATE INDEX index_local_fifo_lots_scope_product_fifo ON local_fifo_lots (scope, product_id, received_at, lot_id)")
+    }
+}
+
+/** Schema version 14 persists the safe company settings needed to start the till offline. */
+val MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE local_shop_snapshots (
+                 scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                 company_id TEXT NOT NULL CHECK(company_id = scope),
+                 settings_json TEXT NOT NULL CHECK(length(settings_json) BETWEEN 2 AND 65536),
+                 captured_at_millis INTEGER NOT NULL CHECK(captured_at_millis > 0),
+                 PRIMARY KEY (scope)
+               )""",
+        )
+    }
+}
+
+/** Schema version 15 stores immutable local sale inputs, FIFO provenance, and a separate verifier outbox. */
+val MIGRATION_14_15 = object : Migration(14, 15) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE local_sale_documents (
+                 scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                 client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) > 0),
+                 business_date TEXT NOT NULL CHECK(length(business_date) = 10),
+                 document_number TEXT NOT NULL CHECK(length(trim(document_number)) > 0),
+                 total_paise INTEGER NOT NULL CHECK(total_paise > 0),
+                 payment_mode TEXT NOT NULL CHECK(payment_mode IN ('cash','bank','card','upi','credit','cheque','split')),
+                 party_id TEXT,
+                 source_json TEXT NOT NULL CHECK(length(source_json) BETWEEN 2 AND 1048576),
+                 calculation_json TEXT NOT NULL CHECK(length(calculation_json) BETWEEN 2 AND 1048576),
+                 created_at_millis INTEGER NOT NULL CHECK(created_at_millis > 0),
+                 PRIMARY KEY (scope, client_ref)
+               )""",
+        )
+        db.execSQL("CREATE UNIQUE INDEX index_local_sale_documents_scope_document_number ON local_sale_documents (scope, document_number)")
+        db.execSQL("CREATE INDEX index_local_sale_documents_scope_business_date_created_at_millis ON local_sale_documents (scope, business_date, created_at_millis)")
+        db.execSQL(
+            """CREATE TABLE local_sale_verification_outbox (
+                 scope TEXT NOT NULL,
+                 client_ref TEXT NOT NULL,
+                 business_date TEXT NOT NULL CHECK(length(business_date) = 10),
+                 created_at_millis INTEGER NOT NULL CHECK(created_at_millis > 0),
+                 status TEXT NOT NULL CHECK(status IN ('pending','verified','mismatch')),
+                 attempt_count INTEGER NOT NULL CHECK(attempt_count >= 0),
+                 last_attempt_at_millis INTEGER,
+                 last_error_code TEXT,
+                 verified_at_millis INTEGER,
+                 PRIMARY KEY (scope, client_ref),
+                 FOREIGN KEY (scope, client_ref) REFERENCES local_sale_documents (scope, client_ref)
+                   ON UPDATE RESTRICT ON DELETE RESTRICT
+               )""",
+        )
+        db.execSQL("CREATE INDEX index_local_sale_verification_outbox_scope_business_date_status_created_at_millis ON local_sale_verification_outbox (scope, business_date, status, created_at_millis)")
+        db.execSQL(
+            """CREATE TABLE local_sale_fifo_allocations (
+                 scope TEXT NOT NULL,
+                 client_ref TEXT NOT NULL,
+                 line_number INTEGER NOT NULL CHECK(line_number >= 0),
+                 allocation_number INTEGER NOT NULL CHECK(allocation_number >= 0),
+                 lot_id INTEGER NOT NULL,
+                 qty_milli INTEGER NOT NULL CHECK(qty_milli > 0),
+                 cost_paise INTEGER NOT NULL CHECK(cost_paise >= 0),
+                 PRIMARY KEY (scope, client_ref, line_number, allocation_number),
+                 FOREIGN KEY (scope, client_ref) REFERENCES local_sale_documents (scope, client_ref)
+                   ON UPDATE RESTRICT ON DELETE RESTRICT,
+                 FOREIGN KEY (scope, lot_id) REFERENCES local_fifo_lots (scope, lot_id)
+                   ON UPDATE RESTRICT ON DELETE RESTRICT
+               )""",
+        )
+        db.execSQL("CREATE INDEX index_local_sale_fifo_allocations_scope_lot_id ON local_sale_fifo_allocations (scope, lot_id)")
+        db.execSQL(
+            """CREATE TABLE local_voucher_counters (
+                 scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                 financial_year TEXT NOT NULL CHECK(length(trim(financial_year)) > 0),
+                 series TEXT NOT NULL CHECK(length(trim(series)) > 0),
+                 next_number INTEGER NOT NULL CHECK(next_number > 0),
+                 PRIMARY KEY (scope, financial_year, series)
+               )""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_sale_document_no_update BEFORE UPDATE ON local_sale_documents
+               BEGIN SELECT RAISE(ABORT, 'posted local sale documents are immutable'); END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_sale_document_no_delete BEFORE DELETE ON local_sale_documents
+               BEGIN SELECT RAISE(ABORT, 'posted local sale documents are immutable'); END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_sale_fifo_no_append_after_post
+               BEFORE INSERT ON local_sale_fifo_allocations
+               WHEN EXISTS (SELECT 1 FROM local_ledger_vouchers
+                 WHERE scope = NEW.scope AND client_ref = NEW.client_ref)
+               BEGIN SELECT RAISE(ABORT, 'posted sale FIFO allocations are immutable'); END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_sale_fifo_no_update BEFORE UPDATE ON local_sale_fifo_allocations
+               BEGIN SELECT RAISE(ABORT, 'posted sale FIFO allocations are immutable'); END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER local_sale_fifo_no_delete BEFORE DELETE ON local_sale_fifo_allocations
+               BEGIN SELECT RAISE(ABORT, 'posted sale FIFO allocations are immutable'); END""",
+        )
+    }
+}
+
+/** Schema version 16 records whether a complete company master snapshot is available offline. */
+val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE local_bootstrap_states (
+                 scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                 ready INTEGER NOT NULL CHECK(ready IN (0, 1)),
+                 completed_at_millis INTEGER,
+                 last_error TEXT,
+                 PRIMARY KEY (scope),
+                 CHECK((ready = 1 AND completed_at_millis IS NOT NULL AND last_error IS NULL)
+                    OR (ready = 0 AND completed_at_millis IS NULL))
+               )""",
+        )
+    }
+}
+
+/** Schema version 17 caches the existing party opening-balance inputs for offline statements. */
+val MIGRATION_16_17 = object : Migration(16, 17) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "ALTER TABLE company_parties ADD COLUMN opening_balance_paise INTEGER NOT NULL DEFAULT 0 CHECK(opening_balance_paise >= 0)",
+        )
+        db.execSQL(
+            "ALTER TABLE company_parties ADD COLUMN opening_balance_dir TEXT NOT NULL DEFAULT 'none' CHECK(opening_balance_dir IN ('dr','cr','none'))",
+        )
+        db.execSQL("ALTER TABLE company_parties ADD COLUMN opening_balance_as_on TEXT")
+        db.execSQL(
+            """CREATE TRIGGER company_party_opening_balance_insert_valid
+               BEFORE INSERT ON company_parties
+               WHEN (NEW.opening_balance_paise = 0 AND NEW.opening_balance_dir != 'none')
+                 OR (NEW.opening_balance_paise > 0 AND NEW.opening_balance_dir = 'none')
+               BEGIN SELECT RAISE(ABORT, 'invalid party opening balance'); END""",
+        )
+        db.execSQL(
+            """CREATE TRIGGER company_party_opening_balance_update_valid
+               BEFORE UPDATE OF opening_balance_paise, opening_balance_dir ON company_parties
+               WHEN (NEW.opening_balance_paise = 0 AND NEW.opening_balance_dir != 'none')
+                 OR (NEW.opening_balance_paise > 0 AND NEW.opening_balance_dir = 'none')
+               BEGIN SELECT RAISE(ABORT, 'invalid party opening balance'); END""",
+        )
+    }
+}
+
+/**
+ * v15 upgrades carry a three-state CHECK that Room's fresh schema did not generate.
+ * Quarantine their unverifiable rows as mismatches before the original migration.
+ * The error code distinguishes these from a calculation mismatch.
+ */
+val COMPATIBLE_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """UPDATE local_sale_verification_outbox
+                  SET status = 'mismatch', last_error_code = 'unsequenced_legacy'
+                WHERE status = 'pending' AND EXISTS (
+                    SELECT 1 FROM sqlite_master WHERE type = 'table'
+                      AND name = 'local_sale_verification_outbox'
+                      AND instr(sql, 'CHECK(status IN') > 0
+                )""",
+        )
+        MIGRATION_17_18.migrate(db)
+    }
+}
+
+/** Schema version 18 records the enrolled writer and monotonic sequence for local sale verification. */
+val MIGRATION_17_18 = object : Migration(17, 18) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_sale_documents ADD COLUMN device_id TEXT")
+        db.execSQL("ALTER TABLE local_sale_documents ADD COLUMN device_sequence INTEGER")
+        db.execSQL(
+            "CREATE UNIQUE INDEX index_local_sale_documents_scope_device_id_device_sequence ON local_sale_documents (scope, device_id, device_sequence)",
+        )
+        db.execSQL(
+            "UPDATE local_sale_verification_outbox SET status = 'unsequenced_legacy', last_error_code = 'unsequenced_legacy' WHERE status = 'pending'",
+        )
+    }
+}
+
+/** Schema version 19 stores company-scoped effective product GST rates for offline invoice dates. */
+val MIGRATION_18_19 = object : Migration(18, 19) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE local_product_gst_rates (
+                scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+                product_id TEXT NOT NULL CHECK(length(trim(product_id)) > 0),
+                gst_rate_bps INTEGER NOT NULL CHECK(gst_rate_bps >= 0),
+                effective_from TEXT NOT NULL CHECK(length(effective_from) = 10),
+                PRIMARY KEY (scope, product_id, effective_from)
+            )""",
+        )
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 19)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -488,11 +1259,14 @@ abstract class PosDb : RoomDatabase() {
 
         /** Single shared instance; Room is thread-safe once built. */
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
-            instance ?: Room.databaseBuilder(
-                context.applicationContext, PosDb::class.java, "pos.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
-                .build().also { instance = it }
+            instance ?: open(context, "pos.db").also { instance = it }
         }
+
+        internal fun open(context: Context, name: String): PosDb =
+            Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19)
+                .addCallback(LocalBookIntegrity)
+                .build()
 
         /**
          * Products are a replaceable cache, unlike the offline sales queue.
@@ -506,7 +1280,11 @@ abstract class PosDb : RoomDatabase() {
             val current = CatalogScopePolicy.normalize(companyId)
             if (!CatalogScopePolicy.shouldClear(previous, current)) return
 
-            get(app).dao().clearProducts()
+            val dao = get(app).dao()
+            dao.clearProducts()
+            CatalogScopePolicy.bootstrapScopesToInvalidate(previous, current).forEach { scope ->
+                dao.clearLocalBootstrapState(scope)
+            }
             prefs.edit().apply {
                 if (current == null) remove(CATALOG_SCOPE_KEY)
                 else putString(CATALOG_SCOPE_KEY, current)
@@ -519,6 +1297,8 @@ abstract class PosDb : RoomDatabase() {
                 clearCustomers(companyId)
                 clearCompanyParties(companyId)
                 clearReportSnapshots(companyId)
+                clearLocalShopSnapshot(companyId)
+                clearLocalBootstrapState(companyId)
             }
         }
     }

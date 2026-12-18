@@ -1,21 +1,41 @@
 package com.example.pos.sync
 
 import android.content.Context
+import androidx.room.withTransaction
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.example.pos.data.CachedPartyEntity
+import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.data.LocalProductGstRateEntity
+import com.example.pos.data.LocalBootstrapStateEntity
+import com.example.pos.data.LocalShopSnapshotEntity
+import com.example.pos.data.LocalShopSnapshotPolicy
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
+import com.example.pos.data.ReportSnapshotEntity
 import com.example.pos.geofence.PartyGeofenceManager
 import com.example.pos.net.PosApi
+import com.example.pos.ledger.LocalPartyTaxStatePolicy
+import com.example.pos.ledger.PartyTaxState
+import com.example.pos.ledger.LocalInvoiceNumberPolicy
+import com.example.pos.ledger.LocalVoucherCounterReadinessPolicy
+import com.example.pos.ledger.ProductGstRatePolicy
+import com.example.pos.ledger.LocalLedgerRepository
+import com.example.pos.ledger.LocalJournalVoucherDraft
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withContext
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 /** Refreshes the local catalogue, party list and reports without writing financial records. */
@@ -36,8 +56,38 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
         val db = PosDb.get(applicationContext)
         withContext(Dispatchers.IO) { PosDb.switchCatalogScope(applicationContext, scope) }
         val dao = db.dao()
+        val bootstrapWasReady = dao.localBootstrapState(scope)?.ready == true
         var failed = false
 
+        val shop = try {
+            withContext(Dispatchers.IO) { PosApi.fetchShop() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (shop != null && shop.companyId == scope && scope == PosApi.customerCacheScope) {
+            val snapshot = runCatching {
+                LocalShopSnapshotPolicy.validate(
+                    scope,
+                    LocalShopSnapshotEntity(
+                        scope = scope,
+                        companyId = scope,
+                        settingsJson = shop.snapshotJson,
+                        capturedAtMillis = System.currentTimeMillis(),
+                    ),
+                )
+            }.getOrNull()
+            if (snapshot != null) {
+                withContext(Dispatchers.IO) { dao.upsertLocalShopSnapshot(snapshot) }
+            } else {
+                failed = true
+            }
+        } else {
+            failed = true
+        }
+
+        var catalogSnapshotInstalled = false
         val products = if (PosApi.isAdmin) try {
             withContext(Dispatchers.IO) { PosApi.fetchProducts() }
         } catch (e: CancellationException) {
@@ -46,9 +96,135 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
             null
         } else null
         if (PosApi.isAdmin && products != null && scope == PosApi.customerCacheScope) {
-            withContext(Dispatchers.IO) { dao.replaceCatalogWhenSalesQueueIsClear(products) }
+            catalogSnapshotInstalled = withContext(Dispatchers.IO) {
+                dao.replaceCatalogWhenSalesQueueIsClear(scope, products)
+            }
         } else if (PosApi.isAdmin) {
             failed = true
+        }
+
+        var gstRateSnapshotInstalled = false
+        if (PosApi.isAdmin) {
+            val productRates = try {
+                withContext(Dispatchers.IO) { PosApi.fetchOfflineProductGstRates() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (productRates != null && scope == PosApi.customerCacheScope) {
+                try {
+                    withContext(Dispatchers.IO) { dao.mergeLocalProductGstRates(scope, productRates) }
+                    gstRateSnapshotInstalled = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed = true
+                }
+            } else {
+                failed = true
+            }
+        }
+
+        // Local voucher lines reference this company-scoped chart. Fetch the
+        // Worker-owned account definitions instead of maintaining a second,
+        // potentially drifting account-name/type list in Android.
+        if (PosApi.isAdmin) {
+            val journalAccounts = try {
+                withContext(Dispatchers.IO) { PosApi.fetchJournalAccounts() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (journalAccounts != null && journalAccounts.isNotEmpty() && scope == PosApi.customerCacheScope) {
+                val rows = journalAccounts.map { account ->
+                    LocalLedgerAccountEntity(scope, account.code, account.name, account.type)
+                }
+                val chartInstalled = withContext(Dispatchers.IO) {
+                    dao.replaceLocalLedgerAccountsWhenPostingHasNotStarted(scope, rows)
+                }
+                if (!chartInstalled && withContext(Dispatchers.IO) { dao.localLedgerAccounts(scope).isEmpty() }) {
+                    failed = true
+                }
+            } else {
+                failed = true
+            }
+        }
+
+        var fifoSnapshotInstalled = false
+        if (PosApi.isAdmin) {
+            val fifoLots: List<LocalFifoLotEntity>? = try {
+                withContext(Dispatchers.IO) { PosApi.fetchOfflineFifoLots() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (fifoLots != null && scope == PosApi.customerCacheScope) {
+                // A refresh after local posting is intentionally a no-op: the
+                // snapshot must never roll locally consumed lots back to D1's
+                // last-uploaded quantities.
+                fifoSnapshotInstalled = withContext(Dispatchers.IO) {
+                    dao.replaceFifoLotSnapshotWhenPostingHasNotStarted(scope, fifoLots)
+                }
+            } else {
+                failed = true
+            }
+        }
+
+        var invoiceCounterSnapshotInstalled = false
+        if (PosApi.isAdmin) {
+            val businessDate = LocalDate.now(ZoneId.of("Asia/Kolkata")).toString()
+            val invoiceCounter = try {
+                withContext(Dispatchers.IO) { PosApi.fetchOfflineInvoiceCounter(businessDate) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (invoiceCounter != null && shop?.companyId == scope && invoiceCounter.companyId == scope &&
+                scope == PosApi.customerCacheScope
+            ) {
+                val enrichedSnapshot = withContext(Dispatchers.IO) {
+                    dao.localShopSnapshot(scope)?.let { snapshot ->
+                        runCatching {
+                            LocalShopSnapshotPolicy.withOfflineInvoiceConfiguration(
+                                scope = scope,
+                                snapshot = snapshot,
+                                series = invoiceCounter.series,
+                                financialYearStart = invoiceCounter.financialYearStart,
+                                billSettings = invoiceCounter.billSettings,
+                            )
+                        }.getOrNull()
+                    }
+                }
+                if (enrichedSnapshot == null) {
+                    failed = true
+                } else {
+                    withContext(Dispatchers.IO) {
+                        dao.upsertLocalShopSnapshot(enrichedSnapshot)
+                        PosApi.restoreShopSnapshot(scope, enrichedSnapshot)
+                    }
+                }
+                withContext(Dispatchers.IO) {
+                    dao.refreshLocalVoucherCounter(
+                        scope = scope,
+                        financialYear = invoiceCounter.financialYear,
+                        series = invoiceCounter.series,
+                        nextNumber = invoiceCounter.nextNumber,
+                    )
+                }
+                invoiceCounterSnapshotInstalled = enrichedSnapshot != null &&
+                    LocalVoucherCounterReadinessPolicy.hasCurrentCounter(
+                        scope = scope,
+                        counters = withContext(Dispatchers.IO) { dao.localVoucherCounters(scope) },
+                        financialYear = invoiceCounter.financialYear,
+                        series = invoiceCounter.series,
+                    )
+            } else {
+                failed = true
+            }
         }
 
         val geofenceParties = try {
@@ -57,6 +233,18 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
             throw e
         } catch (_: Exception) {
             null
+        }
+        val adminParties = if (!PosApi.isSalesUser) try {
+            withContext(Dispatchers.IO) { PosApi.fetchParties() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } else null
+        val partyTaxStateSnapshot = adminParties?.let { rows ->
+            runCatching {
+                LocalPartyTaxStatePolicy.encode(rows.map { PartyTaxState(it.id, it.stateCode) })
+            }.getOrNull()
         }
         val parties = if (geofenceParties != null) {
             geofenceParties.map { entry ->
@@ -79,8 +267,7 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
         } else if (PosApi.isSalesUser) {
             null
         } else try {
-            withContext(Dispatchers.IO) {
-                PosApi.fetchParties()?.map { party ->
+            adminParties?.map { party ->
                     CachedPartyEntity(
                         scope = scope,
                         id = party.id,
@@ -91,9 +278,11 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
                         phone = party.phone,
                         groupId = party.groupId,
                         lastTransactionDate = party.lastTransactionDate,
+                        openingBalancePaise = party.openingBalancePaise,
+                        openingBalanceDir = party.openingBalanceDir,
+                        openingBalanceAsOn = party.openingBalanceAsOn,
                     )
                 }
-            }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -101,7 +290,22 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
         }
         if (parties != null && scope == PosApi.customerCacheScope) {
             withContext(Dispatchers.IO) {
-                dao.replaceCompanyParties(scope, parties, preserveGeofencePins = geofenceParties == null)
+                db.withTransaction {
+                    dao.replaceCompanyParties(scope, parties, preserveGeofencePins = geofenceParties == null)
+                    if (adminParties != null) {
+                        dao.deleteReportSnapshot(scope, "local_party_tax_states")
+                        if (partyTaxStateSnapshot != null) {
+                            dao.upsertReportSnapshot(
+                                ReportSnapshotEntity(
+                                    scope = scope,
+                                    cacheKey = "local_party_tax_states",
+                                    payload = partyTaxStateSnapshot,
+                                    cachedAtMillis = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                    }
+                }
             }
             geofenceParties?.let {
                 PartyGeofenceManager.refreshRegistration(applicationContext, scope, it)
@@ -110,9 +314,103 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
             failed = true
         }
 
+        var openingVoucherSnapshotInstalled = false
+        if (PosApi.isAdmin) {
+            val openingVouchers = try {
+                withContext(Dispatchers.IO) { PosApi.fetchOfflineOpeningVouchers() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (openingVouchers != null && scope == PosApi.customerCacheScope) {
+                try {
+                    val repository = LocalLedgerRepository(db)
+                    for (voucher in openingVouchers) {
+                        check(scope == PosApi.customerCacheScope) { "Company changed during opening-voucher import" }
+                        repository.post(
+                            LocalJournalVoucherDraft(
+                                scope = scope,
+                                clientRef = "offline-opening-voucher:${voucher.id}",
+                                type = voucher.type,
+                                reference = voucher.reference,
+                                narration = voucher.narration,
+                                date = voucher.date,
+                                postedAtMillis = System.currentTimeMillis(),
+                            ),
+                            voucher.lines,
+                        )
+                    }
+                    openingVoucherSnapshotInstalled = true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed = true
+                }
+            } else {
+                failed = true
+            }
+        }
+
         // Sales reps need the party pin cache, but report snapshots and product
         // catalog refresh remain admin-only.
         if (!PosApi.isAdmin) return if (failed) Result.retry() else Result.success()
+
+        // Mark Day-1 bootstrap ready only after the required company-scoped
+        // masters have been fetched or a previously complete snapshot exists.
+        // Reports are derived data and are intentionally not part of readiness.
+        val hasShopSettings = dao.localShopSnapshot(scope)?.let { snapshot ->
+            PosApi.restoreShopSnapshot(scope, snapshot) != null
+        } == true
+        val cachedProducts = dao.products()
+        val cachedRates = dao.localProductGstRates(scope).map { rate ->
+            ProductGstRatePolicy.Rate(scope, rate.productId, LocalDate.parse(rate.effectiveFrom), rate.gstRateBps)
+        }
+        val rateDate = LocalDate.now(ZoneId.of("Asia/Kolkata"))
+        val ratesCoverCatalog = cachedProducts.all { product ->
+            ProductGstRatePolicy.rateOn(scope, product.id, rateDate, cachedRates) != null
+        }
+        val hasGstRateSnapshot = ratesCoverCatalog &&
+            (gstRateSnapshotInstalled || cachedRates.isNotEmpty() || cachedProducts.isEmpty())
+        val hasCatalog = catalogSnapshotInstalled || cachedProducts.isNotEmpty() || bootstrapWasReady
+        val chartAccountTypes = dao.localLedgerAccounts(scope).associate { it.accountCode to it.type }
+        val hasLots = fifoSnapshotInstalled || dao.allLocalFifoLots(scope).isNotEmpty() || bootstrapWasReady
+        val hasPartyTaxStateSnapshot = !PosApi.isAdmin ||
+            partyTaxStateSnapshot != null || dao.reportSnapshot(scope, "local_party_tax_states") != null
+        val hasPartySnapshot = (parties != null || dao.companyParties(scope).isNotEmpty() || bootstrapWasReady) &&
+            hasPartyTaxStateSnapshot
+        val cachedShop = dao.localShopSnapshot(scope)?.let { PosApi.restoreShopSnapshot(scope, it) }
+        val currentBusinessDate = LocalDate.now(ZoneId.of("Asia/Kolkata"))
+        val cachedFinancialYear = cachedShop?.financialYearStart?.let { start ->
+            runCatching { LocalInvoiceNumberPolicy.financialYear(currentBusinessDate, start) }.getOrNull()
+        }
+        val cachedInvoiceSeries = cachedShop?.invoiceSeries
+        val hasInvoiceCounter = invoiceCounterSnapshotInstalled ||
+            (cachedFinancialYear != null && cachedInvoiceSeries != null &&
+                LocalVoucherCounterReadinessPolicy.hasCurrentCounter(
+                    scope = scope,
+                    counters = dao.localVoucherCounters(scope),
+                    financialYear = cachedFinancialYear,
+                    series = cachedInvoiceSeries,
+                ))
+        val bootstrapReady = LocalBootstrapReadinessPolicy.isReady(
+            shopSettingsValid = hasShopSettings,
+            catalogSnapshotAvailable = hasCatalog,
+            gstRateSnapshotAvailable = hasGstRateSnapshot,
+            chartAccountTypes = chartAccountTypes,
+            fifoSnapshotAvailable = hasLots,
+            partySnapshotAvailable = hasPartySnapshot,
+            invoiceCounterAvailable = hasInvoiceCounter,
+            openingVouchersAvailable = openingVoucherSnapshotInstalled || bootstrapWasReady,
+        )
+        dao.upsertLocalBootstrapState(
+            LocalBootstrapStateEntity(
+                scope = scope,
+                ready = bootstrapReady,
+                completedAtMillis = if (bootstrapReady) System.currentTimeMillis() else null,
+                lastError = if (bootstrapReady) null else "bootstrap_incomplete",
+            ),
+        )
 
         val snapshots = dao.recentReportSnapshots(scope)
 
@@ -157,5 +455,32 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
                 request,
             )
         }
+
+        /** Start first-time company bootstrap immediately, then let the periodic refresh maintain it. */
+        suspend fun enqueueBootstrapIfRequired(context: Context) {
+            val app = context.applicationContext
+            PosApi.restoreSession(app)
+            if (!PosApi.signedIn || !PosApi.isAdmin) return
+            val scope = PosApi.customerCacheScope ?: return
+            val ready = withContext(Dispatchers.IO) {
+                PosDb.get(app).dao().localBootstrapState(scope)?.ready == true
+            }
+            if (ready) return
+
+            val request = OneTimeWorkRequestBuilder<ReportRefreshWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build(),
+                )
+                .build()
+            WorkManager.getInstance(app).enqueueUniqueWork(
+                BOOTSTRAP_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                request,
+            )
+        }
+
+        private const val BOOTSTRAP_WORK_NAME = "company-cache-bootstrap"
     }
 }

@@ -4,23 +4,26 @@ import android.content.Context
 import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
 import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
 import com.example.pos.payment.ChequePayloadCipher
+import java.util.concurrent.TimeUnit
 
 /**
- * Drains the offline sale queue to the POS API.
+ * Drains the offline sale queue to the POS API in the background.
  *
  * WorkManager is doing the hard part: the NetworkType.CONNECTED constraint
  * means the OS starts this worker when connectivity comes back, and the work
- * survives app death and reboot. There is no connectivity listener and no
- * retry timer in this codebase because the platform already has both.
+ * survives app death and reboot. Routine drains are scheduled in a 4–7 hour
+ * WorkManager window; the OS may defer them further for connectivity or power.
  */
 class SyncWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
@@ -33,12 +36,13 @@ class SyncWorker(context: Context, params: WorkerParameters) :
     }
 
     private suspend fun drainQueue(): Result {
-        if (!PosApi.configured) return Result.success()   // nothing to sync to
-
         val dao = PosDb.get(applicationContext).dao()
+        val pendingSales = dao.pendingSales()
+        // Avoid even attempting API setup when the local outbox is empty.
+        if (pendingSales.isEmpty() || !PosApi.configured) return Result.success()
         var deferred = false
 
-        for (sale in dao.pendingSales()) {
+        for (sale in pendingSales) {
             try {
                 val uploadSale = sale.paymentsJson?.takeIf { it.startsWith("enc:v1:") }?.let { encrypted ->
                     sale.copy(paymentsJson = ChequePayloadCipher.decrypt(encrypted))
@@ -58,7 +62,10 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                 Log.e(TAG, "sale rejected, needs attention: ${sale.clientRef}", e)
                 dao.markFailed(sale.clientRef)
                 try {
-                    dao.replaceCatalog(PosApi.fetchProducts())
+                    dao.replaceCatalogWhenLocalSalesAreClear(
+                        PosApi.currentCompanyId,
+                        PosApi.fetchProducts(),
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (refreshError: Exception) {
@@ -78,14 +85,29 @@ class SyncWorker(context: Context, params: WorkerParameters) :
 
     companion object {
         private const val TAG = "SyncWorker"
-        private const val WORK = "sale-sync"
+        private const val WORK = "sale-sync-now"
+        private const val PERIODIC_WORK = "sale-sync-4-to-7-hours"
 
         /**
-         * Request a drain. Safe to call on every sale and on app start:
-         * APPEND_OR_REPLACE queues behind a drain already in progress so a sale
-         * inserted mid-drain is not missed.
+         * Schedule routine background sync. A seven-hour interval with a
+         * three-hour flex window gives Android a 4–7 hour execution window.
+         * Network constraints and OS power management can defer it further.
          */
-        fun enqueue(context: Context) {
+        fun schedule(context: Context) {
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(7, TimeUnit.HOURS, 3, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
+
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniquePeriodicWork(PERIODIC_WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+
+        /** Explicit user retry; normal sale entry never calls this. */
+        fun enqueueNow(context: Context) {
             val request = OneTimeWorkRequestBuilder<SyncWorker>()
                 .setConstraints(
                     Constraints.Builder()

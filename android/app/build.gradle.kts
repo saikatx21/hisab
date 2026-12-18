@@ -104,6 +104,10 @@ android {
             "\"${project.findProperty("apiToken") ?: ""}\"")
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     buildFeatures {
         viewBinding = true
         buildConfig = true
@@ -206,9 +210,9 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.6")
 
     // Local offline queue
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.room:room-runtime:2.8.5")
+    implementation("androidx.room:room-ktx:2.8.5")
+    ksp("androidx.room:room-compiler:2.8.5")
 
     // Deferred background sync with a "network connected" constraint
     implementation("androidx.work:work-runtime-ktx:2.9.1")
@@ -229,4 +233,5 @@ dependencies {
     implementation("io.coil-kt:coil:2.7.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
 }

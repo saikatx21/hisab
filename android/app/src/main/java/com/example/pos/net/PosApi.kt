@@ -4,6 +4,12 @@ import android.content.Context
 import com.example.pos.BuildConfig
 import com.example.pos.auth.SessionRefreshPolicy
 import com.example.pos.data.ProductEntity
+import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.data.LocalProductGstRateEntity
+import com.example.pos.data.LocalShopSnapshotEntity
+import com.example.pos.data.OfflineBillSettings
+import com.example.pos.data.LocalShopSnapshotPolicy
+import com.example.pos.party.PartyOpeningBalancePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.data.SaleEntity
 import com.example.pos.auth.SessionAuthPolicy
@@ -11,6 +17,7 @@ import com.example.pos.auth.SessionCredentialStore
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.update.ClientUpdate
 import com.example.pos.stock.StockQuantityPolicy
+import com.example.pos.sync.OfflineDeviceKeyStore
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
@@ -28,6 +35,15 @@ import java.security.MessageDigest
 
 data class ImportRowIssue(val line: Int?, val message: String)
 
+private const val MAX_OFFLINE_STOCK_LOT_PAGES = 201
+private const val MAX_OFFLINE_STOCK_LOTS = 100_000
+private const val OFFLINE_STOCK_LOT_PAGE_SIZE = 500
+private const val MAX_OFFLINE_OPENING_VOUCHER_PAGES = 401
+private const val MAX_OFFLINE_OPENING_VOUCHERS = 100_000
+private const val OFFLINE_OPENING_VOUCHER_PAGE_SIZE = 250
+private const val MAX_OFFLINE_GST_RATE_PAGES = 201
+private const val OFFLINE_GST_RATE_PAGE_SIZE = 500
+
 /**
  * Client for the POS Worker API (Cloudflare Workers + D1).
  *
@@ -38,6 +54,25 @@ data class ImportRowIssue(val line: Int?, val message: String)
  * setting a new Worker secret and rebuilding.
  */
 object PosApi {
+    data class OfflineInvoiceCounter(
+        val companyId: String,
+        val businessDate: String,
+        val financialYear: String,
+        val financialYearStart: String,
+        val series: String,
+        val nextNumber: Long,
+        val billSettings: OfflineBillSettings,
+    )
+
+    data class OfflineOpeningVoucher(
+        val id: Long,
+        val type: String,
+        val reference: String?,
+        val narration: String,
+        val date: String,
+        val lines: List<com.example.pos.ledger.LocalJournalLine>,
+    )
+
     @Volatile private var itemImageUrlRevision = System.currentTimeMillis()
 
     private val BASE = BuildConfig.API_BASE.trimEnd('/')
@@ -109,6 +144,7 @@ object PosApi {
 
     /** The signed-in username, or null. */
     val currentUsername: String? get() = session?.username
+    val currentSessionUserId: Int? get() = session?.userId
 
     /** Non-secret session identity for rejecting stale local UI reads. */
     val currentSessionScopeId: String?
@@ -681,6 +717,198 @@ object PosApi {
         }.getOrNull()
     }
 
+    /** Download saved opening vouchers for the signed-in admin's company. */
+    fun fetchOfflineOpeningVouchers(): List<OfflineOpeningVoucher>? {
+        if (!signedIn || !isAdmin) return null
+        val scope = currentCompanyId?.takeIf(String::isNotBlank) ?: return null
+        val vouchers = ArrayList<OfflineOpeningVoucher>()
+        var afterId = 0L
+        var pageCount = 0
+        while (true) {
+            if (scope != currentCompanyId || ++pageCount > MAX_OFFLINE_OPENING_VOUCHER_PAGES) return null
+            val payload = fetchReport("/offline/opening-vouchers?after_id=$afterId") ?: return null
+            val page = runCatching {
+                val body = JSONObject(payload)
+                require(body.getString("company_id") == scope) { "Opening voucher company mismatch" }
+                val rows = body.getJSONArray("vouchers")
+                val pageSize = body.getInt("page_size")
+                require(pageSize == OFFLINE_OPENING_VOUCHER_PAGE_SIZE && rows.length() <= pageSize) {
+                    "Opening voucher page size is invalid"
+                }
+                val parsed = List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    val id = row.getLong("id")
+                    require(id > afterId) { "Opening voucher page is not strictly ordered" }
+                    val linesJson = row.getJSONArray("lines")
+                    require(linesJson.length() >= 2) { "Opening voucher has too few lines" }
+                    val lines = List(linesJson.length()) { lineIndex ->
+                        val line = linesJson.getJSONObject(lineIndex)
+                        com.example.pos.ledger.LocalJournalLine(
+                            line.getString("account_code"),
+                            line.getLong("debit_paise"),
+                            line.getLong("credit_paise"),
+                        )
+                    }
+                    com.example.pos.ledger.LocalLedgerPostingPolicy.validate(lines)
+                    OfflineOpeningVoucher(
+                        id, row.getString("type"), if (row.isNull("ref")) null else row.getString("ref"),
+                        row.getString("narration"), row.getString("date"), lines,
+                    )
+                }
+                val nextId = if (body.isNull("next_after_id")) null else body.getLong("next_after_id")
+                require(nextId == null || parsed.size == pageSize) { "Opening voucher page is incomplete" }
+                require(nextId == null || (parsed.isNotEmpty() && nextId == parsed.last().id && nextId > afterId)) {
+                    "Opening voucher cursor is invalid"
+                }
+                parsed to nextId
+            }.getOrNull() ?: return null
+            vouchers.addAll(page.first)
+            if (vouchers.size > MAX_OFFLINE_OPENING_VOUCHERS) return null
+            afterId = page.second ?: break
+        }
+        return vouchers.takeIf { scope == currentCompanyId }
+    }
+
+    /** Download the immutable effective product-rate history needed for offline POS invoices. */
+    fun fetchOfflineProductGstRates(): List<LocalProductGstRateEntity>? {
+        if (!signedIn || !isAdmin) return null
+        val scope = currentCompanyId?.takeIf(String::isNotBlank) ?: return null
+        val rates = ArrayList<LocalProductGstRateEntity>()
+        var afterId = 0L
+        var pageCount = 0
+        while (true) {
+            if (scope != currentCompanyId || ++pageCount > MAX_OFFLINE_GST_RATE_PAGES) return null
+            val payload = fetchReport("/offline/gst-rates?after_id=$afterId") ?: return null
+            val page = runCatching {
+                val body = JSONObject(payload)
+                require(body.getString("company_id") == scope) { "GST rate company mismatch" }
+                val rows = body.getJSONArray("rates")
+                val pageSize = body.getInt("page_size")
+                require(pageSize == OFFLINE_GST_RATE_PAGE_SIZE && rows.length() <= pageSize) {
+                    "GST rate page size is invalid"
+                }
+                val parsed = List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    val id = row.getLong("id")
+                    require(id > afterId) { "GST rate page is not strictly ordered" }
+                    val productId = row.getString("product_id").also { require(it.isNotBlank()) }
+                    val effectiveFrom = row.getString("effective_from")
+                    require(effectiveFrom.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) &&
+                        java.time.LocalDate.parse(effectiveFrom).toString() == effectiveFrom) {
+                        "GST rate effective date is invalid"
+                    }
+                    val rate = row.getInt("gst_rate_bps")
+                    require(rate >= 0) { "GST rate must be non-negative" }
+                    LocalProductGstRateEntity(scope, productId, rate, effectiveFrom)
+                }
+                val nextId = if (body.isNull("next_after_id")) null else body.getLong("next_after_id")
+                require((parsed.size == pageSize) == (nextId != null)) { "GST rate page is incomplete" }
+                require(nextId == null || (nextId > afterId && parsed.isNotEmpty())) { "GST rate cursor is invalid" }
+                parsed to nextId
+            }.getOrNull() ?: return null
+            rates.addAll(page.first)
+            if (rates.size > 100_000) return null
+            afterId = page.second ?: break
+        }
+        if (scope != currentCompanyId) return null
+        return rates.takeIf { it.map { row -> row.productId to row.effectiveFrom }.distinct().size == it.size }
+    }
+
+    /**
+     * Download every costed FIFO lot for the signed-in admin's company. This
+     * is bootstrap data for Room; once local posting is enabled, the sale flow
+     * must use Room for availability and cost calculations.
+     */
+    fun fetchOfflineFifoLots(): List<LocalFifoLotEntity>? {
+        if (!signedIn || !isAdmin) return null
+        val scope = currentCompanyId?.takeIf(String::isNotBlank) ?: return null
+        val lots = ArrayList<LocalFifoLotEntity>()
+        var afterId = 0L
+        var pageCount = 0
+
+        while (true) {
+            if (scope != currentCompanyId) return null
+            if (++pageCount > MAX_OFFLINE_STOCK_LOT_PAGES) return null
+            val payload = fetchReport("/offline/stock-lots?after_id=$afterId") ?: return null
+            val page = runCatching {
+                val body = JSONObject(payload)
+                val rows = body.getJSONArray("lots")
+                val pageSize = body.getInt("page_size")
+                require(pageSize == OFFLINE_STOCK_LOT_PAGE_SIZE && rows.length() <= pageSize) {
+                    "FIFO lot page size is invalid"
+                }
+                val parsed = List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    val id = row.getLong("id")
+                    require(id > afterId) { "FIFO lot page is not strictly ordered" }
+                    LocalFifoLotEntity(
+                        scope = scope,
+                        lotId = id,
+                        productId = row.getString("product_id"),
+                        locationId = if (row.isNull("location_id")) null else row.getString("location_id"),
+                        qtyRemainingMilli = row.getLong("qty_remaining_milli"),
+                        costRemainingPaise = row.getLong("cost_remaining_paise"),
+                        receivedAt = row.getString("received_at"),
+                    )
+                }
+                val nextId = if (body.isNull("next_after_id")) null else body.getLong("next_after_id")
+                require((parsed.size == pageSize) == (nextId != null)) {
+                    "FIFO lot page is incomplete"
+                }
+                require(nextId == null || (parsed.isNotEmpty() && nextId == parsed.last().lotId && nextId > afterId)) {
+                    "FIFO lot page cursor is invalid"
+                }
+                parsed to nextId
+            }.getOrNull() ?: return null
+
+            lots.addAll(page.first)
+            if (lots.size > MAX_OFFLINE_STOCK_LOTS) return null
+            val nextId = page.second ?: break
+            afterId = nextId
+        }
+
+        if (scope != currentCompanyId) return null
+        return runCatching { com.example.pos.ledger.LocalFifoLotSnapshotPolicy.validate(scope, lots) }
+            .getOrNull()
+    }
+
+    /** Fetch the trusted invoice sequence seed before offline local posting begins. */
+    fun fetchOfflineInvoiceCounter(businessDate: String): OfflineInvoiceCounter? {
+        if (!signedIn || !isAdmin || !businessDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) return null
+        val scope = currentCompanyId?.takeIf(String::isNotBlank) ?: return null
+        val payload = fetchReport("/offline/invoice-counter?business_date=$businessDate") ?: return null
+        if (scope != currentCompanyId) return null
+        return runCatching {
+            val body = JSONObject(payload)
+            val responseDate = body.getString("business_date")
+            val financialYear = body.getString("financial_year")
+            val financialYearStart = body.getString("fy_start")
+            val series = body.getString("series")
+            val nextNumber = body.getLong("next_number")
+            val settings = body.getJSONObject("bill_settings")
+            val billSettings = OfflineBillSettings(
+                legalName = settings.getString("legal_name"),
+                address = settings.getString("address"),
+                phone = settings.getString("phone"),
+                gstin = settings.getString("gstin"),
+                registration = settings.getString("gst_registration"),
+                format = settings.getString("bill_format"),
+                printTimeOnInvoices = settings.getBoolean("print_time_on_invoices"),
+                printPartyName = settings.getBoolean("print_party_name_on_invoices"),
+                printPlaceOfSupply = settings.getBoolean("print_place_of_supply_enabled"),
+                countLabel = settings.getString("count_label"),
+                footer = settings.getString("bill_footer"),
+                footerEnabled = settings.getBoolean("bill_footer_enabled"),
+            )
+            require(responseDate == businessDate)
+            require(financialYear.matches(Regex("\\d{2}-\\d{2}")))
+            require(financialYearStart.matches(Regex("(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")))
+            require(series.matches(Regex("[A-Za-z0-9/-]{1,5}")))
+            require(nextNumber in 1..9_007_199_254_740_991L)
+            OfflineInvoiceCounter(scope, responseDate, financialYear, financialYearStart, series, nextNumber, billSettings)
+        }.getOrNull()
+    }
+
     /** Fetch the saved company-scoped item fields for details and editing. */
     fun fetchItemDetails(itemId: String): JSONObject? {
         val encodedId = java.net.URLEncoder.encode(itemId, "UTF-8").replace("+", "%20")
@@ -772,43 +1000,71 @@ object PosApi {
         val req = Request.Builder().url("$BASE/shop").auth().build()
         return http.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@use null
-            val o = JSONObject(res.body?.string().orEmpty())
-            Shop(
-                priceMode = o.optString("price_mode", "inclusive"),
-                roundOff = o.optBoolean("round_off_enabled", true),
-                registration = o.optString("gst_registration", "regular"),
-                billFormat = o.optString("bill_format", "58mm"),
-                legalName = o.optString("legal_name", ""),
-                companyCode = o.optStringOrNull("company_code"),
-                displayPurchasePrice = o.optBoolean("display_purchase_price", true),
-                barcodeScanningEnabled = o.optBoolean("barcode_scanning_enabled", true),
-                printTimeOnInvoices = o.optBoolean("print_time_on_invoices", true),
-                billFooter = o.optString("bill_footer", ""),
-                billFooterEnabled = o.optBoolean("bill_footer_enabled", true),
-                cashSaleDefault = o.optBoolean("cash_sale_default", true),
-                invoicePreviewEnabled = o.optBoolean("invoice_preview_enabled", false),
-                printPartyNameOnInvoices = o.optBoolean("print_party_name_on_invoices", true),
-                addTimeOnTransactions = o.optBoolean("add_time_on_transactions", false),
-                showLastFiveSalePrices = o.optBoolean("show_last_five_sale_prices", false),
-                shareTransactionAs = o.optString("share_transaction_as", "html"),
-                paymentTermsEnabled = o.optBoolean("payment_terms_enabled", false),
-                customerPoDetailsEnabled = o.optBoolean("customer_po_details_enabled", false),
-                additionalDetailsEnabled = o.optBoolean("additional_details_enabled", false),
-                transportationDetailsEnabled = o.optBoolean("transportation_details_enabled", false),
-                ewayBillNumberEnabled = o.optBoolean("eway_bill_number_enabled", false),
-                printPlaceOfSupplyEnabled = o.optBoolean("print_place_of_supply_enabled", true),
-                countLabel = o.optString("count_label", com.example.pos.ui.CountDisplayPolicy.DEFAULT_LABEL),
-                transactionDiscountEnabled = o.optBoolean("transaction_discount_enabled", false),
-                discountDuringPaymentEnabled = o.optBoolean("discount_during_payment_enabled", false),
-                linkPaymentsToInvoicesEnabled = o.optBoolean("link_payments_to_invoices_enabled", true),
-                showProfitWhileSelling = o.optBoolean("show_profit_while_selling", false),
-            ).also { shop ->
-                if (requestedScope == (currentCompanyId to currentSessionScopeId)) {
-                    cachedShop = shop
-                    cachedShopScope = requestedScope
-                }
+            val payload = res.body?.string().orEmpty()
+            val shop = parseShopSnapshot(payload) ?: return@use null
+            if (requestedScope.first != null && shop.companyId != requestedScope.first) return@use null
+            if (requestedScope == (currentCompanyId to currentSessionScopeId)) {
+                cachedShop = shop
+                cachedShopScope = requestedScope
             }
+            shop
         }
+    }
+
+    /** Decode a persisted safe shop response only when Room and payload scopes agree. */
+    fun restoreShopSnapshot(scope: String, snapshot: LocalShopSnapshotEntity): Shop? {
+        val valid = runCatching { LocalShopSnapshotPolicy.validate(scope, snapshot) }.getOrNull() ?: return null
+        val shop = parseShopSnapshot(valid.settingsJson) ?: return null
+        if (shop.companyId != scope) return null
+        if (scope == currentCompanyId) {
+            cachedShop = shop
+            cachedShopScope = currentCompanyId to currentSessionScopeId
+        }
+        return shop
+    }
+
+    private fun parseShopSnapshot(payload: String): Shop? {
+        val o = runCatching { JSONObject(payload) }.getOrNull() ?: return null
+        val companyId = o.optString("company_id").trim().takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        val bill = o.optJSONObject("offline_bill_settings")
+        return Shop(
+            priceMode = o.optString("price_mode", "inclusive"),
+            roundOff = o.optBoolean("round_off_enabled", true),
+            registration = o.optString("gst_registration", "regular"),
+            billFormat = o.optString("bill_format", "58mm"),
+            legalName = o.optString("legal_name", ""),
+            companyCode = o.optStringOrNull("company_code"),
+            displayPurchasePrice = o.optBoolean("display_purchase_price", true),
+            barcodeScanningEnabled = o.optBoolean("barcode_scanning_enabled", true),
+            printTimeOnInvoices = o.optBoolean("print_time_on_invoices", true),
+            billFooter = o.optString("bill_footer", ""),
+            billFooterEnabled = o.optBoolean("bill_footer_enabled", true),
+            cashSaleDefault = o.optBoolean("cash_sale_default", true),
+            invoicePreviewEnabled = o.optBoolean("invoice_preview_enabled", false),
+            printPartyNameOnInvoices = o.optBoolean("print_party_name_on_invoices", true),
+            addTimeOnTransactions = o.optBoolean("add_time_on_transactions", false),
+            showLastFiveSalePrices = o.optBoolean("show_last_five_sale_prices", false),
+            shareTransactionAs = o.optString("share_transaction_as", "html"),
+            paymentTermsEnabled = o.optBoolean("payment_terms_enabled", false),
+            customerPoDetailsEnabled = o.optBoolean("customer_po_details_enabled", false),
+            additionalDetailsEnabled = o.optBoolean("additional_details_enabled", false),
+            transportationDetailsEnabled = o.optBoolean("transportation_details_enabled", false),
+            ewayBillNumberEnabled = o.optBoolean("eway_bill_number_enabled", false),
+            printPlaceOfSupplyEnabled = o.optBoolean("print_place_of_supply_enabled", true),
+            countLabel = o.optString("count_label", com.example.pos.ui.CountDisplayPolicy.DEFAULT_LABEL),
+            transactionDiscountEnabled = o.optBoolean("transaction_discount_enabled", false),
+            discountDuringPaymentEnabled = o.optBoolean("discount_during_payment_enabled", false),
+            linkPaymentsToInvoicesEnabled = o.optBoolean("link_payments_to_invoices_enabled", true),
+            showProfitWhileSelling = o.optBoolean("show_profit_while_selling", false),
+            companyId = companyId,
+            stateCode = o.optString("state_code").trim().takeIf { it.isNotEmpty() && it != "null" },
+            invoiceSeries = o.optString("offline_invoice_series").trim().takeIf { it.isNotEmpty() },
+            financialYearStart = o.optString("financial_year_start").trim().takeIf { it.isNotEmpty() },
+            sellerAddress = bill?.optString("address")?.takeIf(String::isNotBlank),
+            sellerPhone = bill?.optString("phone")?.takeIf(String::isNotBlank),
+            sellerGstin = bill?.optString("gstin")?.takeIf(String::isNotBlank),
+            snapshotJson = payload,
+        )
     }
 
     /** Save the company's default printed bill paper size; the Worker validates the allowed formats. */
@@ -1084,6 +1340,14 @@ object PosApi {
         val showProfitWhileSelling: Boolean = false,
         val discountDuringPaymentEnabled: Boolean = false,
         val linkPaymentsToInvoicesEnabled: Boolean = true,
+        val companyId: String? = null,
+        val stateCode: String? = null,
+        val invoiceSeries: String? = null,
+        val financialYearStart: String? = null,
+        val sellerAddress: String? = null,
+        val sellerPhone: String? = null,
+        val sellerGstin: String? = null,
+        val snapshotJson: String = "{}",
     )
 
     data class SaleProfitPreviewLine(val productId: String, val quantity: String, val taxablePaise: Long)
@@ -1206,6 +1470,17 @@ object PosApi {
         val role: String,
         val active: Boolean,
         val createdAt: String,
+    )
+
+    data class OfflineSyncDevice(
+        val deviceId: String,
+        val userId: Int,
+        val displayName: String,
+        val role: String,
+        val status: String,
+        val primaryWriter: Boolean,
+        val createdAt: String,
+        val lastSeenAt: String?,
     )
 
     data class OtherIncomeTransaction(
@@ -2001,6 +2276,109 @@ object PosApi {
         }.getOrNull()
     }
 
+    /** Read enrolled devices for the active company; the Worker enforces admin permission. */
+    fun fetchOfflineSyncDevices(): List<OfflineSyncDevice>? {
+        val body = fetchReport("/offline/devices") ?: return null
+        return runCatching {
+            val rows = JSONObject(body).optJSONArray("devices") ?: return null
+            val devices = List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                OfflineSyncDevice(
+                    deviceId = row.optString("device_id", ""),
+                    userId = row.optInt("user_id"),
+                    displayName = row.optString("display_name", ""),
+                    role = row.optString("role", ""),
+                    status = row.optString("status", ""),
+                    primaryWriter = row.optBoolean("is_primary_writer", false),
+                    createdAt = row.optString("created_at", ""),
+                    lastSeenAt = row.optString("last_seen_at").takeIf(String::isNotBlank),
+                )
+            }
+            val scope = currentCompanyId
+            val context = persistenceContext
+            if (scope != null && context != null) {
+                val keyStore = OfflineDeviceKeyStore(context)
+                keyStore.identity()?.let { identity ->
+                    val current = devices.firstOrNull { it.deviceId == identity.deviceId }
+                    keyStore.rememberWriterAssignment(
+                        companyId = scope,
+                        deviceId = identity.deviceId,
+                        userId = current?.userId ?: -1,
+                        role = current?.role.orEmpty(),
+                        status = current?.status.orEmpty(),
+                        primaryWriter = current?.primaryWriter == true,
+                    )
+                }
+            }
+            devices
+        }.getOrNull()
+    }
+
+    /** Explicit owner/admin action; registration is idempotently recovered after uncertain responses. */
+    fun enrollCurrentDeviceAsPrimaryWriter(context: Context): WriteResult {
+        val active = session ?: return WriteResult.NotSignedIn
+        if (!configured) return WriteResult.Rejected(503, "The server connection is not configured.")
+        if (!isAdmin || active.role !in setOf("owner", "admin")) return WriteResult.Rejected(403, "Only an owner or admin can enroll the posting device.")
+        val keyStore = OfflineDeviceKeyStore(context)
+        val identity = keyStore.createIdentity() ?: return WriteResult.NetworkError
+        val devices = fetchOfflineSyncDevices() ?: return WriteResult.NetworkError
+        val existing = devices.firstOrNull { it.deviceId == identity.deviceId }
+        val body = JSONObject()
+            .put("device_id", identity.deviceId)
+            .put("public_key_spki", identity.publicKeySpkiBase64)
+            .put("user_id", active.userId)
+            .put("display_name", deviceDisplayName())
+            .put("role", active.role)
+            .put("is_primary_writer", true)
+            .toString()
+        if (existing != null) {
+            if (existing.userId != active.userId) return WriteResult.Rejected(409, "This device key is already assigned to another user.")
+        }
+        val result = if (existing != null) {
+            sessionPatch("/offline/devices/${identity.deviceId}", body)
+        } else {
+            sessionPost("/offline/devices", body)
+        }
+        if (result == WriteResult.Ok) {
+            keyStore.rememberWriterAssignment(active.companyId, identity.deviceId, active.userId, active.role, "active", true)
+        }
+        return result
+    }
+
+    fun updateOfflineSyncDevice(
+        context: Context,
+        deviceId: String,
+        userId: Int,
+        role: String,
+        status: String,
+        primaryWriter: Boolean,
+    ): WriteResult {
+        if (!deviceId.matches(Regex("^[0-9a-f]{64}$"))) return WriteResult.Rejected(400, "Device identifier is invalid.")
+        val body = JSONObject()
+            .put("user_id", userId)
+            .put("role", role)
+            .put("status", status)
+            .put("is_primary_writer", primaryWriter)
+            .toString()
+        val result = sessionPatch("/offline/devices/$deviceId", body)
+        if (result == WriteResult.Ok) {
+            val scope = currentCompanyId
+            if (scope != null) {
+                val keyStore = OfflineDeviceKeyStore(context)
+                if (keyStore.identity()?.deviceId == deviceId) {
+                    keyStore.rememberWriterAssignment(scope, deviceId, userId, role, status, primaryWriter)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun deviceDisplayName(): String {
+        val maker = android.os.Build.MANUFACTURER.trim()
+        val model = android.os.Build.MODEL.trim()
+        return listOf(maker, model).filter(String::isNotBlank).joinToString(" ").take(80).ifBlank { "Android device" }
+    }
+
     /** Add a staff login through the company-scoped, server-authorized user route. */
     fun createCompanyUser(username: String, password: String, role: String, displayName: String): WriteResult {
         if (sessionToken == null) return WriteResult.NotSignedIn
@@ -2148,6 +2526,14 @@ object PosApi {
                 val arr = JSONArray(res.body?.string().orEmpty())
                 List(arr.length()) { i ->
                     val o = arr.getJSONObject(i)
+                    val openingBalancePaise = o.optLong("opening_balance_paise", 0L)
+                    val openingBalanceDir = o.optString("opening_balance_dir", "none")
+                        .takeUnless { it == "null" || it.isBlank() } ?: "none"
+                    val openingBalanceAsOn = o.optString("opening_balance_as_on")
+                        .takeUnless { it == "null" || it.isBlank() }
+                    require(PartyOpeningBalancePolicy.isValid(openingBalancePaise, openingBalanceDir, openingBalanceAsOn)) {
+                        "party opening balance is invalid"
+                    }
                     Party(
                         id = o.optInt("id"),
                         code = o.optString("code", ""),
@@ -2156,6 +2542,10 @@ object PosApi {
                         gstin = if (o.isNull("gstin")) null else o.optString("gstin").ifEmpty { null },
                         phone = if (o.isNull("phone")) null else o.optString("phone").ifEmpty { null },
                         groupId = if (o.isNull("group_id")) null else o.optInt("group_id").takeIf { it > 0 },
+                        openingBalancePaise = openingBalancePaise,
+                        openingBalanceDir = openingBalanceDir,
+                        openingBalanceAsOn = openingBalanceAsOn,
+                        stateCode = o.optString("state_code").trim().takeUnless { it.isEmpty() || it == "null" },
                     )
                 }
             }
@@ -3100,6 +3490,10 @@ object PosApi {
         val groupId: Int? = null,
         val lastTransactionDate: String? = null,
         val networkLinked: Boolean = false,
+        val openingBalancePaise: Long = 0L,
+        val openingBalanceDir: String = "none",
+        val openingBalanceAsOn: String? = null,
+        val stateCode: String? = null,
     )
 
     /** Company-scoped customer and saved-location projection for opt-in geofencing. */
@@ -3434,6 +3828,14 @@ object PosApi {
                 val arr = JSONArray(res.body?.string().orEmpty())
                 List(arr.length()) { i ->
                     val o = arr.getJSONObject(i)
+                    val openingBalancePaise = o.optLong("opening_balance_paise", 0L)
+                    val openingBalanceDir = o.optString("opening_balance_dir", "none")
+                        .takeUnless { it == "null" || it.isBlank() } ?: "none"
+                    val openingBalanceAsOn = o.optString("opening_balance_as_on")
+                        .takeUnless { it == "null" || it.isBlank() }
+                    require(PartyOpeningBalancePolicy.isValid(openingBalancePaise, openingBalanceDir, openingBalanceAsOn)) {
+                        "party opening balance is invalid"
+                    }
                     Party(
                         id = o.optInt("id"),
                         code = o.optString("code", ""),
@@ -3445,6 +3847,10 @@ object PosApi {
                         lastTransactionDate = o.optString("last_transaction_date")
                             .takeUnless { it == "null" || it.isBlank() },
                         networkLinked = o.optInt("network_linked", 0) == 1,
+                        openingBalancePaise = openingBalancePaise,
+                        openingBalanceDir = openingBalanceDir,
+                        openingBalanceAsOn = openingBalanceAsOn,
+                        stateCode = o.optString("state_code").trim().takeUnless { it.isEmpty() || it == "null" },
                     )
                 }
             }
@@ -3863,6 +4269,27 @@ object PosApi {
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
                 res.body?.string()
+            }
+        }.getOrNull()
+    }
+
+    /** Send a bounded calculation-only daily batch through the admin session. */
+    fun verifyOfflineSalesBatch(payloadJson: String): String? {
+        if (!signedIn || !isAdmin || payloadJson.toByteArray(Charsets.UTF_8).size > 4 * 1024 * 1024) return null
+        val t = sessionToken ?: return null
+        val context = persistenceContext ?: return null
+        val scope = currentCompanyId?.takeIf(String::isNotBlank) ?: return null
+        val userId = currentSessionUserId ?: return null
+        val keyStore = OfflineDeviceKeyStore(context)
+        if (!keyStore.isApprovedPrimaryWriter(scope, userId)) return null
+        val signedPayload = keyStore.signRequest(payloadJson) ?: return null
+        if (signedPayload.toByteArray(Charsets.UTF_8).size > 4 * 1024 * 1024) return null
+        val req = Request.Builder().url("$BASE/offline/verify-sales")
+            .header("Authorization", "Bearer $t")
+            .post(signedPayload.toRequestBody(JSON)).build()
+        return runCatching {
+            http.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) null else response.body?.string()
             }
         }.getOrNull()
     }

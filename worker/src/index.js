@@ -94,6 +94,11 @@ import {
   reportPartyBalances, reportPartyInvoiceBalances, reportPartyTradeSummary, reportPartyProfitability,
 } from './reports.js';
 import { authenticateRequest, requireAuth, hasPermission } from './auth.js';
+import { digestLocalSaleEntries, verifyLocalSaleBatch } from './local-verification.js';
+import {
+  listOfflineDevices, enrollOfflineDevice, updateOfflineDevice, verifyOfflineDeviceSignature,
+  hasLocalPrimaryWriterHistory,
+} from './offline-devices.js';
 import {
   createUser, createCompanyAndOwner, findCompanyByCode,
   authenticateLogin, createSession, resolveSession, renewSession, rotateSessionRefreshToken, revokeSession,
@@ -222,9 +227,31 @@ export default {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
         route('/items/location-stock', 'GET', 'inventory.read', () => listItemLocationStock(env)) ??
+        route('/offline/gst-rates', 'GET', 'admin.all', () => listOfflineGstRates(url, env)) ??
+        route('/offline/opening-vouchers', 'GET', 'admin.all', () => listOfflineOpeningVouchers(url, env)) ??
+        route('/offline/stock-lots', 'GET', 'admin.all', () => listOfflineStockLots(url, env)) ??
+        route('/offline/invoice-counter', 'GET', 'admin.all', () => listOfflineInvoiceCounter(url, env)) ??
+        route('/offline/devices', 'GET', 'admin.all', async () => {
+          const response = await listOfflineDevices(env, auth);
+          return json(response.body, response.status);
+        }) ??
+        route('/offline/devices', 'POST', 'admin.all', async () => {
+          const response = await enrollOfflineDevice(request, env, auth);
+          return json(response.body, response.status);
+        }) ??
+        routeId('/offline/devices/:deviceId', 'PATCH', 'admin.all', async p => {
+          const response = await updateOfflineDevice(p.deviceId, request, env, auth);
+          return json(response.body, response.status);
+        }) ??
+        route('/offline/verify-sales', 'POST', 'admin.all', () => verifyOfflineSales(request, env, auth)) ??
         routeId('/items/:id/recent-sales', 'GET', 'inventory.read', p => getRecentItemSalePrices(p.id, env)) ??
         routeId('/items/:id', 'GET', 'inventory.read', p => getItemDetail(p.id, env)) ??
-        route('/sales', 'POST', 'sales.create', () => recordSale(request, env)) ??
+        route('/sales', 'POST', 'sales.create', async () => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_sales' }, 409);
+          }
+          return recordSale(request, env);
+        }) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
         route('/upi/payment-uri', 'GET', 'sales.create', () => upiPaymentUri(url, env)) ??
         route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env)) ??
@@ -565,6 +592,7 @@ async function getShop(env) {
     company_id: company?.id ?? companyId,
     company_code: company?.code ?? null,
     gst_registration: s.gst_registration ?? 'regular',
+    state_code: s.state_code ?? null,
     price_mode: s.price_mode ?? 'inclusive',
     round_off_enabled: s.round_off_enabled !== '0',
     display_purchase_price: s.display_purchase_price !== '0',
@@ -2133,6 +2161,343 @@ async function listItemLocationStock(env) {
     })),
   });
 }
+
+/** Return the authenticated company's current next invoice number for local offline posting. */
+async function listOfflineInvoiceCounter(url, env) {
+  const rawBusinessDate = url.searchParams.get('business_date');
+  const businessDate = rawBusinessDate ?? istDateKey(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
+    return json({ error: 'business_date must use YYYY-MM-DD format' }, 400);
+  }
+  const issuedDate = new Date(`${businessDate}T00:00:00.000Z`);
+  if (!Number.isFinite(issuedDate.getTime()) || issuedDate.toISOString().slice(0, 10) !== businessDate) {
+    return json({ error: 'business_date is invalid' }, 400);
+  }
+
+  const settings = await loadSettings(env);
+  const series = settings.invoice_series || 'A';
+  if (!/^[A-Za-z0-9/-]{1,5}$/.test(series)) {
+    return json({ error: 'invoice_series is invalid' }, 409);
+  }
+  const financialYear = fyLabel(issuedDate, settings.fy_start ?? '04-01');
+  const companyId = companyIdFor(env);
+  const row = await env.DB.prepare(
+    'SELECT last_no FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?'
+  ).bind(companyId, series, financialYear).first();
+  const lastNumber = row == null ? 0 : Number(row.last_no);
+  if (!Number.isSafeInteger(lastNumber) || lastNumber < 0 || lastNumber >= Number.MAX_SAFE_INTEGER) {
+    return json({ error: 'invoice counter is outside the supported range' }, 409);
+  }
+
+  return json({
+    business_date: businessDate,
+    financial_year: financialYear,
+    fy_start: settings.fy_start ?? '04-01',
+    series,
+    next_number: lastNumber + 1,
+    // This endpoint is admin-only. Carry the seller identity/print subset in
+    // the existing bootstrap response so Room can render offline invoices;
+    // these fields remain withheld from the extractable till token.
+    bill_settings: {
+      legal_name: settings.legal_name ?? '',
+      address: settings.address ?? '',
+      phone: settings.phone ?? '',
+      gstin: settings.gstin ?? '',
+      gst_registration: settings.gst_registration ?? 'regular',
+      bill_format: settings.bill_format ?? '58mm',
+      print_time_on_invoices: settings.print_time_on_invoices !== '0',
+      print_party_name_on_invoices: settings.print_party_name_on_invoices !== '0',
+      print_place_of_supply_enabled: settings.print_place_of_supply_enabled !== '0',
+      count_label: settings.count_label ?? 'Pcs/Pack',
+      bill_footer: settings.bill_footer ?? '',
+      bill_footer_enabled: settings.bill_footer_enabled !== '0',
+    },
+  });
+}
+
+/** Admin-only, company-scoped effective GST rates required for offline POS invoices. */
+async function listOfflineGstRates(url, env) {
+  const companyId = companyIdFor(env);
+  const rawAfterId = url.searchParams.get('after_id') ?? '0';
+  if (!/^\d{1,16}$/.test(rawAfterId)) return json({ error: 'after_id must be a non-negative integer' }, 400);
+  const afterId = Number(rawAfterId);
+  if (!Number.isSafeInteger(afterId)) return json({ error: 'after_id is outside the supported range' }, 400);
+  const pageSize = 500;
+  const { results: candidates } = await env.DB.prepare(
+    `SELECT id, product_id, gst_rate_bps, effective_from
+       FROM product_gst_rate_history
+      WHERE company_id = ? AND id > ?
+      ORDER BY id LIMIT ?`
+  ).bind(companyId, afterId, pageSize + 1).all();
+  const rows = candidates.slice(0, pageSize).map(row => ({
+    id: Number(row.id), product_id: row.product_id,
+    gst_rate_bps: Number(row.gst_rate_bps), effective_from: row.effective_from,
+  }));
+  return json({
+    company_id: companyId, rates: rows, page_size: pageSize,
+    next_after_id: candidates.length > pageSize ? rows.at(-1)?.id ?? null : null,
+  });
+}
+
+/** Admin-only, keyset-paged opening vouchers used to seed the Android local ledger. */
+async function listOfflineOpeningVouchers(url, env) {
+  const companyId = companyIdFor(env);
+  const rawAfterId = url.searchParams.get('after_id') ?? '0';
+  if (!/^\d{1,16}$/.test(rawAfterId)) return json({ error: 'after_id must be a non-negative integer' }, 400);
+  const afterId = Number(rawAfterId);
+  if (!Number.isSafeInteger(afterId)) return json({ error: 'after_id is outside the supported range' }, 400);
+
+  const eligible = "(type = 'party_opening_balance' OR (type = 'journal' AND ref LIKE 'opening:%'))";
+  const { results: candidates } = await env.DB.prepare(
+    `SELECT id, type, ref, narration, date
+       FROM vouchers
+      WHERE company_id = ? AND id > ? AND ${eligible}
+      ORDER BY id
+      LIMIT ?`
+  ).bind(companyId, afterId, OFFLINE_OPENING_VOUCHER_PAGE_SIZE + 1).all();
+  const vouchers = candidates.slice(0, OFFLINE_OPENING_VOUCHER_PAGE_SIZE);
+  const lastId = vouchers.length ? Number(vouchers.at(-1).id) : null;
+  const lineRows = lastId === null ? [] : (await env.DB.prepare(
+    `SELECT v.id AS voucher_id, vl.account_code, vl.debit_paise, vl.credit_paise
+       FROM vouchers v
+       JOIN voucher_lines vl ON vl.voucher_id = v.id AND vl.company_id = v.company_id
+      WHERE v.company_id = ? AND v.id > ? AND v.id <= ? AND ${eligible.replaceAll('type', 'v.type').replaceAll('ref', 'v.ref')}
+      ORDER BY v.id, vl.id`
+  ).bind(companyId, afterId, lastId).all()).results;
+
+  const linesByVoucher = new Map();
+  for (const row of lineRows) {
+    const lines = linesByVoucher.get(Number(row.voucher_id)) ?? [];
+    lines.push({
+      account_code: row.account_code,
+      debit_paise: Number(row.debit_paise),
+      credit_paise: Number(row.credit_paise),
+    });
+    linesByVoucher.set(Number(row.voucher_id), lines);
+  }
+  const rows = vouchers.map(row => ({
+    id: Number(row.id),
+    type: row.type,
+    ref: row.ref,
+    narration: row.narration,
+    date: row.date,
+    lines: linesByVoucher.get(Number(row.id)) ?? [],
+  }));
+  return json({
+    company_id: companyId,
+    vouchers: rows,
+    page_size: OFFLINE_OPENING_VOUCHER_PAGE_SIZE,
+    next_after_id: candidates.length > OFFLINE_OPENING_VOUCHER_PAGE_SIZE ? lastId : null,
+  });
+}
+
+/** Admin-only, keyset-paged FIFO lot snapshot used to seed the Android local ledger. */
+async function listOfflineStockLots(url, env) {
+  const companyId = companyIdFor(env);
+  const rawAfterId = url.searchParams.get('after_id') ?? '0';
+  if (!/^\d{1,16}$/.test(rawAfterId)) return json({ error: 'after_id must be a non-negative integer' }, 400);
+  const afterId = Number(rawAfterId);
+  if (!Number.isSafeInteger(afterId)) return json({ error: 'after_id is outside the supported range' }, 400);
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, product_id, location_id, qty_remaining_milli,
+            cost_remaining_paise, received_at
+       FROM stock_lots
+      WHERE company_id = ? AND id > ?
+      ORDER BY id
+      LIMIT ?`
+  ).bind(companyId, afterId, OFFLINE_STOCK_LOT_PAGE_SIZE).all();
+
+  const lots = results.map(row => ({
+    id: Number(row.id),
+    product_id: row.product_id,
+    location_id: row.location_id ?? null,
+    qty_remaining_milli: Number(row.qty_remaining_milli),
+    cost_remaining_paise: Number(row.cost_remaining_paise),
+    received_at: row.received_at,
+  }));
+  const nextAfterId = lots.length === OFFLINE_STOCK_LOT_PAGE_SIZE ? lots.at(-1).id : null;
+  return json({ lots, next_after_id: nextAfterId, page_size: OFFLINE_STOCK_LOT_PAGE_SIZE });
+}
+
+/** Admin-only calculation replay. The request body is never persisted or logged. */
+async function loadOfflineSaleGstRates(body, env) {
+  const productIds = new Set();
+  for (const entry of body.entries) {
+    let source;
+    try { source = JSON.parse(entry.source_json); } catch { throw new TypeError("malformed sale source snapshot"); }
+    if (!Array.isArray(source?.items)) throw new TypeError("sale source items are required");
+    for (const item of source.items) {
+      if (typeof item?.id !== "string" || item.id.length < 1 || item.id.length > 100) throw new TypeError("sale source item id is invalid");
+      productIds.add(item.id);
+    }
+  }
+  if (productIds.size > 20_000) throw new TypeError("verification batch contains too many unique items");
+  const rates = new Map();
+  const ids = [...productIds];
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const chunk = ids.slice(offset, offset + 500);
+    const placeholders = chunk.map(() => "?").join(",");
+    const { results } = await env.DB.prepare(
+      "SELECT h.product_id, h.gst_rate_bps, h.effective_from " +
+      "FROM product_gst_rate_history h " +
+      "WHERE h.company_id = ? AND h.product_id IN (" + placeholders + ") " +
+      "AND h.effective_from = (SELECT MAX(r.effective_from) FROM product_gst_rate_history r " +
+      "WHERE r.company_id = h.company_id AND r.product_id = h.product_id AND r.effective_from <= ?)"
+    ).bind(companyIdFor(env), ...chunk, body.business_date).all();
+    for (const row of results) rates.set(row.product_id, { gst_rate_bps: Number(row.gst_rate_bps), effective_from: row.effective_from });
+  }
+  return rates;
+}
+async function verifyOfflineSales(request, env, auth) {
+  const contentLength = Number(request.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > 3_500_000) {
+    return json({ error: 'verification batch exceeds 3500000 bytes' }, 413);
+  }
+  let raw;
+  try { raw = await request.text(); }
+  catch { return json({ error: 'could not read verification batch' }, 400); }
+  if (new TextEncoder().encode(raw).byteLength > 3_500_000) {
+    return json({ error: 'verification batch exceeds 3500000 bytes' }, 413);
+  }
+  let body;
+  try { body = JSON.parse(raw); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const deviceCheck = await verifyOfflineDeviceSignature(raw, body, env, auth);
+  if (!deviceCheck.ok) return json({ error: deviceCheck.error }, deviceCheck.status);
+  if (body.company_id !== env.COMPANY_ID) return json({ error: 'company does not match the signed session' }, 403);
+  try {
+    const openingLots = await loadOfflineSaleOpeningLots(body, env);
+    const effectiveGstRates = await loadOfflineSaleGstRates(body, env);
+    const verification = await verifyLocalSaleBatch(body, openingLots, deviceCheck.deviceId, effectiveGstRates);
+    if (verification.matches) {
+      const checkpoint = await persistOfflineSaleVerificationCheckpoint(body, env, deviceCheck.deviceId);
+      if (!checkpoint.ok) return json({ error: checkpoint.error }, 409);
+    }
+    return json(verification);
+  }
+  catch (error) {
+    if (error instanceof TypeError || error instanceof RangeError || error instanceof SyntaxError) {
+      return json({ error: error.message || 'invalid verification batch' }, 400);
+    }
+    throw error;
+  }
+}
+
+async function persistOfflineSaleVerificationCheckpoint(body, env, deviceId) {
+  const cutoffKind = body.cutoff_at.includes('T16:00:00') ? '16:00' : '00:00';
+  const manifest = body.manifest;
+  const fingerprint = await digestLocalSaleEntries(body.entries);
+  const companyId = env.COMPANY_ID;
+  const read = async kind => env.DB.prepare(
+    `SELECT sale_count, first_sequence, last_sequence, ordered_digest
+       FROM offline_sale_verification_checkpoints
+      WHERE company_id = ? AND device_id = ? AND business_date = ? AND cutoff_kind = ?`,
+  ).bind(companyId, deviceId, body.business_date, kind).first();
+
+  if (cutoffKind === '00:00') {
+    const checkpoint = await read('16:00');
+    if (!checkpoint) return { ok: false, error: '16:00 completeness checkpoint is required before day close' };
+    const count = Number(checkpoint.sale_count);
+    if (manifest.count < count) return { ok: false, error: 'day-close manifest omits checkpointed sales' };
+    const prefix = body.entries.slice(0, count);
+    const interim = Date.parse(`${body.business_date}T16:00:00+05:30`);
+    if (body.entries.slice(count).some(sale => sale.created_at_millis <= interim)) {
+      return { ok: false, error: 'day close adds sales missing at 16:00' };
+    }
+    if (prefix.length !== count ||
+        (count > 0 && (manifest.first_sequence !== Number(checkpoint.first_sequence) ||
+          prefix.at(-1)?.device_sequence !== Number(checkpoint.last_sequence))) ||
+        await digestLocalSaleEntries(prefix) !== checkpoint.ordered_digest) {
+      return { ok: false, error: 'day-close manifest does not preserve the 16:00 verified prefix' };
+    }
+  }
+
+  const existing = await read(cutoffKind);
+  const same = row => row && Number(row.sale_count) === manifest.count &&
+    (row.first_sequence == null ? null : Number(row.first_sequence)) === manifest.first_sequence &&
+    (row.last_sequence == null ? null : Number(row.last_sequence)) === manifest.last_sequence &&
+    row.ordered_digest === fingerprint;
+  if (existing) return same(existing) ? { ok: true } : { ok: false, error: 'checkpoint already exists with different contents' };
+
+  // Empty days advance the calendar, but never reset a device's sequence.
+  const history = await env.DB.prepare(
+    `SELECT MAX(business_date) AS latest,
+            MAX(CASE WHEN cutoff_kind = '00:00' THEN business_date END) AS closed,
+            MAX(last_sequence) AS last_sequence
+       FROM offline_sale_verification_checkpoints
+      WHERE company_id = ? AND device_id = ? AND business_date <> ?`,
+  ).bind(companyId, deviceId, body.business_date).first();
+  const yesterday = new Date(Date.parse(body.business_date) - 86400000).toISOString().slice(0, 10);
+  if (history.latest && (history.latest !== yesterday || history.closed !== yesterday)) {
+    return { ok: false, error: 'the previous IST day must close first' };
+  }
+  if (manifest.count && manifest.first_sequence !== Number(history.last_sequence ?? 0) + 1) {
+    return { ok: false, error: 'sale sequence does not follow the previous verified day' };
+  }
+
+  await env.DB.prepare(
+    `INSERT INTO offline_sale_verification_checkpoints
+       (company_id, device_id, business_date, cutoff_kind, sale_count, first_sequence, last_sequence, ordered_digest)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?
+       FROM offline_sync_devices d
+      WHERE d.company_id = ? AND d.device_id = ? AND d.status = 'active' AND d.is_primary_writer = 1
+        AND NOT EXISTS (
+          SELECT 1 FROM offline_sale_verification_checkpoints c
+           WHERE c.company_id = d.company_id AND c.device_id = d.device_id
+             AND c.business_date <> ? AND c.business_date > ?
+        )
+     ON CONFLICT(company_id, device_id, business_date, cutoff_kind) DO NOTHING`,
+  ).bind(companyId, deviceId, body.business_date, cutoffKind, manifest.count,
+    manifest.first_sequence, manifest.last_sequence, fingerprint,
+    companyId, deviceId, body.business_date, history.latest ?? '').run();
+  const stored = await read(cutoffKind);
+  return same(stored) ? { ok: true } : { ok: false, error: 'checkpoint already exists with different contents' };
+}
+
+async function loadOfflineSaleOpeningLots(body, env) {
+  if (!Array.isArray(body?.entries) || body.entries.length > 100) throw new TypeError('entries must contain at most 100 sales');
+  const productIds = new Set();
+  for (const entry of body.entries) {
+    let source;
+    try { source = JSON.parse(entry.source_json); } catch { throw new TypeError('malformed sale source snapshot'); }
+    if (!Array.isArray(source?.items)) throw new TypeError('sale source items are required');
+    for (const item of source.items) {
+      if (typeof item?.id !== 'string' || item.id.length < 1 || item.id.length > 100) throw new TypeError('sale source item id is invalid');
+      productIds.add(item.id);
+    }
+  }
+  if (productIds.size > 20_000) throw new TypeError('verification batch contains too many unique items');
+  const items = new Map();
+  const ids = [...productIds];
+  for (let offset = 0; offset < ids.length; offset += 500) {
+    const chunk = ids.slice(offset, offset + 500);
+    const placeholders = chunk.map(() => '?').join(',');
+    const { results } = await env.DB.prepare(
+      `SELECT p.id AS product_id, p.kind, p.is_active, l.id AS lot_id,
+              l.qty_remaining_milli, l.cost_remaining_paise, l.received_at
+         FROM products p
+         LEFT JOIN stock_lots l ON l.product_id = p.id AND l.company_id = p.company_id
+             AND l.qty_remaining_milli > 0
+        WHERE p.company_id = ? AND p.id IN (${placeholders})
+        ORDER BY p.id, l.received_at, l.id`
+    ).bind(companyIdFor(env), ...chunk).all();
+    for (const row of results) {
+      if (row.is_active !== 1) throw new TypeError(`item ${row.product_id} is inactive`);
+      let item = items.get(row.product_id);
+      if (!item) { item = { kind: row.kind, lots: [] }; items.set(row.product_id, item); }
+      if (row.lot_id !== null) {
+        if (items.size > 20_000 || item.lots.length >= 100_000) throw new TypeError('opening stock snapshot exceeds its supported size');
+        item.lots.push({ id: Number(row.lot_id), qty_remaining_milli: Number(row.qty_remaining_milli), cost_remaining_paise: Number(row.cost_remaining_paise), received_at: row.received_at });
+      }
+    }
+  }
+  for (const id of productIds) if (!items.has(id)) throw new TypeError(`item ${id} is unavailable in this company`);
+  return Object.fromEntries(items);
+}
+
+const OFFLINE_STOCK_LOT_PAGE_SIZE = 500;
+const OFFLINE_OPENING_VOUCHER_PAGE_SIZE = 250;
 
 async function getItemDetail(id, env) {
   const row = await env.DB.prepare(
@@ -9551,6 +9916,10 @@ async function recordSale(request, env) {
   try {
     await env.DB.batch(statements);
   } catch (err) {
+    if (/local_primary_writer_owns_sales/.test(err.message ?? '')) {
+      return json({ error: 'local_primary_writer_owns_sales' }, 409);
+    }
+
     // A collision here means this sale is already recorded and only its
     // response was lost, so reporting success is what makes an offline retry
     // safe — the rollback means the books were not touched twice either.

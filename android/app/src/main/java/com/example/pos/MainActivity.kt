@@ -33,10 +33,24 @@ import androidx.room.withTransaction
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.pos.data.CustomerEntity
+import com.example.pos.data.LocalShopSnapshotEntity
+import com.example.pos.data.LocalShopSnapshotPolicy
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.SaleEntity
 import com.example.pos.data.CachedPartyEntity
+import com.example.pos.ledger.LocalInvoiceNumberPolicy
+import com.example.pos.ledger.LocalPartyTaxStatePolicy
+import com.example.pos.ledger.LocalSaleCalculationPolicy
+import com.example.pos.ledger.ProductGstRatePolicy
+import com.example.pos.ledger.LocalSalePostingDraft
+import com.example.pos.ledger.LocalSalePostingLine
+import com.example.pos.ledger.LocalSalePostingRepository
+import com.example.pos.ledger.LocalSaleSnapshotPolicy
+import com.example.pos.ledger.LocalSalePostResult
+import com.example.pos.ledger.LocalSaleBillRenderer
+import com.example.pos.ledger.LocalSaleBillSnapshotPolicy
+import com.example.pos.ledger.LocalInvoiceHistoryPolicy
 import com.example.pos.geofence.PartyGeofenceManager
 import com.example.pos.geofence.PartyGeofencePolicy
 import com.example.pos.geofence.PartyGeofenceStore
@@ -61,6 +75,8 @@ import com.example.pos.sync.QueueRecoveryAction
 import com.example.pos.sync.QueueSaveFailurePolicy
 import com.example.pos.sync.SyncQueueLoadPolicy
 import com.example.pos.sync.SyncWorker
+import com.example.pos.sync.LocalSaleVerificationWorker
+import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.sync.catalogRefreshFailure
 import com.example.pos.sync.failedSalesAction
 import com.example.pos.stock.StockQuantityPolicy
@@ -70,7 +86,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.chip.Chip
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
-import com.google.android.gms.location.CancellationTokenSource
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.example.pos.ui.BillPrinter
 import com.example.pos.ui.CartAdapter
 import com.example.pos.ui.CartLine
@@ -91,6 +107,7 @@ import com.example.pos.ui.totalPaise
 import com.example.pos.ui.remainingDiscountCapacityPaise
 import com.example.pos.ui.lineTax
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -99,6 +116,8 @@ import java.util.UUID
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Offline-first POS till with fast entry.
@@ -110,9 +129,8 @@ import java.util.Locale
  * for the many items with no code, which on a touchscreen is the faster path
  * anyway.
  *
- * CHARGE: the sale intent is durable in Room, then the client immediately posts
- * it to the server. Room is only the retry boundary if the server cannot be
- * reached; a queued sale is never presented as server-posted.
+ * CHARGE: a bootstrapped company posts sales to the local ledger first. Older
+ * companies still use the legacy outbox until their local bootstrap is ready.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -154,6 +172,7 @@ class MainActivity : AppCompatActivity() {
     private var catalogLoading = false
     /** True only after this session has fetched the catalogue from the server. */
     private var serverCatalogLoaded = false
+    private var localBootstrapReady = false
     private var pendingUpiClientRef: String? = null
     private var pendingUpiFingerprint: String? = null
     private val products = ProductAdapter(
@@ -175,6 +194,7 @@ class MainActivity : AppCompatActivity() {
      */
     private var priceMode = "inclusive"
     private var roundOff = true
+    private var sellerStateCode: String? = null
 
     /**
      * Whether this shop charges GST. A composition or unregistered dealer shows
@@ -290,6 +310,7 @@ class MainActivity : AppCompatActivity() {
         b.charge.setOnClickListener { charge() }
         b.print.setOnClickListener { bill(share = false) }
         b.share.setOnClickListener { bill(share = true) }
+        b.history.setOnClickListener { showLocalInvoiceHistory() }
         b.print.isEnabled = lastRef != null
         b.share.isEnabled = lastRef != null
         wireEntry()
@@ -306,7 +327,8 @@ class MainActivity : AppCompatActivity() {
         }
         PartyGeofenceManager.prepareCurrentSession(this)
         loadCatalog()
-        SyncWorker.enqueue(this)   // drain anything left from last session
+        SyncWorker.schedule(this)   // legacy sale queue; local sales use the IST verifier below
+        LocalSaleVerificationWorker.schedule(this)
         if (openSalesQueueOnLaunch) b.root.post { showSyncQueue() }
     }
 
@@ -871,6 +893,7 @@ class MainActivity : AppCompatActivity() {
         val requestedCompanyId = PosApi.currentCompanyId
         val requestedSessionId = PosApi.currentSessionScopeId
         serverCatalogLoaded = false
+        localBootstrapReady = false
         updatePaymentControls()
         b.catalogLoadingIndicator.isVisible = catalog.isEmpty()
         try {
@@ -891,16 +914,30 @@ class MainActivity : AppCompatActivity() {
             }
             if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
             catalog = cachedCatalog
+            localBootstrapReady = requestedCompanyId?.let { scope ->
+                withContext(Dispatchers.IO) { dao.localBootstrapState(scope)?.ready == true }
+            } ?: false
             // A recreated Activity can restore a sale before Room has returned the
             // cache. Keep those snapshot products available for the cart and tiles.
             catalog = (catalog + cart.values.map { it.product }).distinctBy { it.id }
             renderCategoryFilters()
             showFiltered()
 
+            // Apply the last company-scoped settings snapshot before any network
+            // refresh, so offline startup uses the same tax and pricing defaults.
+            if (cart.isEmpty() && requestedCompanyId != null) {
+                val localShop = withContext(Dispatchers.IO) { dao.localShopSnapshot(requestedCompanyId) }
+                    ?.let { PosApi.restoreShopSnapshot(requestedCompanyId, it) }
+                if (localShop != null && catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) {
+                    applyShopSettings(localShop)
+                    renderCart()
+                }
+            }
+
             if (!PosApi.configured) {
                 serverCatalogLoaded = false
                 renderCart()
-                status("API not configured · cached catalogue is read-only")
+                status(if (localBootstrapReady) "Offline · local ledger ready" else "API not configured · cached catalogue is read-only")
                 return@launch
             }
 
@@ -912,34 +949,44 @@ class MainActivity : AppCompatActivity() {
                 // disappear from this device, or its tile keeps working offline and
                 // every sale of it is rejected at sync.
                 if (cart.isEmpty()) {
-                    dao.replaceCatalog(fresh)
+                    val replaced = withContext(Dispatchers.IO) {
+                        dao.replaceCatalogWhenLocalSalesAreClear(requestedCompanyId, fresh)
+                    }
                     if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
-                    catalog = fresh
+                    catalog = if (replaced) fresh else withContext(Dispatchers.IO) { dao.products() }
                 } else {
                     // Never reprice a live checkout after a refresh. The cart holds
-                    // the exact product prices/settings quoted to the customer.
-                    catalog = (cart.values.map { it.product } + fresh).distinctBy { it.id }
+                    // the exact product prices/settings quoted to the customer. Keep
+                    // the Room stock projection for already-cached products as well.
+                    val cachedById = withContext(Dispatchers.IO) { dao.products() }.associateBy { it.id }
+                    catalog = (cart.values.map { it.product } + fresh.map { product ->
+                        cachedById[product.id]?.let { cached -> product.copy(stockMilli = cached.stockMilli) } ?: product
+                    }).distinctBy { it.id }
                 }
 
                 // Settings are only allowed to change an empty cart. A server refresh
                 // must not change the amount already shown to a customer.
                 if (cart.isEmpty()) {
-                    withContext(Dispatchers.IO) { PosApi.fetchShop() }?.let {
+                    withContext(Dispatchers.IO) { PosApi.fetchShop() }?.let { shop ->
                         if (!catalogRequestIsCurrent(requestedCompanyId, requestedSessionId)) return@launch
-                        priceMode = it.priceMode
-                        roundOff = it.roundOff
-                        registration = it.registration
-                        cashSaleDefault = it.cashSaleDefault
-                        invoicePreviewEnabled = it.invoicePreviewEnabled
-                        shareTransactionAs = it.shareTransactionAs
-                        customerPoDetailsEnabled = it.customerPoDetailsEnabled
-                        additionalDetailsEnabled = it.additionalDetailsEnabled
-                        transportationDetailsEnabled = it.transportationDetailsEnabled
-                        ewayBillNumberEnabled = it.ewayBillNumberEnabled
-                        paymentTermsEnabled = it.paymentTermsEnabled
-                        countLabel = it.countLabel
-                        transactionDiscountEnabled = it.transactionDiscountEnabled
-                        showProfitWhileSelling = it.showProfitWhileSelling
+                        val companyScope = requestedCompanyId
+                        val snapshot = if (companyScope != null && shop.companyId == companyScope) {
+                            runCatching {
+                                LocalShopSnapshotPolicy.validate(
+                                    companyScope,
+                                    LocalShopSnapshotEntity(
+                                        scope = companyScope,
+                                        companyId = companyScope,
+                                        settingsJson = shop.snapshotJson,
+                                        capturedAtMillis = System.currentTimeMillis(),
+                                    ),
+                                )
+                            }.getOrNull()
+                        } else null
+                        if (snapshot != null && companyScope == PosApi.customerCacheScope) {
+                            withContext(Dispatchers.IO) { dao.upsertLocalShopSnapshot(snapshot) }
+                        }
+                        applyShopSettings(shop)
                     }
                 }
 
@@ -958,7 +1005,7 @@ class MainActivity : AppCompatActivity() {
                 // an unavailable server so an operator is not told that offline mode
                 // is the cause when credentials are actually rejected.
                 val state = catalogRefreshFailure(e)
-                status("$state · cached catalogue is read-only (${dao.pendingCount()} queued)")
+                status(if (localBootstrapReady) "Offline · local ledger ready" else "$state · cached catalogue is read-only (${dao.pendingCount()} queued)")
             }
         } finally {
             catalogLoading = false
@@ -970,6 +1017,24 @@ class MainActivity : AppCompatActivity() {
     private fun status(text: String) {
         b.status.text = text
         b.status.setTextColor(ContextCompat.getColor(this, R.color.color_text_secondary))
+    }
+
+    private fun applyShopSettings(shop: PosApi.Shop) {
+        priceMode = shop.priceMode
+        roundOff = shop.roundOff
+        registration = shop.registration
+        sellerStateCode = shop.stateCode
+        cashSaleDefault = shop.cashSaleDefault
+        invoicePreviewEnabled = shop.invoicePreviewEnabled
+        shareTransactionAs = shop.shareTransactionAs
+        customerPoDetailsEnabled = shop.customerPoDetailsEnabled
+        additionalDetailsEnabled = shop.additionalDetailsEnabled
+        transportationDetailsEnabled = shop.transportationDetailsEnabled
+        ewayBillNumberEnabled = shop.ewayBillNumberEnabled
+        paymentTermsEnabled = shop.paymentTermsEnabled
+        countLabel = shop.countLabel
+        transactionDiscountEnabled = shop.transactionDiscountEnabled
+        showProfitWhileSelling = shop.showProfitWhileSelling
     }
 
     private fun showSaleFeedback(message: String, isError: Boolean = false, isPending: Boolean = false) {
@@ -1062,7 +1127,7 @@ class MainActivity : AppCompatActivity() {
     private fun retryFailedSales() {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) { dao.retryFailed() }
-            SyncWorker.enqueue(this@MainActivity)
+            SyncWorker.enqueueNow(this@MainActivity)
             refreshSyncStatus()
             toast(getString(R.string.sync_queue_retry_started))
         }
@@ -1404,7 +1469,7 @@ class MainActivity : AppCompatActivity() {
             updatePaymentControls()
             return
         }
-        if (!PosApi.configured || !serverCatalogLoaded) {
+        if ((!PosApi.configured || !serverCatalogLoaded) && !localBootstrapReady) {
             showSaleFeedback(getString(R.string.pos_connect_before_charge), isError = true)
             return
         }
@@ -1484,6 +1549,7 @@ class MainActivity : AppCompatActivity() {
                         .put("name", l.product.name)
                         .put("price", l.product.pricePaise)
                         .put("qty", l.qty)
+                        .put("free_qty", l.freeQty)
                         .put("discount_paise", l.lineDiscountPaise)
                         .apply {
                             l.displayCount?.let { put("display_count", it) }
@@ -1493,7 +1559,7 @@ class MainActivity : AppCompatActivity() {
             }
         }.toString()
 
-        val sold = lines.map { it.product.id to it.qty }
+        val sold = lines.map { it.product.id to it.deliveredQty }
         val ref = if (upiPaymentConfirmed && upiAmountPaise > 0) {
             pendingUpiClientRef ?: UUID.randomUUID().toString()
         } else UUID.randomUUID().toString()
@@ -1517,13 +1583,129 @@ class MainActivity : AppCompatActivity() {
         b.charge.setText(R.string.pos_sale_posting)
         showSaleFeedback(getString(R.string.pos_sale_posting))
         lifecycleScope.launch {
+            var localInvoiceNumber: String? = null
+            var postedLocally = false
             try {
-                // Save locally before updating cached stock; background sync handles server posting.
                 withContext(Dispatchers.IO) {
-                    PosDb.get(this@MainActivity).withTransaction {
-                        dao.queueSale(sale)
-                        sold.forEach { (id, qty) ->
-                            dao.decrementStock(id, qty.toLong() * StockQuantityPolicy.SCALE)
+                    val db = PosDb.get(this@MainActivity)
+                    val scope = PosApi.currentCompanyId
+                    val useLocalLedger = localBootstrapReady && scope != null && scope == cartCompanyId &&
+                        db.dao().localBootstrapState(scope)?.ready == true
+                    if (useLocalLedger) {
+                        val keyStore = OfflineDeviceKeyStore(this@MainActivity)
+                        val deviceId = keyStore.identity()?.deviceId
+                            ?: error(getString(R.string.offline_sync_enroll_before_post))
+                        val userId = PosApi.currentSessionUserId
+                            ?: error(getString(R.string.offline_sync_enroll_before_post))
+                        check(PosApi.isAdmin && keyStore.isApprovedPrimaryWriter(scope!!, userId)) {
+                            getString(R.string.offline_sync_enroll_before_post)
+                        }
+                        val saleDate = Instant.ofEpochMilli(sale.soldAtMillis).atZone(ZoneId.of("Asia/Kolkata")).toLocalDate()
+                        val shop = db.dao().localShopSnapshot(scope!!)
+                            ?: error("Local company settings are missing; refresh the company bootstrap")
+                        val settings = JSONObject(shop.settingsJson)
+                        val series = settings.optString("offline_invoice_series")
+                            .takeIf(String::isNotBlank) ?: error("Local invoice series is missing; refresh the company bootstrap")
+                        val fyStart = settings.optString("financial_year_start")
+                            .takeIf(String::isNotBlank) ?: error("Local financial-year settings are missing; refresh the company bootstrap")
+                        val partyStates = db.dao().reportSnapshot(scope, "local_party_tax_states")
+                            ?.payload?.let(LocalPartyTaxStatePolicy::decode).orEmpty()
+                        val salePartyId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId) ?: selectedSalePartyId
+                        val placeOfSupply = LocalPartyTaxStatePolicy.stateForParty(partyStates, salePartyId)
+                        val rateRows = db.dao().localProductGstRates(scope!!).map { row ->
+                            ProductGstRatePolicy.Rate(
+                                scope = row.scope,
+                                productId = row.productId,
+                                effectiveFrom = java.time.LocalDate.parse(row.effectiveFrom),
+                                rateBps = row.gstRateBps,
+                            )
+                        }
+                        val taxLines = lines.map { line ->
+                            val rate = ProductGstRatePolicy.rateOn(scope!!, line.product.id, saleDate, rateRows)
+                                ?: error("No GST rate is configured for " + line.product.name + " on " + saleDate + "; refresh company configuration")
+                            line.copy(product = line.product.copy(gstRateBps = rate))
+                        }
+                        val calculation = LocalSaleCalculationPolicy.calculate(
+                            lines = taxLines,
+                            sellerStateCode = sellerStateCode,
+                            placeOfSupply = placeOfSupply,
+                            defaultPriceMode = priceMode,
+                            registration = registration,
+                            invoiceDiscountPaise = invoiceDiscountPaise,
+                            roundOffEnabled = roundOff,
+                        )
+                        check(calculation.totalPaise == total.toLong()) {
+                            "Local sale calculation does not match the amount shown; refresh the company settings before retrying"
+                        }
+                        val settlementRows = if (selectedMode == "split") {
+                            paymentAllocations.map { it.paymentMode to it.amountPaise.toLong() }
+                        } else null
+                        val documentDetails = (pendingSaleDocumentDetails ?: JSONObject()).apply {
+                            put("_invoice_discount_paise", invoiceDiscountPaise)
+                            put("_offline_bill_settings", settings.getJSONObject("offline_bill_settings"))
+                        }.toString()
+                        val sourceJson = LocalSaleSnapshotPolicy.sourceJson(
+                            lines = taxLines,
+                            invoiceDiscountPaise = invoiceDiscountPaise,
+                            defaultPriceMode = priceMode,
+                            registration = registration,
+                            sellerStateCode = sellerStateCode,
+                            partyId = salePartyId,
+                            partyName = selectedCustomerName ?: selectedSalePartyName,
+                            placeOfSupply = placeOfSupply,
+                            paymentMode = selectedMode,
+                            settlements = settlementRows,
+                            totalPaise = total.toLong(),
+                            roundOffEnabled = roundOff,
+                            documentDetailsJson = documentDetails,
+                        )
+                        val calculationJson = LocalSaleSnapshotPolicy.calculationJson(
+                            sourceLines = taxLines,
+                            calculation = calculation,
+                            registration = registration,
+                            placeOfSupply = placeOfSupply,
+                        )
+                        val fy = LocalInvoiceNumberPolicy.financialYear(saleDate, fyStart)
+                        val dbDao = db.dao()
+                        val posting = LocalSalePostingRepository(db).post(
+                            LocalSalePostingDraft(
+                                scope = scope,
+                                deviceId = deviceId,
+                                clientRef = ref,
+                                businessDate = saleDate.toString(),
+                                financialYear = fy,
+                                invoiceSeries = series,
+                                createdAtMillis = sale.soldAtMillis,
+                                totalPaise = total.toLong(),
+                                paymentMode = selectedMode,
+                                settlements = settlementRows,
+                                partyId = salePartyId?.toString(),
+                                goodsTaxablePaise = calculation.goodsTaxablePaise,
+                                serviceTaxablePaise = calculation.serviceTaxablePaise,
+                                cgstPaise = calculation.cgstPaise,
+                                sgstPaise = calculation.sgstPaise,
+                                igstPaise = calculation.igstPaise,
+                                roundOffPaise = calculation.roundOffPaise,
+                                sourceJson = sourceJson,
+                                calculationJson = calculationJson,
+                                lines = taxLines.map { line ->
+                                    LocalSalePostingLine(
+                                        productId = line.product.id,
+                                        kind = line.product.kind,
+                                        quantityMilli = Math.multiplyExact(line.deliveredQty.toLong(), StockQuantityPolicy.SCALE),
+                                    )
+                                },
+                            ),
+                        )
+                        localInvoiceNumber = dbDao.localSaleDocument(scope, ref)?.documentNumber
+                            ?: error("Local sale was posted without its invoice record")
+                        postedLocally = posting == LocalSalePostResult.POSTED || posting == LocalSalePostResult.ALREADY_POSTED
+                    } else {
+                        db.withTransaction {
+                            dao.queueSale(sale)
+                            sold.forEach { (id, qty) ->
+                                dao.decrementStock(id, qty.toLong() * StockQuantityPolicy.SCALE)
+                            }
                         }
                     }
                 }
@@ -1555,14 +1737,20 @@ class MainActivity : AppCompatActivity() {
             showItemSelection()
 
             lastRef = ref
-            lastInvoiceNo = null
+            lastInvoiceNo = localInvoiceNumber
             b.print.isEnabled = true
             b.share.isEnabled = true
 
-            SyncWorker.enqueue(this@MainActivity)
-            refreshSyncStatus()
+            if (!postedLocally) {
+                SyncWorker.schedule(this@MainActivity)
+                refreshSyncStatus()
+            }
             clearSaleFeedback()
-            Sections.success(b.charge, getString(R.string.pos_sale_pending, formatMoney(total)))
+            Sections.success(
+                b.charge,
+                if (postedLocally) "Saved locally · Invoice ${localInvoiceNumber.orEmpty()}"
+                else getString(R.string.pos_sale_pending, formatMoney(total)),
+            )
             b.entry.requestFocus()
         }
     }
@@ -1711,7 +1899,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val total = totalPaise(cart.values.toList(), priceMode, roundOff, registration, invoiceDiscountPaise)
-        b.charge.isEnabled = serverCatalogLoaded && cart.isNotEmpty() && cartScopeIsCurrent() &&
+        b.charge.isEnabled = (serverCatalogLoaded || localBootstrapReady) && cart.isNotEmpty() && cartScopeIsCurrent() &&
             (!isSplit || validSplitPayments(splitPayments, total)) &&
             CreditSalePolicy.validateCustomer(selectedMode, selectedCustomerId) == null
     }
@@ -2057,20 +2245,62 @@ class MainActivity : AppCompatActivity() {
     // Bill
     // -----------------------------------------------------------------------
 
-    /**
-     * Fetch and either print or share the last bill.
-     *
-     * The bill is rendered by the Worker, so this needs the sale to have reached
-     * the server. An offline sale therefore cannot be printed yet — and that is
-     * reported plainly rather than printing a bill with no invoice number, which
-     * would be worse than none: an invoice number is assigned server-side and
-     * inventing one locally would break the gapless series the law requires.
-     */
+    /** Reprint the immutable Room invoice snapshot first, then fall back to legacy server bills. */
     private fun bill(share: Boolean) {
         val ref = lastRef ?: return toast(getString(R.string.home_no_sale_to_print))
+        billForRef(ref, share)
+    }
+
+    private fun showLocalInvoiceHistory() {
+        val scope = PosApi.currentCompanyId?.takeIf(String::isNotBlank)
+            ?: return toast(getString(R.string.pos_invoice_history_unavailable))
+        lifecycleScope.launch {
+            val rows = try {
+                withContext(Dispatchers.IO) {
+                    PosDb.get(this@MainActivity).dao().recentLocalSaleDocuments(scope, LOCAL_HISTORY_LIMIT)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@launch toast(getString(R.string.pos_invoice_history_load_failed))
+            }
+            if (rows.isEmpty()) return@launch toast(getString(R.string.pos_invoice_history_empty))
+            val labels = rows.map { row ->
+                "${row.documentNumber} · ${row.businessDate} · ${LocalInvoiceHistoryPolicy.formatAmount(row.totalPaise)}"
+            }.toTypedArray()
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle(R.string.pos_invoice_history_title)
+                .setItems(labels) { _, index -> billForRef(rows[index].clientRef, share = false) }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        }
+    }
+
+    private fun billForRef(ref: String, share: Boolean) {
         val format = formats[b.format.selectedItemPosition]
 
         lifecycleScope.launch {
+            val localRecord = withContext(Dispatchers.IO) {
+                val scope = PosApi.currentCompanyId ?: return@withContext null
+                PosDb.get(this@MainActivity).dao().localSaleDocument(scope, ref)
+            }
+            if (localRecord != null) {
+                val localBill = try {
+                    val scope = localRecord.scope
+                    val shop = withContext(Dispatchers.IO) {
+                        PosDb.get(this@MainActivity).dao().localShopSnapshot(scope)
+                    } ?: error("Local invoice settings are unavailable")
+                    val snapshot = LocalSaleBillSnapshotPolicy.decode(localRecord, shop.settingsJson, format)
+                    LocalSaleBillRenderer.render(snapshot.document, snapshot.settings)
+                } catch (e: Exception) {
+                    toast(e.message ?: "Could not render the saved local invoice")
+                    return@launch
+                }
+                lastInvoiceNo = localRecord.documentNumber
+                presentBill(localBill, localRecord.documentNumber, share)
+                return@launch
+            }
+
             val bill = SuspendFallbackPolicy.capture { PosApi.fetchBill(ref, format) }.getOrNull()
 
             if (bill == null) {
@@ -2085,14 +2315,16 @@ class MainActivity : AppCompatActivity() {
             // Remember the number so a reprint or share names the file after the
             // invoice rather than "draft".
             lastInvoiceNo = bill.invoiceNo
-
-            if (share && (PosApi.cachedShopForCurrentScope()?.shareTransactionAs ?: shareTransactionAs) == "text") {
-                BillPrinter.shareText(this@MainActivity, bill.html, bill.invoiceNo)
-            }
-            else if (share) BillPrinter.share(this@MainActivity, bill.html, bill.invoiceNo)
-            else if (invoicePreviewEnabled) showInvoicePreview(bill.html, bill.invoiceNo)
-            else BillPrinter.print(this@MainActivity, bill.html, bill.invoiceNo ?: "Bill")
+            presentBill(bill.html, bill.invoiceNo, share)
         }
+    }
+
+    private fun presentBill(html: String, invoiceNo: String?, share: Boolean) {
+        if (share && (PosApi.cachedShopForCurrentScope()?.shareTransactionAs ?: shareTransactionAs) == "text") {
+            BillPrinter.shareText(this@MainActivity, html, invoiceNo)
+        } else if (share) BillPrinter.share(this@MainActivity, html, invoiceNo)
+        else if (invoicePreviewEnabled) showInvoicePreview(html, invoiceNo)
+        else BillPrinter.print(this@MainActivity, html, invoiceNo ?: "Bill")
     }
 
     /** Full-screen, offline-rendered invoice preview before handing the bill to Android Print. */
@@ -2304,6 +2536,7 @@ class MainActivity : AppCompatActivity() {
                     .put("name", product.name)
                     .put("price_paise", product.pricePaise)
                     .put("qty", line.qty)
+                    .put("free_qty", line.freeQty)
                     .put("discount_paise", line.lineDiscountPaise)
                     .put("display_count", line.displayCount ?: JSONObject.NULL)
                     .put("count_label", line.countLabel ?: JSONObject.NULL)
@@ -2351,6 +2584,7 @@ class MainActivity : AppCompatActivity() {
                     displayCount = item.optNullableString("display_count"),
                     countLabel = item.optNullableString("count_label"),
                     lineDiscountPaise = item.optInt("discount_paise", 0).coerceAtLeast(0),
+                    freeQty = item.optInt("free_qty", 0).coerceAtLeast(0),
                 )
             }
         }.onFailure {
@@ -2369,6 +2603,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQUEST_GEOFENCE_FOREGROUND = 7317
         private const val REQUEST_GEOFENCE_BACKGROUND = 7318
         private const val REQUEST_GEOFENCE_NOTIFICATIONS = 7319
+        private const val LOCAL_HISTORY_LIMIT = 100
         private const val ALL_CATEGORIES = "__all_categories__"
         private const val KEY_CATEGORY = "selected_category"
         private const val KEY_PAYMENT_MODE = "payment_mode"
