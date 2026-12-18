@@ -11,7 +11,7 @@ import androidx.core.content.ContextCompat
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
-import com.google.android.gms.location.CancellationTokenSource
+import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.location.Geofence
 import com.google.android.gms.location.GeofencingRequest
 import com.google.android.gms.location.LocationServices

@@ -86,6 +86,18 @@ fun lineTax(
     return taxable.toInt() to tax.toInt()
 }
 
+data class TaxedSaleLineAmounts(val taxablePaise: Int, val taxPaise: Int)
+
+/** Exact per-line figures shared by till display and local sale voucher calculation. */
+fun taxedSaleLineAmounts(
+    lines: Collection<CartLine>,
+    defaultPriceMode: String = "inclusive",
+    registration: String = "regular",
+    invoiceDiscountPaise: Int = 0,
+): List<TaxedSaleLineAmounts> = discountedLines(
+    lines, defaultPriceMode, registration, invoiceDiscountPaise,
+).map { (taxable, tax) -> TaxedSaleLineAmounts(taxable, tax) }
+
 private fun discountedLines(
     lines: Collection<CartLine>,
     defaultPriceMode: String,

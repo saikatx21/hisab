@@ -25,7 +25,11 @@ data class CartLine(
     var displayCount: String? = null,
     var countLabel: String? = null,
     var lineDiscountPaise: Int = 0,
-)
+    /** Units supplied free in a same-SKU promotion; included in stock, not consideration. */
+    var freeQty: Int = 0,
+) {
+    val deliveredQty: Int get() = Math.addExact(qty, freeQty)
+}
 
 /**
  * Catalog grid. Tapping a tile adds one to the cart.
@@ -179,7 +183,7 @@ class CartAdapter(
         val name = masterRecordName(l.product.name)
 
         b.name.text = name
-        b.qty.text = l.qty.toString()
+        b.qty.text = if (l.freeQty > 0) "${l.qty} + ${l.freeQty} free" else l.qty.toString()
         b.amount.text = formatMoney(l.product.pricePaise * l.qty)
         b.count.text = l.displayCount?.let { "$it ${l.countLabel.orEmpty()}" } ?: "Count"
         b.discount.visibility = if (discountEnabled) View.VISIBLE else View.GONE

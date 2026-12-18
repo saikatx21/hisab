@@ -766,7 +766,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 val (displayCatalog, queueHasPendingSales) = if (!includeInactive) {
                     withContext(Dispatchers.IO) {
                         val dao = PosDb.get(requireContext()).dao()
-                        val replaced = dao.replaceCatalogWhenSalesQueueIsClear(fresh)
+                        val replaced = dao.replaceCatalogWhenSalesQueueIsClear(expectedCompany.orEmpty(), fresh)
                         (if (replaced) fresh else dao.products()) to !replaced
                     }
                 } else {
