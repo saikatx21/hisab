@@ -20,7 +20,9 @@ class LocalRoomRuntimeTest {
         val callback = object : SupportSQLiteOpenHelper.Callback(17) {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 val version = if (upgraded) 9 else 17
-                val schema = File("schemas/com.example.pos.data.PosDb/$version.json")
+                val relativeSchema = "schemas/com.example.pos.data.PosDb/$version.json"
+                val schema = listOf(File("app/$relativeSchema"), File(relativeSchema))
+                    .firstOrNull(File::isFile) ?: error("Room schema not found: $relativeSchema")
                 val tables = JSONObject(schema.readText()).getJSONObject("database").getJSONArray("entities")
                 repeat(tables.length()) { index ->
                     val table = tables.getJSONObject(index)
