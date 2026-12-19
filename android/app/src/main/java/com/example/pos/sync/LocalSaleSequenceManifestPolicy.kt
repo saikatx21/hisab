@@ -25,7 +25,7 @@ object LocalSaleSequenceManifestPolicy {
         cutoffAt: String,
         entries: List<Entry>,
     ): Manifest? {
-        if (!DEVICE_ID.matches(deviceId) || entries.size > MAX_ENTRIES) return null
+        if (!DEVICE_ID.matches(deviceId)) return null
         if (runCatching { LocalDate.parse(businessDate) }.isFailure) return null
         if (runCatching { OffsetDateTime.parse(cutoffAt) }.isFailure) return null
         if (entries.any {
@@ -56,7 +56,6 @@ object LocalSaleSequenceManifestPolicy {
         )
     }
 
-    private const val MAX_ENTRIES = 100
     private const val MAX_CLIENT_REF_LENGTH = 128
     private val DEVICE_ID = Regex("^[0-9a-f]{64}$")
     private val CLIENT_REF_DELIMITER = Regex("[\\t\\r\\n]")

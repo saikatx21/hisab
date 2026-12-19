@@ -1,15 +1,23 @@
+## Current resume card — Phase 5 Slice 2 local sale gate (2026-12-19)
+
+- Test-first: Robolectric manifest regression failed because `LocalSaleSequenceManifestPolicy` rejected 101 contiguous sequences even after the Room query and Worker limits were removed.
+- Removed the stale Android 100-entry manifest cap. The request remains bounded by the existing 3.49 MB unsigned Android budget and 3.5 MB signed Worker limit.
+- `:app:testDebugUnitTest` passed 10/10 across the new 101-entry manifest regression, existing sequence-manifest tests, Room sale posting/retry, and immutable bill snapshot reconstruction. `git diff --check` passed for the code/test changes. No emulator or release APK was used.
+- **Slice 2: 77% implementation; overall end-to-end remains 1/8.** Airplane-mode UI checkout/print/history and Android-to-Worker recovery still need end-to-end proof.
+- **Next action:** continue local verification with Robolectric around Android verifier retry/recovery and the offline checkout/history path; leave the release unpublished and the emulator uninstalled.
+
 ### Slice 1 completion checkpoint (2026-12-19)
 
 - Effective-dated product GST rates now flow through D1 migration/history triggers, the admin-only paged offline snapshot API, Room v19 cache and immutable merge, bootstrap readiness, IST-date local checkout calculation/source snapshot/posting, and Worker replay comparison against the company’s authoritative rate on the sale date. Ordinary counter-sale rule decision and source citations are documented above.
 - Android verification: :app:testDebugUnitTest focused run passed with RoomMigrationV18V19Test 1/1, ProductGstRatePolicyTest 4/4, LocalBootstrapReadinessPolicyTest 5/5; the ReportRefreshWorkerBootstrapTest was intentionally rerun with -PapiBase=http://127.0.0.1:18765 and passed 1/1 (not skipped). Main Kotlin compilation passed.
 - Worker verification: test:unit passes 841/841, including company-scoped GST history writes/snapshot and Worker replay mismatch checks. Graphify incremental refresh run after code update.
-- **Slice 1: 100% implementation; end-to-end bootstrap and migration gates verified. Slice 2: 76% implementation. Overall end-to-end completion is 1/8.**
+- **Slice 1: 100% implementation; end-to-end bootstrap and migration gates verified. Slice 2: 77% implementation. Overall end-to-end completion is 1/8.**
 
 ### Slice 1 GST snapshot checkpoint (2026-12-19)
 
 - Researched CGST Act Section 14 and ICAI GST time-of-supply material. For this app’s ordinary counter sale, which captures supply and invoice together on the sale date, use the rate effective on the IST invoice/supply date. This decision is limited to that POS flow; advance invoices, delayed supply, reverse charge, and other Section 14 exceptions remain outside this decision. Sources: [CBIC CGST Act, Section 14](https://cbic-gst.gov.in/hindi/CGST-bill-e.html), [ICAI GST Backgrounder, Chapter 4](https://idtc-icai.s3.ap-southeast-1.amazonaws.com/download/pdf22/study_material/4-Revised%20GST%20Backgrounder%20Chapter%204.pdf).
 - Added company-scoped D1 effective-rate history/backfill and admin-only paged offline GST-rate endpoint; Worker focused endpoint tests pass 2/2 and the Worker unit suite passes 839/839. Added Room v18→19 GST rate cache, immutable merge, date-selection policy, and bootstrap readiness requirement; updated the bootstrap Robolectric fixture to require the history snapshot.
-- This earlier checkpoint recorded the then-open gaps; they were closed in the completion checkpoint above. Slice 1 is now 100% implementation and verified. Slice 2 is 76%; program-level E2E completion remains 1/8 while Slices 2–8 are open.
+- This earlier checkpoint recorded the then-open gaps; they were closed in the completion checkpoint above. Slice 1 is now 100% implementation and verified. Slice 2 is 77%; program-level E2E completion remains 1/8 while Slices 2–8 are open.
 
 ### Slice progress estimates recorded (2026-12-19)
 
@@ -17,7 +25,7 @@
   - Slice 4 — **20%**: Room-first stock/catalog reads exist; most registers, reports, balances, and dashboard calculations remain server-backed or unverified.
   - Slice 5 — **65%**: Durable 16:00 and 00:00 IST WorkManager scheduling and checkpoint policies exist; reboot, missed-window, retry, and device-level behavior remain unverified.
   - Slice 6 — **75%**: signed manifests, sequence continuity, company/device writer fencing, Worker replay, and immutable verification evidence exist; Android-to-Worker runtime recovery and migration/operational checks remain.
-- All three slices remain partial. Overall end-to-end completion remains **0/8**; implementation percentages are not end-to-end acceptance.
+- All three slices remain partial. Overall end-to-end completion remains **1/8**; implementation percentages are not end-to-end acceptance.
 
 ### Android Slice 2 verification checkpoint (2026-12-19)
 
@@ -5052,4 +5060,4 @@ Legacy authentication and report integration are now verified. Next, separately 
 - Test-first regression: 101 valid sequential sales were rejected with HTTP 400 by the verifier's 100-entry guard. Removed the count guard from Worker validation, Android WorkManager precheck, and Room's `LIMIT 101`; complete-day signed manifest and FIFO replay now retain all rows. The existing 3.5 MB Worker request limit remains; Android caps unsigned payload at 3.49 MB so the signed company/device envelope fits.
 - Android Room regression confirms all 101 sequenced outbox rows are returned in order and excludes foreign-tenant rows plus a post-cutoff sale; focused `:app:testDebugUnitTest` passed 10/10 across Room outbox, scheduling, and sequence manifest tests. Worker verifier file passed 19/19, then `npm run test:unit -- --test-concurrency=1` passed 842/842. `node --check worker/src/index.js` and `node --check worker/src/local-verification.js` passed.
 - Graphify refreshed after source changes: 4,925 nodes, 13,731 edges, 268 communities. SQL extraction remains unavailable because `tree_sitter_sql` is not installed.
-- **Slice 2 is 76% implemented; overall end-to-end remains 1/8.** Physical airplane-mode checkout/print/history and Android-to-Worker runtime recovery still need an Android device or emulator; `adb devices -l` found none and the installed SDK has no emulator executable.
+- This checkpoint was extended by the Android manifest count-cap regression above. **Slice 2 is now 77% implemented; overall end-to-end remains 1/8.** Physical airplane-mode checkout/print/history and Android-to-Worker runtime recovery remain unproven; no emulator was installed or run.
