@@ -56,7 +56,7 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
                         voucherLines = dao.localLedgerLines(scope, row.clientRef),
                     )
                 }
-                val batches = makeBatches(documents, evidence, businessDate, cutoffMillis, checkpointMillis, deviceId)
+                val batches = makeBatches(scope, documents, evidence, businessDate, cutoffMillis, checkpointMillis, deviceId)
                     ?: return Result.failure()
                 for (batch in batches) {
                     val responseText = PosApi.verifyOfflineSalesBatch(batch.payload)
@@ -103,6 +103,7 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
     )
 
     private fun makeBatches(
+        scope: String,
         documents: List<com.example.pos.data.LocalSaleDocumentEntity>,
         evidence: Map<String, PostingEvidence>,
         businessDate: String,
@@ -130,6 +131,7 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
                 },
             ) ?: return null
             return JSONObject()
+                .put("company_id", scope)
                 .put("batch_id", batchId)
                 .put("business_date", businessDate)
                 .put("cutoff_at", cutoffAt)

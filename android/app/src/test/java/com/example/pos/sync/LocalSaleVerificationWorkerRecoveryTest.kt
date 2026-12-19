@@ -1,5 +1,6 @@
 package com.example.pos.sync
 
+import androidx.room.withTransaction
 import androidx.work.Configuration
 import androidx.work.Data
 import androidx.work.ForegroundUpdater
@@ -13,7 +14,13 @@ import com.example.pos.BuildConfig
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalSaleDocumentEntity
 import com.example.pos.data.LocalSaleVerificationOutboxEntity
+import com.example.pos.data.LocalSaleFifoAllocationEntity
+import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalLedgerLineEntity
+import com.example.pos.data.LocalLedgerVoucherEntity
 import com.example.pos.data.PosDb
+import com.example.pos.data.ProductEntity
 import com.example.pos.net.PosApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -39,7 +46,10 @@ import java.security.KeyPairGenerator
 import java.security.KeyStoreSpi
 import java.security.Provider
 import java.security.SecureRandom
+import java.security.KeyFactory
 import java.security.Security
+import java.security.spec.PKCS8EncodedKeySpec
+import java.security.spec.X509EncodedKeySpec
 import java.security.cert.Certificate
 import java.security.spec.AlgorithmParameterSpec
 import java.security.spec.ECGenParameterSpec
@@ -203,6 +213,7 @@ class LocalSaleVerificationWorkerRecoveryTest {
                 assertEquals(2, requests.size)
                 requests.forEach { request ->
                     assertTrue(request.has("signature"))
+                    assertEquals(scope, request.getString("company_id"))
                     assertEquals(deviceId, request.getJSONObject("manifest").getString("device_id"))
                     assertEquals(clientRef, request.getJSONArray("entries").getJSONObject(0).getString("client_ref"))
                 }
@@ -212,6 +223,105 @@ class LocalSaleVerificationWorkerRecoveryTest {
             server.close()
             serverThread.join(2_000)
         }
+    }
+
+    @Test
+    fun androidSignedSalePassesThroughRealWorker() = runBlocking {
+        val apiBase = System.getenv("ANDROID_LOCAL_VERIFIER_BASE")
+            ?: assumeTrue("Run through run-android-verifier-integration.mjs", false).let { error("unreachable") }
+        assumeTrue("The Gradle API base must point at the disposable Worker", BuildConfig.API_BASE == apiBase)
+        assumeTrue("This case is enabled only by the disposable Worker runner", System.getenv("ANDROID_LOCAL_VERIFIER_INTEGRATION") == "1")
+
+        val app = RuntimeEnvironment.getApplication()
+        val privateKey = KeyFactory.getInstance("EC").generatePrivate(
+            PKCS8EncodedKeySpec(android.util.Base64.decode(System.getenv("ANDROID_LOCAL_VERIFIER_PRIVATE_KEY"), android.util.Base64.DEFAULT)),
+        )
+        val publicKey = KeyFactory.getInstance("EC").generatePublic(
+            X509EncodedKeySpec(android.util.Base64.decode(System.getenv("ANDROID_LOCAL_VERIFIER_PUBLIC_KEY"), android.util.Base64.DEFAULT)),
+        )
+        val testKeyPair = KeyPair(publicKey, privateKey)
+        previousKeyStoreProvider = Security.getProvider("AndroidKeyStore")
+        Security.removeProvider("AndroidKeyStore")
+        MemoryAndroidKeyStoreEntries.entries.clear()
+        MemoryAndroidKeyStoreEntries.provision(testKeyPair)
+        Security.insertProviderAt(MemoryAndroidKeyStoreProvider(), 1)
+        installedKeyStoreProvider = true
+        ensureWorkManager(app)
+
+        val scope = requireNotNull(System.getenv("ANDROID_LOCAL_VERIFIER_COMPANY"))
+        val token = requireNotNull(System.getenv("ANDROID_LOCAL_VERIFIER_SESSION"))
+        installAdminSession(scope, token)
+        PosApi::class.java.getDeclaredField("persistenceContext").apply {
+            isAccessible = true
+            set(PosApi, app)
+        }
+        assertTrue(PosApi.configured)
+
+        val identity = requireNotNull(OfflineDeviceKeyStore(app).createIdentity())
+        OfflineDeviceKeyStore(app).rememberWriterAssignment(scope, identity.deviceId, 1, "admin", "active", true)
+        val date = "2026-12-15"
+        val cutoff = LocalDate.parse(date).atTime(16, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        val createdAt = java.time.Instant.parse("2026-12-15T04:30:00Z").toEpochMilli()
+        val clientRef = "android-worker-${UUID.randomUUID()}"
+        val source = """{"source":"android","registration":"regular","seller_state_code":"19","place_of_supply":"27","round_off_enabled":true,"invoice_discount_paise":200,"payment_mode":"split","payments":[{"payment_mode":"cash","amount_paise":5000},{"payment_mode":"credit","amount_paise":6400}],"items":[{"id":"tea-1","kind":"good","gst_rate_bps":1800,"price_mode":"inclusive","qty":1,"price":11800,"discount_paise":100}]}"""
+        val calculation = """{"registration":"regular","place_of_supply":"27","total_paise":11400,"goods_taxable_paise":9700,"service_taxable_paise":0,"cgst_paise":0,"sgst_paise":0,"igst_paise":1746,"round_off_paise":-46,"lines":[{"product_id":"tea-1","kind":"good","quantity_milli":1000,"taxable_paise":9700,"cgst_paise":0,"sgst_paise":0,"igst_paise":1746}]}"""
+
+        PosDb.switchCatalogScope(app, scope)
+        val database = PosDb.get(app)
+        val dao = database.dao()
+        dao.upsertProducts(listOf(ProductEntity("tea-1", "Tea", 11_800, 1_500L, "good", "0902", 1_800, "PCS")))
+        dao.upsertLocalFifoLots(listOf(LocalFifoLotEntity(scope, 17, "tea-1", null, 2_500, 6_250, "2026-12-15T00:00:00Z")))
+        dao.mergeLocalLedgerAccounts(scope,
+            listOf("1000" to "asset", "1100" to "asset", "1200" to "asset", "2120" to "liability", "4000" to "income", "5000" to "expense", "5900" to "expense")
+                .map { (code, type) -> LocalLedgerAccountEntity(scope, code, "Account $code", type) },
+        )
+        dao.insertLocalSaleDocument(
+            LocalSaleDocumentEntity(scope, clientRef, date, "INV/26-27/${identity.deviceId.take(8)}", 11_400, "split", null, source, calculation, createdAt, identity.deviceId, 1),
+        )
+        dao.insertLocalSaleOutbox(LocalSaleVerificationOutboxEntity(scope, clientRef, date, createdAt))
+        dao.insertLocalSaleFifoAllocations(listOf(LocalSaleFifoAllocationEntity(scope, clientRef, 0, 0, 17, 1_000, 2_500)))
+        val journal = listOf(
+            "1000" to (5_000L to 0L), "1100" to (6_400L to 0L), "4000" to (0L to 9_700L),
+            "2120" to (0L to 1_746L), "5900" to (46L to 0L), "5000" to (2_500L to 0L), "1200" to (0L to 2_500L),
+        )
+        database.withTransaction {
+            dao.insertLocalLedgerLines(journal.mapIndexed { index, (account, amounts) ->
+                LocalLedgerLineEntity(scope, clientRef, index, account, amounts.first, amounts.second)
+            })
+            dao.insertLocalLedgerVoucher(LocalLedgerVoucherEntity(scope, clientRef, "sale", "INV/26-27/0001", "Offline sale", date, 13_946, journal.size, createdAt))
+        }
+
+        val result = LocalSaleVerificationWorker(
+            app,
+            workerParameters(input(scope, date, cutoff)),
+        ).doWork()
+
+        assertEquals("Success", result.javaClass.simpleName)
+        val verified = dao.localSaleVerificationDay(scope, date, cutoff).single()
+        assertEquals("verified", verified.status)
+        assertEquals(null, verified.lastErrorCode)
+        assertNotNull(verified.verifiedAtMillis)
+        assertEquals(1, verified.attemptCount)
+
+        val secondRef = "android-worker-late-${UUID.randomUUID()}"
+        val secondCreatedAt = java.time.Instant.parse("2026-12-15T12:30:00Z").toEpochMilli()
+        dao.insertLocalSaleDocument(
+            LocalSaleDocumentEntity(scope, secondRef, date, "INV/26-27/${identity.deviceId.take(8)}-2", 11_400, "split", null, source, calculation, secondCreatedAt, identity.deviceId, 2),
+        )
+        dao.insertLocalSaleOutbox(LocalSaleVerificationOutboxEntity(scope, secondRef, date, secondCreatedAt))
+        dao.insertLocalSaleFifoAllocations(listOf(LocalSaleFifoAllocationEntity(scope, secondRef, 0, 0, 17, 1_000, 2_500)))
+        database.withTransaction {
+            dao.insertLocalLedgerLines(journal.mapIndexed { index, (account, amounts) ->
+                LocalLedgerLineEntity(scope, secondRef, index, account, amounts.first, amounts.second)
+            })
+            dao.insertLocalLedgerVoucher(LocalLedgerVoucherEntity(scope, secondRef, "sale", "INV/26-27/0002", "Offline sale", date, 13_946, journal.size, secondCreatedAt))
+        }
+        val midnightCutoff = LocalDate.parse(date).plusDays(1).atStartOfDay(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        val dayCloseResult = LocalSaleVerificationWorker(app, workerParameters(input(scope, date, midnightCutoff))).doWork()
+        assertEquals("Success", dayCloseResult.javaClass.simpleName)
+        val dayCloseRows = dao.localSaleVerificationDay(scope, date, midnightCutoff)
+        assertEquals(2, dayCloseRows.size)
+        assertTrue(dayCloseRows.all { it.status == "verified" })
     }
 
     private fun successfulResponse(request: JSONObject): String {
@@ -232,9 +342,9 @@ class LocalSaleVerificationWorkerRecoveryTest {
             .toString()
     }
 
-    private fun installAdminSession(companyId: String) {
+    private fun installAdminSession(companyId: String, token: String = "verification-test-token") {
         val session = SessionAuthPolicy.Session(
-            token = "verification-test-token",
+            token = token,
             userId = 1,
             username = "verification-test",
             role = "admin",
