@@ -3,6 +3,8 @@ package com.example.pos.ledger
 import com.example.pos.data.LocalBootstrapStateEntity
 import com.example.pos.data.LocalFifoLotEntity
 import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalSaleDocumentEntity
+import com.example.pos.data.LocalSaleVerificationOutboxEntity
 import com.example.pos.data.LocalVoucherCounterEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
@@ -13,9 +15,60 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
 class LocalSalePostingRepositoryTest {
+    @Test fun verifierOutboxIncludesEverySaleWhenDayExceedsOneHundredRows() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        val scope = "company-large-day-" + UUID.randomUUID()
+        val db = PosDb.open(app, "local-sale-large-day.db")
+        try {
+            val dao = db.dao()
+            suspend fun insertSale(rowScope: String, clientRef: String, sequence: Long, createdAtMillis: Long) {
+                dao.insertLocalSaleDocument(
+                    LocalSaleDocumentEntity(
+                        scope = rowScope,
+                        clientRef = clientRef,
+                        businessDate = "2026-12-18",
+                        documentNumber = "INV/26-27/" + sequence.toString().padStart(4, '0'),
+                        totalPaise = 10_000L,
+                        paymentMode = "cash",
+                        partyId = null,
+                        sourceJson = "{}",
+                        calculationJson = "{}",
+                        createdAtMillis = createdAtMillis,
+                        deviceId = "a".repeat(64),
+                        deviceSequence = sequence,
+                    ),
+                )
+                dao.insertLocalSaleOutbox(
+                    LocalSaleVerificationOutboxEntity(
+                        scope = rowScope,
+                        clientRef = clientRef,
+                        businessDate = "2026-12-18",
+                        createdAtMillis = createdAtMillis,
+                    ),
+                )
+            }
+            repeat(101) { index ->
+                val sequence = index + 1L
+                val clientRef = "large-day-sale-" + sequence
+                insertSale(scope, clientRef, sequence, 2_000L + sequence)
+            }
+            insertSale("company-other", "foreign-sale", 1L, 3_000L)
+            insertSale(scope, "after-cutoff-sale", 102L, 10_001L)
+
+            val rows = dao.localSaleVerificationDay(scope, "2026-12-18", 10_000L)
+            assertEquals(101, rows.size)
+            assertEquals("large-day-sale-1", rows.first().clientRef)
+            assertEquals("large-day-sale-101", rows.last().clientRef)
+            assertEquals(false, rows.any { it.clientRef == "foreign-sale" || it.clientRef == "after-cutoff-sale" })
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun offlineSaleCommitsInvoiceLedgerFifoAndOutboxAtomicallyAndRetryIsIdempotent() = runBlocking {
         val app = RuntimeEnvironment.getApplication()
         var db = PosDb.open(app, "local-sale-atomic.db")

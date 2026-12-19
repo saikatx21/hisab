@@ -2456,7 +2456,7 @@ async function persistOfflineSaleVerificationCheckpoint(body, env, deviceId) {
 }
 
 async function loadOfflineSaleOpeningLots(body, env) {
-  if (!Array.isArray(body?.entries) || body.entries.length > 100) throw new TypeError('entries must contain at most 100 sales');
+  if (!Array.isArray(body?.entries)) throw new TypeError('entries must be an array');
   const productIds = new Set();
   for (const entry of body.entries) {
     let source;

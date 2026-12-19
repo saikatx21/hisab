@@ -390,7 +390,7 @@ interface PosDao {
     @Query("SELECT * FROM local_sale_verification_outbox WHERE scope = :scope AND status = 'pending' AND business_date <= :throughDate ORDER BY business_date, created_at_millis")
     suspend fun pendingLocalSaleOutbox(scope: String, throughDate: String): List<LocalSaleVerificationOutboxEntity>
 
-    @Query("SELECT o.* FROM local_sale_verification_outbox o INNER JOIN local_sale_documents d ON d.scope = o.scope AND d.client_ref = o.client_ref WHERE o.scope = :scope AND o.business_date = :businessDate AND o.created_at_millis <= :cutoffMillis AND d.device_id IS NOT NULL AND d.device_sequence IS NOT NULL AND o.status IN ('pending', 'verified', 'mismatch') ORDER BY d.device_sequence LIMIT 101")
+    @Query("SELECT o.* FROM local_sale_verification_outbox o INNER JOIN local_sale_documents d ON d.scope = o.scope AND d.client_ref = o.client_ref WHERE o.scope = :scope AND o.business_date = :businessDate AND o.created_at_millis <= :cutoffMillis AND d.device_id IS NOT NULL AND d.device_sequence IS NOT NULL AND o.status IN ('pending', 'verified', 'mismatch') ORDER BY d.device_sequence")
     suspend fun localSaleVerificationDay(
         scope: String,
         businessDate: String,

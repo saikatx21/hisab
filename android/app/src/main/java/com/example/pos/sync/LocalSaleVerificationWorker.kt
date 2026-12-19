@@ -47,10 +47,6 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
         try {
             while (true) {
                 val pending = dao.localSaleVerificationDay(scope, businessDate, cutoffMillis)
-                if (pending.size > MAX_BATCH_ENTRIES) {
-                    recordAttempt(dao, scope, pending.map { it.clientRef }, "day_batch_too_large")
-                    return Result.failure()
-                }
                 val documents = pending.map { row ->
                     dao.localSaleDocument(scope, row.clientRef) ?: return Result.retry()
                 }.sortedBy { it.deviceSequence }
@@ -120,6 +116,7 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
         var entries = JSONArray()
         var refs = mutableListOf<String>()
         var batchId = "$checkpointMillis-${UUID.randomUUID()}"
+        var encodedEntryBytes = 0
 
         fun buildPayload(): String? {
             val cutoffAt = Instant.ofEpochMilli(cutoffMillis).atZone(DailyVerificationSchedulePolicy.businessZone).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
@@ -151,9 +148,11 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
         fun flush(): Boolean {
             if (refs.isEmpty()) return true
             val payload = buildPayload() ?: return false
+            if (payload.toByteArray(Charsets.UTF_8).size > MAX_BATCH_BYTES) return false
             result += VerificationBatch(payload, refs.toList(), batchId, businessDate)
             entries = JSONArray()
             refs = mutableListOf()
+            encodedEntryBytes = 0
             batchId = "$checkpointMillis-${UUID.randomUUID()}"
             return true
         }
@@ -185,12 +184,11 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
                             .put("credit_paise", line.creditPaise))
                     }
                 })
+            val entryBytes = entry.toString().toByteArray(Charsets.UTF_8).size + if (refs.isEmpty()) 0 else 1
+            if (encodedEntryBytes + entryBytes > MAX_BATCH_BYTES) return null
+            encodedEntryBytes += entryBytes
             entries.put(entry)
             refs += document.clientRef
-            val payload = buildPayload() ?: return null
-            if (payload.toByteArray(Charsets.UTF_8).size > MAX_BATCH_BYTES) {
-                return null
-            }
         }
         if (documents.isEmpty()) {
             val payload = buildPayload() ?: return null
@@ -224,8 +222,9 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
         private const val KEY_BUSINESS_DATE = "business_date"
         private const val KEY_CUTOFF_MILLIS = "cutoff_millis"
         private const val KEY_CHECKPOINT_MILLIS = "checkpoint_millis"
-        private const val MAX_BATCH_BYTES = 3_500_000
-        private const val MAX_BATCH_ENTRIES = 100
+        // Leave room for the signed envelope added by PosApi; the Worker caps the
+        // final request at 3,500,000 UTF-8 bytes.
+        private const val MAX_BATCH_BYTES = 3_490_000
         fun schedule(context: Context) {
             val scope = PosApi.currentCompanyId?.takeIf(String::isNotBlank) ?: return
             if (!PosApi.signedIn || !PosApi.isAdmin) return

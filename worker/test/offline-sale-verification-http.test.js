@@ -300,6 +300,28 @@ test('offline sale verification consumes the trusted opening lots in chronologic
   assert.equal(f.sqlite.prepare('SELECT qty_remaining_milli FROM stock_lots WHERE id = 17').get().qty_remaining_milli, 1500);
 });
 
+test('offline sale verification accepts a complete day with more than 100 sequential sales', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare(
+    'UPDATE stock_lots SET qty_in = ?, qty_remaining = ?, qty_in_milli = ?, qty_remaining_milli = ?, cost_in_paise = ?, cost_remaining_paise = ? WHERE id = ?',
+  ).run(200, 200, 200_000, 200_000, 500000, 500000, 17);
+  const entries = Array.from({ length: 101 }, (_, index) => ({
+    ...entry('sale-' + (index + 1)),
+    created_at_millis: Date.parse('2026-12-15T10:00:00+05:30') + index,
+    device_sequence: index + 1,
+  }));
+  const response = await f.call(interim(entries));
+  assert.equal(response.status, 200, await response.clone().text());
+  const result = await response.json();
+  assert.equal(result.verified_count, 101);
+  assert.equal(result.matches, true);
+  assert.equal(result.results.length, 101);
+  const checkpoint = f.sqlite.prepare(
+    'SELECT sale_count, first_sequence, last_sequence FROM offline_sale_verification_checkpoints',
+  ).get();
+  assert.deepEqual({ ...checkpoint }, { sale_count: 101, first_sequence: 1, last_sequence: 101 });
+});
+
 const interim = (entries = [entry()]) => ({
   batch_id: 'interim', business_date: '2026-12-15', cutoff_at: '2026-12-15T16:00:00+05:30', entries,
 });
@@ -341,7 +363,7 @@ test('checkpoints reject non-calendar dates, unbounded batch IDs and invalid or 
   for (const body of [
     { ...interim([]), business_date: '2026-02-30', cutoff_at: '2026-02-30T16:00:00+05:30' },
     { ...interim([]), batch_id: '' }, { ...interim([]), batch_id: 'x'.repeat(129) },
-    interim([{ ...entry(), client_ref: ' ' }]), interim(Array.from({ length: 101 }, (_, i) => entry('sale-' + i))),
+    interim([{ ...entry(), client_ref: ' ' }]),
     interim([{ ...entry(), created_at_millis: Date.parse('2026-12-15T16:00:00.001+05:30') }]),
   ]) assert.equal((await f.call(body)).status, 400);
   assert.equal((await f.call({ ...interim([]), extra: 'x'.repeat(3_500_001) })).status, 413);

@@ -59,7 +59,7 @@ export function replayLocalSaleCalculation(sourceJson, calculationJson) {
 }
 
 export async function verifyLocalSaleBatch(body, openingLotsByProduct = {}, authenticatedDeviceId, effectiveGstRates = null) {
-  if (!body || !Array.isArray(body.entries) || body.entries.length > 100) throw new TypeError('entries must contain at most 100 sales');
+  if (!body || !Array.isArray(body.entries)) throw new TypeError('entries must be an array');
   if (typeof body.batch_id !== 'string' || !body.batch_id.trim() || body.batch_id.length > 128) throw new TypeError('invalid batch id');
   const cutoff = body.cutoff_at;
   const validCutoff = /^\d{4}-\d{2}-\d{2}T(16:00:00|00:00:00)\+05:30$/.test(cutoff ?? '');
