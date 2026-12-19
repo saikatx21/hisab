@@ -9,6 +9,7 @@
 
 - Added `HomeOfflineReportRobolectricTest`: seeds the company-scoped cached sales-register response, launches the real shell/Home UI with no configured API endpoint, and verifies that the cached invoice remains visible. This verifies the Slice 2 offline report path without implementing the broader local-ledger report calculations planned for Slice 4.
 - The cached report Robolectric test passed 1/1. Revalidation also passed the offline checkout/history Activity (1/1), local posting/idempotency and retry identity (5/5), the 503-to-success Android Worker recovery test (1/1), and the actual Android-to-Worker integration (real route, two checkpoints, prefix retention, mismatch quarantine, and read-only transaction/FIFO assertions).
+- Robolectric boundary audit found no `ShadowPrintManager` in the installed Robolectric 4.18.1 shadows jar, and Android's `PrintManager` is final with a package-private constructor. The Activity test verifies bill preview/print-action wiring, but an OS print-job handoff cannot be observed in this Robolectric setup.
 - **Slice 2 is now 92% implemented; overall end-to-end remains 1/8.** Android platform Keystore/device behavior and OS print-service handoff remain open. No emulator, release APK, or push was used.
 
 ### Android-to-real-Worker verifier integration checkpoint (2026-12-19)
