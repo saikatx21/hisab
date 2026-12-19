@@ -1,7 +1,7 @@
 # Local-First Work Handoff
 
 Updated: 2026-12-19
-Branch: `feat/p5-local-ledger-foundation` (HEAD `c4306e3b`; stable tag `v1.1.58`)
+Branch: `feat/p5-local-ledger-foundation` (baseline before current Slice 2 follow-ups: `c4306e3b`; stable tag `v1.1.58`)
 Goal and acceptance plan: [`plan.md`](plan.md)
 Detailed engineering handoff: [`docs/LOCAL_FIRST_NEXT_AI_HANDOFF.md`](docs/LOCAL_FIRST_NEXT_AI_HANDOFF.md)
 
