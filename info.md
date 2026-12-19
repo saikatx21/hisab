@@ -22,13 +22,13 @@ Detailed engineering handoff: [`docs/LOCAL_FIRST_NEXT_AI_HANDOFF.md`](docs/LOCAL
 | Slice | Scope | Status | Being worked on now? |
 |---|---|---|---|
 | 1 | Company bootstrap, Room schema/cache, initial company data and opening state | **100% implementation; complete** — Room 18→19 GST-rate migration, invoice-date lookup, Worker rate parity, and bootstrap integration verified | No — complete |
-| 2 | Sale checkout, local ledger posting, collision-safe numbering, bill and history | **77% implementation; partial** — >100-sale manifests supported within signed byte cap; offline UI/runtime recovery gate remains | **Yes — main agent** |
-| 3 | Remaining Phase 1/2 transactions through the local ledger | Not complete | No |
+| 2 | Sale checkout, local ledger posting, collision-safe numbering, bill and history | **100% of planned automated acceptance gates; complete** — offline checkout, Room posting, bill/history, print API delegation, and Worker verification/recovery verified | No — complete |
+| 3 | Remaining Phase 1/2 transactions through the local ledger | Not started; percentage not yet estimated | No |
 | 4 | Local-first reports, registers and catalog reads | **20% implementation; partial** — Room-first stock/catalog reads exist; most reports/registers remain server-backed or unverified | No |
 | 5 | Durable twice-daily 16:00 and 00:00 IST scheduling | **65% implementation; partial** — durable checkpoint scheduling exists; device-level recovery remains unverified | No; shares files with Slice 6 |
 | 6 | Worker replay, whole-day completeness, device fence and verification status | **75% implementation; partial** — signed manifests, sequence checks, writer fence, replay, and evidence exist; runtime recovery remains | No |
-| 7 | Match-gated encrypted full-company `.vyb` backup, latest archive replacement | Not implemented; depends on verified complete snapshot and key/storage design | No |
-| 8 | App-controlled restore, validation, device roles and staged local-primary rollout | Not implemented; depends on archive and device identity/fence | No |
+| 7 | Match-gated encrypted full-company `.vyb` backup, latest archive replacement | **0% — not implemented**; depends on verified complete snapshot and key/storage design | No |
+| 8 | App-controlled restore, validation, device roles and staged local-primary rollout | **0% — not implemented**; depends on archive and device identity/fence | No |
 
 Do not count a slice complete until its `plan.md` acceptance gate passes end to end. In particular, archive creation must not proceed from a partial day or a verifier result without device/completeness controls.
 
