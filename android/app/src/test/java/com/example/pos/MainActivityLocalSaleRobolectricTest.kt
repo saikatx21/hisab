@@ -169,7 +169,12 @@ class MainActivityLocalSaleRobolectricTest {
             assertTrue(historyList.adapter.getItem(0).toString().contains(invoice.documentNumber))
             historyList.performItemClick(historyList.getChildAt(0), 0, historyList.adapter.getItemId(0))
             waitUntil { ShadowDialog.getLatestDialog()?.isShowing == true }
-            assertTrue(findText(ShadowDialog.getLatestDialog()!!, "Invoice ${invoice.documentNumber}"))
+            val billPreview = ShadowDialog.getLatestDialog()!!
+            assertTrue(findText(billPreview, "Invoice ${invoice.documentNumber}"))
+            val billWebView = requireNotNull(findWebView(billPreview.window?.decorView ?: error("Bill preview has no window")))
+            val renderedBill = requireNotNull(shadowOf(billWebView).lastLoadDataWithBaseURL).data
+            assertTrue(renderedBill.contains("Offline Tea"))
+            assertTrue(renderedBill.contains("Thank you"))
 
             val print = binding.javaClass.getField("print").get(binding) as View
             print.performClick()
@@ -206,6 +211,14 @@ class MainActivityLocalSaleRobolectricTest {
         if (view is android.widget.ListView) return view
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) findList(view.getChildAt(index))?.let { return it }
+        }
+        return null
+    }
+
+    private fun findWebView(view: View): android.webkit.WebView? {
+        if (view is android.webkit.WebView) return view
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) findWebView(view.getChildAt(index))?.let { return it }
         }
         return null
     }

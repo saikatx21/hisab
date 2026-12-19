@@ -1,9 +1,9 @@
 ## Current resume card — Phase 5 Slice 2 local sale gate (2026-12-19)
 
 - Test-first: Robolectric coverage now drives the real `MainActivity` through offline checkout, local Room posting, history selection, saved invoice preview, and print action. The checkout creates a balanced voucher and immutable local document without a configured API base.
-- The Activity test and the prior focused verifier/manifest/ledger tests pass: Activity flow 1/1 and the other six classes 16/16. The Android Worker retry test uses a local HTTP fixture that returns 503 then success. No emulator or release APK was used.
-- **Slice 2: 86% implementation; overall end-to-end remains 1/8.** The disposable integration proves Android's signed 16:00 checkpoint, midnight full-day replay with prefix retention, and mismatch quarantine against the actual Worker. Production Android Keystore hardware behavior remains unverified; no release is needed.
-- **Next action:** finish the Slice 2 acceptance audit and address any remaining local sale parity/recovery gaps; keep backup archive creation/restore in its later planned slices.
+- The Activity test passed 1/1, including saved item/footer HTML from the selected Room invoice. The focused Android verifier/manifest/ledger/migration suite passed 18 tests; the separate real-Worker integration passed; Worker verifier HTTP tests passed 19/19. No emulator or release APK was used.
+- **Slice 2: 90% implementation; overall end-to-end remains 1/8.** The disposable integration proves Android's signed 16:00 checkpoint, midnight full-day replay with prefix retention, and mismatch quarantine against the actual Worker. Robolectric confirms offline checkout and saved bill HTML. The sale-domain audit passed 56/56 targeted tests; production Android Keystore/device and system printer handoff remain unverified.
+- **Next action:** finish the Slice 2 acceptance audit and record remaining device/report boundaries; keep archive creation/restore in its later planned slices.
 
 ### Android-to-real-Worker verifier integration checkpoint (2026-12-19)
 
@@ -12,13 +12,20 @@
 - The real integration passed both checkpoints: Android signed one sale before 16:00; after adding a second post-cutoff sale, midnight replay retained the verified sequence-1 prefix and closed sequences 1–2. Worker verified signature/company/writer, calculation, GST, voucher, and FIFO evidence, stored both checkpoints, and left `sales`, `vouchers`, `voucher_lines`, and opening FIFO stock unchanged. `node --check worker/test/run-android-verifier-integration.mjs` passed.
 - A third, deliberately mismatched next-day sale was returned by the real Worker as a calculation mismatch. Android recorded `mismatch` with `total_paise` as the reason, while the Worker stored no checkpoint for that day.
 - Focused Android regressions passed: 18 tests across Room 17→18 and 18→19 runtime migration, Room posting/retry, bills, 101-entry manifest and sequence policy, IST scheduling, and the simulated 503 recovery path; one redundant integration method was assumption-skipped because the disposable runner executes it separately. The offline Activity checkout/history/preview test passed 1/1.
-- **Slice 2 is now 86% implementation; overall end-to-end remains 1/8.** The disposable route uses a test-only software Keystore provider; the platform Android Keystore/device path and final full Slice 2 acceptance audit remain open. No APK release, push, emulator, or production service was used.
+- **Slice 2 is now 90% implementation; overall end-to-end remains 1/8.** The disposable route uses a test-only software Keystore provider; the platform Android Keystore/device path and final full Slice 2 acceptance audit remain open. No APK release, push, emulator, or production service was used.
 
 ### Offline checkout and history Robolectric checkpoint (2026-12-19)
 
 - Added `MainActivityLocalSaleRobolectricTest` with a scoped Room fixture, active approved writer identity, test-only in-memory AndroidKeyStore, and no API base. It clicks the actual checkout, history, and print controls; checks the invoice/outbox and balanced local voucher; selects the saved invoice; and verifies the immutable local invoice preview.
 - Focused Activity run passed 1/1. The separate prior focused suite passed 16/16 across Android verifier retry/recovery, >100-sale Room/manifest coverage, local posting/retry, IST scheduling, and bill snapshot reconstruction. These prove local flows and simulated HTTP recovery; actual Android Keystore and live Worker execution remain unverified.
+- The Activity test inspects the selected preview's WebView HTML and confirms it contains the saved item and sale-time footer.
 - **Slice 2 is now 78% implementation; overall end-to-end remains 1/8.** No APK release or push was made.
+
+### Slice 2 sale-domain acceptance audit (2026-12-19)
+
+- `:app:testDebugUnitTest` passed **56/56** across invoice history/numbering, GST and round-off calculations, snapshot serialization, FIFO allocation, voucher construction, repository idempotency, device-bound retry identity, bill snapshot/rendering, scheduled checkpoint policy, large-day manifests, signature policy, and offline Activity checkout/history/preview.
+- Together with the separate real-Worker run, valid 16:00 and midnight checkpoints, prefix retention, mismatch recording without checkpoint advancement, transaction-table immutability, and Worker 503 recovery are covered.
+- Robolectric uses an in-memory test provider around a generated P-256 key; it verifies Android's signing/wire-format path but cannot prove Android Keystore hardware/service behavior. System printer handoff and local report screens were not exercised in this audit. Slice 2 remains **90%**, end-to-end remains **1/8**.
 
 ### Android verifier retry/recovery Robolectric checkpoint (2026-12-19)
 
