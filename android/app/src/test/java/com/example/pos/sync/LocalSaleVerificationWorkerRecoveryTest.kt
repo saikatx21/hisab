@@ -282,7 +282,7 @@ class LocalSaleVerificationWorkerRecoveryTest {
     private fun immediateVoidFuture(): ListenableFuture<Void> = Futures.immediateVoidFuture() as ListenableFuture<Void>
 }
 
-private object MemoryAndroidKeyStoreEntries {
+internal object MemoryAndroidKeyStoreEntries {
     data class Entry(val privateKey: java.security.PrivateKey, val certificate: Certificate)
     val entries = mutableMapOf<String, Entry>()
 

@@ -1,10 +1,15 @@
 ## Current resume card — Phase 5 Slice 2 local sale gate (2026-12-19)
 
-- Test-first: Robolectric manifest regression failed because `LocalSaleSequenceManifestPolicy` rejected 101 contiguous sequences even after the Room query and Worker limits were removed.
-- Removed the stale Android 100-entry manifest cap. The request remains bounded by the existing 3.49 MB unsigned Android budget and 3.5 MB signed Worker limit.
-- `:app:testDebugUnitTest` passed 10/10 across the new 101-entry manifest regression, existing sequence-manifest tests, Room sale posting/retry, and immutable bill snapshot reconstruction. `git diff --check` passed for the code/test changes. No emulator or release APK was used.
-- **Slice 2: 77% implementation; overall end-to-end remains 1/8.** Airplane-mode UI checkout/print/history and Android-to-Worker recovery still need end-to-end proof.
-- **Next action:** continue local verification with Robolectric around Android verifier retry/recovery and the offline checkout/history path; leave the release unpublished and the emulator uninstalled.
+- Test-first: Robolectric coverage now drives the real `MainActivity` through offline checkout, local Room posting, history selection, saved invoice preview, and print action. The checkout creates a balanced voucher and immutable local document without a configured API base.
+- The Activity test and the prior focused verifier/manifest/ledger tests pass: Activity flow 1/1 and the other six classes 16/16. The Android Worker retry test uses a local HTTP fixture that returns 503 then success. No emulator or release APK was used.
+- **Slice 2: 78% implementation; overall end-to-end remains 1/8.** Live Android-to-Worker verification, actual Android Keystore/device integration, and encrypted archive creation/restore still need proof.
+- **Next action:** close the remaining verifier/live-Worker and archive acceptance gates using local integration tests where possible; leave any release unpublished.
+
+### Offline checkout and history Robolectric checkpoint (2026-12-19)
+
+- Added `MainActivityLocalSaleRobolectricTest` with a scoped Room fixture, active approved writer identity, test-only in-memory AndroidKeyStore, and no API base. It clicks the actual checkout, history, and print controls; checks the invoice/outbox and balanced local voucher; selects the saved invoice; and verifies the immutable local invoice preview.
+- Focused Activity run passed 1/1. The separate prior focused suite passed 16/16 across Android verifier retry/recovery, >100-sale Room/manifest coverage, local posting/retry, IST scheduling, and bill snapshot reconstruction. These prove local flows and simulated HTTP recovery; actual Android Keystore and live Worker execution remain unverified.
+- **Slice 2 is now 78% implementation; overall end-to-end remains 1/8.** No APK release or push was made.
 
 ### Android verifier retry/recovery Robolectric checkpoint (2026-12-19)
 
