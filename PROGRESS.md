@@ -6,6 +6,13 @@
 - **Slice 2: 77% implementation; overall end-to-end remains 1/8.** Airplane-mode UI checkout/print/history and Android-to-Worker recovery still need end-to-end proof.
 - **Next action:** continue local verification with Robolectric around Android verifier retry/recovery and the offline checkout/history path; leave the release unpublished and the emulator uninstalled.
 
+### Android verifier retry/recovery Robolectric checkpoint (2026-12-19)
+
+- Added `LocalSaleVerificationWorkerRecoveryTest`: it invokes the real Android coroutine Worker and Room outbox against a local HTTP fixture. The fixture returns 503 on the first signed request, then a successful verification response; the test checks pending status plus attempt/error evidence after failure, then `verified` after retry.
+- Robolectric does not provide Android Keystore, so the test supplies an in-memory test-only `AndroidKeyStore` provider with an ephemeral P-256 key generated at runtime. Production signing and Worker code are unchanged. The fixture checks that the signed body carries the expected manifest/device and sale ref; Worker cryptographic/device enforcement remains covered separately by the Worker HTTP suite.
+- Focused Gradle run passed **16/16** across recovery, 101-entry manifest, sequence policy, IST scheduling, local Room posting/retry, and saved-bill reconstruction. This is Android-to-fixture recovery evidence, not an Android-to-live-Worker or airplane-mode UI run.
+- **Slice 2 remains 77% implementation; overall end-to-end remains 1/8.** Airplane-mode checkout/print/history and the signed Android-to-real-Worker flow remain open.
+
 ### Slice 1 completion checkpoint (2026-12-19)
 
 - Effective-dated product GST rates now flow through D1 migration/history triggers, the admin-only paged offline snapshot API, Room v19 cache and immutable merge, bootstrap readiness, IST-date local checkout calculation/source snapshot/posting, and Worker replay comparison against the company’s authoritative rate on the sale date. Ordinary counter-sale rule decision and source citations are documented above.
