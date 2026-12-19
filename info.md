@@ -1,21 +1,21 @@
 # Local-First Work Handoff
 
-Updated: 2026-12-19
-Branch: `feat/p5-local-ledger-foundation` (baseline before current Slice 2 follow-ups: `c4306e3b`; stable tag `v1.1.58`)
+Updated: 2026-12-20
+Branch: `feat/p5-local-ledger-foundation` (Slice 2 release tag: `v1.1.59`, commit `265a2810`)
 Goal and acceptance plan: [`plan.md`](plan.md)
 Detailed engineering handoff: [`docs/LOCAL_FIRST_NEXT_AI_HANDOFF.md`](docs/LOCAL_FIRST_NEXT_AI_HANDOFF.md)
 
 ## Current ownership
 
-- **Slice 2 complete: 100% against planned automated acceptance gates.** Offline checkout, immutable balanced Room posting, history/reprint, same-device idempotency, cached Home report visibility, and Worker verifier/recovery are covered by Robolectric. The focused sale-domain/offline UI suite passed 58/58; 503 retry recovery passed 1/1; the Android-to-real-Worker route integration passed signed 16:00/midnight replay, prefix retention, mismatch quarantine, and read-only assertions. The print test uses the real framework `PrintManager` and a fake in-memory `IPrintManager` binder to verify request delegation and attributes. Physical print-spooler output and production hardware Keystore behavior are not simulated by Robolectric. No emulator, release APK, or push was used.
+- **Slice 2 complete: 100% against planned automated acceptance gates.** Offline checkout, immutable balanced Room posting, history/reprint, same-device idempotency, cached Home report visibility, and Worker verifier/recovery are covered by Robolectric. The focused sale-domain/offline UI suite passed 58/58; 503 retry recovery passed 1/1; the Android-to-real-Worker route integration passed signed 16:00/midnight replay, prefix retention, mismatch quarantine, and read-only assertions. The print test uses the real framework `PrintManager` and a fake in-memory `IPrintManager` binder to verify request delegation and attributes. Physical print-spooler output and production hardware Keystore behavior are not simulated by Robolectric. Slice 2 was subsequently included in the signed v1.1.59 release.
 - **Overall: 2/8 end-to-end slices complete.** The next planned work is Slice 3; admin device-enrollment UI and unrelated user worktree changes were not included.
 - **Other worktree status:** admin device-enrollment UI, the Slice 4 stock-screen change, and other unrelated user changes remain outside this Slice 2 checkpoint. Device UI and other report surfaces remain unverified.
 
 ## Latest stable release
 
-- Hisab **1.1.58** is published to the OTA endpoint and GitHub Releases from tag `v1.1.58` at commit `c4306e3b`. The OTA publisher confirmed `latest_version_code=2001058`.
-- The tagged release workflow (run `50386257112`) passed Android tests, release APK build and signature verification, OTA publication, and GitHub Release upload. APK SHA-256: `f352a09329ea307a869aaff83898e095e544176be500877b8cd976db55dc048c`.
-- [GitHub release and APK](https://github.com/saikatx21/hisab/releases/tag/v1.1.58). The phone was disconnected afterward; no install was completed or needed.
+- Hisab **1.1.59** is published to the OTA endpoint and GitHub Releases from tag `v1.1.59` at commit `265a2810`. The OTA publisher confirmed `latest_version_code=2001059`.
+- The tagged release workflow (run `50524436448`) passed Android tests, signed release APK build, package/signature verification, OTA publication, and GitHub Release upload. APK SHA-256: `35cb96476a1f591adb0831aaa29ecc8d48782b0096060b8844ce41d9ddd5beaf`.
+- [GitHub release and APK](https://github.com/saikatx21/hisab/releases/tag/v1.1.59).
 
 ## All eight slices
 
