@@ -80,7 +80,13 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --build-cache --stacktrace \
+          # Robolectric's offline scenarios must not inherit production API
+          # settings or credentials.
+          gradle :app:testDebugUnitTest --no-daemon --build-cache --stacktrace \
+            -PapiBase= \
+            -PapiToken=
+          # Configure the API only in the signed release APK.
+          gradle :app:assembleRelease --no-daemon --build-cache --stacktrace \
             -PapiBase="$API_BASE" \
             -PapiToken="$API_TOKEN"
 
