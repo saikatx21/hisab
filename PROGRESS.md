@@ -2,7 +2,7 @@
 
 - Test-first: Robolectric coverage now drives the real `MainActivity` through offline checkout, local Room posting, history selection, saved invoice preview, and print action. The checkout creates a balanced voucher and immutable local document without a configured API base.
 - The Activity test passed 1/1, including saved item/footer HTML from the selected Room invoice. The focused Android verifier/manifest/ledger/migration suite passed 18 tests; the separate real-Worker integration passed; Worker verifier HTTP tests passed 19/19. No emulator or release APK was used.
-- **Slice 2: 92% implementation; overall end-to-end remains 1/8.** The disposable integration proves Android's signed 16:00 checkpoint, midnight full-day replay with prefix retention, mismatch quarantine, and 503 retry against the actual Worker. Robolectric confirms offline checkout, saved bill/history preview, and cached Home sales remain visible with the API unconfigured. The sale-domain audit passed 56/56 targeted tests; production Android Keystore/device behavior and system print-service handoff remain unverified. Full local-ledger reports remain in the later local-report slice.
+- **Slice 2: 93% implementation; overall end-to-end remains 1/8.** The disposable integration proves Android's signed 16:00 checkpoint, midnight full-day replay with prefix retention, mismatch quarantine, and 503 retry against the actual Worker. Robolectric confirms offline checkout, saved bill/history preview, cached Home sales with no API endpoint, and bill HTML rendering with JavaScript disabled and navigation blocked. The sale-domain audit passed 56/56 targeted tests; production Android Keystore/device behavior and the OS print-service handoff remain unverified. Full local-ledger reports remain in the later local-report slice.
 - **Next action:** finish the Slice 2 acceptance audit and record the remaining platform printer/Keystore boundary; keep archive creation/restore and local-ledger report calculations in their later planned slices.
 
 ### Slice 2 offline report-path checkpoint (2026-12-19)
@@ -11,6 +11,12 @@
 - The cached report Robolectric test passed 1/1. Revalidation also passed the offline checkout/history Activity (1/1), local posting/idempotency and retry identity (5/5), the 503-to-success Android Worker recovery test (1/1), and the actual Android-to-Worker integration (real route, two checkpoints, prefix retention, mismatch quarantine, and read-only transaction/FIFO assertions).
 - Robolectric boundary audit found no `ShadowPrintManager` in the installed Robolectric 4.18.1 shadows jar, and Android's `PrintManager` is final with a package-private constructor. The Activity test verifies bill preview/print-action wiring, but an OS print-job handoff cannot be observed in this Robolectric setup.
 - **Slice 2 is now 92% implemented; overall end-to-end remains 1/8.** Android platform Keystore/device behavior and OS print-service handoff remain open. No emulator, release APK, or push was used.
+
+### Slice 2 bill-renderer Robolectric checkpoint (2026-12-19)
+
+- Added `BillPrinterRobolectricTest` to verify that the saved bill HTML reaches the isolated WebView, JavaScript remains disabled, and external navigation is refused. It passed 1/1 using the existing Robolectric dependency.
+- This validates print rendering preparation only. The test-only PrintManager shadow attempt could not create a `PrintDocumentAdapter`; the system print-service handoff and production Android Keystore remain unverified.
+- **Slice 2 is now 93% implemented; overall end-to-end remains 1/8.** No emulator, release APK, dependency, or push was used.
 
 ### Android-to-real-Worker verifier integration checkpoint (2026-12-19)
 
