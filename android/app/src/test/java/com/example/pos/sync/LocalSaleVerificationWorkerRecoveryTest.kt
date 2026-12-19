@@ -322,6 +322,29 @@ class LocalSaleVerificationWorkerRecoveryTest {
         val dayCloseRows = dao.localSaleVerificationDay(scope, date, midnightCutoff)
         assertEquals(2, dayCloseRows.size)
         assertTrue(dayCloseRows.all { it.status == "verified" })
+
+        val mismatchDate = "2026-12-16"
+        val mismatchCutoff = LocalDate.parse(mismatchDate).atTime(16, 0).atZone(ZoneId.of("Asia/Kolkata")).toInstant().toEpochMilli()
+        val mismatchCreatedAt = java.time.Instant.parse("2026-12-16T04:30:00Z").toEpochMilli()
+        val mismatchRef = "android-worker-mismatch-${UUID.randomUUID()}"
+        val mismatchedCalculation = JSONObject(calculation).put("total_paise", 11_401).toString()
+        dao.insertLocalSaleDocument(
+            LocalSaleDocumentEntity(scope, mismatchRef, mismatchDate, "INV/26-27/${identity.deviceId.take(8)}-3", 11_400, "split", null, source, mismatchedCalculation, mismatchCreatedAt, identity.deviceId, 3),
+        )
+        dao.insertLocalSaleOutbox(LocalSaleVerificationOutboxEntity(scope, mismatchRef, mismatchDate, mismatchCreatedAt))
+        dao.insertLocalSaleFifoAllocations(listOf(LocalSaleFifoAllocationEntity(scope, mismatchRef, 0, 0, 17, 1_000, 2_500)))
+        database.withTransaction {
+            dao.insertLocalLedgerLines(journal.mapIndexed { index, (account, amounts) ->
+                LocalLedgerLineEntity(scope, mismatchRef, index, account, amounts.first, amounts.second)
+            })
+            dao.insertLocalLedgerVoucher(LocalLedgerVoucherEntity(scope, mismatchRef, "sale", "INV/26-27/0003", "Offline sale", mismatchDate, 13_946, journal.size, mismatchCreatedAt))
+        }
+        val mismatchResult = LocalSaleVerificationWorker(app, workerParameters(input(scope, mismatchDate, mismatchCutoff))).doWork()
+        assertEquals("Success", mismatchResult.javaClass.simpleName)
+        val mismatchRow = dao.localSaleVerificationDay(scope, mismatchDate, mismatchCutoff).single()
+        assertEquals("mismatch", mismatchRow.status)
+        assertTrue(mismatchRow.lastErrorCode.orEmpty().contains("total_paise"))
+        assertEquals(null, mismatchRow.verifiedAtMillis)
     }
 
     private fun successfulResponse(request: JSONObject): String {

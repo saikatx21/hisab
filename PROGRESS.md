@@ -2,7 +2,7 @@
 
 - Test-first: Robolectric coverage now drives the real `MainActivity` through offline checkout, local Room posting, history selection, saved invoice preview, and print action. The checkout creates a balanced voucher and immutable local document without a configured API base.
 - The Activity test and the prior focused verifier/manifest/ledger tests pass: Activity flow 1/1 and the other six classes 16/16. The Android Worker retry test uses a local HTTP fixture that returns 503 then success. No emulator or release APK was used.
-- **Slice 2: 84% implementation; overall end-to-end remains 1/8.** A disposable in-memory integration now proves Android's signed 16:00 sale checkpoint and midnight full-day replay with prefix retention against the actual Worker. Production Android Keystore hardware behavior remains unverified; no release is needed.
+- **Slice 2: 86% implementation; overall end-to-end remains 1/8.** The disposable integration proves Android's signed 16:00 checkpoint, midnight full-day replay with prefix retention, and mismatch quarantine against the actual Worker. Production Android Keystore hardware behavior remains unverified; no release is needed.
 - **Next action:** finish the Slice 2 acceptance audit and address any remaining local sale parity/recovery gaps; keep backup archive creation/restore in its later planned slices.
 
 ### Android-to-real-Worker verifier integration checkpoint (2026-12-19)
@@ -10,8 +10,9 @@
 - The first real-route test exposed a contract defect masked by the earlier fake HTTP fixture: the Worker requires `company_id` in the signed request body, while Android omitted it. With approval, Android now includes the active Room/session company scope before signing; the Worker tenant check is unchanged. The 503 retry fixture also asserts that the scope is included.
 - Added `worker/test/run-android-verifier-integration.mjs`, which starts the actual Worker module with an isolated in-memory SQLite schema, admin session, enrolled P-256 test writer, product/effective GST rate, and opening FIFO lot; it then runs the Android Robolectric Worker against the route.
 - The real integration passed both checkpoints: Android signed one sale before 16:00; after adding a second post-cutoff sale, midnight replay retained the verified sequence-1 prefix and closed sequences 1–2. Worker verified signature/company/writer, calculation, GST, voucher, and FIFO evidence, stored both checkpoints, and left `sales`, `vouchers`, `voucher_lines`, and opening FIFO stock unchanged. `node --check worker/test/run-android-verifier-integration.mjs` passed.
+- A third, deliberately mismatched next-day sale was returned by the real Worker as a calculation mismatch. Android recorded `mismatch` with `total_paise` as the reason, while the Worker stored no checkpoint for that day.
 - Focused Android regressions passed: 18 tests across Room 17→18 and 18→19 runtime migration, Room posting/retry, bills, 101-entry manifest and sequence policy, IST scheduling, and the simulated 503 recovery path; one redundant integration method was assumption-skipped because the disposable runner executes it separately. The offline Activity checkout/history/preview test passed 1/1.
-- **Slice 2 is now 84% implementation; overall end-to-end remains 1/8.** The disposable route uses a test-only software Keystore provider; the platform Android Keystore/device path and final full Slice 2 acceptance audit remain open. No APK release, push, emulator, or production service was used.
+- **Slice 2 is now 86% implementation; overall end-to-end remains 1/8.** The disposable route uses a test-only software Keystore provider; the platform Android Keystore/device path and final full Slice 2 acceptance audit remain open. No APK release, push, emulator, or production service was used.
 
 ### Offline checkout and history Robolectric checkpoint (2026-12-19)
 

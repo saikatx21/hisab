@@ -136,13 +136,17 @@ try {
         !close || Number(close.sale_count) !== 2 || Number(close.first_sequence) !== 1 || Number(close.last_sequence) !== 2) {
       throw new Error('The real Worker did not persist the expected signed 16:00 and midnight checkpoints');
     }
+    const mismatchCheckpointCount = Number(sqlite.prepare(`SELECT COUNT(*) AS count
+      FROM offline_sale_verification_checkpoints
+      WHERE company_id = ? AND device_id = ? AND business_date = '2026-12-16'`).get(companyId, deviceId).count);
+    if (mismatchCheckpointCount !== 0) throw new Error('A mismatched sale unexpectedly advanced the signed checkpoint');
     const transactionRows = ['sales', 'vouchers', 'voucher_lines']
       .map(table => Number(sqlite.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count));
     const lot = sqlite.prepare('SELECT qty_remaining_milli, cost_remaining_paise FROM stock_lots WHERE id = 17').get();
     if (transactionRows.some(count => count !== 0) || Number(lot.qty_remaining_milli) !== 2500 || Number(lot.cost_remaining_paise) !== 6250) {
       throw new Error('The verifier changed transaction tables or trusted FIFO stock');
     }
-    console.log('Real Worker accepted Android signatures, replayed the full day, stored 16:00 and midnight checkpoints, and left sales, vouchers, and FIFO stock unchanged.');
+    console.log('Real Worker accepted Android signatures, replayed 16:00 and midnight, retained the day prefix, reported a later mismatch without advancing its checkpoint, and left transaction/FIFO data unchanged.');
   }
 } finally {
   await new Promise(resolveClose => server.close(resolveClose));
