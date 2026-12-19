@@ -112,7 +112,14 @@ jobs:
           API_TOKEN: ${{ secrets.API_TOKEN }}
           CM_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.stable_version || '' }}
         run: |
-          gradle :app:testDebugUnitTest :app:assembleRelease \
+          # Robolectric tests must not inherit production API credentials; the
+          # offline tests assert an unconfigured API and must never call prod.
+          gradle :app:testDebugUnitTest \
+            --no-daemon --build-cache --stacktrace --console=plain \
+            -PapiBase= \
+            -PapiToken=
+          # Configure API endpoints only for the release APK variant.
+          gradle :app:assembleRelease \
             --no-daemon --build-cache --stacktrace --console=plain \
             -PapiBase="${API_BASE:-}" \
             -PapiToken="${API_TOKEN:-}"
