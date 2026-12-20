@@ -13,6 +13,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
+import { createHash, webcrypto } from 'node:crypto';
 import worker from '../src/index.js';
 import { resolveSession } from '../src/userauth.js';
 
@@ -45,6 +46,7 @@ const migrations = [
   '0037_remove_global_username_unique.sql',
   '0053_company_purge_immutable_guard.sql',
   '0069_auth_session_refresh_tokens.sql',
+  '0086_offline_sync_devices.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {
@@ -665,4 +667,100 @@ test('registration validates username and password', async t => {
   assert.equal((await register(f, { username: 'ab', password: 'hunter2hunter' })).status, 400);
   assert.equal((await register(f, { username: 'okname', password: 'short' })).status, 400);
   assert.equal((await register(f, { username: 'okname' })).status, 400);
+});
+
+async function enrollmentBody(userId, role = 'owner', isPrimaryWriter = true) {
+  const pair = await webcrypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify'],
+  );
+  const publicKey = new Uint8Array(await webcrypto.subtle.exportKey('spki', pair.publicKey));
+  return {
+    user_id: userId,
+    device_id: createHash('sha256').update(publicKey).digest('hex'),
+    public_key_spki: Buffer.from(publicKey).toString('base64'),
+    display_name: 'Primary till',
+    role,
+    is_primary_writer: isPrimaryWriter,
+  };
+}
+
+test('company owner enrolls a P-256 device and lists only company-scoped assignments', async t => {
+  const f = fixture(t);
+  const created = await createCompany(f, {
+    company_code: 'device-books', legal_name: 'Device Books', username: 'owner',
+    password: 'hunter2hunter', display_name: 'Owner',
+  });
+  const owner = await created.json();
+  const otherOwner = await (await createCompany(f, {
+    company_code: 'other-device-books', legal_name: 'Other Device Books', username: 'other-owner',
+    password: 'hunter2hunter', display_name: 'Other Owner',
+  })).json();
+  const foreignUserDevice = await f.call('/offline/devices', {
+    method: 'POST', token: owner.token,
+    body: await enrollmentBody(otherOwner.user.id),
+  });
+  assert.equal(foreignUserDevice.status, 400);
+  const mismatchedKey = await enrollmentBody(owner.user.id);
+  mismatchedKey.device_id = '0'.repeat(64);
+  const invalidDevice = await f.call('/offline/devices', {
+    method: 'POST', token: owner.token, body: mismatchedKey,
+  });
+  assert.equal(invalidDevice.status, 400);
+
+  const enrolled = await f.call('/offline/devices', {
+    method: 'POST', token: owner.token,
+    body: await enrollmentBody(owner.user.id),
+  });
+  const enrolledBody = await enrolled.json();
+  assert.equal(enrolled.status, 201, JSON.stringify(enrolledBody));
+  assert.equal(enrolledBody.device.role, 'owner');
+  assert.equal(enrolledBody.device.status, 'active');
+  assert.equal(enrolledBody.device.is_primary_writer, true);
+  assert.equal(enrolledBody.device.public_key_spki, undefined);
+
+  const listed = await f.call('/offline/devices', { token: owner.token });
+  assert.equal(listed.status, 200);
+  assert.deepEqual(await listed.json(), { devices: [enrolledBody.device] });
+  const otherListed = await f.call('/offline/devices', { token: otherOwner.token });
+  assert.deepEqual(await otherListed.json(), { devices: [] });
+});
+
+test('device role assignment cannot create a second active writer and legacy admin tokens cannot enroll', async t => {
+  const f = fixture(t);
+  const owner = await (await createCompany(f, {
+    company_code: 'writer-books', legal_name: 'Writer Books', username: 'owner',
+    password: 'hunter2hunter', display_name: 'Owner',
+  })).json();
+  const first = await (await f.call('/offline/devices', {
+    method: 'POST', token: owner.token, body: await enrollmentBody(owner.user.id),
+  })).json();
+  const secondUserId = Number(f.sqlite.prepare(
+    'INSERT INTO auth_users (company_id, username, password_hash, role) VALUES (?, ?, ?, ?)',
+  ).run(owner.company.id, 'second-admin', 'hash', 'admin').lastInsertRowid);
+  const secondBody = await enrollmentBody(secondUserId, 'admin', false);
+  const second = await f.call('/offline/devices', { method: 'POST', token: owner.token, body: secondBody });
+  assert.equal(second.status, 201);
+
+  const promote = await f.call(`/offline/devices/${secondBody.device_id}`, {
+    method: 'PATCH', token: owner.token,
+    body: { role: 'admin', status: 'active', is_primary_writer: true },
+  });
+  assert.equal(promote.status, 409);
+
+  const revoke = await f.call(`/offline/devices/${first.device.device_id}`, {
+    method: 'PATCH', token: owner.token,
+    body: { status: 'revoked', is_primary_writer: false },
+  });
+  assert.equal(revoke.status, 200);
+  const promoted = await f.call(`/offline/devices/${secondBody.device_id}`, {
+    method: 'PATCH', token: owner.token,
+    body: { role: 'admin', status: 'active', is_primary_writer: true },
+  });
+  assert.equal(promoted.status, 200);
+
+  const legacy = await f.call('/offline/devices', {
+    method: 'POST', token: ADMIN, body: secondBody,
+  });
+  assert.equal(legacy.status, 403);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM offline_sync_device_events').get().n, 4);
 });

@@ -20,6 +20,7 @@ const migrations = [
   '0016_service_wip.sql', '0017_service_over_time.sql',
   '0018_auth_users_sessions.sql', '0069_auth_session_refresh_tokens.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0086_offline_sync_devices.sql',
 ];
 
 function applied(t) {
@@ -45,7 +46,7 @@ test('auth schema creates the user and session tables with their indexes', t => 
   assert.deepEqual(indexes, [
     'idx_auth_sessions_expiry', 'idx_auth_sessions_previous_refresh_token_hash',
     'idx_auth_sessions_refresh_token_hash', 'idx_auth_sessions_user',
-    'idx_auth_users_company_username',
+    'idx_auth_users_company_id_id', 'idx_auth_users_company_username',
   ]);
   const sessionColumns = db.prepare('PRAGMA table_info(auth_sessions)').all().map(row => row.name);
   assert.ok(sessionColumns.includes('refresh_token_hash'));
@@ -77,4 +78,54 @@ test('applying the chain with 0018 posts zero vouchers and voucher lines', t => 
   const lines = db.prepare('SELECT COUNT(*) AS n FROM voucher_lines').get().n;
   assert.equal(vouchers, 0);
   assert.equal(lines, 0);
+});
+
+test('offline device assignments are tenant-bound and enforce one active writer per company', t => {
+  const db = applied(t);
+  const addUser = (company, username) => Number(db.prepare(
+    'INSERT INTO auth_users (company_id, username, password_hash, role) VALUES (?, ?, ?, ?)',
+  ).run(company, username, 'hash', 'admin').lastInsertRowid);
+  const companyAAdmin = addUser('company-a', 'admin-a');
+  const companyBAdmin = addUser('company-b', 'admin-b');
+  const addDevice = (company, userId, deviceId, role = 'admin', status = 'active', writer = 0) => db.prepare(
+    `INSERT INTO offline_sync_devices
+       (company_id, user_id, device_id, public_key_spki, display_name, role, status, is_primary_writer)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(company, userId, deviceId, 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE', 'Till', role, status, writer);
+
+  addDevice('company-a', companyAAdmin, 'a'.repeat(64), 'admin', 'active', 1);
+  addDevice('company-a', companyAAdmin, 'b'.repeat(64), 'sales', 'active', 0);
+  assert.throws(() => addDevice('company-a', companyAAdmin, 'c'.repeat(64), 'admin', 'active', 1), /UNIQUE|constraint/i);
+  addDevice('company-b', companyBAdmin, 'd'.repeat(64), 'admin', 'active', 1);
+
+  db.prepare("UPDATE offline_sync_devices SET status = 'revoked', is_primary_writer = 0 WHERE company_id = ? AND device_id = ?")
+    .run('company-a', 'a'.repeat(64));
+  addDevice('company-a', companyAAdmin, 'e'.repeat(64), 'admin', 'active', 1);
+  assert.throws(() => addDevice('company-a', companyBAdmin, 'f'.repeat(64)), /FOREIGN KEY|constraint/i);
+
+  const eventId = Number(db.prepare(
+    `INSERT INTO offline_sync_device_events
+       (company_id, device_id, actor_user_id, event_type, after_json)
+     VALUES (?, ?, ?, 'enrolled', '{}')`,
+  ).run('company-a', 'e'.repeat(64), companyAAdmin).lastInsertRowid);
+  assert.throws(() => db.prepare('UPDATE offline_sync_device_events SET after_json = ? WHERE id = ?').run('{"changed":true}', eventId), /immutable|constraint/i);
+  assert.throws(() => db.prepare('DELETE FROM offline_sync_device_events WHERE id = ?').run(eventId), /immutable|constraint/i);
+});
+
+test('offline device registry rejects invalid keys, ids, roles and state values', t => {
+  const db = applied(t);
+  const userId = Number(db.prepare(
+    'INSERT INTO auth_users (company_id, username, password_hash, role) VALUES (?, ?, ?, ?)',
+  ).run('company-a', 'admin', 'hash', 'admin').lastInsertRowid);
+  const insert = (deviceId, publicKey, role, status, writer) => db.prepare(
+    `INSERT INTO offline_sync_devices
+       (company_id, user_id, device_id, public_key_spki, role, status, is_primary_writer)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  ).run('company-a', userId, deviceId, publicKey, role, status, writer);
+
+  assert.throws(() => insert('not-a-sha256-id', 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE', 'admin', 'active', 0), /CHECK|constraint/i);
+  assert.throws(() => insert('1'.repeat(64), '', 'admin', 'active', 0), /CHECK|constraint/i);
+  assert.throws(() => insert('2'.repeat(64), 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE', 'superuser', 'active', 0), /CHECK|constraint/i);
+  assert.throws(() => insert('3'.repeat(64), 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE', 'admin', 'deleted', 0), /CHECK|constraint/i);
+  assert.throws(() => insert('4'.repeat(64), 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE', 'admin', 'active', 2), /CHECK|constraint/i);
 });

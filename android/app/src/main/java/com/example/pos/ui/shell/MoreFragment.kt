@@ -338,6 +338,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     setTextColor(ContextCompat.getColor(context, R.color.feedback_success_text))
                 }
             }
+            if (syncEnabled && PosApi.isAdmin) {
+                Sections.row(
+                    data,
+                    R.drawable.ic_cloud,
+                    getString(R.string.offline_sync_devices_title),
+                    getString(R.string.offline_sync_devices_subtitle),
+                ) { showOfflineSyncDevices() }
+            }
         }
         if (PosApi.signedIn && PosApi.isAdmin) {
             Sections.expandableGroup(
@@ -7591,5 +7599,176 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setNeutralButton(R.string.shell_open_business_profile) { _, _ -> showCompanyProfile() }
             .setPositiveButton(R.string.sync_queue_title) { _, _ -> shell.openSalesQueue() }
             .show()
+    }
+
+    private fun showOfflineSyncDevices() {
+        if (!PosApi.isAdmin) return
+        val context = requireContext()
+        val content = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(8))
+        }
+        val scroll = androidx.core.widget.NestedScrollView(context).apply {
+            configureThinVerticalScrollbar(this)
+            addView(content)
+        }
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.offline_sync_devices_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.offline_sync_register_this_device, null)
+            .setNegativeButton(R.string.close, null)
+            .create()
+        val companyScope = PosApi.currentCompanyId
+        val sessionScope = PosApi.currentSessionScopeId
+        var loadGeneration = 0L
+        lateinit var load: () -> Unit
+
+        fun scopeIsCurrent(): Boolean = isAdded && PosApi.signedIn && PosApi.isAdmin &&
+            companyScope == PosApi.currentCompanyId && sessionScope == PosApi.currentSessionScopeId
+
+        fun showDeviceActions(device: PosApi.OfflineSyncDevice, users: List<PosApi.CompanyUser>) {
+            val actions = mutableListOf<Pair<String, () -> Unit>>()
+            if (device.primaryWriter) {
+                actions += getString(R.string.offline_sync_remove_writer) to {
+                    updateOfflineDevice(device, device.userId, device.role, device.status, false, ::scopeIsCurrent, load)
+                }
+            } else if (device.status == "active") {
+                actions += getString(R.string.offline_sync_make_writer) to {
+                    updateOfflineDevice(device, device.userId, device.role, device.status, true, ::scopeIsCurrent, load)
+                }
+            }
+            if (device.status == "revoked") {
+                actions += getString(R.string.offline_sync_reactivate) to {
+                    updateOfflineDevice(device, device.userId, device.role, "active", false, ::scopeIsCurrent, load)
+                }
+            } else {
+                actions += getString(R.string.offline_sync_revoke) to {
+                    updateOfflineDevice(device, device.userId, device.role, "revoked", false, ::scopeIsCurrent, load)
+                }
+            }
+            actions += getString(R.string.offline_sync_assign_user) to {
+                val eligible = users.filter { it.active }
+                if (eligible.isEmpty()) {
+                    Toast.makeText(context, R.string.offline_sync_no_users, Toast.LENGTH_SHORT).show()
+                } else {
+                    MaterialAlertDialogBuilder(context)
+                        .setTitle(R.string.offline_sync_assign_user)
+                        .setItems(eligible.map { user ->
+                            "${displayName(user.displayName.ifBlank { user.username })} · ${displayName(user.role)}"
+                        }.toTypedArray()) { _, index ->
+                            val user = eligible[index]
+                            updateOfflineDevice(device, user.id, user.role, device.status, false, ::scopeIsCurrent, load)
+                        }
+                        .setNegativeButton(R.string.close, null)
+                        .show()
+                }
+            }
+            MaterialAlertDialogBuilder(context)
+                .setTitle(displayName(device.displayName.ifBlank { device.deviceId.take(12) }))
+                .setItems(actions.map { it.first }.toTypedArray()) { _, index -> actions[index].second() }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+
+        load = {
+            val generation = ++loadGeneration
+            content.removeAllViews()
+            Sections.loading(content, getString(R.string.offline_sync_devices_title), getString(R.string.offline_sync_devices_loading))
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val (devices, users) = withContext(Dispatchers.IO) {
+                        PosApi.fetchOfflineSyncDevices() to PosApi.fetchCompanyUsers()
+                    }
+                    if (!dialog.isShowing || generation != loadGeneration) return@launch
+                    if (!scopeIsCurrent()) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    content.removeAllViews()
+                    if (devices == null || users == null) {
+                        Sections.empty(content, R.drawable.ic_cloud, getString(R.string.offline_sync_devices_title), getString(R.string.offline_sync_devices_error))
+                        Sections.row(content, R.drawable.ic_cloud, getString(R.string.company_users_retry)) { load() }
+                    } else if (devices.isEmpty()) {
+                        Sections.empty(content, R.drawable.ic_cloud, getString(R.string.offline_sync_devices_title), getString(R.string.offline_sync_devices_empty))
+                    } else {
+                        val usersById = users.associateBy { it.id }
+                        devices.forEach { device ->
+                            val user = usersById[device.userId]
+                            val owner = user?.displayName?.takeIf(String::isNotBlank) ?: user?.username ?: "#${device.userId}"
+                            val status = if (device.status == "active") getString(R.string.offline_sync_active) else displayName(device.status)
+                            val writer = if (device.primaryWriter) getString(R.string.offline_sync_primary_writer) else getString(R.string.offline_sync_secondary_device)
+                            val subtitle = "$owner · ${displayName(device.role)} · $status · $writer"
+                            Sections.row(content, R.drawable.ic_cloud, displayName(device.displayName.ifBlank { device.deviceId.take(12) }), subtitle) {
+                                showDeviceActions(device, users)
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (dialog.isShowing && generation == loadGeneration) {
+                        content.removeAllViews()
+                        Sections.empty(content, R.drawable.ic_cloud, getString(R.string.offline_sync_devices_title), getString(R.string.offline_sync_devices_error))
+                        Sections.row(content, R.drawable.ic_cloud, getString(R.string.company_users_retry)) { load() }
+                    }
+                }
+            }
+        }
+
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.Dialog.BUTTON_POSITIVE).setOnClickListener {
+                if (!scopeIsCurrent()) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                val button = dialog.getButton(android.app.Dialog.BUTTON_POSITIVE)
+                button.isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { PosApi.enrollCurrentDeviceAsPrimaryWriter(context) }
+                    if (!dialog.isShowing) return@launch
+                    button.isEnabled = true
+                    if (!scopeIsCurrent()) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            Toast.makeText(context, R.string.offline_sync_enrolled, Toast.LENGTH_SHORT).show()
+                            load()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> Toast.makeText(context, R.string.login_signed_out, Toast.LENGTH_SHORT).show()
+                        PosApi.WriteResult.NetworkError -> Toast.makeText(context, R.string.offline_sync_devices_error, Toast.LENGTH_LONG).show()
+                        is PosApi.WriteResult.Rejected -> Toast.makeText(context, result.message, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        dialog.show()
+        load()
+    }
+
+    private fun updateOfflineDevice(
+        device: PosApi.OfflineSyncDevice,
+        userId: Int,
+        role: String,
+        status: String,
+        primaryWriter: Boolean,
+        scopeIsCurrent: () -> Boolean,
+        reload: () -> Unit,
+    ) {
+        if (!scopeIsCurrent()) return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                PosApi.updateOfflineSyncDevice(appContext, device.deviceId, userId, role, status, primaryWriter)
+            }
+            if (!isAdded || !scopeIsCurrent()) return@launch
+            when (result) {
+                PosApi.WriteResult.Ok -> reload()
+                PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.login_signed_out, Toast.LENGTH_SHORT).show()
+                PosApi.WriteResult.NetworkError -> Toast.makeText(requireContext(), R.string.offline_sync_devices_error, Toast.LENGTH_LONG).show()
+                is PosApi.WriteResult.Rejected -> Toast.makeText(requireContext(), result.message, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }
