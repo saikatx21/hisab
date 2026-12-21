@@ -1,6 +1,7 @@
 package com.example.pos.stock
 
 import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.ledger.LocalJournalLine
 import com.example.pos.ledger.LocalStockAdjustmentDraft
 import com.example.pos.ledger.LocalStockAdjustmentPolicy
 import org.junit.Assert.assertEquals
@@ -55,7 +56,7 @@ class LocalStockAdjustmentPolicyTest {
     fun matchesWorkerShrinkageVoucherAndLotRemainderInExactPaise() {
         val plan = LocalStockAdjustmentPolicy.plan(
             LocalStockAdjustmentDraft(
-                scope = "default", clientRef = "OUT", productId = "widget",
+                scope = "company-a", clientRef = "OUT", productId = "item-1",
                 quantityMilli = 4_000, reason = "shrinkage", date = "2026-04-11",
                 narration = "", actorUserId = 1, postedAtMillis = 1,
             ),
