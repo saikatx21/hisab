@@ -57,13 +57,12 @@ fun taggedReleaseVersionCode(): Int? {
     val majorNumber = major.toLong()
     val minorNumber = minor.toLong()
     val patchNumber = patch.toLong()
-    require(majorNumber <= 2_100 && minorNumber <= 999 && patchNumber <= 999) {
+    require(majorNumber <= 599 && minorNumber <= 999 && patchNumber <= 999) {
         "Release version $tag exceeds the supported Android versionCode mapping"
     }
-    // Stable tags occupy a reserved version-code range above non-tag branch
-    // builds, which use baseVersionCode + the CI run number. This lets a user
-    // install the official OTA update over a signed branch APK.
-    val code = 1_000_000L + majorNumber * 1_000_000L + minorNumber * 1_000L + patchNumber
+    // 1.5B is reserved for stable tags; branch builds stay below this value.
+    // This allows an official OTA update to upgrade every signed CI APK.
+    val code = 1_500_000_000L + majorNumber * 1_000_000L + minorNumber * 1_000L + patchNumber
     require(code in 1..2_100_000_000L) { "Release version $tag has an invalid Android versionCode" }
     return code.toInt()
 }
@@ -71,6 +70,9 @@ fun taggedReleaseVersionCode(): Int? {
 val taggedVersionCode = taggedReleaseVersionCode()
 val versionIncrement = if (taggedVersionCode == null) buildIncrement() else 0
 val appVersionCode = taggedVersionCode ?: (baseVersionCode + versionIncrement)
+require(taggedVersionCode != null || appVersionCode < 1_500_000_000) {
+    "Branch versionCode reached the stable release range; create a version tag instead"
+}
 val appVersionName = baseVersionName
 
 /** Declares Room's schema directory as a Gradle input for correct cached KSP builds. */
