@@ -11,7 +11,7 @@ New test-only parity vectors are present for supplier advance, local stock shrin
 ## Latest Verification
 
 - GitHub run `50873902636` on the pushed branch passed `:app:testDebugUnitTest`: **620 tests, 0 failures/errors, 3 skipped**. `:app:assembleRelease`, signer validation, and artifact upload also passed; no release or OTA was published. This supersedes the earlier local Gradle native-library initialization failures and the failed run on the plain-JUnit `org.json` test.
-- Worker `npm run test:unit` passed **866/866**; focused Worker parity tests passed **106/106**, `party-ledger-http.test.js` **35/35**, and `debit-note-http.test.js` **6/6**. The separate Android lint workflow `50876013627` is still running.
+- Worker `npm run test:unit` passed **866/866**; focused Worker parity tests passed **106/106**, `party-ledger-http.test.js` **35/35**, and `debit-note-http.test.js` **6/6**. Android lint run `50876013627` was cancelled after 45 minutes with `:app:lintDebug` still active; lint remains unverified.
 - The last denominator-tracked estimate remains 63% implementation / 44% acceptance gates verified pending a gate-by-gate reconciliation. No new percentage is claimed by test totals alone; the CA GRN/ITC gates remain held on unsigned draft answers.
 
 ## Policy decisions still needed
