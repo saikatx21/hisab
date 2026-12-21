@@ -457,7 +457,7 @@ test('transaction display settings remain isolated between companies', async t =
     token: ADMIN, method: 'PUT', body: {
       display_purchase_price: false, count_label: 'Box', transaction_discount_enabled: true,
       show_profit_while_selling: true, link_payments_to_invoices_enabled: false,
-      credit_note_series: 'CRN',
+      credit_note_series: 'CRN', state_code: '7',
     },
   })).status, 200);
   const a = await (await f.call('/shop', { token: ADMIN })).json();
@@ -466,6 +466,7 @@ test('transaction display settings remain isolated between companies', async t =
   assert.equal(a.transaction_discount_enabled, true);
   assert.equal(a.show_profit_while_selling, true);
   assert.equal(a.link_payments_to_invoices_enabled, false);
+  assert.equal(a.state_code, '07');
   assert.equal((await (await f.call('/settings', { token: ADMIN })).json()).credit_note_series, 'CRN');
   f.env.COMPANY_ID = 'shop-b';
   const b = await (await f.call('/shop', { token: ADMIN })).json();
@@ -474,6 +475,7 @@ test('transaction display settings remain isolated between companies', async t =
   assert.equal(b.transaction_discount_enabled, false);
   assert.equal(b.show_profit_while_selling, false);
   assert.equal(b.link_payments_to_invoices_enabled, true);
+  assert.equal(b.state_code, '19');
   assert.equal((await (await f.call('/settings', { token: ADMIN })).json()).credit_note_series, 'CN');
   assert.equal(b.cash_sale_default, true);
   assert.equal(b.invoice_preview_enabled, false);

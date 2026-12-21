@@ -43,12 +43,14 @@ const migrations = [
   '0050_quantity_milliunits.sql',
   '0051_stock_adjustment_quantity_milli.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0098_company_scoped_voucher_ref.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec('CREATE TABLE offline_sync_device_events (company_id TEXT NOT NULL, after_json TEXT NOT NULL)');
   t.after(() => sqlite.close());
 
   function statement(sql, params = []) {
@@ -257,6 +259,46 @@ test('adjustments are idempotent on client_ref; a changed body conflicts', async
   assert.equal(onHand(f.sqlite, PID).q, 10);
 });
 
+test('stock adjustment client_ref is company-scoped with same-company retry protection', async t => {
+  const f = fixture(t); seedGood(f);
+  f.sqlite.prepare(
+    "INSERT INTO products (id, name, price, stock, category, kind, company_id) VALUES ('other-widget','Other tenant',1000,0,'misc','good','other-company')"
+  ).run();
+  const body = { product_id: PID, direction: 'in', qty: 10, cost_paise: 5000, reason: 'found', client_ref: 'SHARED-ADJ', txn_date: '2026-04-10' };
+
+  const first = await adjust(f, body);
+  assert.equal(first.status, 201, await first.text());
+  const firstRetry = await adjust(f, body);
+  assert.equal(firstRetry.status, 200);
+  assert.equal((await firstRetry.json()).duplicate, true);
+  assert.equal((await adjust(f, { ...body, qty: 99 })).status, 409);
+
+  f.env.COMPANY_ID = 'other-company';
+  const otherBody = { ...body, product_id: 'other-widget' };
+  const other = await adjust(f, otherBody);
+  assert.equal(other.status, 201, await other.text());
+  const otherRetry = await adjust(f, otherBody);
+  assert.equal(otherRetry.status, 200);
+  assert.equal((await otherRetry.json()).duplicate, true);
+  assert.equal((await adjust(f, { ...otherBody, qty: 99 })).status, 409);
+
+  const sources = f.sqlite.prepare(
+    'SELECT company_id, product_id, client_ref, voucher_ref FROM stock_adjustments WHERE client_ref = ? ORDER BY company_id'
+  ).all('SHARED-ADJ');
+  assert.deepEqual(sources.map(row => [row.company_id, row.product_id]), [
+    ['default', PID], ['other-company', 'other-widget'],
+  ]);
+  assert.equal(f.sqlite.prepare(
+    'SELECT COUNT(*) n FROM vouchers WHERE ref = ?'
+  ).get('SHARED-ADJ').n, 2);
+  for (const source of sources) {
+    assert.equal(f.sqlite.prepare(
+      'SELECT COUNT(*) n FROM vouchers WHERE company_id = ? AND ref = ?'
+    ).get(source.company_id, source.voucher_ref).n, 1);
+  }
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 2);
+});
+
 test('a service cannot take a stock adjustment', async t => {
   const f = fixture(t);  seedGood(f);
   // seed a service product
@@ -289,4 +331,68 @@ test('GET /stock-adjustments lists and filters by direction', async t => {
   const outs = await (await f.call('/stock-adjustments?direction=out')).json();
   assert.equal(outs.length, 1);
   assert.equal(outs[0].reason, 'shrinkage');
+});
+
+test('local primary writer history fences stock adjustment POST but preserves GET history', async t => {
+  const f = fixture(t); seedGood(f);
+  await adjust(f, { product_id: PID, direction: 'in', qty: 2, cost_paise: 1000, reason: 'found', client_ref: 'BEFORE-WRITER', txn_date: '2026-04-10' });
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', '{"is_primary_writer":true}');
+
+  const post = await adjust(f, {
+    product_id: PID, direction: 'in', qty: 1, cost_paise: 500, reason: 'found', client_ref: 'FENCED', txn_date: '2026-04-11',
+  });
+  const postBody = await post.json();
+  assert.equal(post.status, 409, JSON.stringify(postBody));
+  assert.deepEqual(postBody, { error: 'local_primary_writer_owns_stock_adjustments' });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 1, 'refused POST creates no adjustment');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, 1, 'refused POST creates no voucher');
+  assert.equal(onHand(f.sqlite, PID).q, 2, 'refused POST does not change stock');
+
+  const history = await f.call('/stock-adjustments');
+  assert.equal(history.status, 200);
+  const rows = await history.json();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].client_ref, 'BEFORE-WRITER');
+
+  const preview = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,3,1500', 'WRITER-PREVIEW', ADMIN, '?preview=1');
+  assert.equal(preview.status, 200, await preview.text());
+  const reconcileWrite = await reconcile(f, 'product_id,actual_qty,cost_paise\nwidget,3,1500', 'WRITER-RECONCILE');
+  assert.equal(reconcileWrite.status, 409, await reconcileWrite.text());
+  assert.equal(onHand(f.sqlite, PID).q, 2, 'reconciliation preview/write do not mutate local-primary company stock');
+});
+
+test('stock adjustment POST remains allowed for a different company', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare(
+    "INSERT INTO products (id, name, price, stock, category, kind, company_id) VALUES ('other-widget','Other tenant',1000,0,'misc','good','other-company')"
+  ).run();
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', '{"is_primary_writer":true}');
+  f.env.COMPANY_ID = 'other-company';
+
+  const post = await adjust(f, {
+    product_id: 'other-widget', direction: 'in', qty: 1, cost_paise: 500, reason: 'found', client_ref: 'OTHER-CO', txn_date: '2026-04-11',
+  });
+  assert.equal(post.status, 201, await post.text());
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM stock_adjustments WHERE company_id = 'other-company'").get().n, 1);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM stock_adjustments WHERE company_id = 'default'").get().n, 0);
+});
+
+test('direct D1 stock adjustment insert is fenced only for assigned company', async t => {
+  const f = fixture(t); seedGood(f);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', '{"is_primary_writer":true}');
+  f.sqlite.exec(readFileSync(new URL('../migrations/0096_local_primary_writer_stock_adjustment_fence.sql', import.meta.url), 'utf8'));
+
+  assert.throws(() => f.sqlite.prepare(
+    "INSERT INTO stock_adjustments (company_id, product_id, direction, qty, cost_paise, reason, txn_date, client_ref, voucher_ref) VALUES ('default', 'widget', 'in', 1, 100, 'found', '2026-04-11', 'DIRECT-FENCED', 'DIRECT-FENCED')"
+  ).run(), /local_primary_writer_owns_stock_adjustments/);
+  f.sqlite.prepare(
+    "INSERT INTO products (id, name, price, stock, category, kind, company_id) VALUES ('other-widget','Other tenant',1000,0,'misc','good','other-company')"
+  ).run();
+  f.sqlite.prepare(
+    "INSERT INTO stock_adjustments (company_id, product_id, direction, qty, cost_paise, reason, txn_date, client_ref, voucher_ref) VALUES ('other-company', 'other-widget', 'in', 1, 100, 'found', '2026-04-11', 'DIRECT-OTHER', 'DIRECT-OTHER')"
+  ).run();
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 1);
 });

@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test:party-transfer": "node --test test/party-transfer-http.test.js",
-    "pretest:unit": "npm run test:party-transfer && node --test test/delivery-challan-http.test.js test/fixed-asset-disposal-http.test.js",
+    "pretest:unit": "npm run test:party-transfer && node --test test/delivery-challan-http.test.js test/fixed-asset-disposal-http.test.js test/voucher-company-ref-migration.test.js",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "migrate:local": "wrangler d1 migrations apply pos --local",

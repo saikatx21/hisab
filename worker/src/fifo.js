@@ -66,7 +66,7 @@ export async function planConsume(db, item, qty, companyId = null, locationId = 
   if (locationId !== null) binds.push(locationId);
   const { results: lots } = await db
     .prepare(
-      `SELECT id, qty_remaining_milli, cost_remaining_paise
+      `SELECT id, qty_remaining_milli, cost_remaining_paise, received_at
          FROM stock_lots
         WHERE product_id = ?${companyWhere}${locationWhere} AND qty_remaining_milli > 0
         ORDER BY received_at, id`   // this ordering is the FIFO queue
@@ -74,17 +74,46 @@ export async function planConsume(db, item, qty, companyId = null, locationId = 
     .bind(...binds)
     .all();
 
-  const available = lots.reduce((s, l) => s + l.qty_remaining_milli, 0);
+  const plan = planConsumeLots(item, lots, requestedMilli);
+  const statements = plan.allocations.map(allocation => {
+    const companyUpdate = companyId === null ? '' : ' AND company_id = ?';
+    const updateBinds = companyId === null
+      ? [allocation.qty_milli, allocation.costPaise, allocation.lotId]
+      : [allocation.qty_milli, allocation.costPaise, allocation.lotId, companyId];
+    return db.prepare(
+      `UPDATE stock_lots
+          SET qty_remaining_milli = qty_remaining_milli - ?,
+              cost_remaining_paise = cost_remaining_paise - ?
+        WHERE id = ?${companyUpdate}`
+    ).bind(...updateBinds);
+  });
+  return { ...plan, statements };
+}
+
+/** Apply the canonical FIFO allocation arithmetic to a lot snapshot without mutating it. */
+export function planConsumeLots(item, lots, requestedMilli) {
+  if (!Array.isArray(lots) || !Number.isSafeInteger(requestedMilli) || requestedMilli < 1 || requestedMilli > 100_000_000) {
+    throw new TypeError('FIFO lot snapshot or requested quantity is invalid');
+  }
+  if (item.kind === 'service') {
+    return { allocations: [], cogsPaise: 0, statements: [], remainingLots: lots.map(lot => ({ ...lot })) };
+  }
+  const orderedLots = lots
+    .filter(lot => lot.qty_remaining_milli > 0)
+    .slice()
+    .sort((a, b) => a.received_at < b.received_at ? -1 : a.received_at > b.received_at ? 1 : a.id - b.id);
+  const available = orderedLots.reduce((total, lot) => total + lot.qty_remaining_milli, 0);
   if (available < requestedMilli) {
     throw new InsufficientStock(item.id, quantityFromMilli(requestedMilli), quantityFromMilli(available));
   }
 
   const allocations = [];
-  const statements = [];
+  const remainingLots = lots.map(lot => ({ ...lot }));
+  const remainingById = new Map(remainingLots.map(lot => [lot.id, lot]));
   let need = requestedMilli;
   let cogsPaise = 0;
 
-  for (const lot of lots) {
+  for (const lot of orderedLots) {
     if (need === 0) break;
 
     const take = Math.min(need, lot.qty_remaining_milli);
@@ -97,36 +126,15 @@ export async function planConsume(db, item, qty, companyId = null, locationId = 
       : divRound(lot.cost_remaining_paise * take, lot.qty_remaining_milli);
 
     allocations.push({ lotId: lot.id, qty: quantityFromMilli(take), qty_milli: take, costPaise: cost });
-
-    // Unguarded subtraction, deliberately: the CHECK constraints on
-    // stock_lots (qty_remaining >= 0, cost_remaining_paise >= 0) are the
-    // concurrency control.
-    //
-    // The SELECT above runs before the batch opens, so two tills selling the
-    // last units of an item can both see the same lots and both pass the
-    // availability check. The loser's subtraction then drives a remainder
-    // negative, the CHECK fires, and the whole batch rolls back — so no sale,
-    // no stock movement, no ledger entry, and the caller reports a conflict.
-    //
-    // A `WHERE qty_remaining >= ?` guard would be worse: the UPDATE would match
-    // no rows and succeed silently, committing a sale that never moved stock.
-    // An error that rolls everything back is the safe failure here.
-    const companyUpdate = companyId === null ? '' : ' AND company_id = ?';
-    const updateBinds = companyId === null ? [take, cost, lot.id] : [take, cost, lot.id, companyId];
-    statements.push(
-      db.prepare(
-        `UPDATE stock_lots
-            SET qty_remaining_milli = qty_remaining_milli - ?,
-                cost_remaining_paise = cost_remaining_paise - ?
-          WHERE id = ?${companyUpdate}`
-      ).bind(...updateBinds)
-    );
+    const remaining = remainingById.get(lot.id);
+    remaining.qty_remaining_milli -= take;
+    remaining.cost_remaining_paise -= cost;
 
     cogsPaise += cost;
     need -= take;
   }
 
-  return { allocations, cogsPaise, statements };
+  return { allocations, cogsPaise, statements: [], remainingLots };
 }
 
 /**

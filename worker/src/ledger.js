@@ -963,9 +963,8 @@ export function creditNoteVoucherLines({
  * just on the wrong voucher. Silent misattribution that no aggregate check could
  * detect. See test/ledger.test.js.
  *
- * Idempotency is unaffected: it comes from the caller's own primary key
- * (sales.client_ref) plus the (type, ref) unique index on the voucher INSERT
- * itself, neither of which this touches.
+ * Idempotency is scoped to the caller's company and comes from its source key
+ * plus the (company_id, type, ref) unique index on the voucher INSERT.
  */
 export function voucherStatements(db, { type, ref, narration, date }, lines, companyId = null) {
   const companyColumn = companyId === null ? '' : ', company_id';

@@ -237,11 +237,12 @@ test('the till can read the display settings it needs', async () => {
   assert.ok(['regular', 'composition', 'unregistered'].includes(shop.gst_registration));
 });
 
-test('/shop withholds what a till has no use for', async () => {
-  // The till token is extractable from the APK, so this exposes only what is
-  // needed to draw a cart — not the GSTIN or the invoice series.
+test('/shop exposes seller state for offline tax math but withholds private tax settings', async () => {
+  // State code is needed to reproduce intra/inter-state tax offline. The till
+  // still must not receive the GSTIN, invoice series, or composition rate.
   const shop = await (await call('/shop')).json();
-  for (const k of ['gstin', 'invoice_series', 'composition_rate_bps', 'state_code']) {
+  assert.equal(shop.state_code, '19');
+  for (const k of ['gstin', 'invoice_series', 'composition_rate_bps']) {
     assert.ok(!(k in shop), `/shop should not expose ${k}`);
   }
 });

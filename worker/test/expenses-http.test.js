@@ -37,11 +37,24 @@ const migrations = [
   '0067_other_income_item_attribution.sql',
   '0068_other_income_category_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+const otherIncomeFenceMigration = readFileSync(
+  new URL('../migrations/0092_local_primary_writer_other_income_fence.sql', import.meta.url), 'utf8',
+);
+const expenseFenceMigration = readFileSync(
+  new URL('../migrations/0093_local_primary_writer_expense_fence.sql', import.meta.url), 'utf8',
+);
+const companyScopedVoucherRefMigration = readFileSync(
+  new URL('../migrations/0098_company_scoped_voucher_ref.sql', import.meta.url), 'utf8',
+);
 
 function fixture(t, { companyId = 'default' } = {}) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec('CREATE TABLE offline_sync_device_events (company_id TEXT NOT NULL, after_json TEXT NOT NULL)');
+  sqlite.exec(otherIncomeFenceMigration);
+  sqlite.exec(expenseFenceMigration);
+  sqlite.exec(companyScopedVoucherRefMigration);
   t.after(() => sqlite.close());
 
   function statement(sql, params = []) {
@@ -379,6 +392,177 @@ test('expense and other-income transactions are idempotent and reject a reused r
   assert.equal(firstInc.status, 201);
   const againInc = await f.call('/other-income', { method: 'POST', body: incBody });
   assert.equal((await againInc.json()).duplicate, true);
+});
+
+test('expense client_ref idempotency is scoped to each company', async t => {
+  const f = fixture(t, { companyId: 'company-a' });
+  const callAs = companyId => (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: f.env.DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN });
+  };
+
+  const categoryAResponse = await callAs('company-a')('/expense-categories', {
+    method: 'POST', body: { name: 'Rent' },
+  });
+  const categoryA = await categoryAResponse.json();
+  assert.equal(categoryAResponse.status, 201, JSON.stringify(categoryA));
+  const categoryAId = f.sqlite.prepare(
+    "SELECT id FROM expense_categories WHERE company_id = 'company-a' AND name = 'Rent'"
+  ).get().id;
+  const categoryBResponse = await callAs('company-b')('/expense-categories', {
+    method: 'POST', body: { name: 'Rent' },
+  });
+  const categoryB = await categoryBResponse.json();
+  assert.equal(categoryBResponse.status, 201, JSON.stringify(categoryB));
+  const categoryBId = f.sqlite.prepare(
+    "SELECT id FROM expense_categories WHERE company_id = 'company-b' AND name = 'Rent'"
+  ).get().id;
+
+  const categoryIds = { 'company-a': categoryAId, 'company-b': categoryBId };
+  const expense = companyId => callAs(companyId)(`/expense-categories/${categoryIds[companyId]}/transactions`, {
+    method: 'POST',
+    body: { amount_paise: 2750, mode: 'cash', client_ref: 'shared-expense-ref', txn_date: '2026-04-10' },
+  });
+  const firstA = await expense('company-a');
+  assert.equal(firstA.status, 201, await firstA.text());
+  const firstB = await expense('company-b');
+  assert.equal(firstB.status, 201, await firstB.text());
+
+  const retryA = await expense('company-a');
+  const retryBody = await retryA.json();
+  assert.equal(retryA.status, 200, JSON.stringify(retryBody));
+  assert.equal(retryBody.duplicate, true);
+
+  assert.deepEqual(f.sqlite.prepare(
+    `SELECT company_id, expense_category_id, amount_paise, client_ref
+       FROM expense_transactions WHERE client_ref = ? ORDER BY company_id`
+  ).all('shared-expense-ref').map(row => [row.company_id, row.expense_category_id, row.amount_paise, row.client_ref]), [
+    ['company-a', categoryAId, 2750, 'shared-expense-ref'],
+    ['company-b', categoryBId, 2750, 'shared-expense-ref'],
+  ]);
+  assert.deepEqual(f.sqlite.prepare(
+    `SELECT company_id, type, ref FROM vouchers WHERE type = 'expense' AND ref = ? ORDER BY company_id`
+  ).all('shared-expense-ref').map(row => [row.company_id, row.type, row.ref]), [
+    ['company-a', 'expense', 'shared-expense-ref'],
+    ['company-b', 'expense', 'shared-expense-ref'],
+  ]);
+  assert.equal(f.sqlite.prepare(
+    "SELECT COUNT(*) AS count FROM expense_transactions WHERE client_ref = 'shared-expense-ref'"
+  ).get().count, 2);
+  assert.equal(f.sqlite.prepare(
+    "SELECT COUNT(*) AS count FROM vouchers WHERE type = 'expense' AND ref = 'shared-expense-ref'"
+  ).get().count, 2);
+});
+
+test('Other Income client_ref idempotency is scoped to each company', async t => {
+  const f = fixture(t, { companyId: 'company-a' });
+  const callAs = companyId => (path, { token = ADMIN, method = 'GET', body } = {}) => {
+    const headers = new Headers({ Authorization: `Bearer ${token}` });
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    return worker.fetch(new Request(`https://worker.test${path}`, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+    }), { DB: f.env.DB, COMPANY_ID: companyId, POS_TOKEN: TOKEN, POS_ADMIN_TOKEN: ADMIN });
+  };
+  const sharedBody = {
+    amount_paise: 3250, mode: 'bank', narration: 'shared income ref',
+    client_ref: 'shared-income-ref', txn_date: '2026-04-12',
+  };
+  const postIncome = (companyId, body = sharedBody) => callAs(companyId)('/other-income', {
+    method: 'POST', body,
+  });
+
+  for (const companyId of ['company-a', 'company-b']) {
+    const first = await postIncome(companyId);
+    const firstBody = await first.json();
+    assert.equal(first.status, 201, JSON.stringify(firstBody));
+
+    const retry = await postIncome(companyId);
+    const retryBody = await retry.json();
+    assert.equal(retry.status, 200, JSON.stringify(retryBody));
+    assert.equal(retryBody.duplicate, true);
+  }
+
+  const changedPayload = await postIncome('company-a', { ...sharedBody, amount_paise: 3251 });
+  assert.equal(changedPayload.status, 409);
+
+  assert.deepEqual(f.sqlite.prepare(
+    `SELECT company_id, amount_paise, mode, narration, client_ref, voucher_ref
+       FROM other_income_transactions WHERE client_ref = ? ORDER BY company_id`
+  ).all('shared-income-ref').map(row => [
+    row.company_id, row.amount_paise, row.mode, row.narration, row.client_ref, row.voucher_ref,
+  ]), [
+    ['company-a', 3250, 'bank', 'shared income ref', 'shared-income-ref', 'shared-income-ref'],
+    ['company-b', 3250, 'bank', 'shared income ref', 'shared-income-ref', 'shared-income-ref'],
+  ]);
+  assert.deepEqual(f.sqlite.prepare(
+    `SELECT company_id, type, ref FROM vouchers WHERE type = 'other_income' AND ref = ? ORDER BY company_id`
+  ).all('shared-income-ref').map(row => [row.company_id, row.type, row.ref]), [
+    ['company-a', 'other_income', 'shared-income-ref'],
+    ['company-b', 'other_income', 'shared-income-ref'],
+  ]);
+
+  const companyBRegister = await callAs('company-b')('/other-income');
+  const companyBRows = await companyBRegister.json();
+  assert.equal(companyBRegister.status, 200);
+  assert.deepEqual(companyBRows.map(row => row.client_ref), ['shared-income-ref']);
+  assert.equal(companyBRows.some(row => row.company_id === 'company-a'), false);
+  assert.equal(f.sqlite.prepare(
+    "SELECT COUNT(*) AS count FROM other_income_transactions WHERE client_ref = 'shared-income-ref'"
+  ).get().count, 2);
+  assert.equal(f.sqlite.prepare(
+    "SELECT COUNT(*) AS count FROM vouchers WHERE type = 'other_income' AND ref = 'shared-income-ref'"
+  ).get().count, 2);
+});
+
+test('legacy Other Income posting is fenced after a local primary writer is assigned', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', JSON.stringify({ is_primary_writer: true, status: 'active' }));
+  const response = await f.call('/other-income', {
+    method: 'POST',
+    body: { amount_paise: 2000, mode: 'bank', client_ref: 'writer-owned-income', txn_date: '2026-04-10' },
+  });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'local_primary_writer_owns_other_income' });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM other_income_transactions').get().count, 0);
+  assert.throws(() => f.sqlite.prepare(`INSERT INTO other_income_transactions
+    (company_id, amount_paise, mode, txn_date, narration, client_ref, voucher_ref)
+    VALUES ('default', 2000, 'bank', '2026-04-10', '', 'blocked-direct', 'blocked-direct')`).run(),
+  /local_primary_writer_owns_other_income/);
+  f.env.COMPANY_ID = 'company-b';
+  const otherCompany = await f.call('/other-income', {
+    method: 'POST',
+    body: { amount_paise: 2000, mode: 'bank', client_ref: 'other-company-income', txn_date: '2026-04-10' },
+  });
+  assert.equal(otherCompany.status, 201, 'a writer assigned in one company must not block another tenant');
+});
+
+test('legacy Expense posting is fenced after a local primary writer is assigned per company', async t => {
+  const f = fixture(t);
+  await createCategory(f);
+  const id = categoryId(f);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', JSON.stringify({ is_primary_writer: true, status: 'active' }));
+  const response = await f.call(`/expense-categories/${id}/transactions`, {
+    method: 'POST',
+    body: { amount_paise: 2000, mode: 'bank', client_ref: 'writer-owned-expense', txn_date: '2026-04-10' },
+  });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'local_primary_writer_owns_expense' });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM expense_transactions').get().count, 0);
+  assert.throws(() => f.sqlite.prepare(`INSERT INTO expense_transactions
+    (company_id, expense_category_id, amount_paise, mode, txn_date, narration, client_ref, voucher_ref)
+    VALUES ('default', ?, 2000, 'bank', '2026-04-10', '', 'blocked-direct-expense', 'blocked-direct-expense')`).run(id),
+  /local_primary_writer_owns_expense/);
+  f.env.COMPANY_ID = 'company-b';
+  const otherCompany = await f.call(`/expense-categories/${id}/transactions`, {
+    method: 'POST',
+    body: { amount_paise: 2000, mode: 'bank', client_ref: 'other-company-expense', txn_date: '2026-04-10' },
+  });
+  assert.notEqual(otherCompany.status, 409, 'writer assignment must be scoped to the company');
 });
 
 test('an unknown expense category is refused', async t => {

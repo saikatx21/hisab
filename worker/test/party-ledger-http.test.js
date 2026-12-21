@@ -58,12 +58,16 @@ const migrations = [
   '0082_party_transaction_allocations.sql',
   '0083_party_settlement_discounts.sql',
   '0084_supplier_advances.sql',
+  '0098_company_scoped_voucher_ref.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec('CREATE TABLE offline_sync_device_events (company_id TEXT NOT NULL, after_json TEXT NOT NULL)');
+  sqlite.exec(readFileSync(new URL('../migrations/0094_local_primary_writer_party_payment_fence.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0095_local_primary_writer_receipt_fence.sql', import.meta.url), 'utf8'));
   t.after(() => sqlite.close());
 
   function statement(sql, params = []) {
@@ -153,6 +157,21 @@ test('a customer cash receipt posts Dr Cash / Cr Debtors, trial balance net 0', 
   const v = f.sqlite.prepare("SELECT type, ref FROM vouchers").get();
   assert.equal(v.type, 'party_receipt');
   assert.equal(v.ref, 'RCPT-1');
+});
+
+test('a customer receipt preserves Worker-safe paise above the Android Int range', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const amountPaise = 2_147_483_648;
+  const res = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST',
+    body: { mode: 'cash', amount_paise: amountPaise, client_ref: 'RCPT-LONG-PAISE', txn_date: '2026-04-10' },
+  });
+  assert.equal(res.status, 201, await res.text());
+  assert.equal(acc(f.sqlite, '1000', 'debit_paise'), amountPaise, 'Cash debited exactly');
+  assert.equal(acc(f.sqlite, '1100', 'credit_paise'), amountPaise, 'Debtors credited exactly');
+  assert.equal(trialNet(f.sqlite), 0);
 });
 
 test('payment settlement discounts require a full invoice allocation and post without changing invoice GST', async t => {
@@ -277,7 +296,7 @@ test('Link Payments to Invoices gates allocations and posts customer/vendor adva
 
   const onAccount = await f.call(`/parties/${id}/receipts`, {
     method: 'POST', body: {
-      mode: 'cash', amount_paise: 100, client_ref: 'RCPT-LINK-SETTING-ONACCOUNT',
+      mode: 'cash', amount_paise: 2_147_483_648, client_ref: 'RCPT-LINK-SETTING-ONACCOUNT',
       txn_date: '2026-04-02', allocations: [],
     },
   });
@@ -294,7 +313,7 @@ test('Link Payments to Invoices gates allocations and posts customer/vendor adva
      WHERE v.company_id = ? AND v.ref = ? ORDER BY vl.id
   `).all('default', 'RCPT-LINK-SETTING-ONACCOUNT');
   assert.deepEqual(customerLines.map(row => [row.account_code, row.debit_paise, row.credit_paise]), [
-    ['1000', 100, 0], ['2010', 0, 100],
+    ['1000', 2_147_483_648, 0], ['2010', 0, 2_147_483_648],
   ]);
 
   await makeParty(f, { code: 'SUP-ONACCOUNT', name: 'Supplier', party_type: 'supplier' });
@@ -309,7 +328,7 @@ test('Link Payments to Invoices gates allocations and posts customer/vendor adva
   assert.equal(purchase.status, 201, await purchase.text());
   const payout = await f.call(`/parties/${supplierId}/payments`, {
     method: 'POST', body: {
-      mode: 'bank', amount_paise: 100, client_ref: 'PAY-LINK-SETTING-ONACCOUNT',
+      mode: 'bank', amount_paise: 2_147_483_648, client_ref: 'PAY-LINK-SETTING-ONACCOUNT',
       txn_date: '2026-04-02', allocations: [],
     },
   });
@@ -320,7 +339,7 @@ test('Link Payments to Invoices gates allocations and posts customer/vendor adva
      WHERE v.company_id = ? AND v.ref = ? ORDER BY vl.id
   `).all('default', 'PAY-LINK-SETTING-ONACCOUNT');
   assert.deepEqual(supplierLines.map(row => [row.account_code, row.debit_paise, row.credit_paise]), [
-    ['1120', 100, 0], ['1010', 0, 100],
+    ['1120', 2_147_483_648, 0], ['1010', 0, 2_147_483_648],
   ]);
   assert.equal(trialNet(f.sqlite), 0);
 });
@@ -349,6 +368,12 @@ test('Payment-In numbers use the company prefix and FY counter and remain idempo
   const duplicate = await f.call(`/parties/${id}/receipts`, { method: 'POST', body });
   assert.equal(duplicate.status, 200);
   assert.equal((await duplicate.json()).payment_in_no, 'RCV/26-27/0001');
+  assert.equal(f.sqlite.prepare('SELECT last_no FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?')
+    .get('default', 'RCV', '26-27').last_no, 1, 'an exact retry does not consume another number');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_transactions WHERE company_id = ? AND client_ref = ?')
+    .get('default', body.client_ref).n, 1, 'an exact retry does not create another receipt');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers WHERE company_id = ? AND ref = ?')
+    .get('default', body.client_ref).n, 1, 'an exact retry does not create another voucher');
 
   const next = await f.call(`/parties/${id}/receipts`, {
     method: 'POST', body: { ...body, client_ref: 'numbered-2' },
@@ -396,6 +421,185 @@ test('a supplier bank payment posts Dr Creditors / Cr Bank', async t => {
   assert.equal(acc(f.sqlite, '2000', 'debit_paise'), 90000, 'Creditors debited');
   assert.equal(acc(f.sqlite, '1010', 'credit_paise'), 90000, 'Bank credited');
   assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('primary writer fences legacy party payments and receipts per company', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', JSON.stringify({ is_primary_writer: true }));
+  await makeParty(f, { code: 'SUP-FENCED', name: 'Supplier', party_type: 'supplier' });
+  await makeParty(f, { code: 'CUST-RECEIPT', name: 'Customer' });
+  const supplierId = partyId(f, 'SUP-FENCED');
+  const blocked = await f.call(`/parties/${supplierId}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: 100, client_ref: 'PAY-FENCED', txn_date: '2026-04-10' },
+  });
+  assert.equal(blocked.status, 409, await blocked.text());
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM party_transactions WHERE kind = 'payment'").get().n, 0);
+
+  const receiptId = partyId(f, 'CUST-RECEIPT');
+  const receipt = await f.call(`/parties/${receiptId}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'RCPT-FENCE-UNCHANGED', txn_date: '2026-04-10' },
+  });
+  assert.equal(receipt.status, 409, await receipt.text());
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM party_transactions WHERE client_ref = ?')
+    .get('RCPT-FENCE-UNCHANGED').n, 0);
+
+  f.env.COMPANY_ID = 'another-company';
+  await makeParty(f, { code: 'SUP-OTHER', name: 'Other supplier', party_type: 'supplier' });
+  const otherId = f.sqlite.prepare("SELECT id FROM parties WHERE code = 'SUP-OTHER' AND company_id = 'another-company'").get().id;
+  const allowed = await f.call(`/parties/${otherId}/payments`, {
+    method: 'POST', body: { mode: 'bank', amount_paise: 100, client_ref: 'PAY-OTHER-COMPANY', txn_date: '2026-04-10' },
+  });
+  assert.equal(allowed.status, 201, await allowed.text());
+});
+
+test('primary writer fences legacy customer receipts per company and preserves other-company receipts', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', JSON.stringify({ is_primary_writer: true }));
+  await makeParty(f, { code: 'CUST-FENCED', name: 'Customer', party_type: 'customer' });
+  const customerId = partyId(f, 'CUST-FENCED');
+  const blocked = await f.call(`/parties/${customerId}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'RCPT-FENCED', txn_date: '2026-04-10' },
+  });
+  assert.equal(blocked.status, 409, await blocked.text());
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM party_transactions WHERE kind = 'receipt'").get().n, 0);
+
+  f.env.COMPANY_ID = 'another-company';
+  await makeParty(f, { code: 'CUST-OTHER', name: 'Other customer', party_type: 'customer' });
+  const otherId = f.sqlite.prepare("SELECT id FROM parties WHERE code = 'CUST-OTHER' AND company_id = 'another-company'").get().id;
+  const allowed = await f.call(`/parties/${otherId}/receipts`, {
+    method: 'POST', body: { mode: 'cash', amount_paise: 100, client_ref: 'RCPT-OTHER-COMPANY', txn_date: '2026-04-10' },
+  });
+  assert.equal(allowed.status, 201, await allowed.text());
+});
+
+test('the same receipt reference is independently idempotent within each company', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'CUST-A', name: 'Company A customer' });
+  const customerA = partyId(f, 'CUST-A');
+  const body = { mode: 'cash', amount_paise: 750, client_ref: 'SHARED-RECEIPT-REF', txn_date: '2026-04-10' };
+  const first = await f.call(`/parties/${customerA}/receipts`, { method: 'POST', body });
+  assert.equal(first.status, 201, await first.clone().text());
+  const retry = await f.call(`/parties/${customerA}/receipts`, { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).duplicate, true);
+
+  f.env.COMPANY_ID = 'another-company';
+  await makeParty(f, { code: 'CUST-B', name: 'Company B customer' });
+  const customerB = f.sqlite.prepare("SELECT id FROM parties WHERE company_id = 'another-company' AND code = 'CUST-B'").get().id;
+  const other = await f.call(`/parties/${customerB}/receipts`, { method: 'POST', body });
+  assert.equal(other.status, 201, await other.clone().text());
+  assert.notEqual((await other.json()).payment_in_no, null);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_transactions WHERE client_ref = ?')
+    .get(body.client_ref).n, 2);
+  assert.deepEqual(f.sqlite.prepare('SELECT company_id, party_id FROM party_transactions WHERE client_ref = ? ORDER BY company_id')
+    .all(body.client_ref).map(row => [row.company_id, row.party_id]), [
+    ['another-company', customerB], ['default', customerA],
+  ]);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers WHERE ref = ?')
+    .get(body.client_ref).n, 2);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?')
+    .get('default', 'RCV', '26-27').n, 1);
+  assert.equal(f.sqlite.prepare('SELECT last_no FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?')
+    .get('another-company', 'RCV', '26-27').last_no, 1);
+});
+
+test('the same supplier payment reference is independently idempotent within each company', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUP-A', name: 'Company A supplier', party_type: 'supplier' });
+  const supplierA = partyId(f, 'SUP-A');
+  const body = { mode: 'bank', amount_paise: 750, client_ref: 'SHARED-PAYMENT-REF', txn_date: '2026-04-10' };
+  const first = await f.call(`/parties/${supplierA}/payments`, { method: 'POST', body });
+  assert.equal(first.status, 201, await first.clone().text());
+  const retryA = await f.call(`/parties/${supplierA}/payments`, { method: 'POST', body });
+  assert.equal(retryA.status, 200);
+  assert.equal((await retryA.json()).duplicate, true);
+  const changedA = await f.call(`/parties/${supplierA}/payments`, {
+    method: 'POST', body: { ...body, amount_paise: 751 },
+  });
+  assert.equal(changedA.status, 409, await changedA.text());
+
+  f.env.COMPANY_ID = 'another-company';
+  await makeParty(f, { code: 'SUP-B', name: 'Company B supplier', party_type: 'supplier' });
+  const supplierB = f.sqlite.prepare("SELECT id FROM parties WHERE company_id = 'another-company' AND code = 'SUP-B'").get().id;
+  const firstB = await f.call(`/parties/${supplierB}/payments`, { method: 'POST', body });
+  assert.equal(firstB.status, 201, await firstB.clone().text());
+  const retryB = await f.call(`/parties/${supplierB}/payments`, { method: 'POST', body });
+  assert.equal(retryB.status, 200);
+  assert.equal((await retryB.json()).duplicate, true);
+  const changedB = await f.call(`/parties/${supplierB}/payments`, {
+    method: 'POST', body: { ...body, amount_paise: 751 },
+  });
+  assert.equal(changedB.status, 409, await changedB.text());
+
+  assert.deepEqual(f.sqlite.prepare(`SELECT company_id, party_id, amount_paise FROM party_transactions
+    WHERE kind = 'payment' AND client_ref = ? ORDER BY company_id`)
+    .all(body.client_ref).map(row => [row.company_id, row.party_id, row.amount_paise]), [
+    ['another-company', supplierB, 750], ['default', supplierA, 750],
+  ]);
+  assert.deepEqual(f.sqlite.prepare('SELECT company_id, type, ref FROM vouchers WHERE ref = ? ORDER BY company_id')
+    .all(body.client_ref).map(row => [row.company_id, row.type, row.ref]), [
+    ['another-company', 'party_payment', body.client_ref], ['default', 'party_payment', body.client_ref],
+  ]);
+
+  const reportB = await f.call('/reports/party-invoice-balances?from=1970-01-01&to=2099-12-31&as_of=2099-12-31');
+  assert.equal(reportB.status, 200, await reportB.clone().text());
+  const reportBBody = await reportB.json();
+  assert.deepEqual(reportBBody.transactions.filter(row => row.client_ref === body.client_ref)
+    .map(row => [row.party_id, row.kind, row.amount_paise]), [[supplierB, 'payment', 750]]);
+  const ledgerB = await f.call(`/parties/${supplierB}/ledger?as_of=2099-12-31`);
+  assert.equal(ledgerB.status, 200, await ledgerB.clone().text());
+  const ledgerBBody = await ledgerB.json();
+  assert.equal(ledgerBBody.party.id, supplierB);
+  assert.deepEqual(ledgerBBody.entries.filter(row => row.client_ref === body.client_ref)
+    .map(row => [row.type, row.amount_paise]), [['payment', 750]]);
+
+  f.env.COMPANY_ID = 'default';
+  const reportA = await f.call('/reports/party-invoice-balances?from=1970-01-01&to=2099-12-31&as_of=2099-12-31');
+  assert.equal(reportA.status, 200, await reportA.clone().text());
+  assert.deepEqual((await reportA.json()).transactions.filter(row => row.client_ref === body.client_ref)
+    .map(row => [row.party_id, row.kind, row.amount_paise]), [[supplierA, 'payment', 750]]);
+  const ledgerA = await f.call(`/parties/${supplierA}/ledger?as_of=2099-12-31`);
+  assert.equal(ledgerA.status, 200, await ledgerA.clone().text());
+  const ledgerABody = await ledgerA.json();
+  assert.equal(ledgerABody.party.id, supplierA);
+  assert.deepEqual(ledgerABody.entries.filter(row => row.client_ref === body.client_ref)
+    .map(row => [row.type, row.amount_paise]), [['payment', 750]]);
+});
+
+test('D1 receipt trigger blocks only receipt inserts in the assigned company', t => {
+  const f = fixture(t);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', JSON.stringify({ is_primary_writer: true }));
+  const customer = f.sqlite.prepare("INSERT INTO parties (company_id, code, name, party_type) VALUES ('default', 'TRIGGER-CUST', 'Customer', 'customer')").run().lastInsertRowid;
+  assert.throws(() => f.sqlite.prepare(`INSERT INTO party_transactions
+    (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+    VALUES ('default', ?, 'receipt', 'cash', 100, '2026-04-10', 'DIRECT-RECEIPT-BLOCKED', 'DIRECT-RECEIPT-BLOCKED')`).run(customer),
+  /local_primary_writer_owns_party_receipts/);
+  const remote = f.sqlite.prepare("INSERT INTO parties (company_id, code, name, party_type) VALUES ('another-company', 'TRIGGER-REMOTE-CUST', 'Remote Customer', 'customer')").run().lastInsertRowid;
+  assert.doesNotThrow(() => f.sqlite.prepare(`INSERT INTO party_transactions
+    (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+    VALUES ('another-company', ?, 'receipt', 'cash', 100, '2026-04-10', 'DIRECT-REMOTE-RECEIPT', 'DIRECT-REMOTE-RECEIPT')`).run(remote));
+});
+
+test('D1 party payment and receipt triggers fence only their own kinds in the assigned company', t => {
+  const f = fixture(t);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', JSON.stringify({ is_primary_writer: true }));
+  const supplier = f.sqlite.prepare("INSERT INTO parties (company_id, code, name, party_type) VALUES ('default', 'TRIGGER-SUP', 'Supplier', 'supplier')").run().lastInsertRowid;
+  assert.throws(() => f.sqlite.prepare(`INSERT INTO party_transactions
+    (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+    VALUES ('default', ?, 'payment', 'bank', 100, '2026-04-10', 'DIRECT-BLOCKED', 'DIRECT-BLOCKED')`).run(supplier),
+  /local_primary_writer_owns_party_payments/);
+  assert.throws(() => f.sqlite.prepare(`INSERT INTO party_transactions
+    (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+    VALUES ('default', ?, 'receipt', 'cash', 100, '2026-04-10', 'DIRECT-RECEIPT', 'DIRECT-RECEIPT')`).run(supplier),
+  /local_primary_writer_owns_party_receipts/);
+  const remote = f.sqlite.prepare("INSERT INTO parties (company_id, code, name, party_type) VALUES ('another-company', 'REMOTE-SUP', 'Remote supplier', 'supplier')").run().lastInsertRowid;
+  assert.doesNotThrow(() => f.sqlite.prepare(`INSERT INTO party_transactions
+    (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+    VALUES ('another-company', ?, 'payment', 'bank', 100, '2026-04-10', 'DIRECT-REMOTE', 'DIRECT-REMOTE')`).run(remote));
 });
 
 test('receipts are idempotent; a reused ref for a different txn is a 409', async t => {

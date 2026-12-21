@@ -1,12 +1,18 @@
 # Slice 3 Completion Tracker
 
-Updated: 2026-12-21 15:52 UTC
+Updated: 2026-12-21 17:08 UTC
 
 ## Status
 
 Slice 3 is not at 100%. The last denominator-tracked estimate in `PROGRESS.md` is 63% implementation / 44% acceptance gates verified. Additional offline history, cache freshness, and GST report snapshot checks have passed since that estimate; the original denominator has not been redefined.
 
 New test-only parity vectors are present for supplier advance, local stock shrinkage/refused ITC reasons, purchase debit-note intra-state/IGST/non-creditable and partial rounding, commercial credit-note voucher lines, Worker GSTR-1 registered credit-note payload, and saved GST Transaction Register records/page metadata. Party transaction amounts and party-ledger response/history paise now use Worker-safe `Long` values, with input, serialization/rejection, response parsing, formatter, and Room persistence regressions above `Int.MAX_VALUE`. The focused Worker parity set passed 106/106, 0 failures. `party-ledger-http.test.js` passed 35/35 including 2,147,483,648-paise customer-receipt and supplier-on-account vouchers. `debit-note-http.test.js` passed 6/6. Latest Worker full suite: pretests 14/14, main suite 864/865; one offline-sale verification test got 401 instead of 200. Latest Android attempt failed during Gradle native-platform initialization before project configuration; 0 tests ran. Android additions remain unverified and do not change the percentage.
+
+## Latest Verification
+
+- GitHub run `50873902636` on the pushed branch passed `:app:testDebugUnitTest`: **620 tests, 0 failures/errors, 3 skipped**. `:app:assembleRelease`, signer validation, and artifact upload also passed; no release or OTA was published. This supersedes the earlier local Gradle native-library initialization failures and the failed run on the plain-JUnit `org.json` test.
+- Worker `npm run test:unit` passed **866/866**; focused Worker parity tests passed **106/106**, `party-ledger-http.test.js` **35/35**, and `debit-note-http.test.js` **6/6**. The separate Android lint workflow `50876013627` is still running.
+- The last denominator-tracked estimate remains 63% implementation / 44% acceptance gates verified pending a gate-by-gate reconciliation. No new percentage is claimed by test totals alone; the CA GRN/ITC gates remain held on unsigned draft answers.
 
 ## Policy decisions still needed
 

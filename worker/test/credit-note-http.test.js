@@ -35,6 +35,12 @@ function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec(`CREATE TABLE offline_sync_device_events (
+    company_id TEXT NOT NULL, after_json TEXT NOT NULL
+  )`);
+  sqlite.exec(readFileSync(new URL('../migrations/0097_local_primary_writer_credit_note_fence.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0098_company_scoped_voucher_ref.sql', import.meta.url), 'utf8'));
+  sqlite.exec(readFileSync(new URL('../migrations/0099_credit_note_request_fingerprint.sql', import.meta.url), 'utf8'));
   t.after(() => sqlite.close());
 
   function statement(sql, params = []) {
@@ -209,6 +215,43 @@ test('creates an atomic credit note against a real sale', async t => {
   assert.equal(trialBalance.debits, trialBalance.credits);
 });
 
+test('local primary-writer history fences credit-note POST only for its company', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'default';
+  const rows = await serviceSale(f, [40]);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', '{"is_primary_writer":true}');
+
+  const blocked = await f.call('/credit-notes', { method: 'POST', body: returnBody(rows[0].id) });
+  assert.equal(blocked.status, 409);
+  assert.deepEqual(await blocked.json(), { error: 'local_primary_writer_owns_credit_notes' });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM credit_notes').get().n, 0);
+
+  const detail = await f.call('/admin/sales/service-refund-sale');
+  assert.equal(detail.status, 200);
+  const report = await f.call('/reports/gstr1');
+  assert.equal(report.status, 200);
+
+  f.env.COMPANY_ID = 'other-company';
+  const otherRows = await serviceSale(f, [40], 'other-company-refund-sale');
+  const otherCompany = await f.call('/credit-notes', {
+    method: 'POST', body: returnBody(otherRows[0].id, 'other-company-credit-note', 'other-company-refund-sale'),
+  });
+  assert.equal(otherCompany.status, 201);
+});
+
+test('credit-note D1 trigger fences direct inserts only for assigned company', async t => {
+  const f = fixture(t);
+  await serviceSale(f, [40]);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('default', '{"is_primary_writer":true}');
+  const insert = company => f.sqlite.prepare(`INSERT INTO credit_notes
+    (client_ref, company_id, sale_ref, original_invoice_date, registration, stock_return_mode)
+    VALUES (?, ?, 'service-refund-sale', '2026-01-01', 'regular', 'none')`).run(`direct-${company}`, company);
+  assert.throws(() => insert('default'), /local_primary_writer_owns_credit_notes/);
+  assert.doesNotThrow(() => insert('other-company'));
+});
+
 test('split sale stores payment allocations and posts exact settlement debits', async t => {
   const f = fixture(t);
   f.sqlite.prepare(`INSERT INTO products
@@ -301,6 +344,34 @@ test('cheque credit-note refund stores an issued instrument in the same ledger b
   const instrument = f.sqlite.prepare("SELECT direction, amount_paise, instrument_last4 FROM cheque_instruments WHERE source_type = 'credit_note' AND source_ref = ?").get('cheque-refund-1');
   const note = f.sqlite.prepare('SELECT total_paise FROM credit_notes WHERE client_ref = ?').get('cheque-refund-1');
   assert.deepEqual({ ...instrument }, { direction: 'issued', amount_paise: note.total_paise, instrument_last4: '8899' });
+  const fingerprint = f.sqlite.prepare('SELECT request_fingerprint FROM credit_notes WHERE client_ref = ?').get('cheque-refund-1').request_fingerprint;
+  assert.match(fingerprint, /^[0-9a-f]{64}$/);
+  assert.equal(fingerprint.includes('778899'), false);
+  const retry = await f.call('/credit-notes', { method: 'POST', body: {
+    client_ref: 'cheque-refund-1', original_sale_ref: saleRef,
+    lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cheque', stock_return_mode: 'original_lot',
+    cheque: { instrument_number: '778899', instrument_date: '2026-01-02', bank_name: 'Refund Bank' },
+  } });
+  assert.equal(retry.status, 200);
+  const changedCheque = await f.call('/credit-notes', { method: 'POST', body: {
+    client_ref: 'cheque-refund-1', original_sale_ref: saleRef,
+    lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cheque', stock_return_mode: 'original_lot',
+    cheque: { instrument_number: '008899', instrument_date: '2026-01-02', bank_name: 'Refund Bank' },
+  } });
+  assert.equal(changedCheque.status, 409);
+  f.sqlite.prepare('UPDATE credit_notes SET request_fingerprint = NULL WHERE client_ref = ?').run('cheque-refund-1');
+  const legacyRetry = await f.call('/credit-notes', { method: 'POST', body: {
+    client_ref: 'cheque-refund-1', original_sale_ref: saleRef,
+    lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cheque', stock_return_mode: 'original_lot',
+    cheque: { instrument_number: '778899', instrument_date: '2026-01-02', bank_name: 'Refund Bank' },
+  } });
+  assert.equal(legacyRetry.status, 200);
+  const legacyChangedCheque = await f.call('/credit-notes', { method: 'POST', body: {
+    client_ref: 'cheque-refund-1', original_sale_ref: saleRef,
+    lines: [{ sale_line_id: saleLine.id, qty: 1 }], refund_mode: 'cheque', stock_return_mode: 'original_lot',
+    cheque: { instrument_number: '008899', instrument_date: '2026-01-02', bank_name: 'Refund Bank' },
+  } });
+  assert.equal(legacyChangedCheque.status, 409);
   const voucherLine = f.sqlite.prepare("SELECT vl.credit_paise FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id WHERE v.type = 'credit_note' AND v.ref = ? AND vl.account_code = '2040'").get('cheque-refund-1');
   assert.equal(voucherLine.credit_paise, note.total_paise);
 });
@@ -374,6 +445,85 @@ test('credit-note retries are idempotent and do not consume another number', asy
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM credit_notes').get().n, 1);
   assert.equal(f.sqlite.prepare("SELECT last_no FROM invoice_series WHERE series = 'CN'").get().last_no, 1);
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM vouchers WHERE type = 'credit_note'").get().n, 1);
+});
+
+test('legacy credit-note retries compare saved header, lines, and voucher before returning duplicate', async t => {
+  const f = fixture(t);
+  const saleLines = await serviceSale(f, [40], 'legacy-credit-note-sale');
+  const body = returnBody(saleLines[0].id, 'legacy-credit-note-ref', 'legacy-credit-note-sale');
+  const first = await f.call('/credit-notes', { method: 'POST', body });
+  assert.equal(first.status, 201);
+  const created = await first.json();
+  f.sqlite.prepare('UPDATE credit_notes SET request_fingerprint = NULL WHERE client_ref = ?').run(body.client_ref);
+
+  const retry = await f.call('/credit-notes', { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), { ok: true, duplicate: true, credit_note_no: created.credit_note_no });
+  const changed = await f.call('/credit-notes', {
+    method: 'POST', body: { ...body, refund_mode: 'bank' },
+  });
+  assert.equal(changed.status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM credit_notes WHERE client_ref = ?').get(body.client_ref).n, 1);
+});
+
+test('credit-note retries are payload-bound and cross-company references stay isolated', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'credit-note-owner';
+  const ownerLines = await serviceSale(f, [40], 'credit-note-owner-sale');
+  const ownerBody = returnBody(ownerLines[0].id, 'shared-credit-note-ref', 'credit-note-owner-sale');
+  const created = await f.call('/credit-notes', { method: 'POST', body: ownerBody });
+  assert.equal(created.status, 201);
+  const createdBody = await created.json();
+
+  const retry = await f.call('/credit-notes', { method: 'POST', body: ownerBody });
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), {
+    ok: true, duplicate: true, credit_note_no: createdBody.credit_note_no,
+  });
+  const changedPayload = await f.call('/credit-notes', {
+    method: 'POST', body: { ...ownerBody, refund_mode: 'bank' },
+  });
+  assert.equal(changedPayload.status, 409);
+  const changedLines = await f.call('/credit-notes', {
+    method: 'POST', body: { ...ownerBody, lines: [{ ...ownerBody.lines[0], qty: ownerBody.lines[0].qty + 1 }] },
+  });
+  assert.equal(changedLines.status, 409);
+
+  f.env.COMPANY_ID = 'credit-note-other';
+  assert.equal((await f.call('/admin/sales/credit-note-owner-sale')).status, 404);
+  const otherLines = await serviceSale(f, [40], 'credit-note-other-sale');
+  const crossCompanyRef = await f.call('/credit-notes', {
+    method: 'POST',
+    body: returnBody(otherLines[0].id, ownerBody.client_ref, 'credit-note-other-sale'),
+  });
+  assert.equal(crossCompanyRef.status, 409);
+  const otherCreated = await f.call('/credit-notes', {
+    method: 'POST',
+    body: returnBody(otherLines[0].id, 'credit-note-other-ref', 'credit-note-other-sale'),
+  });
+  assert.equal(otherCreated.status, 201);
+  const otherCreatedBody = await otherCreated.json();
+
+  const notes = f.sqlite.prepare(`SELECT company_id, sale_ref, note_no FROM credit_notes
+    WHERE client_ref IN (?, ?) ORDER BY company_id`).all(ownerBody.client_ref, 'credit-note-other-ref');
+  assert.deepEqual(notes.map(row => ({ ...row })), [
+    { company_id: 'credit-note-other', sale_ref: 'credit-note-other-sale', note_no: otherCreatedBody.credit_note_no },
+    { company_id: 'credit-note-owner', sale_ref: 'credit-note-owner-sale', note_no: createdBody.credit_note_no },
+  ]);
+  const vouchers = f.sqlite.prepare(`SELECT company_id, ref FROM vouchers
+    WHERE type = 'credit_note' AND ref IN (?, ?) ORDER BY company_id`).all(ownerBody.client_ref, 'credit-note-other-ref');
+  assert.deepEqual(vouchers.map(row => ({ ...row })), [
+    { company_id: 'credit-note-other', ref: 'credit-note-other-ref' },
+    { company_id: 'credit-note-owner', ref: ownerBody.client_ref },
+  ]);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM credit_notes').get().n, 2);
+  assert.match(f.sqlite.prepare('SELECT request_fingerprint FROM credit_notes WHERE company_id = ? AND client_ref = ?')
+    .get('credit-note-owner', ownerBody.client_ref).request_fingerprint, /^[0-9a-f]{64}$/);
+  const report = await (await f.call('/reports/gstr1')).json();
+  assert.equal(JSON.stringify(report).includes('credit-note-owner-sale'), false);
+  assert.equal(JSON.stringify(report).includes('credit-note-owner'), false);
+  assert.match(createdBody.credit_note_no, /^CN\//);
+  assert.match(otherCreatedBody.credit_note_no, /^CN\//);
 });
 
 test('partial credit notes conserve invoice total, round-off, and FIFO cost', async t => {
@@ -519,19 +669,20 @@ test('over-return is rejected atomically and GST adjustment requires evidence th
   assert.equal(f.sqlite.prepare('SELECT SUM(debit_paise-credit_paise) AS net FROM voucher_lines').get().net, 0);
 });
 
-async function serviceSale(f, prices = [40, 40, 40]) {
+async function serviceSale(f, prices = [40, 40, 40], saleRef = 'service-refund-sale') {
+  const companyId = f.env.COMPANY_ID ?? 'default';
   for (const [i, price] of prices.entries()) f.sqlite.prepare(`INSERT INTO products
-    (id, name, price, category, kind, tax_code, gst_rate_bps, unit)
-    VALUES (?, ?, ?, 'refunds', 'service', '9983', 0, 'NA')`).run(`svc${i}`, `Service ${i}`, price);
+    (id, company_id, name, price, category, kind, tax_code, gst_rate_bps, unit)
+    VALUES (?, ?, ?, ?, 'refunds', 'service', '9983', 0, 'NA')`).run(`${saleRef}-svc${i}`, companyId, `Service ${i}`, price);
   assert.equal((await f.call('/sales', { method: 'POST', body: {
-    client_ref: 'service-refund-sale', total: 0,
-    items: prices.map((_, i) => ({ id: `svc${i}`, qty: 1 })),
+    client_ref: saleRef, total: 0,
+    items: prices.map((_, i) => ({ id: `${saleRef}-svc${i}`, qty: 1 })),
   } })).status, 201);
-  return f.sqlite.prepare('SELECT id FROM sale_lines WHERE sale_ref = ? ORDER BY id').all('service-refund-sale');
+  return f.sqlite.prepare('SELECT id FROM sale_lines WHERE sale_ref = ? ORDER BY id').all(saleRef);
 }
 
-function returnBody(id, ref = `return-${id}`) {
-  return { client_ref: ref, original_sale_ref: 'service-refund-sale',
+function returnBody(id, ref = `return-${id}`, saleRef = 'service-refund-sale') {
+  return { client_ref: ref, original_sale_ref: saleRef,
     lines: [{ sale_line_id: id, qty: 1 }], refund_mode: 'cash', tax_adjusted: 0,
     stock_return_mode: 'original_lot' };
 }

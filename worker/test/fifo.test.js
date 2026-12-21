@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planConsume, InsufficientStock } from '../src/fifo.js';
+import { planConsume, planConsumeLots, InsufficientStock } from '../src/fifo.js';
 
 /**
  * Minimal stand-in for the D1 binding.
@@ -71,6 +71,24 @@ function fakeDb(lots) {
     },
   };
 }
+
+test('pure FIFO lot planner preserves partial-cost rounding and lot remainders', () => {
+  const lots = [
+    { id: 10, product_id: 'tea', qty_remaining_milli: 1500, cost_remaining_paise: 1001, received_at: '2026-01-01' },
+    { id: 11, product_id: 'tea', qty_remaining_milli: 1000, cost_remaining_paise: 500, received_at: '2026-01-02' },
+  ];
+  const plan = planConsumeLots({ id: 'tea', kind: 'good' }, lots, 2000);
+
+  assert.deepEqual(plan.allocations, [
+    { lotId: 10, qty: 1.5, qty_milli: 1500, costPaise: 1001 },
+    { lotId: 11, qty: 0.5, qty_milli: 500, costPaise: 250 },
+  ]);
+  assert.equal(plan.cogsPaise, 1251);
+  assert.deepEqual(plan.remainingLots.map(lot => [lot.id, lot.qty_remaining_milli, lot.cost_remaining_paise]), [
+    [10, 0, 0], [11, 500, 250],
+  ]);
+  assert.equal(lots[0].qty_remaining_milli, 1500);
+});
 
 const GOOD = { id: 'p1', kind: 'good' };
 const SERVICE = { id: 's1', kind: 'service' };

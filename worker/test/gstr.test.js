@@ -111,29 +111,32 @@ function fakeDb({ settings = {}, sales = [], saleLines = [], creditNotes = [], c
     [/SELECT cnl\.tax_code, cnl\.unit, cnl\.name/, () => hsnAgg(creditNoteLines, true)],
     [/SELECT invoice_no FROM sales/, () => sales.map(s => ({ invoice_no: s.invoice_no }))],
     [/SELECT note_no FROM credit_notes/, () => creditNotes.map(c => ({ note_no: c.note_no }))],
-    [/FROM credit_notes cn JOIN credit_note_lines cnl.*gstr1_table = 'cdnr'/s, () => joinCdnr(creditNotes, creditNoteLines)],
+    [/FROM credit_notes cn JOIN credit_note_lines cnl.*gstr1_table = 'cdnr'/s, (sql, binds) => joinCdnr(
+      creditNotes.filter(note => !sql.includes('cn.company_id = ?') || note.company_id === binds[2]),
+      creditNoteLines,
+    )],
     [/SELECT client_ref, place_of_supply, invoice_no/, () => sales.map(s => ({ client_ref: s.client_ref, place_of_supply: s.place_of_supply, invoice_no: s.invoice_no }))],
     [/SELECT sl\.sale_ref AS client_ref, sl\.tax_code/, () => saleLines.map(l => ({ client_ref: l.sale_ref, tax_code: l.tax_code, unit: l.unit }))],
     [/SELECT client_ref, place_of_supply, note_no/, () => creditNotes.map(c => ({ client_ref: c.client_ref, place_of_supply: c.place_of_supply, note_no: c.note_no }))],
     [/COALESCE\(SUM\(CASE WHEN vl\.account_code/, () => [voucherRow ?? {}]],
   ];
 
-  const run = sql => {
-    for (const [pattern, fn] of handlers) if (pattern.test(sql)) return fn(sql);
+  const run = (sql, binds = []) => {
+    for (const [pattern, fn] of handlers) if (pattern.test(sql)) return fn(sql, binds);
     throw new Error(`unhandled SQL in fake: ${sql.slice(0, 80)}`);
   };
 
   return {
     prepare(sql) {
       return {
-        bind(...binds) { return this; },
-        async all() { return { results: run(sql) }; },
+        bind(...binds) { this.binds = binds; return this; },
+        async all() { return { results: run(sql, this.binds) }; },
         async first() {
           if (/FROM sqlite_master/.test(sql)) {
             // bind() captured the table name; re-derive from the canned list.
             return tables.includes('credit_notes') ? { 1: 1 } : null;
           }
-          const rows = run(sql);
+          const rows = run(sql, this.binds);
           return rows[0] ?? null;
         },
       };
@@ -301,7 +304,7 @@ test('cdnr is empty when the refund schema does not yet exist', async () => {
   assert.deepEqual(await cdnrRows(db, REGULAR, '042026'), []);
 });
 
-test('cdnr carries a registered-buyer credit note once the schema exists', async () => {
+test('cdnr carries the exact saved registered tax-adjusted credit-note payload', async () => {
   const db = fakeDb({
     settings: REGULAR,
     tables: ['sales', 'sale_lines', 'credit_notes', 'credit_note_lines'],
@@ -310,14 +313,65 @@ test('cdnr carries a registered-buyer credit note once the schema exists', async
       note_date: '2026-04-15', original_invoice_no: 'A/25-26/0009', original_invoice_date: '2026-03-01',
       total_paise: 11800, tax_adjusted: 1, gstr1_table: 'cdnr',
     }],
-    creditNoteLines: [{ note_ref: 'c1', gst_rate_bps: 1800, taxable_paise: 10000, igst_paise: 1800, cgst_paise: 0, sgst_paise: 0, id: 1 }],
+    creditNoteLines: [{
+      note_ref: 'c1', gst_rate_bps: 875, taxable_paise: 10001,
+      igst_paise: 777, cgst_paise: 123, sgst_paise: 124, cess_paise: 56, id: 1,
+    }],
   });
   const rows = await cdnrRows(db, REGULAR, '042026');
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].ctin, '27AAAAA0000A1Z5');
-  assert.equal(rows[0].nt[0].ntty, 'C');
-  assert.equal(rows[0].nt[0].nt_dt, '15-04-2026', 'portal dates are dd-mm-yyyy');
-  assert.equal(rows[0].nt[0].itms[0].itm_det.iamt, 18);
+  assert.deepEqual(rows, [{
+    ctin: '27AAAAA0000A1Z5',
+    nt: [{
+      ctin: '27AAAAA0000A1Z5',
+      nt_num: 'CN/26-27/0001',
+      nt_dt: '15-04-2026',
+      ntty: 'C',
+      p_gst: 'N',
+      rsn: '01',
+      inum: 'A/25-26/0009',
+      idt: '01-03-2026',
+      val: 118,
+      itms: [{
+        num: 1,
+        itm_det: { rt: 8.75, txval: 100.01, iamt: 7.77, camt: 1.23, samt: 1.24, csamt: 0.56 },
+      }],
+    }],
+  }]);
+});
+
+test('cdnr filters registered credit notes by the bound company', async () => {
+  const db = fakeDb({
+    settings: REGULAR,
+    tables: ['sales', 'sale_lines', 'credit_notes', 'credit_note_lines'],
+    creditNotes: ['company-a', 'company-b'].map((company_id, index) => ({
+      company_id,
+      client_ref: `c${index + 1}`,
+      customer_gstin: '27AAAAA0000A1Z5',
+      note_no: `CN/26-27/000${index + 1}`,
+      note_date: '2026-04-15',
+      original_invoice_no: 'A/25-26/0009',
+      original_invoice_date: '2026-03-01',
+      total_paise: 11800 + index * 100,
+      tax_adjusted: 1,
+      gstr1_table: 'cdnr',
+    })),
+    creditNoteLines: ['c1', 'c2'].map(note_ref => ({
+      note_ref,
+      gst_rate_bps: 875,
+      taxable_paise: 10001,
+      igst_paise: 777,
+      cgst_paise: 123,
+      sgst_paise: 124,
+      id: 1,
+    })),
+  });
+
+  const companyA = await cdnrRows(db, REGULAR, '042026', 'company-a');
+  const companyB = await cdnrRows(db, REGULAR, '042026', 'company-b');
+  assert.deepEqual(companyA.map(row => row.nt.map(note => note.nt_num)), [['CN/26-27/0001']]);
+  assert.deepEqual(companyB.map(row => row.nt.map(note => note.nt_num)), [['CN/26-27/0002']]);
+  assert.equal(companyA[0].nt[0].val, 118);
+  assert.equal(companyB[0].nt[0].val, 119);
 });
 
 // --- validation / preflight --------------------------------------------------

@@ -303,7 +303,12 @@ export default {
         route('/reports/order-items', 'GET', 'reports.view', () => reportOrders(url, env, 'items')) ??
         route('/reports/fixed-asset-register', 'GET', 'reports.view', () => reportResponse(url, env, reportFixedAssetRegister)) ??
         route('/reports/integrity/stock', 'GET', 'reports.view', () => reportResponse(url, env, reportStockIntegrity)) ??
-        route('/credit-notes', 'POST', 'sales.refund', () => recordCreditNoteAtomic(request, env)) ??
+        route('/credit-notes', 'POST', 'sales.refund', async () => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_credit_notes' }, 409);
+          }
+          return recordCreditNoteAtomic(request, env);
+        }) ??
         routeId('/admin/sales/:ref', 'GET', 'sales.refund', p => getSale(p.ref, url, env, true)) ??
         route('/reports/gstr1', 'GET', 'reports.gstr', () => reportGstr(url, env, gstr1)) ??
         route('/reports/gstr3b', 'GET', 'reports.gstr', () => reportGstr(url, env, gstr3b)) ??
@@ -378,8 +383,14 @@ export default {
         route('/delivery-challans', 'POST', 'admin.all', () => recordDeliveryChallan(request, env, auth)) ??
         routeId('/delivery-challans/:id', 'GET', 'admin.all', p => getDeliveryChallan(p.id, env)) ??
         route('/journal-accounts', 'GET', 'admin.all', () => listJournalAccounts(env)) ??
+        route('/offline/journal-counter', 'GET', 'admin.all', () => listOfflineJournalCounter(url, env)) ??
         route('/journal-entries', 'GET', 'admin.all', () => listManualJournalEntries(url, env)) ??
-        route('/journal-entries', 'POST', 'admin.all', () => recordManualJournalEntry(request, env, auth)) ??
+        route('/journal-entries', 'POST', 'admin.all', async () => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_journals' }, 409);
+          }
+          return recordManualJournalEntry(request, env, auth);
+        }) ??
         route('/cheques', 'GET', 'admin.all', () => listCheques(url, env)) ??
         routeId('/cheques/:id/clear', 'POST', 'admin.all', p => clearCheque(p.id, request, env, auth)) ??
         route('/bank-accounts', 'GET', 'admin.all', () => listBankAccounts(env)) ??
@@ -395,9 +406,19 @@ export default {
         route('/expense-categories', 'GET', 'admin.all', () => listExpenseCategories(env)) ??
         route('/expense-categories', 'POST', 'admin.all', () => createExpenseCategory(request, env)) ??
         routeId('/expense-categories/:id/transactions', 'GET', 'admin.all', p => listExpenseTransactions(p.id, url, env)) ??
-        routeId('/expense-categories/:id/transactions', 'POST', 'admin.all', p => recordExpenseTransaction(p.id, request, env)) ??
+        routeId('/expense-categories/:id/transactions', 'POST', 'admin.all', async p => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_expense' }, 409);
+          }
+          return recordExpenseTransaction(p.id, request, env);
+        }) ??
         route('/other-income', 'GET', 'admin.all', () => listOtherIncome(url, env)) ??
-        route('/other-income', 'POST', 'admin.all', () => recordOtherIncome(request, env)) ??
+        route('/other-income', 'POST', 'admin.all', async () => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_other_income' }, 409);
+          }
+          return recordOtherIncome(request, env);
+        }) ??
         route('/orders', 'GET', 'admin.all', () => listBusinessOrders(url, env)) ??
         route('/orders', 'POST', 'admin.all', () => createBusinessOrder(request, env, auth)) ??
         routeId('/orders/:id/cancel', 'POST', 'admin.all', p => cancelBusinessOrder(p.id, request, env, auth)) ??
@@ -413,8 +434,18 @@ export default {
         route('/parties/import', 'POST', 'admin.all', () => importParties(request, env)) ??
         routeId('/parties/:id', 'PATCH', 'admin.all', p => updateParty(p.id, request, env)) ??
         routeId('/parties/:id/ledger', 'GET', 'admin.all', p => partyLedger(p.id, url, env)) ??
-        routeId('/parties/:id/receipts', 'POST', 'admin.all', p => recordPartyReceipt(p.id, request, env)) ??
-        routeId('/parties/:id/payments', 'POST', 'admin.all', p => recordPartyPayment(p.id, request, env)) ??
+        routeId('/parties/:id/receipts', 'POST', 'admin.all', async p => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_party_receipts' }, 409);
+          }
+          return recordPartyReceipt(p.id, request, env);
+        }) ??
+        routeId('/parties/:id/payments', 'POST', 'admin.all', async p => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_party_payments' }, 409);
+          }
+          return recordPartyPayment(p.id, request, env);
+        }) ??
         routeId('/parties/:id/tcs', 'POST', 'admin.all', p => recordSalesTcs(p.id, request, env)) ??
         route('/service-engagement-types', 'GET', 'inventory.read', () => listEngagementTypes(env)) ??
         routeId('/service-engagement-types/:code/approve', 'POST', 'admin.all', p => approveEngagementType(p.code, request, env)) ??
@@ -423,13 +454,28 @@ export default {
         route('/service-revenue/accrual', 'POST', 'admin.all', () => recordServiceRevenueAccrual(request, env)) ??
         route('/service-milestone-invoices', 'POST', 'admin.all', () => recordServiceMilestoneInvoice(request, env)) ??
         route('/service-invoices', 'POST', 'sales.create', () => recordServiceInvoice(request, env)) ??
-        route('/service-receipts', 'POST', 'sales.create', () => recordServiceReceipt(request, env)) ??
+        route('/service-receipts', 'POST', 'sales.create', async () => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_service_receipts' }, 409);
+          }
+          return recordServiceReceipt(request, env);
+        }) ??
         routeId('/service-receipts/:ref/26as-reconcile', 'POST', 'admin.all', p => reconcileTdsReceipt(p.ref, request, env)) ??
         routeId('/items/:id/image', 'POST', 'inventory.write', p => uploadItemImage(p.id, request, env)) ??
         routeId('/items/:id/opening-stock', 'POST', 'inventory.write', p => addOpeningStock(p.id, request, env)) ??
         route('/stock-adjustments', 'GET', 'inventory.read', () => listStockAdjustments(url, env)) ??
-        route('/stock-adjustments/reconcile', 'POST', 'inventory.write', () => reconcileStock(request, env)) ??
-        route('/stock-adjustments', 'POST', 'inventory.write', () => recordStockAdjustment(request, env)) ??
+        route('/stock-adjustments/reconcile', 'POST', 'inventory.write', async () => {
+          if (!url.searchParams.has('preview') && await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_stock_adjustments' }, 409);
+          }
+          return reconcileStock(request, env);
+        }) ??
+        route('/stock-adjustments', 'POST', 'inventory.write', async () => {
+          if (await hasLocalPrimaryWriterHistory(env)) {
+            return json({ error: 'local_primary_writer_owns_stock_adjustments' }, 409);
+          }
+          return recordStockAdjustment(request, env);
+        }) ??
         route('/stock/import', 'POST', 'inventory.write', () => importStock(request, env)) ??
         routeId('/images/items/:id', 'GET', 'inventory.read', p => env.IMAGES
           ? getImage(env, `items/${p.id}`, cors)
@@ -2184,9 +2230,31 @@ async function listOfflineInvoiceCounter(url, env) {
   const row = await env.DB.prepare(
     'SELECT last_no FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?'
   ).bind(companyId, series, financialYear).first();
+  const paymentInSeries = settings.payment_in_series ?? TENANT_DEFAULT_SETTINGS.payment_in_series;
+  if (!/^[A-Za-z0-9/-]{1,5}$/.test(paymentInSeries)) {
+    return json({ error: 'payment_in_series is invalid' }, 409);
+  }
+  const paymentInRow = await env.DB.prepare(
+    'SELECT last_no FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?'
+  ).bind(companyId, paymentInSeries, financialYear).first();
+  const creditNoteSeries = settings.credit_note_series ?? TENANT_DEFAULT_SETTINGS.credit_note_series;
+  if (!/^[A-Za-z0-9/-]{1,5}$/.test(creditNoteSeries) || creditNoteSeries.length + 11 > 16) {
+    return json({ error: 'credit_note_series is invalid for offline numbering' }, 409);
+  }
+  const creditNoteRow = await env.DB.prepare(
+    'SELECT last_no FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?'
+  ).bind(companyId, creditNoteSeries, financialYear).first();
   const lastNumber = row == null ? 0 : Number(row.last_no);
   if (!Number.isSafeInteger(lastNumber) || lastNumber < 0 || lastNumber >= Number.MAX_SAFE_INTEGER) {
     return json({ error: 'invoice counter is outside the supported range' }, 409);
+  }
+  const paymentInLastNumber = paymentInRow == null ? 0 : Number(paymentInRow.last_no);
+  if (!Number.isSafeInteger(paymentInLastNumber) || paymentInLastNumber < 0 || paymentInLastNumber >= Number.MAX_SAFE_INTEGER) {
+    return json({ error: 'Payment-In counter is outside the supported range' }, 409);
+  }
+  const creditNoteLastNumber = creditNoteRow == null ? 0 : Number(creditNoteRow.last_no);
+  if (!Number.isSafeInteger(creditNoteLastNumber) || creditNoteLastNumber < 0 || creditNoteLastNumber >= Number.MAX_SAFE_INTEGER) {
+    return json({ error: 'Credit-note counter is outside the supported range' }, 409);
   }
 
   return json({
@@ -2195,6 +2263,10 @@ async function listOfflineInvoiceCounter(url, env) {
     fy_start: settings.fy_start ?? '04-01',
     series,
     next_number: lastNumber + 1,
+    payment_in_series: paymentInSeries,
+    payment_in_next_number: paymentInLastNumber + 1,
+    credit_note_series: creditNoteSeries,
+    credit_note_next_number: creditNoteLastNumber + 1,
     // This endpoint is admin-only. Carry the seller identity/print subset in
     // the existing bootstrap response so Room can render offline invoices;
     // these fields remain withheld from the extractable till token.
@@ -2212,6 +2284,37 @@ async function listOfflineInvoiceCounter(url, env) {
       bill_footer: settings.bill_footer ?? '',
       bill_footer_enabled: settings.bill_footer_enabled !== '0',
     },
+  });
+}
+
+/** Return the authenticated company's next manual journal number for local bootstrap. */
+async function listOfflineJournalCounter(url, env) {
+  const businessDate = url.searchParams.get('business_date') ?? istDateKey(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
+    return json({ error: 'business_date must use YYYY-MM-DD format' }, 400);
+  }
+  const issuedDate = new Date(`${businessDate}T00:00:00.000Z`);
+  if (!Number.isFinite(issuedDate.getTime()) || issuedDate.toISOString().slice(0, 10) !== businessDate) {
+    return json({ error: 'business_date is invalid' }, 400);
+  }
+  const settings = await loadSettings(env);
+  const financialYear = fyLabel(issuedDate, settings.fy_start ?? '04-01');
+  const row = await env.DB.prepare(
+    'SELECT last_number FROM manual_journal_sequences WHERE company_id = ? AND financial_year = ?'
+  ).bind(companyIdFor(env), financialYear).first();
+  const locked = await env.DB.prepare(
+    'SELECT 1 AS locked FROM financial_year_locks WHERE company_id = ? AND fy = ?'
+  ).bind(companyIdFor(env), financialYear).first();
+  const lastNumber = row == null ? 0 : Number(row.last_number);
+  if (!Number.isSafeInteger(lastNumber) || lastNumber < 0 || lastNumber >= Number.MAX_SAFE_INTEGER) {
+    return json({ error: 'journal counter is outside the supported range' }, 409);
+  }
+  return json({
+    business_date: businessDate,
+    financial_year: financialYear,
+    fy_start: settings.fy_start ?? '04-01',
+    next_number: lastNumber + 1,
+    is_locked: Boolean(locked),
   });
 }
 
@@ -7361,8 +7464,8 @@ async function releaseServiceWip(wipRef, request, env) {
   ).bind(invoice_ref, companyId).first();
   if (!invoice) return json({ error: 'service invoice does not exist' }, 404);
   const posted = await env.DB.prepare(
-    "SELECT id FROM vouchers WHERE type = 'service_invoice' AND ref = ?"
-  ).bind(invoice_ref).first();
+    "SELECT id FROM vouchers WHERE company_id = ? AND type = 'service_invoice' AND ref = ?"
+  ).bind(companyId, invoice_ref).first();
   if (!posted) return json({ error: 'service invoice is not posted' }, 409);
 
   let voucher;
@@ -8194,12 +8297,72 @@ async function recordServiceInvoice(request, env) {
  *
  * Tax basis is INCLUSIVE by default (tax back-calculated from the gross) or
  * EXCLUSIVE (tax added on top). GST is split by place of supply. A Receipt
- * Voucher number (series RV) is allocated. Idempotent on client_ref.
+ * Voucher number (series RV) is allocated. Retries are idempotent only when their
+ * payload fingerprint matches.
  *
  * GATE: the accounting framework must be confirmed. Advances do not depend on an
  * APPROVED engagement type (no revenue is recognised here), but the entity must
  * have chosen its framework before any service money posts.
  */
+async function serviceReceiptRequestFingerprint(input) {
+  const canonical = JSON.stringify({
+    source: input.source,
+    receipt_date: input.receipt_date,
+    receipt_mode: input.receipt_mode,
+    advance_tax_basis: input.advance_tax_basis,
+    received_paise: input.received_paise,
+    gst_rate_bps: input.gst_rate_bps,
+    place_of_supply: input.place_of_supply,
+    engagement_type_code: input.engagement_type_code ?? null,
+    client_name: input.client_name,
+    client_gstin: input.client_gstin ?? null,
+    narration: input.narration,
+    actor_id: input.actor_id ?? null,
+    business_date: input.business_date ?? null,
+    cheque: input.cheque ? {
+      instrument_number: input.cheque.instrumentNumber,
+      instrument_date: input.cheque.instrumentDate,
+      bank_name: input.cheque.bankName,
+    } : null,
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+
+async function legacyServiceReceiptRequestMatches(env, existing, input) {
+  if (existing.source !== input.source || existing.receipt_date !== input.receiptDate ||
+      existing.receipt_mode !== input.receiptMode || existing.advance_tax_basis !== input.advanceTaxBasis ||
+      existing.gst_rate_bps !== input.gstRateBps ||
+      existing.engagement_type_code !== input.engagementTypeCode ||
+      existing.client_name !== input.clientName || existing.client_gstin !== input.clientGstin ||
+      existing.place_of_supply !== input.buyerState || existing.taxable_paise !== input.taxablePaise ||
+      existing.cgst_paise !== input.cgstPaise || existing.sgst_paise !== input.sgstPaise ||
+      existing.igst_paise !== input.igstPaise || existing.received_paise !== input.receivedPaise ||
+      existing.gross_settled_paise !== input.receivedPaise || existing.narration !== input.narration ||
+      existing.actor_id !== input.actorId || existing.business_date !== input.businessDate) return false;
+
+  const instruments = await env.DB.prepare(
+    `SELECT id, instrument_number_enc, instrument_last4, bank_name, instrument_date
+       FROM cheque_instruments
+      WHERE company_id = ? AND source_type = 'service_receipt' AND source_ref = ? AND direction = 'received'`
+  ).bind(input.companyId, existing.client_ref).all();
+  if (!input.cheque) return instruments.results.length === 0;
+  const instrument = instruments.results[0];
+  if (instruments.results.length !== 1 || !instrument.instrument_number_enc) return false;
+  try {
+    const savedNumber = await decryptField(instrument.instrument_number_enc, env, {
+      companyId: String(input.companyId), table: 'cheque_instruments',
+      field: 'instrument_number_enc', recordId: String(instrument.id),
+    });
+    return savedNumber === input.cheque.instrumentNumber &&
+      instrument.instrument_last4 === input.cheque.instrumentLast4 &&
+      instrument.instrument_date === input.cheque.instrumentDate &&
+      instrument.bank_name === input.cheque.bankName;
+  } catch {
+    return false;
+  }
+}
+
 async function recordServiceReceipt(request, env) {
   let body;
   try {
@@ -8241,17 +8404,45 @@ async function recordServiceReceipt(request, env) {
 
   const companyId = companyIdFor(env);
 
+  const issued = refundDate(receipt_date);
+  if (!issued) return json({ error: 'receipt_date must be a valid date' }, 400);
+  const receiptDate = dbDate(issued);
+  const settings = await getSettingsForTransaction(env, companyId);
+  let split;
+  try {
+    split = advanceTaxSplit(received_paise, gst_rate_bps, advance_tax_basis);
+  } catch (err) {
+    return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
+  }
+  const receivedActual = split.total_paise;
+  const sellerState = normalizeStateCode(settings.state_code) ?? '';
+  const buyerState = normalizeStateCode(place_of_supply) ?? sellerState;
+  const taxSplit = splitByPlace(split.tax_paise, sellerState, buyerState);
+  const fingerprint = await serviceReceiptRequestFingerprint({
+    client_ref, received_paise, gst_rate_bps, receipt_mode, advance_tax_basis,
+    place_of_supply: buyerState, engagement_type_code, client_name, client_gstin,
+    receipt_date: receiptDate, source, actor_id, business_date, narration, cheque,
+  });
+
   // Idempotent retry.
   const existing = await env.DB
-    .prepare('SELECT receipt_no, company_id FROM service_receipts WHERE client_ref = ?')
+    .prepare('SELECT * FROM service_receipts WHERE client_ref = ?')
     .bind(client_ref).first();
   if (existing) {
     if (existing.company_id !== companyId)
       return json({ error: 'client_ref belongs to another company' }, 409);
+    const exact = existing.request_fingerprint === fingerprint ||
+      (existing.request_fingerprint == null && await legacyServiceReceiptRequestMatches(env, existing, {
+        companyId, source, receiptDate, receiptMode: receipt_mode, advanceTaxBasis: advance_tax_basis,
+        gstRateBps: gst_rate_bps, engagementTypeCode: engagement_type_code,
+        clientName: client_name, clientGstin: client_gstin, buyerState,
+        taxablePaise: split.taxable_paise, cgstPaise: taxSplit.cgst, sgstPaise: taxSplit.sgst,
+        igstPaise: taxSplit.igst, receivedPaise: receivedActual, narration, actorId: actor_id,
+        businessDate: business_date, cheque,
+      }));
+    if (!exact) return json({ error: 'client_ref was already used for a different service receipt' }, 409);
     return json({ ok: true, duplicate: true, receipt_no: existing.receipt_no }, 200);
   }
-
-  const settings = await getSettingsForTransaction(env, companyIdFor(env));
 
   // GATE: the entity's accounting framework must be confirmed (CA item 1).
   if (settings.accounting_framework_confirmed !== '1') {
@@ -8264,16 +8455,7 @@ async function recordServiceReceipt(request, env) {
   // supply. For INCLUSIVE the received amount is the gross; for EXCLUSIVE the
   // received amount is taxable and tax is added, so the money actually in is
   // taxable + tax.
-  let split;
-  try {
-    split = advanceTaxSplit(received_paise, gst_rate_bps, advance_tax_basis);
-  } catch (err) {
-    return serviceInvalidToResponse(err) ?? json({ error: 'internal error' }, 500);
-  }
-  const receivedActual = split.total_paise;      // INCLUSIVE: == received_paise
-  const sellerState = normalizeStateCode(settings.state_code) ?? '';
-  const buyerState = normalizeStateCode(place_of_supply) ?? sellerState;
-  const taxSplit = splitByPlace(split.tax_paise, sellerState, buyerState);
+  // INCLUSIVE: receivedActual equals received_paise; EXCLUSIVE adds GST.
 
   let voucher;
   try {
@@ -8289,9 +8471,6 @@ async function recordServiceReceipt(request, env) {
     throw error;
   }
 
-  const issued = refundDate(receipt_date);
-  if (!issued) return json({ error: 'receipt_date must be a valid date' }, 400);
-  const receiptDate = dbDate(issued);
   const series = settings.receipt_voucher_series ?? 'RV';
   if (!/^[A-Za-z0-9/-]{1,6}$/.test(series) || series.length + 11 > 16)
     return json({ error: 'receipt_voucher_series would produce a number longer than 16 characters' }, 500);
@@ -8311,14 +8490,14 @@ async function recordServiceReceipt(request, env) {
          receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
          client_name, client_gstin, place_of_supply, taxable_paise, cgst_paise,
          sgst_paise, igst_paise, received_paise, gross_settled_paise,
-         narration, actor_id, business_date)
-       VALUES (?, ?, ?, ${receiptNo}, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         narration, actor_id, business_date, request_fingerprint)
+       VALUES (?, ?, ?, ${receiptNo}, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       client_ref, companyId, source, series, fy, companyId, series, fy, receiptDate,
       receipt_mode, advance_tax_basis, gst_rate_bps, engagement_type_code,
-       client_name, client_gstin, buyerState, split.taxable_paise, taxSplit.cgst,
+      client_name, client_gstin, buyerState, split.taxable_paise, taxSplit.cgst,
        taxSplit.sgst, taxSplit.igst, receivedActual, receivedActual,
-       narration, actor_id, business_date,
+       narration, actor_id, business_date, fingerprint,
     ),
   ];
   if (cheque) {
@@ -8340,11 +8519,21 @@ async function recordServiceReceipt(request, env) {
   } catch (error) {
     if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? '')) {
       const dup = await env.DB
-        .prepare('SELECT receipt_no, company_id FROM service_receipts WHERE client_ref = ?')
+        .prepare('SELECT * FROM service_receipts WHERE client_ref = ?')
         .bind(client_ref).first();
-      if (dup?.company_id === companyId)
+      if (dup?.company_id !== companyId)
+        return json({ error: 'receipt numbering conflict; retry' }, 409);
+      if (dup.request_fingerprint === fingerprint)
         return json({ ok: true, duplicate: true, receipt_no: dup.receipt_no }, 200);
-      return json({ error: 'receipt numbering conflict; retry' }, 409);
+      if (dup.request_fingerprint == null && await legacyServiceReceiptRequestMatches(env, dup, {
+        companyId, source, receiptDate, receiptMode: receipt_mode, advanceTaxBasis: advance_tax_basis,
+        gstRateBps: gst_rate_bps, engagementTypeCode: engagement_type_code,
+        clientName: client_name, clientGstin: client_gstin, buyerState,
+        taxablePaise: split.taxable_paise, cgstPaise: taxSplit.cgst, sgstPaise: taxSplit.sgst,
+        igstPaise: taxSplit.igst, receivedPaise: receivedActual, narration, actorId: actor_id,
+        businessDate: business_date, cheque,
+      })) return json({ ok: true, duplicate: true, receipt_no: dup.receipt_no }, 200);
+      return json({ error: 'client_ref was already used for a different service receipt' }, 409);
     }
     throw error;
   }
@@ -8465,8 +8654,8 @@ async function recordTdsReceipt(body, env) {
   if (!invoice) return json({ error: 'service invoice does not exist' }, 404);
 
   const posted = await env.DB.prepare(
-    `SELECT id FROM vouchers WHERE type = 'service_invoice' AND ref = ?`
-  ).bind(invoice_ref).first();
+    `SELECT id FROM vouchers WHERE company_id = ? AND type = 'service_invoice' AND ref = ?`
+  ).bind(companyId, invoice_ref).first();
   if (!posted) return json({ error: 'service invoice is not posted' }, 409);
 
   const invoiceDate = refundDate(invoice.invoice_date);
@@ -10990,6 +11179,88 @@ function saleLineSnapshotStatements(db, saleRef, line, companyId = 'default') {
  * document rows and voucher all execute in the same transaction. A stale read
  * therefore aborts the whole note instead of committing a partial refund.
  */
+async function creditNoteRequestFingerprint(input) {
+  const canonical = JSON.stringify({
+    original_sale_ref: input.original_sale_ref,
+    lines: [...input.lines]
+      .map(line => ({ sale_line_id: line.sale_line_id, qty: line.qty }))
+      .sort((a, b) => a.sale_line_id - b.sale_line_id),
+    refund_mode: input.refund_mode,
+    stock_return_mode: input.stock_return_mode,
+    tax_adjusted: input.tax_adjusted,
+    reason: input.reason,
+    narration: input.narration ?? '',
+    note_date: input.note_date,
+    actor_id: input.actor_id ?? null,
+    business_date: input.business_date ?? null,
+    source: input.source,
+    tax_incidence_not_passed: input.tax_incidence_not_passed === true,
+    recipient_itc_status: input.recipient_itc_status ?? 'unknown',
+    annual_return_not_filed: input.annual_return_not_filed === true,
+    annual_return_filed_on: input.annual_return_filed_on ?? null,
+    cheque: input.cheque ? {
+      instrument_number: input.cheque.instrumentNumber,
+      instrument_date: input.cheque.instrumentDate,
+      bank_name: input.cheque.bankName,
+    } : null,
+  });
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical));
+  return [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+
+async function legacyCreditNoteRequestMatches(env, existing, input) {
+  const db = env.DB;
+  if (existing.sale_ref !== input.originalSaleRef || existing.refund_mode !== input.refundMode ||
+      existing.reason !== input.reason || existing.note_date !== input.noteDateDb ||
+      existing.source !== input.source || existing.stock_return_mode !== input.stockReturnMode ||
+      existing.tax_adjusted !== input.taxAdjusted ||
+      String(existing.actor_id ?? '') !== String(input.actorId ?? '') ||
+      existing.business_date !== input.businessDate ||
+      existing.tax_incidence_not_passed !== (input.taxIncidenceNotPassed ? 1 : 0) ||
+      existing.recipient_itc_status !== input.recipientItcStatus ||
+      existing.annual_return_not_filed !== (input.annualReturnNotFiled ? 1 : 0) ||
+      (input.annualReturnFiledOn !== null && existing.annual_return_filed_on !== input.annualReturnFiledOn)) {
+    return false;
+  }
+  const storedLines = await db.prepare(
+    `SELECT sale_line_id, qty FROM credit_note_lines
+      WHERE company_id = ? AND note_ref = ? ORDER BY sale_line_id`
+  ).bind(input.companyId, input.clientRef).all();
+  const requestedLines = [...input.lines]
+    .map(line => ({ sale_line_id: line.sale_line_id, qty: line.qty }))
+    .sort((a, b) => a.sale_line_id - b.sale_line_id);
+  if (JSON.stringify(storedLines.results) !== JSON.stringify(requestedLines)) return false;
+  const voucher = await db.prepare(
+    `SELECT narration FROM vouchers WHERE company_id = ? AND type = 'credit_note' AND ref = ?`
+  ).bind(input.companyId, input.clientRef).first();
+  if (!voucher) return false;
+  const sale = await db.prepare(
+    'SELECT invoice_no FROM sales WHERE client_ref = ? AND company_id = ?'
+  ).bind(input.originalSaleRef, input.companyId).first();
+  const expectedNarration = input.narration || `Credit note against ${sale?.invoice_no ?? input.originalSaleRef}`;
+  if (voucher.narration !== expectedNarration) return false;
+  const instruments = await db.prepare(
+    `SELECT id, instrument_number_enc, instrument_last4, bank_name, instrument_date FROM cheque_instruments
+      WHERE company_id = ? AND source_type = 'credit_note' AND source_ref = ? AND direction = 'issued'`
+  ).bind(input.companyId, input.clientRef).all();
+  if (!input.cheque) return instruments.results.length === 0;
+  const instrument = instruments.results[0];
+  if (instruments.results.length !== 1 || !instrument.instrument_number_enc) return false;
+  let savedNumber;
+  try {
+    savedNumber = await decryptField(instrument.instrument_number_enc, env, {
+      companyId: String(input.companyId), table: 'cheque_instruments',
+      field: 'instrument_number_enc', recordId: String(instrument.id),
+    });
+  } catch {
+    return false;
+  }
+  return savedNumber === input.cheque.instrumentNumber &&
+    instrument.instrument_last4 === input.cheque.instrumentNumber.slice(-4) &&
+    instrument.bank_name === input.cheque.bankName &&
+    instrument.instrument_date === input.cheque.instrumentDate;
+}
+
 async function recordCreditNoteAtomic(request, env) {
   let body;
   try {
@@ -11047,18 +11318,61 @@ async function recordCreditNoteAtomic(request, env) {
     seenLineIds.add(line.sale_line_id);
   }
 
+  const issuedDate = refundDate(note_date ?? business_date);
+  if (!issuedDate) return json({ error: 'note_date must be a valid date' }, 400);
+  const noteDateDb = dbDate(issuedDate);
+  const effectiveBusinessDate = business_date ?? istDateKey(issuedDate);
+  const requestFingerprint = await creditNoteRequestFingerprint({
+    original_sale_ref,
+    lines,
+    refund_mode,
+    stock_return_mode: stock_return_mode ?? null,
+    tax_adjusted,
+    reason,
+    narration,
+    note_date: istDateKey(issuedDate),
+    actor_id: actor_id ?? null,
+    business_date: effectiveBusinessDate,
+    source,
+    tax_incidence_not_passed: body?.tax_incidence_not_passed === true,
+    recipient_itc_status: body?.recipient_itc_status ?? 'unknown',
+    annual_return_not_filed: body?.annual_return_not_filed === true,
+    annual_return_filed_on: body?.annual_return_filed_on ?? null,
+    cheque,
+  });
+
   // Return the original result before planning. A lost response can be
   // retried after the counters are exhausted; idempotency must not turn that
   // safe retry into an over-return conflict.
   const existingNote = await env.DB.prepare(
-    'SELECT note_no, company_id FROM credit_notes WHERE client_ref = ?'
+    `SELECT note_no, company_id, request_fingerprint, sale_ref, refund_mode, reason,
+            note_date, source, stock_return_mode, tax_adjusted, actor_id, business_date,
+            tax_incidence_not_passed, recipient_itc_status, annual_return_not_filed,
+            annual_return_filed_on
+       FROM credit_notes WHERE client_ref = ?`
   ).bind(client_ref).first();
   if (existingNote && existingNote.company_id !== companyId)
     return json({ error: 'client_ref belongs to another company' }, 409);
-  if (existingNote) return json({ ok: true, duplicate: true, credit_note_no: existingNote.note_no }, 200);
-
-  const issuedDate = refundDate(note_date ?? business_date);
-  if (!issuedDate) return json({ error: 'note_date must be a valid date' }, 400);
+  if (existingNote) {
+    if (existingNote.request_fingerprint === requestFingerprint)
+      return json({ ok: true, duplicate: true, credit_note_no: existingNote.note_no }, 200);
+    if (existingNote.request_fingerprint !== null)
+      return json({ error: 'client_ref was already used for a different credit note' }, 409);
+    const legacyMatches = await legacyCreditNoteRequestMatches(env, existingNote, {
+      companyId, clientRef: client_ref, originalSaleRef: original_sale_ref, lines,
+      refundMode: refund_mode, reason, noteDateDb, source, actorId: actor_id ?? null,
+      businessDate: effectiveBusinessDate, stockReturnMode: stock_return_mode ?? 'original_lot',
+      taxAdjusted: tax_adjusted, taxIncidenceNotPassed: body?.tax_incidence_not_passed === true,
+      recipientItcStatus: body?.recipient_itc_status ?? 'unknown',
+      annualReturnNotFiled: body?.annual_return_not_filed === true,
+      annualReturnFiledOn: body?.annual_return_filed_on ?? null,
+      narration,
+      cheque,
+    });
+    if (legacyMatches)
+      return json({ ok: true, duplicate: true, credit_note_no: existingNote.note_no }, 200);
+    return json({ error: 'client_ref was already used for a different credit note' }, 409);
+  }
 
   const settings = await getSettingsForTransaction(env, companyIdFor(env));
   const effectiveStockMode = stock_return_mode ?? settings.stock_return_mode ?? 'original_lot';
@@ -11257,9 +11571,8 @@ async function recordCreditNoteAtomic(request, env) {
     throw error;
   }
 
-  const noteDateDb = dbDate(issuedDate);
   const originalInvoiceDate = sale.sold_at;
-  const businessDate = business_date ?? istDateKey(issuedDate);
+  const businessDate = effectiveBusinessDate;
   const noteNo = `(SELECT ? || '/' || ? || '/' || printf('%04d', last_no)
     FROM invoice_series WHERE company_id = ? AND series = ? AND fy = ?)`;
   const statements = [
@@ -11283,8 +11596,9 @@ async function recordCreditNoteAtomic(request, env) {
          customer_registered, taxable_paise, cgst_paise, sgst_paise, igst_paise,
          round_off_paise, total_paise, cogs_reversed_paise, stock_return_mode,
          tax_adjusted, gstr1_table, refund_mode, actor_id, business_date,
-         tax_incidence_not_passed, recipient_itc_status, annual_return_not_filed, annual_return_filed_on)
-      VALUES (?, ?, ?, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         tax_incidence_not_passed, recipient_itc_status, annual_return_not_filed, annual_return_filed_on,
+         request_fingerprint)
+      VALUES (?, ?, ?, ${noteNo}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       client_ref, companyId, source, series, fy, companyId, series, fy, noteDateDb, original_sale_ref,
       sale.invoice_no ?? null, originalInvoiceDate, reason, registration,
@@ -11294,7 +11608,7 @@ async function recordCreditNoteAtomic(request, env) {
       cogsReversedPaise, effectiveStockMode, tax_adjusted, gstr1Table, refund_mode,
       actor_id ?? null, businessDate, tax_adjusted === 1 ? 1 : 0,
       tax_adjusted === 1 ? recipientItcStatus : 'unknown',
-      tax_adjusted === 1 && annualReturnNotFiled ? 1 : 0, annualReturnFiledOn,
+      tax_adjusted === 1 && annualReturnNotFiled ? 1 : 0, annualReturnFiledOn, requestFingerprint,
     ),
     ...plannedLines.map(line => env.DB.prepare(`
       INSERT INTO credit_note_lines
@@ -11404,9 +11718,28 @@ async function recordCreditNoteAtomic(request, env) {
   } catch (error) {
     if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error.message ?? '')) {
       const existing = await env.DB.prepare(
-        'SELECT note_no FROM credit_notes WHERE client_ref = ? AND company_id = ?'
-      ).bind(client_ref, companyId).first();
-      if (existing) return json({ ok: true, duplicate: true, credit_note_no: existing.note_no }, 200);
+        `SELECT note_no, company_id, request_fingerprint, sale_ref, refund_mode, reason,
+                note_date, source, stock_return_mode, tax_adjusted, actor_id, business_date,
+                tax_incidence_not_passed, recipient_itc_status, annual_return_not_filed,
+                annual_return_filed_on
+           FROM credit_notes WHERE client_ref = ?`
+      ).bind(client_ref).first();
+      if (existing?.company_id === companyId) {
+        const sameRequest = existing.request_fingerprint === requestFingerprint ||
+          (existing.request_fingerprint === null && await legacyCreditNoteRequestMatches(env, existing, {
+            companyId, clientRef: client_ref, originalSaleRef: original_sale_ref, lines,
+            refundMode: refund_mode, reason, noteDateDb, source, actorId: actor_id ?? null,
+            businessDate: effectiveBusinessDate, stockReturnMode: stock_return_mode ?? 'original_lot',
+            taxAdjusted: tax_adjusted, taxIncidenceNotPassed: body?.tax_incidence_not_passed === true,
+            recipientItcStatus: body?.recipient_itc_status ?? 'unknown',
+            annualReturnNotFiled: body?.annual_return_not_filed === true,
+            annualReturnFiledOn: body?.annual_return_filed_on ?? null, narration, cheque,
+          }));
+        if (sameRequest)
+          return json({ ok: true, duplicate: true, credit_note_no: existing.note_no }, 200);
+        return json({ error: 'client_ref was already used for a different credit note' }, 409);
+      }
+      if (existing) return json({ error: 'client_ref belongs to another company' }, 409);
       console.error('credit note rolled back on a constraint other than client_ref', client_ref, error);
       return json({ error: 'credit note not recorded' }, 500);
     }

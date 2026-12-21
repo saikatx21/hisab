@@ -27,6 +27,7 @@ const migrations = [
   '0016_service_wip.sql',
   '0017_service_over_time.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0098_company_scoped_voucher_ref.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'default') {
@@ -209,6 +210,53 @@ test('WIP release reverses exact cost against a posted service invoice', async t
   assert.equal(by['1210'].credit_paise, 6500);
   assert.equal(f.sqlite.prepare("SELECT status FROM service_wip_entries WHERE client_ref='wip-1'").get().status, 'RELEASED');
   assert.equal(f.sqlite.prepare('SELECT billed FROM timesheets WHERE id = ?').get(id).billed, 1);
+  assert.equal((await trialBalance(f.env.DB)).net, 0);
+});
+
+test('service invoice posts when another company already has the same voucher reference', async t => {
+  const f = fixture(t);
+  await confirmFramework(f); await approve(f);
+
+  f.sqlite.prepare(
+    "INSERT INTO vouchers (company_id, type, ref, narration) VALUES (?, 'service_invoice', ?, ?)"
+  ).run('other-company', 'shared-service-ref', 'Other company service invoice');
+  const otherVoucherId = f.sqlite.prepare(
+    "SELECT id FROM vouchers WHERE company_id = 'other-company' AND type = 'service_invoice' AND ref = ?"
+  ).get('shared-service-ref').id;
+  f.sqlite.prepare(
+    "INSERT INTO voucher_lines (voucher_id, account_code, debit_paise, credit_paise) VALUES (?, '1000', 1, 0), (?, '4000', 0, 1)"
+  ).run(otherVoucherId, otherVoucherId);
+
+  const response = await f.call('/service-invoices', {
+    method: 'POST',
+    body: {
+      client_ref: 'shared-service-ref', engagement_type_code: 'DEV_NO_RIGHT_TO_PAY',
+      place_of_supply: '19', invoice_date: '2026-06-01',
+      lines: [{ product_id: 'consult', qty: 1, rate_paise: 100000 }],
+    },
+  });
+  const text = await response.text();
+  assert.equal(response.status, 201, text);
+  const createdInvoice = f.sqlite.prepare(
+    'SELECT company_id, invoice_no, total_paise FROM service_invoices WHERE client_ref = ?'
+  ).get('shared-service-ref');
+  assert.equal(createdInvoice.company_id, 'default');
+  assert.ok(createdInvoice.invoice_no);
+  assert.equal(createdInvoice.total_paise, JSON.parse(text).total_paise);
+
+  const vouchers = f.sqlite.prepare(
+    "SELECT id, company_id FROM vouchers WHERE type = 'service_invoice' AND ref = ? ORDER BY company_id"
+  ).all('shared-service-ref');
+  assert.deepEqual(vouchers.map(row => row.company_id), ['default', 'other-company']);
+  const postedVoucherId = vouchers.find(row => row.company_id === 'default').id;
+  const postedLines = f.sqlite.prepare(
+    'SELECT account_code, debit_paise, credit_paise FROM voucher_lines WHERE voucher_id = ?'
+  ).all(postedVoucherId);
+  assert.ok(postedLines.some(line => line.account_code === '1100' && line.debit_paise > 0));
+  assert.ok(postedLines.some(line => line.account_code === '4100' && line.credit_paise === 100000));
+  assert.equal(f.sqlite.prepare(
+    'SELECT COUNT(*) AS n FROM voucher_lines WHERE voucher_id = ?'
+  ).get(otherVoucherId).n, 2);
   assert.equal((await trialBalance(f.env.DB)).net, 0);
 });
 

@@ -36,11 +36,16 @@ const migrations = [
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0057_cheque_accounts.sql', '0058_cheque_instruments.sql', '0063_service_receipt_cheque_mode.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+const serviceReceiptFenceMigration = readFileSync(
+  new URL('../migrations/0100_local_primary_writer_service_receipt_fence.sql', import.meta.url), 'utf8',
+);
 
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec('CREATE TABLE offline_sync_device_events (company_id TEXT NOT NULL, after_json TEXT NOT NULL)');
+  sqlite.exec(serviceReceiptFenceMigration);
   t.after(() => sqlite.close());
   function statement(sql, params = []) {
     return {
@@ -188,6 +193,159 @@ test('a retried client_ref posts once (idempotent)', async t => {
   assert.equal(JSON.parse(txt).duplicate, true);
   const n = f.sqlite.prepare("SELECT COUNT(*) AS n FROM vouchers WHERE type='service_receipt'").get().n;
   assert.equal(n, 1);
+});
+
+test('legacy receipts compare their persisted payload and cheque retries do not store the number in the fingerprint', async t => {
+  const f = fixture(t);
+  await confirmFramework(f);
+  const cheque = { instrument_number: '992244', instrument_date: '2026-05-15', bank_name: 'Advance Bank' };
+  const first = await receipt(f, { receipt_mode: 'cheque', cheque });
+  assert.equal(first.status, 201, await first.text());
+  const stored = f.sqlite.prepare('SELECT request_fingerprint FROM service_receipts WHERE client_ref = ?').get('rv-1');
+  assert.match(stored.request_fingerprint, /^[a-f0-9]{64}$/);
+  assert.equal(stored.request_fingerprint.includes(cheque.instrument_number), false);
+  const exact = await receipt(f, { receipt_mode: 'cheque', cheque });
+  assert.equal(exact.status, 200, await exact.text());
+  const changedNumber = await receipt(f, {
+    receipt_mode: 'cheque',
+    cheque: { ...cheque, instrument_number: '882244' },
+  });
+  assert.equal(changedNumber.status, 409, await changedNumber.text());
+
+  f.sqlite.prepare('UPDATE service_receipts SET request_fingerprint = NULL WHERE client_ref = ?').run('rv-1');
+  const legacyExact = await receipt(f, { receipt_mode: 'cheque', cheque });
+  assert.equal(legacyExact.status, 200, await legacyExact.text());
+  const legacyChanged = await receipt(f, { receipt_mode: 'cheque', cheque: { ...cheque, bank_name: 'Other Bank' } });
+  assert.equal(legacyChanged.status, 409, await legacyChanged.text());
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM vouchers WHERE type = 'service_receipt'").get().n, 1);
+});
+
+test('distinct company receipt refs remain isolated and retries preserve the first payload', async t => {
+  const f = fixture(t);
+  const companyA = 'default';
+  const companyB = 'receipt-company-b';
+  await confirmFramework(f);
+
+  const firstA = await receipt(f, { client_ref: 'receipt-a', received_paise: 118000 });
+  assert.equal(firstA.status, 201, await firstA.text());
+  f.env.COMPANY_ID = companyB;
+  await confirmFramework(f);
+  const series = await f.call('/settings', { method: 'PUT', body: { receipt_voucher_series: 'RB' } });
+  assert.equal(series.status, 200, await series.text());
+  const firstB = await receipt(f, {
+    client_ref: 'receipt-b', received_paise: 236000, receipt_mode: 'cash',
+  });
+  assert.equal(firstB.status, 201, await firstB.text());
+
+  f.env.COMPANY_ID = companyA;
+  const retryA = await receipt(f, { client_ref: 'receipt-a', received_paise: 118000 });
+  const retryAText = await retryA.text();
+  assert.equal(retryA.status, 200, retryAText);
+  assert.equal(JSON.parse(retryAText).duplicate, true);
+  const changedA = await receipt(f, { client_ref: 'receipt-a', received_paise: 59000 });
+  const changedAText = await changedA.text();
+  assert.equal(changedA.status, 409, changedAText, 'a changed same-company retry conflicts');
+
+  f.env.COMPANY_ID = companyB;
+  const retryB = await receipt(f, {
+    client_ref: 'receipt-b', received_paise: 236000, receipt_mode: 'cash',
+  });
+  const retryBText = await retryB.text();
+  assert.equal(retryB.status, 200, retryBText);
+  assert.equal(JSON.parse(retryBText).duplicate, true);
+  const changedB = await receipt(f, {
+    client_ref: 'receipt-b', received_paise: 59000, receipt_mode: 'cash',
+  });
+  const changedBText = await changedB.text();
+  assert.equal(changedB.status, 409, changedBText, 'a changed same-company retry conflicts');
+
+  const saved = f.sqlite.prepare(`
+    SELECT r.client_ref, r.company_id, r.received_paise,
+           v.company_id AS voucher_company_id, v.ref AS voucher_ref
+      FROM service_receipts r JOIN vouchers v
+        ON v.company_id = r.company_id AND v.type = 'service_receipt' AND v.ref = r.client_ref
+     WHERE r.client_ref IN ('receipt-a', 'receipt-b') ORDER BY r.client_ref
+  `).all();
+  assert.deepEqual(saved.map(row => ({
+    client_ref: row.client_ref,
+    company_id: row.company_id,
+    received_paise: row.received_paise,
+    voucher_company_id: row.voucher_company_id,
+    voucher_ref: row.voucher_ref,
+  })), [
+    { client_ref: 'receipt-a', company_id: companyA, received_paise: 118000, voucher_company_id: companyA, voucher_ref: 'receipt-a' },
+    { client_ref: 'receipt-b', company_id: companyB, received_paise: 236000, voucher_company_id: companyB, voucher_ref: 'receipt-b' },
+  ]);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM vouchers WHERE type = 'service_receipt'").get().n, 2);
+});
+
+test('a cross-company client_ref collision returns 409 without creating or revealing a receipt', async t => {
+  const f = fixture(t);
+  const companyA = 'default';
+  const companyB = 'receipt-company-b';
+  await confirmFramework(f);
+
+  const firstA = await receipt(f, { client_ref: 'shared-receipt-ref' });
+  const firstAText = await firstA.text();
+  assert.equal(firstA.status, 201, firstAText);
+  const receiptNoA = JSON.parse(firstAText).receipt_no;
+  assert.ok(receiptNoA);
+
+  f.env.COMPANY_ID = companyB;
+  await confirmFramework(f);
+  const collision = await receipt(f, { client_ref: 'shared-receipt-ref', received_paise: 236000 });
+  const collisionText = await collision.text();
+  assert.equal(collision.status, 409, collisionText);
+  assert.ok(!collisionText.includes(receiptNoA), 'company A receipt number must not be disclosed');
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM service_receipts').get().n, 1);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM vouchers WHERE type = 'service_receipt'").get().n, 1);
+
+  const saved = f.sqlite.prepare(`
+    SELECT r.company_id AS receipt_company_id, r.received_paise,
+           v.company_id AS voucher_company_id, v.ref AS voucher_ref
+      FROM service_receipts r
+      JOIN vouchers v ON v.company_id = r.company_id
+                     AND v.type = 'service_receipt' AND v.ref = r.client_ref
+     WHERE r.client_ref = 'shared-receipt-ref'
+  `).get();
+  assert.deepEqual({ ...saved }, {
+    receipt_company_id: companyA,
+    received_paise: 118000,
+    voucher_company_id: companyA,
+    voucher_ref: 'shared-receipt-ref',
+  });
+});
+
+test('a local primary writer owns advance and TDS service receipt routes and direct inserts per company', async t => {
+  const f = fixture(t);
+  await confirmFramework(f);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events VALUES (?, ?)')
+    .run('default', JSON.stringify({ is_primary_writer: true, status: 'active' }));
+
+  for (const body of [
+    { client_ref: 'blocked-advance', received_paise: 118000, gst_rate_bps: 1800, receipt_date: '2026-05-15' },
+    { is_advance: false, client_ref: 'blocked-tds-receipt' },
+  ]) {
+    const response = await f.call('/service-receipts', { method: 'POST', body });
+    const text = await response.text();
+    assert.equal(response.status, 409, text);
+    assert.equal(JSON.parse(text).error, 'local_primary_writer_owns_service_receipts');
+  }
+  assert.throws(
+    () => f.sqlite.prepare(`
+      INSERT INTO service_receipts (client_ref, company_id, receipt_no, receipt_mode)
+      VALUES ('blocked-sql', 'default', 'RV/26-27/9999', 'bank')
+    `).run(),
+    /local_primary_writer_owns_service_receipts/,
+  );
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM service_receipts').get().n, 0);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM vouchers WHERE type = 'service_receipt'").get().n, 0);
+
+  f.env.COMPANY_ID = 'company-without-writer';
+  await confirmFramework(f);
+  const allowed = await receipt(f, { client_ref: 'allowed-other-company' });
+  assert.equal(allowed.status, 201, await allowed.text());
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM service_receipts').get().n, 1);
 });
 
 test('the receipt number uses the RV series', async t => {

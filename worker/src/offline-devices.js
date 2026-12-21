@@ -8,7 +8,7 @@ function adminSession(auth) {
   return auth?.authType === 'session' && Number.isSafeInteger(auth.userId) && auth.userId > 0;
 }
 
-/** A writer assignment permanently fences legacy sale numbering for this company. */
+/** A writer assignment permanently fences legacy sale, journal, Expense, and Other Income posting for this company. */
 export async function hasLocalPrimaryWriterHistory(env) {
   try {
     return Boolean(await env.DB.prepare(

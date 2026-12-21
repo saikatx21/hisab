@@ -49,13 +49,17 @@ test('offline invoice counter returns next number for the requested IST business
   const f = fixture(t);
   f.sqlite.exec(`
     INSERT INTO invoice_series (company_id, series, fy, last_no)
-      VALUES ('company-a', 'A', '26-27', 7), ('company-b', 'A', '26-27', 99);
+      VALUES ('company-a', 'A', '26-27', 7), ('company-a', 'RCV', '26-27', 3),
+        ('company-a', 'CN', '26-27', 11), ('company-b', 'A', '26-27', 99),
+        ('company-b', 'CN', '26-27', 99);
   `);
 
   const response = await f.call('/offline/invoice-counter?business_date=2027-03-31');
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     business_date: '2027-03-31', financial_year: '26-27', fy_start: '04-01', series: 'A', next_number: 8,
+    payment_in_series: 'RCV', payment_in_next_number: 4,
+    credit_note_series: 'CN', credit_note_next_number: 12,
     bill_settings: defaultBillSettings,
   });
 
@@ -63,6 +67,8 @@ test('offline invoice counter returns next number for the requested IST business
   assert.equal(nextYear.status, 200);
   assert.deepEqual(await nextYear.json(), {
     business_date: '2027-04-01', financial_year: '27-28', fy_start: '04-01', series: 'A', next_number: 1,
+    payment_in_series: 'RCV', payment_in_next_number: 1,
+    credit_note_series: 'CN', credit_note_next_number: 1,
     bill_settings: defaultBillSettings,
   });
 });
@@ -87,8 +93,26 @@ test('offline invoice counter returns the configured fiscal-year start', async t
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
     business_date: '2027-07-01', financial_year: '27-28', fy_start: '07-01', series: 'A', next_number: 1,
+    payment_in_series: 'RCV', payment_in_next_number: 1,
+    credit_note_series: 'CN', credit_note_next_number: 1,
     bill_settings: defaultBillSettings,
   });
+});
+
+test('offline invoice counter returns configured company credit-note series and counter', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare('INSERT INTO settings (company_id, key, value) VALUES (?, ?, ?)')
+    .run('company-a', 'credit_note_series', 'CRN');
+  f.sqlite.prepare('INSERT INTO invoice_series (company_id, series, fy, last_no) VALUES (?, ?, ?, ?)')
+    .run('company-a', 'CRN', '26-27', 9);
+  f.sqlite.prepare('INSERT INTO invoice_series (company_id, series, fy, last_no) VALUES (?, ?, ?, ?)')
+    .run('company-b', 'CRN', '26-27', 99);
+
+  const response = await f.call('/offline/invoice-counter?business_date=2027-03-31');
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.credit_note_series, 'CRN');
+  assert.equal(body.credit_note_next_number, 10);
 });
 
 test('offline invoice counter supplies the authenticated company bill identity and print settings', async t => {

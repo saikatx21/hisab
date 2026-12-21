@@ -16,11 +16,16 @@ const migrations = [
   '0064_business_orders.sql', '0074_sales_document_kinds.sql',
   '0075_manual_journal_entries.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+const localJournalFenceMigration = readFileSync(
+  new URL('../migrations/0091_local_primary_writer_journals_fence.sql', import.meta.url), 'utf8',
+);
 
 function fixture(t, companyId = 'company-a') {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
   for (const sql of migrations) sqlite.exec(sql);
+  sqlite.exec('CREATE TABLE offline_sync_device_events (company_id TEXT NOT NULL, after_json TEXT NOT NULL)');
+  sqlite.exec(localJournalFenceMigration);
   t.after(() => sqlite.close());
   function statement(sql, params = []) {
     return {
@@ -120,6 +125,8 @@ test('manual journal refuses a locked financial year without consuming a number 
   assert.equal((await response.json()).error, 'financial year is locked');
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM vouchers').get().count, 0);
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM manual_journal_sequences').get().count, 0);
+  const counter = await f.call('/offline/journal-counter?business_date=2026-12-14');
+  assert.equal((await counter.json()).is_locked, true);
 });
 
 test('manual journal register and accounts stay company-scoped', async t => {
@@ -131,4 +138,33 @@ test('manual journal register and accounts stay company-scoped', async t => {
   const accounts = await (await f.call('/journal-accounts')).json();
   assert.ok(accounts.some(account => account.code === '5200'));
   assert.ok(!accounts.some(account => account.code === '1010' || account.code === '1100'));
+});
+
+test('offline journal counter is company-scoped and advances with posted journals', async t => {
+  const f = fixture(t);
+  const before = await f.call('/offline/journal-counter?business_date=2026-12-14');
+  assert.deepEqual(await before.json(), {
+    business_date: '2026-12-14', financial_year: '26-27', fy_start: '04-01', next_number: 1, is_locked: false,
+  });
+  assert.equal((await f.call('/journal-entries', { method: 'POST', body: entry() })).status, 201);
+  const after = await f.call('/offline/journal-counter?business_date=2026-12-14');
+  assert.equal((await after.json()).next_number, 2);
+  const other = await f.callAs('company-b')('/offline/journal-counter?business_date=2026-12-14');
+  assert.equal((await other.json()).next_number, 1);
+  assert.equal((await f.call('/offline/journal-counter?business_date=2026-02-30')).status, 400);
+});
+
+test('primary local writer permanently fences legacy manual journal numbering', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare('INSERT INTO offline_sync_device_events (company_id, after_json) VALUES (?, ?)')
+    .run('company-a', JSON.stringify({ is_primary_writer: true }));
+  const response = await f.call('/journal-entries', { method: 'POST', body: entry('blocked-journal') });
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: 'local_primary_writer_owns_journals' });
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM manual_journal_entries').get().count, 0);
+  assert.throws(() => f.sqlite.prepare(`
+    INSERT INTO manual_journal_entries
+      (id, company_id, client_ref, financial_year, serial_number, entry_number, entry_date, narration, request_fingerprint)
+    VALUES ('j1', 'company-a', 'blocked-journal', '26-27', 1, 'JV/26-27/000001', '2026-12-14', 'Blocked', '{}')
+  `).run(), /local_primary_writer_owns_journals/);
 });
