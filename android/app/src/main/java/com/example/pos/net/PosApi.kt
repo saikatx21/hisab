@@ -96,7 +96,43 @@ object PosApi {
     private val http = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .authenticator { _, response ->
+            val authorization = response.request.header("Authorization") ?: return@authenticator null
+            val sentToken = authorization.takeIf { it.startsWith("Bearer ", ignoreCase = true) }
+                ?.substringAfter(' ')
+                ?.trim()
+            val activeToken = sessionToken
+            when (SessionAuthPolicy.unauthorizedRetryAction(
+                sentToken,
+                activeToken,
+                responseCount(response),
+            )) {
+                SessionAuthPolicy.UnauthorizedRetryAction.STOP -> null
+                SessionAuthPolicy.UnauthorizedRetryAction.RETRY_WITH_CURRENT_TOKEN ->
+                    activeToken?.let { currentToken ->
+                        response.request.newBuilder()
+                            .header("Authorization", "Bearer $currentToken")
+                            .build()
+                    }
+                SessionAuthPolicy.UnauthorizedRetryAction.REFRESH_SESSION ->
+                    refreshAfterUnauthorized(sentToken!!)?.let { refreshedToken ->
+                        response.request.newBuilder()
+                            .header("Authorization", "Bearer $refreshedToken")
+                            .build()
+                    }
+            }
+        }
         .build()
+
+    private fun responseCount(response: Response): Int {
+        var count = 1
+        var previous = response.priorResponse
+        while (previous != null) {
+            count += 1
+            previous = previous.priorResponse
+        }
+        return count
+    }
 
     private val JSON = "application/json".toMediaType()
 
@@ -126,6 +162,15 @@ object PosApi {
     @Volatile private var session: com.example.pos.auth.SessionAuthPolicy.Session? = null
     @Volatile private var persistenceContext: Context? = null
     private val sessionRefreshOperationLock = Any()
+
+    /** Retry a stale-token 401 after any foreground refresh has completed. */
+    private fun refreshAfterUnauthorized(failedToken: String): String? =
+        synchronized(sessionRefreshOperationLock) {
+            val currentToken = sessionToken ?: return@synchronized null
+            if (currentToken != failedToken) return@synchronized currentToken
+            if (!refreshSessionAfterDeviceUnlock()) return@synchronized null
+            sessionToken?.takeIf { it != failedToken }
+        }
 
     /**
      * The last sign-in / two-factor error text the server returned, so the UI can

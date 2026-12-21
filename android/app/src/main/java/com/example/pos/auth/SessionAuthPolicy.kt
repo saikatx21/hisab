@@ -16,6 +16,28 @@ package com.example.pos.auth
  */
 object SessionAuthPolicy {
 
+    enum class UnauthorizedRetryAction {
+        STOP,
+        RETRY_WITH_CURRENT_TOKEN,
+        REFRESH_SESSION,
+    }
+
+    /** Decide whether one HTTP 401 may be retried with this user's current session. */
+    fun unauthorizedRetryAction(
+        requestToken: String?,
+        currentToken: String?,
+        responseCount: Int,
+    ): UnauthorizedRetryAction {
+        if (responseCount != 1 || requestToken.isNullOrBlank() || currentToken.isNullOrBlank()) {
+            return UnauthorizedRetryAction.STOP
+        }
+        return if (requestToken == currentToken) {
+            UnauthorizedRetryAction.REFRESH_SESSION
+        } else {
+            UnauthorizedRetryAction.RETRY_WITH_CURRENT_TOKEN
+        }
+    }
+
     enum class LoginFactor { EMAIL, TOTP }
 
     /** A 2FA challenge returned by /auth/login: no session yet. */

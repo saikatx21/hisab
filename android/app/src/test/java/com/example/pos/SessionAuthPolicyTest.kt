@@ -9,6 +9,31 @@ import org.junit.Test
 
 class SessionAuthPolicyTest {
 
+    @Test fun unauthorizedSessionRetryUsesNewerCurrentTokenWithoutRefreshingAgain() {
+        assertEquals(
+            SessionAuthPolicy.UnauthorizedRetryAction.RETRY_WITH_CURRENT_TOKEN,
+            SessionAuthPolicy.unauthorizedRetryAction("old-session", "new-session", responseCount = 1),
+        )
+    }
+
+    @Test fun unauthorizedCurrentSessionRequestsOneRefreshBeforeRetry() {
+        assertEquals(
+            SessionAuthPolicy.UnauthorizedRetryAction.REFRESH_SESSION,
+            SessionAuthPolicy.unauthorizedRetryAction("session", "session", responseCount = 1),
+        )
+    }
+
+    @Test fun unauthorizedRetryStopsAfterOneRetryOrWithoutASession() {
+        assertEquals(
+            SessionAuthPolicy.UnauthorizedRetryAction.STOP,
+            SessionAuthPolicy.unauthorizedRetryAction("session", "session", responseCount = 2),
+        )
+        assertEquals(
+            SessionAuthPolicy.UnauthorizedRetryAction.STOP,
+            SessionAuthPolicy.unauthorizedRetryAction("legacy", null, responseCount = 1),
+        )
+    }
+
     @Test fun posDraftScopeSurvivesRestoreButChangesWithUserOrCompany() {
         val firstLogin = SessionAuthPolicy.Session(
             token = "token-a", userId = 7, username = "owner", role = "owner",
