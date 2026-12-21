@@ -40,6 +40,8 @@ import com.example.pos.databinding.DialogUpiSettingsBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.ViewDashboardSnapshotBinding
 import com.example.pos.data.PosDb
+import com.example.pos.data.ReportSnapshotStore
+import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.CompanyBackupPdf
 import com.example.pos.data.CompanyExportBlockReason
 import com.example.pos.data.companyExportBlockReason
@@ -47,6 +49,17 @@ import com.example.pos.net.PosApi
 import com.example.pos.loan.LoanPaymentEntryPolicy
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.sync.SyncWorker
+import com.example.pos.sync.OfflineDeviceKeyStore
+import com.example.pos.ledger.LocalJournalLine
+import com.example.pos.ledger.LocalJournalVoucherDraft
+import com.example.pos.ledger.LocalManualJournalPolicy
+import com.example.pos.ledger.LocalInvoiceNumberPolicy
+import com.example.pos.ledger.LocalLedgerRepository
+import com.example.pos.ledger.LocalOtherIncomeDraft
+import com.example.pos.ledger.LocalExpenseDraft
+import com.example.pos.ledger.LocalCreditNoteLineRequest
+import com.example.pos.ledger.LocalCreditNotePostingDraft
+import com.example.pos.ledger.LocalCreditNotePostingRepository
 import com.example.pos.ui.ThemeDialog
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
@@ -3062,7 +3075,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         errorRes: Int,
         emptyTitleRes: Int,
         emptyBodyRes: Int,
-        fetch: () -> List<T>?,
+        fetch: suspend () -> List<T>?,
         addActionRes: Int? = null,
         onAddAction: (() -> Unit)? = null,
         actionRow: ((LinearLayout, T, () -> Unit) -> Unit)? = null,
@@ -4079,6 +4092,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
+        val appContext = requireContext().applicationContext
         val loading = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.journal_entry_title)
             .setMessage(R.string.report_loading_body)
@@ -4086,7 +4100,47 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .create()
         loading.show()
         viewLifecycleOwner.lifecycleScope.launch {
-            val accounts = withContext(Dispatchers.IO) { PosApi.fetchJournalAccounts() }
+            val accounts = withContext(Dispatchers.IO) {
+                val db = PosDb.get(appContext)
+                val cached = db.dao().localLedgerAccounts(companyId.orEmpty())
+                val loaded = if (cached.isNotEmpty()) cached
+                    .filterNot { LocalManualJournalPolicy.isControlAccount(it.accountCode) }
+                    .map { PosApi.JournalAccount(it.accountCode, it.name, it.type) }
+                else {
+                    val fetched = PosApi.fetchJournalAccounts().orEmpty()
+                        .filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
+                    if (fetched.isNotEmpty() && !companyId.isNullOrBlank()) {
+                        db.dao().mergeLocalLedgerAccounts(
+                            companyId,
+                            fetched.map { LocalLedgerAccountEntity(companyId, it.code, it.name, it.type) },
+                        )
+                    }
+                    fetched
+                }
+                if (!companyId.isNullOrBlank()) {
+                    val businessDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+                    val settings = db.dao().localShopSnapshot(companyId)?.settingsJson.orEmpty()
+                    val fyStart = runCatching {
+                        org.json.JSONObject(settings).optString("financial_year_start", "04-01")
+                    }.getOrDefault("04-01")
+                    val financialYear = runCatching {
+                        LocalInvoiceNumberPolicy.financialYear(businessDate, fyStart)
+                    }.getOrNull()
+                    if (financialYear != null && db.dao().localVoucherCounter(companyId, financialYear, "JV") == null) {
+                        PosApi.fetchOfflineJournalCounter(businessDate.toString())?.takeIf { it.companyId == companyId }?.let { counter ->
+                            db.dao().refreshLocalVoucherCounter(
+                                scope = companyId,
+                                financialYear = counter.financialYear,
+                                series = "JV",
+                                nextNumber = counter.nextNumber,
+                                postedType = "journal",
+                                isLocked = counter.isLocked,
+                            )
+                        }
+                    }
+                }
+                loaded
+            }
             if (!isAdded) { loading.dismiss(); return@launch }
             loading.dismiss()
             if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
@@ -4115,6 +4169,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
             }
             val narration = financeInput(form, getString(R.string.journal_entry_narration), InputType.TYPE_CLASS_TEXT)
+            form.addView(android.widget.Button(requireContext()).apply {
+                setText(R.string.journal_entry_history)
+                setOnClickListener { showLocalJournalHistory(companyId, sessionId) }
+            })
             val rowsContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             form.addView(rowsContainer)
             val rowUis = mutableListOf<JournalRowUi>()
@@ -4270,6 +4328,29 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
     }
 
+    private fun showLocalJournalHistory(companyId: String?, sessionId: String?) {
+        val scope = companyId?.takeIf(String::isNotBlank) ?: return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val entries = withContext(Dispatchers.IO) {
+                PosDb.get(appContext).dao().recentLocalLedgerVouchers(scope, "journal", 100)
+            }
+            if (!isAdded || scope != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            val labels = entries.map { entry ->
+                "${entry.date} · ${entry.narration} · ${IndianNumberPolicy.currencyFromPaise(entry.totalPaise)}"
+            }
+            val builder = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.journal_entry_history)
+                .setPositiveButton(R.string.close, null)
+            if (labels.isEmpty()) {
+                builder.setMessage(R.string.journal_entry_history_empty)
+            } else {
+                builder.setItems(labels.toTypedArray(), null)
+            }
+            builder.show()
+        }
+    }
+
     private fun submitJournalEntry(
         clientRef: String,
         entryDate: String,
@@ -4284,9 +4365,61 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             .setCancelable(false)
             .create()
         loading.show()
+        val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
-                PosApi.recordJournalEntry(clientRef, entryDate, narration, lines)
+                val scope = companyId?.takeIf(String::isNotBlank)
+                    ?: return@withContext PosApi.WriteResult.Rejected(400, "Company scope is unavailable")
+                val userId = PosApi.currentSessionUserId
+                    ?: return@withContext PosApi.WriteResult.NotSignedIn
+                val db = PosDb.get(appContext)
+                val writer = OfflineDeviceKeyStore(appContext)
+                if (!PosApi.isAdmin || !writer.isApprovedPrimaryWriter(scope, userId)) {
+                    return@withContext PosApi.WriteResult.Rejected(403, "This device is not the approved primary writer")
+                }
+                if (db.dao().localBootstrapState(scope)?.ready != true) {
+                    return@withContext PosApi.WriteResult.Rejected(409, "Complete company setup is required before local posting")
+                }
+                try {
+                    val allowedAccounts = db.dao().localLedgerAccounts(scope).map { it.accountCode }.toSet()
+                    val validated = LocalManualJournalPolicy.validate(
+                        clientRef,
+                        entryDate,
+                        narration,
+                        lines.map { LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise) },
+                        allowedAccounts,
+                    )
+                    val settingsJson = db.dao().localShopSnapshot(scope)?.settingsJson
+                        ?: return@withContext PosApi.WriteResult.Rejected(409, "Company settings are not cached for local posting")
+                    val financialYearStart = runCatching {
+                        org.json.JSONObject(settingsJson).optString("financial_year_start", "04-01")
+                    }.getOrDefault("04-01")
+                    val financialYear = LocalInvoiceNumberPolicy.financialYear(
+                        java.time.LocalDate.parse(entryDate), financialYearStart,
+                    )
+                    if (db.dao().localVoucherCounter(scope, financialYear, "JV") == null) {
+                        return@withContext PosApi.WriteResult.Rejected(409, "Journal number counter is not ready for this financial year")
+                    }
+                    LocalLedgerRepository(db).postNumberedJournal(
+                        LocalJournalVoucherDraft(
+                            scope = scope,
+                            clientRef = clientRef,
+                            type = "journal",
+                            reference = null,
+                            narration = narration,
+                            date = entryDate,
+                            postedAtMillis = System.currentTimeMillis(),
+                            actorUserId = userId,
+                        ),
+                        validated.lines,
+                        financialYear,
+                    )
+                    PosApi.WriteResult.Ok
+                } catch (error: IllegalArgumentException) {
+                    PosApi.WriteResult.Rejected(400, error.message ?: "Journal entry is invalid")
+                } catch (error: IllegalStateException) {
+                    PosApi.WriteResult.Rejected(409, error.message ?: "Journal entry could not be posted")
+                }
             }
             if (!isAdded) { loading.dismiss(); return@launch }
             loading.dismiss()
@@ -4296,11 +4429,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 PosApi.WriteResult.NotSignedIn -> Toast.makeText(requireContext(), R.string.login_signed_out, Toast.LENGTH_LONG).show()
                 PosApi.WriteResult.NetworkError -> MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.journal_entry_title)
-                    .setMessage(getString(R.string.order_save_failed) + "\n\n" + getString(R.string.journal_entry_retry_note))
-                    .setNegativeButton(R.string.close, null)
-                    .setPositiveButton(R.string.company_users_retry) { _, _ ->
-                        submitJournalEntry(clientRef, entryDate, narration, lines, companyId, sessionId)
-                    }
+                    .setMessage(getString(R.string.order_save_failed))
+                    .setPositiveButton(R.string.close, null)
                     .show()
                 is PosApi.WriteResult.Rejected -> MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.journal_entry_title)
@@ -4546,6 +4676,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
+        val userId = PosApi.currentSessionUserId
+        val appContext = requireContext().applicationContext
+        val localPrimaryWriter = companyId != null && userId != null &&
+            OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)
+        if (localPrimaryWriter) {
+            showLocalSaleReturn(companyId!!, userId!!, sessionId)
+            return
+        }
         val loading = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.sale_return_choose_invoice)
             .setMessage(R.string.report_loading_body)
@@ -4590,6 +4728,183 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 .show()
         }
     }
+
+    private data class LocalReturnLine(val index: Int, val productId: String, val name: String, val unit: String, val remainingMilli: Long)
+
+    private fun showLocalSaleReturn(companyId: String, userId: Int, sessionId: String?) {
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val db = PosDb.get(appContext)
+            val rows = withContext(Dispatchers.IO) {
+                val dao = db.dao()
+                val sales = mutableListOf<com.example.pos.data.LocalSaleDocumentEntity>()
+                dao.recentLocalSaleDocuments(companyId, 100).filter { it.totalPaise > 0 }.forEach { sale ->
+                    if (dao.localLedgerVoucher(companyId, sale.clientRef)?.type == "sale") sales += sale
+                }
+                val notes = dao.localCreditNotes(companyId, "0000-01-01", "9999-12-31")
+                sales to notes
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            val (sales, notes) = rows
+            if (sales.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_choose_invoice)
+                    .setMessage(R.string.sale_return_no_eligible_sales).setPositiveButton(R.string.close, null)
+                    .setNeutralButton(R.string.sale_return_local_history) { _, _ -> showLocalCreditNoteHistory(companyId) }
+                    .show()
+                return@launch
+            }
+            val labels = sales.map { "${displayName(it.documentNumber)} · ${it.businessDate} · ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)}" }
+            MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_choose_invoice)
+                .setItems(labels.toTypedArray()) { _, index ->
+                    val sale = sales.getOrNull(index) ?: return@setItems
+                    showLocalSaleReturnLines(companyId, userId, sessionId, sale, notes.filter { it.originalSaleClientRef == sale.clientRef })
+                }.setNegativeButton(R.string.close, null)
+                .setNeutralButton(R.string.sale_return_local_history) { _, _ -> showLocalCreditNoteHistory(companyId) }
+                .show()
+        }
+    }
+
+    private fun showLocalSaleReturnLines(
+        companyId: String,
+        userId: Int,
+        sessionId: String?,
+        sale: com.example.pos.data.LocalSaleDocumentEntity,
+        priorNotes: List<com.example.pos.data.LocalCreditNoteEntity>,
+    ) {
+        val calc = runCatching { org.json.JSONObject(sale.calculationJson).getJSONArray("lines") }.getOrNull()
+        val sourceItems = runCatching { org.json.JSONObject(sale.sourceJson).getJSONArray("items") }.getOrNull()
+        if (calc == null) {
+            MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
+                .setMessage(R.string.sale_return_invoice_unavailable).setPositiveButton(R.string.close, null).show()
+            return
+        }
+        val already = mutableMapOf<Int, Long>()
+        priorNotes.forEach { note ->
+            runCatching { org.json.JSONObject(note.calculationJson).getJSONArray("lines") }.getOrNull()?.let { lines ->
+                for (i in 0 until lines.length()) {
+                    val line = lines.getJSONObject(i)
+                    val index = line.getInt("sale_line_number")
+                    already[index] = (already[index] ?: 0L) + line.getLong("quantity_milli")
+                }
+            }
+        }
+        val returnable = (0 until calc.length()).mapNotNull { index ->
+            val line = calc.getJSONObject(index)
+            val total = line.optLong("quantity_milli", 0L)
+            val remaining = total - (already[index] ?: 0L)
+            if (remaining <= 0L) null else {
+                val productId = line.optString("product_id")
+                val item = sourceItems?.optJSONObject(index)
+                LocalReturnLine(index, productId, item?.optString("name").orEmpty(), item?.optString("unit").orEmpty(), remaining)
+            }
+        }
+        if (returnable.isEmpty()) {
+            MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
+                .setMessage(R.string.sale_return_no_eligible_sales).setPositiveButton(R.string.close, null).show()
+            return
+        }
+        val form = financeForm()
+        val selections = returnable.map { line ->
+            val check = CheckBox(requireContext()).apply {
+                val itemName = line.name.takeIf(String::isNotBlank) ?: line.productId
+                text = "${displayName(itemName)} · ${getString(R.string.sale_return_remaining)} ${formatMilli(line.remainingMilli)} ${line.unit}"
+            }
+            val input = financeInput(form, getString(R.string.sale_return_quantity), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+                .apply { isEnabled = false }
+            check.setOnCheckedChangeListener { _, checked -> input.isEnabled = checked }
+            form.addView(check)
+            Triple(line, check, input)
+        }
+        val error = financeError(form)
+        val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle("${getString(R.string.sale_return_title)} · ${displayName(sale.documentNumber)}")
+            .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
+            .setNegativeButton(R.string.close, null).setPositiveButton(R.string.order_choose_item, null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val picked = selections.filter { it.second.isChecked }.mapNotNull { (line, _, input) ->
+                    val milli = runCatching { com.example.pos.stock.StockQuantityPolicy.parseMilli(input.text?.toString().orEmpty()) }.getOrNull()
+                    if (milli == null || milli <= 0L || milli > line.remainingMilli) null else LocalCreditNoteLineRequest(line.index, milli)
+                }
+                if (picked.isEmpty() || picked.size != selections.count { it.second.isChecked }) { error.text = getString(R.string.sale_return_select_line); return@setOnClickListener }
+                dialog.dismiss()
+                MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_refund_mode)
+                    .setItems(arrayOf(getString(R.string.purchase_mode_cash), getString(R.string.sale_return_party_credit))) { _, modeIndex ->
+                        val mode = if (modeIndex == 0) "cash" else "credit"
+                        MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
+                            .setMessage(getString(R.string.sale_return_confirm, sale.documentNumber)).setNegativeButton(R.string.close, null)
+                            .setPositiveButton(R.string.order_save) { _, _ ->
+                                postLocalCreditNote(companyId, userId, sessionId, sale, picked, mode)
+                            }.show()
+                    }.setNegativeButton(R.string.close, null).show()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun postLocalCreditNote(
+        companyId: String,
+        userId: Int,
+        sessionId: String?,
+        sale: com.example.pos.data.LocalSaleDocumentEntity,
+        lines: List<LocalCreditNoteLineRequest>,
+        mode: String,
+    ) {
+        val context = requireContext().applicationContext
+        val counterUnavailable = getString(R.string.sale_return_counter_unavailable)
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (!PosApi.signedIn || !PosApi.isAdmin || PosApi.currentCompanyId != companyId ||
+                        PosApi.currentSessionUserId != userId ||
+                        !OfflineDeviceKeyStore(context).isApprovedPrimaryWriter(companyId, userId)
+                    ) throw SecurityException("This device is no longer the approved primary writer")
+                    val db = PosDb.get(context)
+                    val settings = org.json.JSONObject(db.dao().localShopSnapshot(companyId)?.settingsJson ?: "{}")
+                    val start = settings.optString("financial_year_start").takeIf(String::isNotBlank)
+                        ?: throw IllegalStateException(counterUnavailable)
+                    val series = settings.optString("credit_note_series").takeIf(String::isNotBlank)
+                        ?: throw IllegalStateException(counterUnavailable)
+                    val date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+                    val fy = LocalInvoiceNumberPolicy.financialYear(date, start)
+                    val counter = db.dao().localVoucherCounters(companyId).singleOrNull { it.financialYear == fy && it.series == series }
+                        ?: throw IllegalStateException(counterUnavailable)
+                    LocalCreditNotePostingRepository(db).post(LocalCreditNotePostingDraft(
+                        scope = companyId, clientRef = java.util.UUID.randomUUID().toString(), originalSaleClientRef = sale.clientRef,
+                        businessDate = date.toString(), financialYear = fy, series = counter.series,
+                        postedAtMillis = System.currentTimeMillis(), actorUserId = userId, refundMode = mode,
+                        narration = "Sale return ${sale.documentNumber}", lines = lines, financialYearStart = start,
+                    ))
+                }
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            result.fold(
+                { posted -> MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
+                    .setMessage(getString(R.string.sale_return_local_recorded, posted.documentNumber))
+                    .setPositiveButton(R.string.close, null)
+                    .setNeutralButton(R.string.sale_return_local_history) { _, _ -> showLocalCreditNoteHistory(companyId) }
+                    .show() },
+                { error -> MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_failed)
+                    .setMessage(error.message ?: getString(R.string.sale_return_failed)).setPositiveButton(R.string.close, null).show() },
+            )
+        }
+    }
+
+    private fun showLocalCreditNoteHistory(companyId: String) {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val notes = withContext(Dispatchers.IO) { PosDb.get(requireContext().applicationContext).dao().localCreditNotes(companyId, "0000-01-01", "9999-12-31") }
+            if (!isAdded || companyId != PosApi.currentCompanyId) return@launch
+            if (notes.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_local_history)
+                    .setMessage(R.string.sale_return_local_history_empty).setPositiveButton(R.string.close, null).show()
+                return@launch
+            }
+            val labels = notes.asReversed().map { "${it.documentNumber} · ${it.businessDate} · ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)}" }
+            MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_local_history)
+                .setItems(labels.toTypedArray(), null).setPositiveButton(R.string.close, null).show()
+        }
+    }
+
+    private fun formatMilli(value: Long): String = java.math.BigDecimal.valueOf(value, 3).stripTrailingZeros().toPlainString()
 
     private fun openSaleReturnLines(saleRef: String, companyId: String?, sessionId: String?) {
         viewLifecycleOwner.lifecycleScope.launch {
@@ -5659,11 +5974,43 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         var generation = 0L
         var hasMore = false
         var loadingOlder = false
+        var cachedFirstPageAtMillis: Long? = null
+        var remoteOffset = 0
+        var localOffset = 0
+        var showingCachedFirstPage = false
         var selectedFrom: String? = null
         var selectedTo: String? = null
         val transactions = mutableListOf<PosApi.OtherIncomeTransaction>()
         lateinit var loadTransactions: () -> Unit
         lateinit var loadOlder: () -> Unit
+
+        suspend fun localTransactions(from: String?, to: String?, offset: Int): List<PosApi.OtherIncomeTransaction> {
+            val scope = requestCompanyId?.takeIf(String::isNotBlank) ?: return emptyList()
+            return try {
+                PosDb.get(context).dao().localOtherIncomeDocuments(scope, from, to, limit = pageSize, offset = offset).map { row ->
+                    PosApi.OtherIncomeTransaction(
+                        id = row.postedAtMillis,
+                        amountPaise = row.amountPaise,
+                        mode = row.mode,
+                        date = row.date,
+                        narration = row.narration,
+                        clientRef = row.clientRef,
+                        itemName = row.itemName,
+                        categoryName = row.categoryName,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        fun mergeTransactions(remote: List<PosApi.OtherIncomeTransaction>, local: List<PosApi.OtherIncomeTransaction>) {
+            transactions.clear()
+            transactions.addAll((remote + local).distinctBy { it.clientRef }
+                .sortedWith(compareByDescending<PosApi.OtherIncomeTransaction> { it.date }.thenByDescending { it.id }))
+        }
 
         fun pickerDate(millis: Long): String = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
             timeZone = java.util.TimeZone.getTimeZone("UTC")
@@ -5712,6 +6059,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(8) })
+            cachedFirstPageAtMillis?.let { cachedAt ->
+                val capturedAt = java.text.SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+                    .format(java.util.Date(cachedAt))
+                rows.addView(TextView(context).apply {
+                    setText(getString(R.string.business_other_income_saved_snapshot, capturedAt))
+                    setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+                    textSize = 12f
+                    setPadding(dp(12), dp(4), dp(12), dp(8))
+                })
+            }
             if (selectedFrom != null || selectedTo != null) {
                 rows.addView(com.google.android.material.button.MaterialButton(context).apply {
                     setText(R.string.business_other_income_clear_date_filter)
@@ -5792,8 +6149,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
         loadTransactions = {
             loadingOlder = false
+            remoteOffset = 0
+            localOffset = 0
             transactions.clear()
             hasMore = false
+            showingCachedFirstPage = false
             val request = ++generation
             showMessage(R.string.business_other_income_loading)
             refresh.isRefreshing = true
@@ -5807,6 +6167,18 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             to = selectedTo,
                         )
                     }
+                    val cacheKey = OtherIncomeHistorySnapshotPolicy.cacheKey(selectedFrom, selectedTo)
+                    val cachedSnapshot = withContext(Dispatchers.IO) {
+                        val scope = requestCompanyId?.takeIf(String::isNotBlank)
+                        if (scope == null) null else try {
+                            PosDb.get(context).dao().reportSnapshot(scope, cacheKey)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                    val localPage = withContext(Dispatchers.IO) { localTransactions(selectedFrom, selectedTo, localOffset) }
                     if (!isAdded || !dialog.isShowing || request != generation) return@launch
                     if (!CustomerLookupPolicy.isCurrentScope(
                             requestCompanyId,
@@ -5816,12 +6188,37 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         ) || !PosApi.isAdmin
                     ) {
                         dialog.dismiss()
-                    } else if (firstPage == null) {
-                        showMessage(R.string.business_other_income_error, retry = true)
                     } else {
-                        hasMore = firstPage.size == pageSize
-                        transactions.addAll(firstPage)
-                        renderTransactions()
+                        val remoteRows = OtherIncomeHistorySnapshotPolicy.select(
+                            firstPage,
+                            cachedSnapshot?.payload,
+                            cachedSnapshot?.cachedAtMillis,
+                            System.currentTimeMillis(),
+                        )
+                        if (firstPage != null) {
+                            val scope = requestCompanyId?.takeIf(String::isNotBlank)
+                            if (scope != null) withContext(Dispatchers.IO) {
+                                try {
+                                    ReportSnapshotStore.write(context, scope, cacheKey, OtherIncomeHistorySnapshotPolicy.encode(firstPage))
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (_: Exception) {
+                                    Unit
+                                }
+                            }
+                        }
+                        if (remoteRows == null && localPage.isEmpty()) {
+                        showMessage(R.string.business_other_income_error, retry = true)
+                        } else {
+                            showingCachedFirstPage = firstPage == null
+                            cachedFirstPageAtMillis = cachedSnapshot?.cachedAtMillis.takeIf { showingCachedFirstPage }
+                            remoteOffset = if (showingCachedFirstPage) 0 else remoteRows.orEmpty().size
+                            localOffset = localPage.size
+                            hasMore = !showingCachedFirstPage &&
+                                (remoteRows.orEmpty().size == pageSize || localPage.size == pageSize)
+                            mergeTransactions(remoteRows.orEmpty(), localPage)
+                            renderTransactions()
+                        }
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -5848,28 +6245,32 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 refresh.isRefreshing = true
                 viewLifecycleOwner.lifecycleScope.launch {
                     try {
-                        val page = withContext(Dispatchers.IO) {
-                            PosApi.fetchOtherIncomeTransactions(
-                                limit = pageSize,
-                                offset = transactions.size,
-                                from = selectedFrom,
-                                to = selectedTo,
+                        val (page, localPage) = withContext(Dispatchers.IO) {
+                            val remote = PosApi.fetchOtherIncomeTransactions(
+                                limit = pageSize, offset = remoteOffset, from = selectedFrom, to = selectedTo,
                             )
+                            val local = localTransactions(selectedFrom, selectedTo, localOffset)
+                            remote to local
                         }
                         if (!isAdded || !dialog.isShowing || request != generation) return@launch
                         if (requestCompanyId != PosApi.currentCompanyId ||
                             requestSessionId != PosApi.customerLookupSessionId || !PosApi.isAdmin
                         ) {
                             dialog.dismiss()
-                        } else if (page == null) {
+                        } else if (page == null && localPage.isEmpty()) {
                             com.google.android.material.snackbar.Snackbar.make(
                                 rows,
                                 R.string.business_other_income_error,
                                 com.google.android.material.snackbar.Snackbar.LENGTH_INDEFINITE,
                             ).setAction(R.string.company_users_retry) { loadOlder() }.show()
                         } else {
-                            hasMore = page.size == pageSize
-                            transactions.addAll(page)
+                            val remoteRows = page.orEmpty()
+                            hasMore = remoteRows.size == pageSize || localPage.size == pageSize
+                            remoteOffset += remoteRows.size
+                            localOffset += localPage.size
+                            val currentRefs = transactions.mapTo(mutableSetOf()) { it.clientRef }
+                            transactions.addAll((remoteRows + localPage).filterNot { it.clientRef in currentRefs })
+                            transactions.sortWith(compareByDescending<PosApi.OtherIncomeTransaction> { it.date }.thenByDescending { it.id })
                             renderTransactions()
                         }
                     } catch (e: CancellationException) {
@@ -5994,17 +6395,60 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
                 button.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
+                    val appContext = requireContext().applicationContext
+                    val userId = PosApi.currentSessionUserId
+                    val selectedItem = itemOptions.getOrNull(itemPicker.selectedItemPosition - 1)
+                    val txnDate = date.text.toString()
+                    val txnMode = financeModeWire(mode)
+                    val txnNarration = narration.text?.toString().orEmpty()
+                    val cheque = financeChequeDetails(mode, chequeFields)
+                    val categoryName = category.text?.toString()?.trim()?.takeIf(String::isNotEmpty)
                     val result = withContext(Dispatchers.IO) {
-                        PosApi.recordOtherIncome(
-                            paise!!,
-                            date.text.toString(),
-                            financeModeWire(mode),
-                            narration.text?.toString().orEmpty(),
-                            clientRef,
-                            financeChequeDetails(mode, chequeFields),
-                            itemOptions.getOrNull(itemPicker.selectedItemPosition - 1)?.id,
-                            category.text?.toString()?.trim()?.takeIf(String::isNotEmpty),
-                        )
+                        val useLocalLedger = userId != null && requestCompanyId != null &&
+                            OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(requestCompanyId, userId)
+                        if (!useLocalLedger) {
+                            PosApi.recordOtherIncome(
+                                paise!!,
+                                txnDate,
+                                txnMode,
+                                txnNarration,
+                                clientRef,
+                                cheque,
+                                selectedItem?.id,
+                                categoryName,
+                            )
+                        } else {
+                            val scope = requireNotNull(requestCompanyId)
+                            val actor = requireNotNull(userId)
+                            val db = PosDb.get(appContext)
+                            if (db.dao().localBootstrapState(scope)?.ready != true) {
+                                PosApi.WriteResult.Rejected(409, "Complete company setup is required before local posting")
+                            } else {
+                                try {
+                                    LocalLedgerRepository(db).postOtherIncome(
+                                        LocalOtherIncomeDraft(
+                                            scope = scope,
+                                            clientRef = clientRef,
+                                            amountPaise = paise!!,
+                                            date = txnDate,
+                                            mode = txnMode,
+                                            narration = txnNarration,
+                                            actorUserId = actor,
+                                            itemId = selectedItem?.id,
+                                            itemName = selectedItem?.name,
+                                            categoryName = categoryName,
+                                            cheque = cheque,
+                                            postedAtMillis = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                    PosApi.WriteResult.Ok
+                                } catch (error: IllegalArgumentException) {
+                                    PosApi.WriteResult.Rejected(400, error.message ?: "Other income is invalid")
+                                } catch (error: IllegalStateException) {
+                                    PosApi.WriteResult.Rejected(409, error.message ?: "Other income could not be posted")
+                                }
+                            }
+                        }
                     }
                     if (!isAdded) return@launch
                     button.isEnabled = true
@@ -6033,13 +6477,38 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun showExpenseCategories() {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val appContext = requireContext().applicationContext
         showAdminReadOnlyList(
             titleRes = R.string.expense_categories_title,
             loadingRes = R.string.expense_categories_loading,
             errorRes = R.string.expense_categories_error,
             emptyTitleRes = R.string.expense_categories_empty_title,
             emptyBodyRes = R.string.expense_categories_empty_body,
-            fetch = { PosApi.fetchExpenseCategories() },
+            fetch = {
+                val scope = PosApi.customerCacheScope
+                val remote = PosApi.fetchExpenseCategories()
+                if (remote != null && scope != null && scope == PosApi.customerCacheScope) {
+                    ReportSnapshotStore.write(
+                        appContext,
+                        scope,
+                        ExpenseCategorySnapshotPolicy.CACHE_KEY,
+                        ExpenseCategorySnapshotPolicy.encode(remote),
+                    )
+                }
+                val cached = if (remote == null && scope != null) {
+                    ReportSnapshotStore.read(
+                        appContext,
+                        scope,
+                        ExpenseCategorySnapshotPolicy.CACHE_KEY,
+                    )
+                } else null
+                ExpenseCategorySnapshotPolicy.select(
+                    remote = remote,
+                    cachedPayload = cached?.payload,
+                    cachedAtMillis = cached?.cachedAtMillis,
+                    nowMillis = System.currentTimeMillis(),
+                )
+            },
         ) { parent, category ->
             val details = getString(
                 if (category.active) R.string.expense_category_active else R.string.expense_category_inactive,
@@ -6066,13 +6535,30 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private fun showExpenseCategoryTransactions(category: PosApi.ExpenseCategory) {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val appContext = requireContext().applicationContext
         showAdminReadOnlyList(
             titleRes = R.string.expense_category_transactions_title,
             loadingRes = R.string.expense_category_transactions_loading,
             errorRes = R.string.expense_category_transactions_error,
             emptyTitleRes = R.string.expense_category_transactions_empty_title,
             emptyBodyRes = R.string.expense_category_transactions_empty_body,
-            fetch = { PosApi.fetchExpenseTransactions(category.id) },
+            fetch = {
+                val companyId = PosApi.currentCompanyId
+                val userId = PosApi.currentSessionUserId
+                val localWriter = companyId != null && userId != null &&
+                    OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)
+                val local = if (localWriter) PosDb.get(appContext).dao()
+                    .localExpenseDocuments(companyId!!, category.id)
+                    .mapIndexed { index, row ->
+                        PosApi.ExpenseTransaction(
+                            id = -(index + 1L), amountPaise = row.amountPaise, mode = row.mode,
+                            date = row.date, narration = row.narration, clientRef = row.clientRef, itemName = row.itemName,
+                        )
+                    } else emptyList()
+                val remote = PosApi.fetchExpenseTransactions(category.id)
+                if (remote == null && localWriter) local
+                else remote?.let { rows -> (local + rows).distinctBy { it.clientRef } }
+            },
         ) { transactionRows, transaction ->
             val subtitle = listOfNotNull(
                 transaction.narration.ifBlank { transaction.clientRef },
@@ -6167,17 +6653,59 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val button = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
                 button.isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
+                    val appContext = requireContext().applicationContext
+                    val userId = PosApi.currentSessionUserId
+                    val selectedItem = itemOptions.getOrNull(itemPicker.selectedItemPosition - 1)
+                    val txnDate = date.text.toString()
+                    val txnMode = financeModeWire(mode)
+                    val txnNarration = narration.text?.toString().orEmpty()
+                    val cheque = financeChequeDetails(mode, chequeFields)
                     val result = withContext(Dispatchers.IO) {
-                        PosApi.recordExpenseTransaction(
-                            category.id,
-                            paise!!,
-                            date.text.toString(),
-                            financeModeWire(mode),
-                            narration.text?.toString().orEmpty(),
-                            clientRef,
-                            financeChequeDetails(mode, chequeFields),
-                            itemOptions.getOrNull(itemPicker.selectedItemPosition - 1)?.id,
-                        )
+                        val localWriter = userId != null && requestCompanyId != null &&
+                            OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(requestCompanyId, userId)
+                        if (!localWriter) {
+                            PosApi.recordExpenseTransaction(
+                                category.id, paise!!, txnDate, txnMode, txnNarration, clientRef,
+                                cheque, selectedItem?.id,
+                            )
+                        } else {
+                            val scope = requireNotNull(requestCompanyId)
+                            val actor = requireNotNull(userId)
+                            val db = PosDb.get(appContext)
+                            val categorySnapshot = db.dao().reportSnapshot(scope, ExpenseCategorySnapshotPolicy.CACHE_KEY)
+                            if (!ExpenseCategorySnapshotPolicy.allowsLocalPost(
+                                    category,
+                                    categorySnapshot?.payload,
+                                    categorySnapshot?.cachedAtMillis,
+                                    System.currentTimeMillis(),
+                                )
+                            ) {
+                                PosApi.WriteResult.Rejected(
+                                    409,
+                                    appContext.getString(R.string.expense_category_snapshot_expired),
+                                )
+                            } else if (db.dao().localBootstrapState(scope)?.ready != true) {
+                                PosApi.WriteResult.Rejected(409, "Complete company setup is required before local posting")
+                            } else {
+                                try {
+                                    LocalLedgerRepository(db).postExpense(
+                                        LocalExpenseDraft(
+                                            scope = scope, clientRef = clientRef, amountPaise = paise!!,
+                                            date = txnDate, mode = txnMode, narration = txnNarration,
+                                            actorUserId = actor, categoryId = category.id,
+                                            categoryAccountCode = category.accountCode, categoryName = category.name,
+                                            itemId = selectedItem?.id, itemName = selectedItem?.name,
+                                            cheque = cheque, postedAtMillis = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                    PosApi.WriteResult.Ok
+                                } catch (failure: IllegalArgumentException) {
+                                    PosApi.WriteResult.Rejected(400, failure.message ?: "Expense is invalid")
+                                } catch (failure: IllegalStateException) {
+                                    PosApi.WriteResult.Rejected(409, failure.message ?: "Expense could not be posted")
+                                }
+                            }
+                        }
                     }
                     if (!isAdded) return@launch
                     button.isEnabled = true

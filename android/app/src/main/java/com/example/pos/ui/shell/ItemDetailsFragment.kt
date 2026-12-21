@@ -20,6 +20,7 @@ import com.example.pos.data.PosDb
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.net.PosApi
+import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.item.ItemDetailsPolicy
 import com.example.pos.item.ItemPhotoCachePolicy
@@ -180,6 +181,11 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
         } else {
             null
         }
+        val localAdjustmentHistory = if (kind != "service" && PosApi.signedIn && PosApi.isAdmin &&
+            !PosApi.currentCompanyId.isNullOrBlank()
+        ) {
+            Sections.section(b.pageBody, getString(R.string.local_stock_adjustment_history_title))
+        } else null
 
         refreshLiveDetails = {
             val refreshGeneration = ++detailRefreshGeneration
@@ -203,6 +209,9 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             )
             stockMovements?.let {
                 loadItemStockMovements(args.getString(ARG_ID).orEmpty(), it, onLoadFinished)
+            }
+            localAdjustmentHistory?.let {
+                loadLocalStockAdjustmentHistory(args.getString(ARG_ID).orEmpty(), it)
             }
         }
         refreshLiveDetails?.invoke()
@@ -265,6 +274,50 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
             }
         }
     }
+
+    private fun loadLocalStockAdjustmentHistory(itemId: String, section: LinearLayout) {
+        val scope = PosApi.currentCompanyId?.takeIf(String::isNotBlank) ?: return
+        val requestSession = PosApi.currentSessionScopeId
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val (rows, pending) = withContext(Dispatchers.IO) {
+                val dao = PosDb.get(appContext).dao()
+                dao.localStockAdjustments(scope, itemId, limit = 25) to dao.pendingLocalStockAdjustment(scope, itemId)
+            }
+            if (!isAdded || scope != PosApi.currentCompanyId || requestSession != PosApi.currentSessionScopeId) return@launch
+            section.removeAllViews()
+            if (rows.isEmpty() && pending == null) {
+                Sections.row(section, null, getString(R.string.local_stock_adjustment_history_empty))
+                return@launch
+            }
+            pending?.let {
+                Sections.row(
+                    section,
+                    R.drawable.ic_nav_stock,
+                    getString(R.string.local_stock_adjustment_pending_title),
+                    getString(R.string.local_stock_adjustment_pending_detail, displayStockAdjustmentQty(it.quantityMilli), it.reason),
+                )
+            }
+            rows.forEach { row ->
+                Sections.row(
+                    section,
+                    R.drawable.ic_nav_stock,
+                    row.date,
+                    getString(
+                        R.string.local_stock_adjustment_history_row,
+                        displayStockAdjustmentQty(row.quantityMilli),
+                        row.reason,
+                        displayPaise(row.fifoCostPaise ?: 0L),
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun displayStockAdjustmentQty(quantityMilli: Long): String =
+        BigDecimal.valueOf(quantityMilli, 3).stripTrailingZeros().toPlainString()
+
+    private fun displayPaise(paise: Long): String = "₹" + BigDecimal.valueOf(paise, 2).toPlainString()
 
     private fun loadLiveInventoryDetails(
         itemId: String,

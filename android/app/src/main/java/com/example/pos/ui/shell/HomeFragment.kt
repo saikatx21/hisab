@@ -559,6 +559,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         phone = row.phone,
         groupId = row.groupId,
         lastTransactionDate = row.lastTransactionDate,
+        openingBalancePaise = row.openingBalancePaise,
+        openingBalanceDir = row.openingBalanceDir,
+        openingBalanceAsOn = row.openingBalanceAsOn,
     )
 
     private fun PosApi.Party.toCache(scope: String) = CachedPartyEntity(
@@ -571,6 +574,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         phone = phone,
         groupId = groupId,
         lastTransactionDate = lastTransactionDate,
+        openingBalancePaise = openingBalancePaise,
+        openingBalanceDir = openingBalanceDir,
+        openingBalanceAsOn = openingBalanceAsOn,
     )
 
     private fun renderQuickLinks() {

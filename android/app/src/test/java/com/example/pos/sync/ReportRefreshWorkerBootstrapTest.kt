@@ -60,6 +60,7 @@ class ReportRefreshWorkerBootstrapTest {
                 path == "/offline/stock-lots" -> fifoLots()
                 path == "/offline/invoice-counter" -> invoiceCounter(companyId, requestPath.substringAfter('?', ""))
                 path == "/parties" -> parties()
+                path == "/expense-categories" -> "[{\"id\":7,\"name\":\"Rent\",\"account_code\":\"5100\",\"is_active\":1}]"
                 path == "/auth/logout" -> "{}"
                 else -> "{}"
                     }.toByteArray(Charsets.UTF_8)
@@ -89,8 +90,21 @@ class ReportRefreshWorkerBootstrapTest {
             assertEquals(1, dao.allLocalFifoLots(companyId).size)
             assertEquals(5_000L, dao.companyParties(companyId).single().openingBalancePaise)
             assertNotNull(dao.reportSnapshot(companyId, "local_party_tax_states"))
-            assertEquals(1L, dao.localVoucherCounters(companyId).single().nextNumber)
-            assertTrue(dao.localShopSnapshot(companyId)?.settingsJson?.contains("offline_invoice_series") == true)
+            assertEquals(
+                listOf(com.example.pos.net.PosApi.ExpenseCategory(7, "Rent", "5100", true)),
+                com.example.pos.ui.shell.ExpenseCategorySnapshotPolicy.decode(
+                    dao.reportSnapshot(companyId, com.example.pos.ui.shell.ExpenseCategorySnapshotPolicy.CACHE_KEY)?.payload.orEmpty(),
+                ),
+            )
+            assertEquals(
+                mapOf("INV" to 1L, "RCV" to 1L, "RMA" to 1L),
+                dao.localVoucherCounters(companyId).associate { it.series to it.nextNumber },
+            )
+            val savedSettings = JSONObject(dao.localShopSnapshot(companyId)?.settingsJson.orEmpty())
+            assertEquals("INV", savedSettings.getString("offline_invoice_series"))
+            assertEquals("09-01", savedSettings.getString("financial_year_start"))
+            assertEquals("RMA", savedSettings.getString("credit_note_series"))
+            assertEquals("Bootstrap Test Shop", savedSettings.getString("legal_name"))
              val partyOpening = dao.localLedgerVoucher(companyId, "offline-opening-voucher:101")
              assertEquals("party_opening_balance", partyOpening?.type)
              assertEquals(5_000L, partyOpening?.totalPaise)
@@ -113,7 +127,7 @@ class ReportRefreshWorkerBootstrapTest {
              )
             assertTrue(
                 synchronized(requests) {
-                     listOf("/shop", "/items", "/offline/gst-rates", "/journal-accounts", "/offline/opening-vouchers", "/offline/stock-lots", "/offline/invoice-counter", "/parties")
+                     listOf("/shop", "/items", "/offline/gst-rates", "/journal-accounts", "/offline/opening-vouchers", "/offline/stock-lots", "/offline/invoice-counter", "/parties", "/expense-categories")
                         .all { required -> requests.any { it.startsWith(required) } }
                 },
             )
@@ -292,8 +306,12 @@ class ReportRefreshWorkerBootstrapTest {
             .put("company_id", companyId)
             .put("business_date", businessDate)
             .put("financial_year", financialYear)
-            .put("fy_start", "04-01")
+            .put("fy_start", "09-01")
             .put("series", "INV")
+            .put("credit_note_series", "RMA")
+            .put("credit_note_next_number", 1)
+            .put("payment_in_series", "RCV")
+            .put("payment_in_next_number", 1)
             .put("next_number", 1)
             .put("bill_settings", billSettings)
             .toString()

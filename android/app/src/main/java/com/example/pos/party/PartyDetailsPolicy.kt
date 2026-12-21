@@ -8,12 +8,12 @@ object PartyDetailsPolicy {
         phone?.takeIf { it.isNotBlank() }?.let { add(it) }
     }.joinToString(" · ")
 
-    fun agingSummary(aging: Map<String, Int>): String = listOf(
+    fun agingSummary(aging: Map<String, Long>): String = listOf(
         "0–30" to "0_30",
         "31–60" to "31_60",
         "61–90" to "61_90",
         "90+" to "90_plus",
     ).joinToString(" · ") { (label, key) ->
-        "$label: ${PartyTransactionPolicy.formatPaise(aging[key] ?: 0)}"
+        "$label: ${PartyTransactionPolicy.formatPaise(aging[key] ?: 0L)}"
     }
 }

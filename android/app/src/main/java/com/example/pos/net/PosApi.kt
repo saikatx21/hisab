@@ -62,6 +62,19 @@ object PosApi {
         val series: String,
         val nextNumber: Long,
         val billSettings: OfflineBillSettings,
+        val paymentInSeries: String,
+        val paymentInNextNumber: Long,
+        val creditNoteSeries: String,
+        val creditNoteNextNumber: Long,
+    )
+
+    data class OfflineJournalCounter(
+        val companyId: String,
+        val businessDate: String,
+        val financialYear: String,
+        val financialYearStart: String,
+        val nextNumber: Long,
+        val isLocked: Boolean,
     )
 
     data class OfflineOpeningVoucher(
@@ -885,6 +898,10 @@ object PosApi {
             val financialYearStart = body.getString("fy_start")
             val series = body.getString("series")
             val nextNumber = body.getLong("next_number")
+            val paymentInSeries = body.getString("payment_in_series")
+            val paymentInNextNumber = body.getLong("payment_in_next_number")
+            val creditNoteSeries = body.getString("credit_note_series")
+            val creditNoteNextNumber = body.getLong("credit_note_next_number")
             val settings = body.getJSONObject("bill_settings")
             val billSettings = OfflineBillSettings(
                 legalName = settings.getString("legal_name"),
@@ -905,7 +922,39 @@ object PosApi {
             require(financialYearStart.matches(Regex("(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")))
             require(series.matches(Regex("[A-Za-z0-9/-]{1,5}")))
             require(nextNumber in 1..9_007_199_254_740_991L)
-            OfflineInvoiceCounter(scope, responseDate, financialYear, financialYearStart, series, nextNumber, billSettings)
+            require(paymentInSeries.matches(Regex("[A-Za-z0-9/-]{1,5}")))
+            require(paymentInNextNumber in 1..9_007_199_254_740_991L)
+            require(creditNoteSeries.matches(Regex("[A-Za-z0-9/-]{1,5}")))
+            require(creditNoteSeries.length + 11 <= 16)
+            require(creditNoteNextNumber in 1..9_007_199_254_740_991L)
+            OfflineInvoiceCounter(scope, responseDate, financialYear, financialYearStart, series, nextNumber, billSettings, paymentInSeries, paymentInNextNumber, creditNoteSeries, creditNoteNextNumber)
+        }.getOrNull()
+    }
+
+    /** Fetch the server's next journal number and FY-lock state for local bootstrap. */
+    fun fetchOfflineJournalCounter(businessDate: String): OfflineJournalCounter? {
+        if (!signedIn || !isAdmin || !businessDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) return null
+        val scope = currentCompanyId?.takeIf(String::isNotBlank) ?: return null
+        val payload = fetchReport("/offline/journal-counter?business_date=$businessDate") ?: return null
+        if (scope != currentCompanyId) return null
+        return runCatching {
+            val body = JSONObject(payload)
+            val responseDate = body.getString("business_date")
+            val financialYear = body.getString("financial_year")
+            val financialYearStart = body.getString("fy_start")
+            val nextNumber = body.getLong("next_number")
+            require(responseDate == businessDate)
+            require(financialYear.matches(Regex("\\d{2}-\\d{2}")))
+            require(financialYearStart.matches(Regex("(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])")))
+            require(nextNumber in 1..9_007_199_254_740_991L)
+            OfflineJournalCounter(
+                companyId = scope,
+                businessDate = responseDate,
+                financialYear = financialYear,
+                financialYearStart = financialYearStart,
+                nextNumber = nextNumber,
+                isLocked = body.getBoolean("is_locked"),
+            )
         }.getOrNull()
     }
 
@@ -1059,6 +1108,7 @@ object PosApi {
             companyId = companyId,
             stateCode = o.optString("state_code").trim().takeIf { it.isNotEmpty() && it != "null" },
             invoiceSeries = o.optString("offline_invoice_series").trim().takeIf { it.isNotEmpty() },
+            paymentInSeries = o.optString("payment_in_series", "RCV").trim().takeIf { it.isNotEmpty() } ?: "RCV",
             financialYearStart = o.optString("financial_year_start").trim().takeIf { it.isNotEmpty() },
             sellerAddress = bill?.optString("address")?.takeIf(String::isNotBlank),
             sellerPhone = bill?.optString("phone")?.takeIf(String::isNotBlank),
@@ -1343,6 +1393,7 @@ object PosApi {
         val companyId: String? = null,
         val stateCode: String? = null,
         val invoiceSeries: String? = null,
+        val paymentInSeries: String = "RCV",
         val financialYearStart: String? = null,
         val sellerAddress: String? = null,
         val sellerPhone: String? = null,
@@ -4118,22 +4169,61 @@ object PosApi {
     data class PartyLedgerEntry(
         val type: String,
         val date: String,
-        val amountPaise: Int,
-        val balancePaise: Int,
+        val amountPaise: Long,
+        val balancePaise: Long,
         val narration: String,
         val mode: String?,
         val paymentInNo: String?,
-        val cashAmountPaise: Int?,
-        val discountPaise: Int,
+        val cashAmountPaise: Long?,
+        val discountPaise: Long,
     )
 
     data class PartyLedger(
         val party: Party,
-        val outstandingPaise: Int,
-        val aging: Map<String, Int>,
+        val outstandingPaise: Long,
+        val aging: Map<String, Long>,
         val entries: List<PartyLedgerEntry>,
         val asOf: String,
     )
+
+    internal fun parsePartyLedgerResponse(root: JSONObject): PartyLedger {
+        val party = root.getJSONObject("party")
+        val entries = root.optJSONArray("entries") ?: JSONArray()
+        val aging = root.optJSONObject("aging") ?: JSONObject()
+        return PartyLedger(
+            party = Party(
+                id = party.optInt("id"),
+                code = party.optString("code", ""),
+                name = party.optString("name", ""),
+                partyType = party.optString("party_type", ""),
+                gstin = null,
+                phone = null,
+                groupId = null,
+            ),
+            outstandingPaise = root.optLong("outstanding_paise", 0L),
+            aging = mapOf(
+                "0_30" to aging.optLong("0_30", 0L),
+                "31_60" to aging.optLong("31_60", 0L),
+                "61_90" to aging.optLong("61_90", 0L),
+                "90_plus" to aging.optLong("90_plus", 0L),
+            ),
+            entries = List(entries.length()) { index ->
+                val entry = entries.getJSONObject(index)
+                PartyLedgerEntry(
+                    type = entry.optString("type", ""),
+                    date = entry.optString("date", ""),
+                    amountPaise = entry.optLong("amount_paise", 0L),
+                    balancePaise = entry.optLong("balance_paise", 0L),
+                    narration = entry.optString("narration", ""),
+                    mode = if (entry.isNull("mode")) null else entry.optString("mode").ifEmpty { null },
+                    paymentInNo = entry.optString("payment_in_no").takeIf { it.isNotBlank() },
+                    cashAmountPaise = if (entry.has("cash_amount_paise")) entry.optLong("cash_amount_paise") else null,
+                    discountPaise = entry.optLong("discount_paise", 0L),
+                )
+            },
+            asOf = root.optString("as_of", ""),
+        )
+    }
 
     /** Read the server-computed party statement and aging buckets. */
     fun fetchPartyLedger(partyId: Int, asOf: String? = null): PartyLedger? {
@@ -4144,43 +4234,7 @@ object PosApi {
         return runCatching {
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use null
-                val root = JSONObject(res.body?.string().orEmpty())
-                val p = root.getJSONObject("party")
-                val entriesJson = root.optJSONArray("entries") ?: JSONArray()
-                val agingJson = root.optJSONObject("aging") ?: JSONObject()
-                PartyLedger(
-                    party = Party(
-                        id = p.optInt("id"),
-                        code = p.optString("code", ""),
-                        name = p.optString("name", ""),
-                        partyType = p.optString("party_type", ""),
-                        gstin = null,
-                        phone = null,
-                        groupId = null,
-                    ),
-                    outstandingPaise = root.optInt("outstanding_paise", 0),
-                    aging = mapOf(
-                        "0_30" to agingJson.optInt("0_30", 0),
-                        "31_60" to agingJson.optInt("31_60", 0),
-                        "61_90" to agingJson.optInt("61_90", 0),
-                        "90_plus" to agingJson.optInt("90_plus", 0),
-                    ),
-                    entries = List(entriesJson.length()) { i ->
-                        val e = entriesJson.getJSONObject(i)
-                        PartyLedgerEntry(
-                            type = e.optString("type", ""),
-                            date = e.optString("date", ""),
-                            amountPaise = e.optInt("amount_paise", 0),
-                            balancePaise = e.optInt("balance_paise", 0),
-                            narration = e.optString("narration", ""),
-                            mode = if (e.isNull("mode")) null else e.optString("mode").ifEmpty { null },
-                            paymentInNo = e.optString("payment_in_no").takeIf { it.isNotBlank() },
-                            cashAmountPaise = if (e.has("cash_amount_paise")) e.optInt("cash_amount_paise") else null,
-                            discountPaise = e.optInt("discount_paise", 0),
-                        )
-                    },
-                    asOf = root.optString("as_of", ""),
-                )
+                parsePartyLedgerResponse(JSONObject(res.body?.string().orEmpty()))
             }
         }.getOrNull()
     }
@@ -4210,13 +4264,13 @@ object PosApi {
     fun recordPartyReceipt(
         partyId: Int,
         mode: com.example.pos.party.PartyTransactionPolicy.Mode,
-        amountPaise: Int,
+        amountPaise: Long,
         date: String,
         clientRef: String,
         narration: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
         allocations: List<com.example.pos.party.PartyTransactionPolicy.InvoiceAllocation>? = null,
-        discountPaise: Int = 0,
+        discountPaise: Long = 0L,
     ): WriteResult = recordPartyTransaction(
         "/parties/$partyId/receipts", mode, amountPaise, date, clientRef, narration, cheque, allocations, discountPaise,
     )
@@ -4224,13 +4278,13 @@ object PosApi {
     fun recordPartyPayment(
         partyId: Int,
         mode: com.example.pos.party.PartyTransactionPolicy.Mode,
-        amountPaise: Int,
+        amountPaise: Long,
         date: String,
         clientRef: String,
         narration: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
         allocations: List<com.example.pos.party.PartyTransactionPolicy.InvoiceAllocation>? = null,
-        discountPaise: Int = 0,
+        discountPaise: Long = 0L,
     ): WriteResult = recordPartyTransaction(
         "/parties/$partyId/payments", mode, amountPaise, date, clientRef, narration, cheque, allocations, discountPaise,
     )
@@ -4238,13 +4292,13 @@ object PosApi {
     private fun recordPartyTransaction(
         path: String,
         mode: com.example.pos.party.PartyTransactionPolicy.Mode,
-        amountPaise: Int,
+        amountPaise: Long,
         date: String,
         clientRef: String,
         narration: String,
         cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails?,
         allocations: List<com.example.pos.party.PartyTransactionPolicy.InvoiceAllocation>?,
-        discountPaise: Int,
+        discountPaise: Long,
     ): WriteResult = sessionPost(
         path,
         com.example.pos.party.PartyTransactionPolicy.requestBody(

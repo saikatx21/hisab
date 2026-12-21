@@ -17,7 +17,7 @@ class PartyDetailsPolicyTest {
     @Test fun agingSummaryUsesServerBucketsAndSharedMoneyFormatter() {
         assertEquals(
             "0–30: ₹ 10.00 · 31–60: ₹ 0.00 · 61–90: ₹ 2.50 · 90+: ₹ 100.00",
-            PartyDetailsPolicy.agingSummary(mapOf("0_30" to 1000, "61_90" to 250, "90_plus" to 10000)),
+            PartyDetailsPolicy.agingSummary(mapOf("0_30" to 1000L, "61_90" to 250L, "90_plus" to 10000L)),
         )
     }
 }

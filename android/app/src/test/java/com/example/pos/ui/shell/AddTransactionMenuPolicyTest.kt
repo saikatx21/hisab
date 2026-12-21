@@ -60,9 +60,9 @@ class AddTransactionMenuPolicyTest {
     @Test
     fun implementedAdminFlowsAreEnabledAndInvoiceRemainsAvailableToTill() {
         val adminEntries = AddTransactionMenuPolicy.entries(isAdmin = true).associateBy { it.action }
-        assertTrue(adminEntries.values.all { it.available })
+        assertFalse(adminEntries.getValue(AddTransactionMenuPolicy.Action.PURCHASE).available)
+        assertTrue(adminEntries.filterKeys { it != AddTransactionMenuPolicy.Action.PURCHASE }.values.all { it.available })
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.SALE_INVOICE).available)
-        assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PURCHASE).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.PURCHASE_RETURN).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.SALE_RETURN).available)
         assertTrue(adminEntries.getValue(AddTransactionMenuPolicy.Action.ESTIMATE).available)

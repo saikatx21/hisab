@@ -282,7 +282,14 @@
     <string name="sale_return_failed">The sale return could not be recorded.</string>
     <string name="sale_return_no_eligible_sales">There are no recent invoiced sales available for return.</string>
     <string name="sale_return_invoice_unavailable">The selected sale details could not be loaded. Refresh the sales list and try again.</string>
+    <string name="sale_return_remaining">Remaining quantity</string>
+    <string name="sale_return_counter_unavailable">The cached credit-note counter for this financial year is unavailable. Connect and refresh company data before posting.</string>
+    <string name="sale_return_local_recorded">Credit note %1$s was posted locally and is available in company history.</string>
+    <string name="sale_return_local_history">Local credit-note history</string>
+    <string name="sale_return_local_history_empty">No local credit notes have been posted for this company.</string>
     <string name="journal_entry_title">Journal Entry</string>
+    <string name="journal_entry_history">Local Journal History</string>
+    <string name="journal_entry_history_empty">No local journal entries have been posted.</string>
     <string name="journal_entry_date">Entry date (YYYY-MM-DD)</string>
     <string name="journal_entry_narration">Reason / narration</string>
     <string name="journal_entry_add_line">Add another line</string>
@@ -635,6 +642,11 @@
     <string name="adjust_reason_production_in">Production / Assembly In</string>
     <string name="adjust_reason_recount_down">Recount — Lower</string>
     <string name="adjust_reason_shrinkage">Shrinkage</string>
+    <string name="local_stock_adjustment_history_title">Local Stock Adjustment History</string>
+    <string name="local_stock_adjustment_history_empty">No local stock adjustments have been posted for this item.</string>
+    <string name="local_stock_adjustment_pending_title">Adjustment Pending</string>
+    <string name="local_stock_adjustment_pending_detail">%1$s units · %2$s · Retry with the saved details to finish posting.</string>
+    <string name="local_stock_adjustment_history_row">%1$s units · %2$s · FIFO value ₹%3$s</string>
     <string name="item_goods">Goods</string>
     <string name="item_service">Service</string>
     <string name="item_non_stock">Non-Stock Item</string>
@@ -1134,6 +1146,8 @@
     <string name="report_sale_documents">Sale Documents</string>
     <string name="report_credit_notes">Credit Notes</string>
     <string name="report_gstr_cdnr">Credit / Debit Notes</string>
+    <string name="report_original_invoice">Original Invoice</string>
+    <string name="report_original_invoice_date">Original Invoice Date</string>
     <string name="report_gstr_doc_issue">Document Issue</string>
     <string name="report_gstr_outward">Outward Supplies</string>
     <string name="report_gstr_net_itc">Net Input Tax Credit</string>
@@ -1399,6 +1413,7 @@
     <string name="expense_categories_empty_body">Categories Will Appear Here When They Are Set Up For This Company.</string>
     <string name="expense_category_active">Active</string>
     <string name="expense_category_inactive">Inactive</string>
+    <string name="expense_category_snapshot_expired">Reconnect and refresh Expense categories before posting offline.</string>
     <string name="expense_category_transactions_title">Expense Transactions</string>
     <string name="expense_category_transactions_loading">Loading Transactions…</string>
     <string name="expense_category_transactions_error">Transactions Could Not Be Loaded. Try Again.</string>
@@ -1464,6 +1479,7 @@
     <string name="business_other_income_client_reference">Client Reference</string>
     <string name="business_other_income_date_range">Select Date Range</string>
     <string name="business_other_income_all_dates">All Dates</string>
+    <string name="business_other_income_saved_snapshot">Saved offline snapshot · %1$s</string>
     <string name="business_other_income_clear_date_filter">Clear Date Filter</string>
     <string name="business_other_income_record">Record Other Income</string>
     <string name="business_other_income_amount">Amount</string>

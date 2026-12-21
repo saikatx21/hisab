@@ -178,7 +178,10 @@ class ShellActivity : AppCompatActivity() {
         if (PosApi.signedIn && PosApi.isAdmin) ReportRefreshWorker.schedule(this)
         openingTill = false
         inactivityLock.onResume()
-        lifecycleScope.launch(Dispatchers.IO) { PosApi.refreshSessionOnForeground() }
+        lifecycleScope.launch(Dispatchers.IO) {
+            PosApi.refreshSessionOnForeground()
+            ReportRefreshWorker.enqueueBootstrapIfRequired(this@ShellActivity)
+        }
         cleanupInstalledUpdateApk()
         if (!inactivityLock.isLocked) checkForUpdate()
         refreshShellCompanyHeader()

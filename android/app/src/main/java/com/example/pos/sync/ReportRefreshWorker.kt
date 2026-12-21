@@ -30,6 +30,7 @@ import com.example.pos.ledger.LocalVoucherCounterReadinessPolicy
 import com.example.pos.ledger.ProductGstRatePolicy
 import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.ledger.LocalJournalVoucherDraft
+import com.example.pos.ui.shell.ExpenseCategorySnapshotPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -194,6 +195,7 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
                                 snapshot = snapshot,
                                 series = invoiceCounter.series,
                                 financialYearStart = invoiceCounter.financialYearStart,
+                                creditNoteSeries = invoiceCounter.creditNoteSeries,
                                 billSettings = invoiceCounter.billSettings,
                             )
                         }.getOrNull()
@@ -214,6 +216,20 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
                         series = invoiceCounter.series,
                         nextNumber = invoiceCounter.nextNumber,
                     )
+                    dao.refreshLocalVoucherCounter(
+                        scope = scope,
+                        financialYear = invoiceCounter.financialYear,
+                        series = invoiceCounter.paymentInSeries,
+                        nextNumber = invoiceCounter.paymentInNextNumber,
+                        postedType = "party_receipt",
+                    )
+                    dao.refreshLocalVoucherCounter(
+                        scope = scope,
+                        financialYear = invoiceCounter.financialYear,
+                        series = invoiceCounter.creditNoteSeries,
+                        nextNumber = invoiceCounter.creditNoteNextNumber,
+                        postedType = "credit_note",
+                    )
                 }
                 invoiceCounterSnapshotInstalled = enrichedSnapshot != null &&
                     LocalVoucherCounterReadinessPolicy.hasCurrentCounter(
@@ -221,9 +237,44 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
                         counters = withContext(Dispatchers.IO) { dao.localVoucherCounters(scope) },
                         financialYear = invoiceCounter.financialYear,
                         series = invoiceCounter.series,
+                    ) && LocalVoucherCounterReadinessPolicy.hasCurrentCounter(
+                        scope = scope,
+                        counters = withContext(Dispatchers.IO) { dao.localVoucherCounters(scope) },
+                        financialYear = invoiceCounter.financialYear,
+                        series = invoiceCounter.paymentInSeries,
+                    ) && LocalVoucherCounterReadinessPolicy.hasCurrentCounter(
+                        scope = scope,
+                        counters = withContext(Dispatchers.IO) { dao.localVoucherCounters(scope) },
+                        financialYear = invoiceCounter.financialYear,
+                        series = invoiceCounter.creditNoteSeries,
                     )
             } else {
                 failed = true
+            }
+        }
+
+        if (PosApi.isAdmin) {
+            val businessDate = LocalDate.now(ZoneId.of("Asia/Kolkata")).toString()
+            val journalCounter = try {
+                withContext(Dispatchers.IO) { PosApi.fetchOfflineJournalCounter(businessDate) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (journalCounter != null && shop?.companyId == scope && journalCounter.companyId == scope &&
+                scope == PosApi.customerCacheScope
+            ) {
+                withContext(Dispatchers.IO) {
+                    dao.refreshLocalVoucherCounter(
+                        scope = scope,
+                        financialYear = journalCounter.financialYear,
+                        series = "JV",
+                        nextNumber = journalCounter.nextNumber,
+                        postedType = "journal",
+                        isLocked = journalCounter.isLocked,
+                    )
+                }
             }
         }
 
@@ -356,11 +407,34 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
         // catalog refresh remain admin-only.
         if (!PosApi.isAdmin) return if (failed) Result.retry() else Result.success()
 
+        val expenseCategories = try {
+            withContext(Dispatchers.IO) { PosApi.fetchExpenseCategories() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (expenseCategories != null && scope == PosApi.customerCacheScope) {
+            withContext(Dispatchers.IO) {
+                ReportSnapshotStore.write(
+                    applicationContext,
+                    scope,
+                    ExpenseCategorySnapshotPolicy.CACHE_KEY,
+                    ExpenseCategorySnapshotPolicy.encode(expenseCategories),
+                )
+            }
+        } else {
+            failed = true
+        }
+
         // Mark Day-1 bootstrap ready only after the required company-scoped
         // masters have been fetched or a previously complete snapshot exists.
         // Reports are derived data and are intentionally not part of readiness.
         val hasShopSettings = dao.localShopSnapshot(scope)?.let { snapshot ->
-            PosApi.restoreShopSnapshot(scope, snapshot) != null
+            val restored = PosApi.restoreShopSnapshot(scope, snapshot)
+            restored != null && !restored.financialYearStart.isNullOrBlank() &&
+                !restored.invoiceSeries.isNullOrBlank() &&
+                snapshot.settingsJson.contains("\"credit_note_series\":\"")
         } == true
         val cachedProducts = dao.products()
         val cachedRates = dao.localProductGstRates(scope).map { rate ->

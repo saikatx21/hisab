@@ -1553,6 +1553,43 @@ private fun gstr1(kind: BookReportKind, payload: Map<String, Any?>): BookReportP
     val (ok, issues) = validationIssues(payload)
     val data = payload.obj("data")
 
+    val cdnrRows = data?.rows("cdnr").orEmpty().flatMap { buyer ->
+        val gstin = buyer.text("ctin") ?: return null
+        (buyer.rows("nt") ?: return null).map { note ->
+            val noteNumber = note.text("nt_num") ?: return null
+            val noteDate = gstrDate(note.text("nt_dt")) ?: return null
+            val invoiceNumber = note.text("inum") ?: return null
+            val invoiceDate = gstrDate(note.text("idt")) ?: return null
+            val total = note.gstRupees("val") ?: return null
+            val items = note.rows("itms") ?: return null
+            val details = items.map { item ->
+                val detail = item.obj("itm_det") ?: return null
+                val rate = detail.text("rt")?.toBigDecimalOrNull()?.takeIf { it.scale() <= 2 }
+                    ?.stripTrailingZeros()?.toPlainString() ?: return null
+                ReportRow(
+                    title = textValue("$rate%"),
+                    fields = listOf(
+                        ReportField(R.string.report_taxable_value, detail.gstRupees("txval") ?: return null),
+                        ReportField(R.string.report_igst, detail.gstRupees("iamt") ?: return null),
+                        ReportField(R.string.report_cgst, detail.gstRupees("camt") ?: return null),
+                        ReportField(R.string.report_sgst, detail.gstRupees("samt") ?: return null),
+                        ReportField(R.string.report_cess, detail.gstRupees("csamt") ?: return null),
+                    ),
+                )
+            }
+            ReportRow(
+                title = textValue(noteNumber),
+                metadata = listOf(ReportValue.Text(gstin), ReportValue.Date(noteDate)),
+                details = details,
+                fields = listOf(
+                    ReportField(R.string.report_original_invoice, textValue(invoiceNumber)),
+                    ReportField(R.string.report_original_invoice_date, ReportValue.Date(invoiceDate)),
+                    ReportField(R.string.report_credit_note_total, total),
+                ),
+            )
+        }
+    }
+
     fun section(title: Int, key: String, fields: (Map<String, Any?>) -> List<ReportField>): ReportSection? {
         val rows = data?.rows(key).orEmpty()
         if (rows.isEmpty()) return null
@@ -1576,9 +1613,7 @@ private fun gstr1(kind: BookReportKind, payload: Map<String, Any?>): BookReportP
         section(R.string.report_gstr_hsn, "hsn_b2c") { row ->
             listOf(ReportField(R.string.report_taxable_value, rupeeOrZero(row.rupees("txval"))))
         },
-        section(R.string.report_gstr_cdnr, "cdnr") { row ->
-            listOf(ReportField(R.string.report_taxable_value, rupeeOrZero(row.rupees("txval"))))
-        },
+        ReportSection(R.string.report_gstr_cdnr, cdnrRows).takeIf { cdnrRows.isNotEmpty() },
         section(R.string.report_gstr_doc_issue, "doc_issue") { row ->
             listOf(ReportField(R.string.report_total, rupeeOrZero(row.rupees("ttl"))))
         },
@@ -1594,6 +1629,18 @@ private fun gstr1(kind: BookReportKind, payload: Map<String, Any?>): BookReportP
         validationIssues = issues,
         isEmpty = sections.isEmpty() && issues.isEmpty(),
     )
+}
+
+private fun gstrDate(raw: String?): String? {
+    val value = raw?.takeIf { Regex("^[0-9]{2}-[0-9]{2}-[0-9]{4}$").matches(it) } ?: return null
+    val format = SimpleDateFormat("dd-MM-yyyy", Locale.US).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    val parsed = runCatching { format.parse(value) }.getOrNull() ?: return null
+    return SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }.format(parsed)
 }
 
 private fun salesHsnSummary(
@@ -1776,7 +1823,14 @@ private fun gstTransactions(
 }
 
 private fun Map<String, Any?>.gstRupees(key: String): ReportValue.Rupees? {
-    val amount = text(key)?.toBigDecimalOrNull() ?: return null
+    val amount = when (val value = this[key]) {
+        is Int -> BigDecimal(value)
+        is Long -> BigDecimal.valueOf(value)
+        is Float -> value.toDouble().takeIf { it.isFinite() }?.let { BigDecimal.valueOf(it) }
+        is Double -> value.takeIf { it.isFinite() }?.let { BigDecimal.valueOf(it) }
+        is String -> value.toBigDecimalOrNull()
+        else -> null
+    } ?: return null
     if (amount.scale() > 2) return null
     return ReportValue.ofRupees(amount)
 }

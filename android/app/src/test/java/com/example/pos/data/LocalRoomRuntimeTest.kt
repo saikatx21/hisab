@@ -81,8 +81,9 @@ class LocalRoomRuntimeTest {
     @Test fun freshCompanyEnforcesBalancedImmutableBooksInSQLite() {
         val db = PosDb.get(context).openHelper.writableDatabase
         assertThrows(android.database.sqlite.SQLiteConstraintException::class.java) {
-            db.execSQL("""INSERT INTO local_ledger_vouchers VALUES
-                ('a','ref','sale',NULL,'test','2026-12-15',100,2,500)""")
+            db.execSQL("""INSERT INTO local_ledger_vouchers
+                (scope, client_ref, type, reference, narration, voucher_date, total_paise, line_count, posted_at_millis, actor_user_id)
+                VALUES ('a','ref','sale',NULL,'test','2026-12-15',100,2,500,NULL)""")
         }
         db.execSQL("""INSERT INTO local_sale_documents VALUES
             ('a','sale','2026-12-15','INV-2',100,'cash',NULL,'{}','{}',500,NULL,NULL)""")

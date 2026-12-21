@@ -26,6 +26,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
+import com.example.pos.data.LocalStockAdjustmentEntity
 import com.example.pos.databinding.DialogItemCreateBinding
 import com.example.pos.databinding.DialogStockAdjustBinding
 import com.example.pos.databinding.FragmentStockBinding
@@ -38,6 +39,10 @@ import com.example.pos.stock.StockItemExportLoadPolicy
 import com.example.pos.stock.StockItemExportPolicy
 import com.example.pos.stock.StockQuantityPolicy
 import com.example.pos.stock.StockAdjustmentRetryPolicy
+import com.example.pos.ledger.LocalLedgerRepository
+import com.example.pos.ledger.LocalStockAdjustmentDraft
+import com.example.pos.ledger.LocalStockAdjustmentPolicy
+import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.item.ItemCategoryPolicy
 import com.example.pos.item.ItemPhotoCachePolicy
 import com.example.pos.ui.displayName
@@ -233,20 +238,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 }
                 loaded = true
                 render()
-                val loadAction = catalogLoadAction(PosApi.configured, PosApi.signedIn)
-                if (loadAction == CatalogLoadAction.CACHE_THEN_REFRESH) {
-                    // Stock is also an online catalogue screen. Load the Room
-                    // cache immediately, then refresh it without requiring the
-                    // operator to discover the button first. A successful load
-                    // seeds the same cache used by Sell, so the next offline
-                    // visit still has items.
-                    refreshCatalog()
-                } else if (loadAction == CatalogLoadAction.REFRESH_ONLINE_ONLY) {
-                    // Signed in, configured, online: doc changes (imports, item
-                    // creates) are server-authoritative, so refresh the device
-                    // cache from the server instead of relying on a possibly-stale
-                    // Room cache left over from a previous session.
-                    refreshCatalog()
+                if (catalogLoadAction(PosApi.configured) == CatalogLoadAction.CACHE_THEN_REFRESH) {
+                    // The catalog above is the immediate screen state. Refresh
+                    // only updates the Room cache and then the rendered list.
+                    refreshCatalog(showSuccess = false)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -1702,16 +1697,58 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         if (shell == null) launch() else shell.launchDocumentPicker(launch)
     }
 
-    /** The stock-in/out dialog. Posts through PosApi.addStockAdjustment. */
+    /** The stock adjustment dialog; approved primary writers post supported stock-outs locally. */
     private fun showAdjust(item: ProductEntity) {
         val expectedCompany = PosApi.currentCompanyId ?: return
         val expectedSession = PosApi.customerLookupSessionId
         val attemptKey = StockAdjustmentAttemptKey(expectedCompany, expectedSession, item.id)
+        val actorUserId = PosApi.currentSessionUserId
+        val appContext = requireContext().applicationContext
+        val approvedLocalWriter = actorUserId != null && PosApi.isAdmin &&
+            OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(expectedCompany, actorUserId)
+        // Keep an uncertain legacy request on its original idempotency path. A writer handoff
+        // must not silently turn a possibly-posted server request into a second local voucher.
+        val localWriter = approvedLocalWriter && unresolvedStockAdjustmentAttempts[attemptKey] == null
+        viewLifecycleOwner.lifecycleScope.launch {
+            val pendingLocal = if (localWriter) withContext(Dispatchers.IO) {
+                PosDb.get(appContext).dao().pendingLocalStockAdjustment(expectedCompany, item.id)
+            } else null
+            if (!isCurrentStockScope(expectedCompany, expectedSession)) return@launch
+            showAdjustDialog(item, expectedCompany, expectedSession, attemptKey, localWriter, actorUserId, pendingLocal)
+        }
+    }
+
+    private fun showAdjustDialog(
+        item: ProductEntity,
+        expectedCompany: String,
+        expectedSession: String?,
+        attemptKey: StockAdjustmentAttemptKey,
+        localWriter: Boolean,
+        actorUserId: Int?,
+        pendingLocal: LocalStockAdjustmentEntity?,
+    ) {
+        val appContext = requireContext().applicationContext
         val content = DialogStockAdjustBinding.inflate(layoutInflater)
         content.adjustItemName.text = masterRecordName(item.name)
-        var unresolvedAttempt = unresolvedStockAdjustmentAttempts[attemptKey]
+        val savedLocalAttempt = pendingLocal?.let { source ->
+            if (source.quantityMilli % 1_000L != 0L || source.quantityMilli / 1_000L > Int.MAX_VALUE) null
+            else StockAdjustmentRetryPolicy.Request(
+                clientRef = source.clientRef,
+                productId = source.productId,
+                direction = StockAdjustPolicy.Direction.OUT,
+                quantity = (source.quantityMilli / 1_000L).toInt(),
+                reason = source.reason,
+                costPaise = null,
+            )
+        }
+        var unresolvedAttempt = savedLocalAttempt ?: unresolvedStockAdjustmentAttempts[attemptKey]
 
-        var direction = unresolvedAttempt?.direction ?: StockAdjustPolicy.Direction.IN
+        var direction = unresolvedAttempt?.direction ?: if (localWriter) {
+            StockAdjustPolicy.Direction.OUT
+        } else {
+            StockAdjustPolicy.Direction.IN
+        }
+        content.adjustIn.isVisible = !localWriter
         content.adjustIn.isChecked = direction == StockAdjustPolicy.Direction.IN
         content.adjustOut.isChecked = direction == StockAdjustPolicy.Direction.OUT
 
@@ -1728,8 +1765,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
         fun applyDirection() {
             // IN needs a cost; OUT derives it from FIFO, so hide the cost field.
-            content.adjustCostLayout.isVisible = direction == StockAdjustPolicy.Direction.IN
-            val codes = StockAdjustPolicy.reasonsFor(direction)
+            content.adjustCostLayout.isVisible = !localWriter && direction == StockAdjustPolicy.Direction.IN
+            val codes = if (localWriter) LocalStockAdjustmentPolicy.localReasonsFor(direction)
+            else StockAdjustPolicy.reasonsFor(direction)
             val labels = codes.map { reasonLabel(it) }
             content.adjustReason.setAdapter(
                 ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, labels)
@@ -1739,10 +1777,17 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
 
         content.adjustReason.setOnItemClickListener { _, _, position, _ ->
-            content.adjustReason.tag = StockAdjustPolicy.reasonsFor(direction)[position]
+            val reasons = if (localWriter) LocalStockAdjustmentPolicy.localReasonsFor(direction)
+            else StockAdjustPolicy.reasonsFor(direction)
+            content.adjustReason.tag = reasons[position]
         }
         content.adjustDirection.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
+            if (localWriter && checkedId == R.id.adjust_in) {
+                direction = StockAdjustPolicy.Direction.OUT
+                content.adjustDirection.check(R.id.adjust_out)
+                return@addOnButtonCheckedListener
+            }
             direction = if (checkedId == R.id.adjust_out) StockAdjustPolicy.Direction.OUT
             else StockAdjustPolicy.Direction.IN
             applyDirection()
@@ -1760,6 +1805,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             }
             content.adjustStatus.visibility = View.VISIBLE
             content.adjustStatus.setText(R.string.adjust_network_uncertain)
+        }
+        if (pendingLocal != null) {
+            content.adjustStatus.visibility = View.VISIBLE
+            content.adjustStatus.setText(R.string.adjust_retry_unchanged)
         }
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -1782,7 +1831,17 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     rupeesToPaise(content.adjustCost.text?.toString())
                 } else null
 
-                val problem = StockAdjustPolicy.validate(item.id, direction, qty, reason, costPaise)
+                val problem = if (localWriter) {
+                    LocalStockAdjustmentPolicy.validateLocal(
+                        scope = expectedCompany,
+                        clientRef = unresolvedAttempt?.clientRef ?: "pending-check",
+                        productId = item.id,
+                        direction = direction,
+                        quantityMilli = qty.toLong() * 1_000L,
+                        reason = reason,
+                        costPaise = costPaise?.toLong(),
+                    )
+                } else StockAdjustPolicy.validate(item.id, direction, qty, reason, costPaise)
                 if (problem != null) {
                     content.adjustStatus.visibility = View.VISIBLE
                     content.adjustStatus.text = problem
@@ -1809,16 +1868,41 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = StockAdjustmentRetryPolicy.capturePosting {
                         withContext(Dispatchers.IO) {
-                            PosApi.addStockAdjustment(
-                                attempt.productId,
-                                attempt.direction,
-                                attempt.quantity,
-                                attempt.reason,
-                                attempt.costPaise,
-                                attempt.clientRef,
-                            )
+                            if (localWriter) {
+                                val scope = expectedCompany
+                                val actor = actorUserId ?: throw IllegalStateException("A signed-in owner or admin is required")
+                                val db = PosDb.get(appContext)
+                                val repository = LocalLedgerRepository(db)
+                                val saved = db.dao().localStockAdjustment(scope, attempt.clientRef)
+                                val draft = saved?.let(::localStockAdjustmentDraft) ?: LocalStockAdjustmentDraft(
+                                    scope = scope,
+                                    clientRef = attempt.clientRef,
+                                    productId = attempt.productId,
+                                    quantityMilli = Math.multiplyExact(attempt.quantity.toLong(), 1_000L),
+                                    reason = attempt.reason,
+                                    date = java.time.LocalDate.now().toString(),
+                                    narration = "Stock adjustment ${attempt.reason} for ${masterRecordName(item.name)}",
+                                    actorUserId = actor,
+                                    postedAtMillis = System.currentTimeMillis(),
+                                )
+                                repository.prepareLocalStockAdjustment(draft)
+                                repository.postLocalStockAdjustment(draft)
+                                PosApi.WriteResult.Ok
+                            } else {
+                                PosApi.addStockAdjustment(
+                                    attempt.productId,
+                                    attempt.direction,
+                                    attempt.quantity,
+                                    attempt.reason,
+                                    attempt.costPaise,
+                                    attempt.clientRef,
+                                )
+                            }
                         }
-                    }.getOrElse { PosApi.WriteResult.NetworkError }
+                    }.getOrElse { error ->
+                        if (localWriter) PosApi.WriteResult.Rejected(409, error.message ?: "Local stock adjustment could not be posted")
+                        else PosApi.WriteResult.NetworkError
+                    }
                     if (!isCurrentStockScope(expectedCompany, expectedSession)) {
                         dialog.dismiss()
                         return@launch
@@ -1831,7 +1915,13 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             Sections.success(b.root, getString(R.string.adjust_success))
                             dialog.dismiss()
                             resetCatalogueFilters()
-                            refreshCatalog() // reflect the new quantity from the server
+                            if (localWriter) {
+                                val updated = withContext(Dispatchers.IO) { PosDb.get(appContext).dao().product(item.id) }
+                                if (updated != null) {
+                                    catalog = catalog.map { if (it.id == updated.id) updated else it }
+                                    render()
+                                } else refreshCatalog()
+                            } else refreshCatalog() // reflect the new quantity from the server
                         }
                         is PosApi.WriteResult.NotSignedIn ->
                             content.adjustStatus.setText(R.string.adjust_not_signed_in)
@@ -1840,14 +1930,28 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             unresolvedStockAdjustmentAttempts[attemptKey] = attempt
                             content.adjustStatus.setText(R.string.adjust_network_uncertain)
                         }
-                        is PosApi.WriteResult.Rejected ->
+                        is PosApi.WriteResult.Rejected -> {
+                            if (localWriter) unresolvedAttempt = attempt
                             content.adjustStatus.text = getString(R.string.adjust_failed, result.message)
+                        }
                     }
                 }
             }
         }
         dialog.show()
     }
+
+    private fun localStockAdjustmentDraft(source: LocalStockAdjustmentEntity) = LocalStockAdjustmentDraft(
+        scope = source.scope,
+        clientRef = source.clientRef,
+        productId = source.productId,
+        quantityMilli = source.quantityMilli,
+        reason = source.reason,
+        date = source.date,
+        narration = source.narration,
+        actorUserId = source.actorUserId,
+        postedAtMillis = source.createdAtMillis,
+    )
 
     /** Parse a rupee amount string into integer paise; null if blank/invalid. */
     private fun rupeesToPaise(text: String?): Int? {

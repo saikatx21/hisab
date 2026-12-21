@@ -40,8 +40,8 @@ test('Room 17 to 18 preserves rows, quarantines unsequenced outbox entries and m
 
     const source = readFileSync(sourcePath, 'utf8');
     const start = source.indexOf('val MIGRATION_17_18');
-    const end = source.indexOf('@Database', start);
-    assert.ok(start >= 0 && end > start, 'Room migration 17→18 must be present');
+    const end = source.indexOf('val MIGRATION_18_19', start);
+    assert.ok(start >= 0 && end > start, 'Room migrations 17→18 and 18→19 must be present');
     const block = source.slice(start, end);
     const statements = [...block.matchAll(/db\.execSQL\(\s*"([^"]+)"\s*(?:,\s*)?\)/g)]
       .map(match => match[1]);

@@ -23,7 +23,7 @@ class RoomMigrationV18V19Test {
             val room = PosDb.open(app, name)
             try {
                 val db = room.openHelper.writableDatabase
-                assertEquals(19, db.version)
+                assertEquals(27, db.version)
                 db.execSQL("INSERT INTO local_product_gst_rates (scope, product_id, gst_rate_bps, effective_from) VALUES ('company-a', 'tea', 1800, '2026-01-01')")
                 val cursor = db.query("SELECT gst_rate_bps FROM local_product_gst_rates WHERE scope = 'company-a' AND product_id = 'tea' AND effective_from = '2026-01-01'")
                 cursor.use { assertTrue(it.moveToFirst()); assertEquals(1800, it.getInt(0)) }

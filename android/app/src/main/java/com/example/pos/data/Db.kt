@@ -226,6 +226,39 @@ data class LocalSaleDocumentEntity(
     @ColumnInfo(name = "device_sequence") val deviceSequence: Long? = null,
 )
 
+/** Immutable company-scoped source and calculation snapshot for a local credit note. */
+@Entity(
+    tableName = "local_credit_notes",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "document_number"], unique = true, name = "index_local_credit_notes_scope_document_number"),
+        Index(value = ["scope", "original_sale_client_ref", "business_date"], name = "index_local_credit_notes_scope_original_sale_date"),
+    ],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalSaleDocumentEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "original_sale_client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalCreditNoteEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "original_sale_client_ref") val originalSaleClientRef: String,
+    @ColumnInfo(name = "business_date") val businessDate: String,
+    @ColumnInfo(name = "document_number") val documentNumber: String,
+    @ColumnInfo(name = "total_paise") val totalPaise: Long,
+    @ColumnInfo(name = "refund_mode") val refundMode: String,
+    @ColumnInfo(name = "tax_adjusted") val taxAdjusted: Boolean,
+    @ColumnInfo(name = "source_json") val sourceJson: String,
+    @ColumnInfo(name = "calculation_json") val calculationJson: String,
+    @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+)
+
 /** Durable verifier outbox, separate from the legacy per-sale posting queue. */
 @Entity(
     tableName = "local_sale_verification_outbox",
@@ -295,6 +328,7 @@ data class LocalVoucherCounterEntity(
     @ColumnInfo(name = "financial_year") val financialYear: String,
     val series: String,
     @ColumnInfo(name = "next_number") val nextNumber: Long,
+    @ColumnInfo(name = "is_locked") val isLocked: Boolean = false,
 )
 
 /** Immutable header for a locally posted, double-entry voucher. */
@@ -313,6 +347,180 @@ data class LocalLedgerVoucherEntity(
     @ColumnInfo(name = "total_paise") val totalPaise: Long,
     @ColumnInfo(name = "line_count") val lineCount: Int,
     @ColumnInfo(name = "posted_at_millis") val postedAtMillis: Long,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int? = null,
+)
+
+/** Immutable Other Income source data; cheque numbers are Android-Keystore ciphertext. */
+@Entity(
+    tableName = "local_other_income_documents",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "txn_date"], name = "index_local_other_income_documents_scope_txn_date"),
+        Index(value = ["scope", "category_name", "txn_date"], name = "index_local_other_income_documents_scope_category_date"),
+        Index(value = ["scope", "item_id", "txn_date"], name = "index_local_other_income_documents_scope_item_date"),
+    ],
+)
+data class LocalOtherIncomeEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+    val mode: String,
+    @ColumnInfo(name = "txn_date") val date: String,
+    val narration: String,
+    @ColumnInfo(name = "item_id") val itemId: String? = null,
+    @ColumnInfo(name = "item_name") val itemName: String? = null,
+    @ColumnInfo(name = "category_name") val categoryName: String? = null,
+    @ColumnInfo(name = "cheque_number_enc") val encryptedChequeNumber: String? = null,
+    @ColumnInfo(name = "cheque_last4") val chequeLast4: String? = null,
+    @ColumnInfo(name = "cheque_date") val chequeDate: String? = null,
+    @ColumnInfo(name = "cheque_bank_name") val chequeBankName: String? = null,
+    @ColumnInfo(name = "posted_at_millis") val postedAtMillis: Long,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+)
+
+/** Immutable company-scoped expense source data; cheque numbers are ciphertext. */
+@Entity(
+    tableName = "local_expense_documents",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "txn_date"], name = "index_local_expense_documents_scope_txn_date"),
+        Index(value = ["scope", "category_id", "txn_date"], name = "index_local_expense_documents_scope_category_date"),
+        Index(value = ["scope", "item_id", "txn_date"], name = "index_local_expense_documents_scope_item_date"),
+    ],
+)
+data class LocalExpenseEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "category_id") val categoryId: Long,
+    @ColumnInfo(name = "category_account_code") val categoryAccountCode: String,
+    @ColumnInfo(name = "category_name") val categoryName: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+    val mode: String,
+    @ColumnInfo(name = "txn_date") val date: String,
+    val narration: String,
+    @ColumnInfo(name = "item_id") val itemId: String? = null,
+    @ColumnInfo(name = "item_name") val itemName: String? = null,
+    @ColumnInfo(name = "cheque_number_enc") val encryptedChequeNumber: String? = null,
+    @ColumnInfo(name = "cheque_last4") val chequeLast4: String? = null,
+    @ColumnInfo(name = "cheque_date") val chequeDate: String? = null,
+    @ColumnInfo(name = "cheque_bank_name") val chequeBankName: String? = null,
+    @ColumnInfo(name = "posted_at_millis") val postedAtMillis: Long,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+)
+
+/** Immutable supplier on-account payment; cheque numbers are ciphertext. */
+@Entity(
+    tableName = "local_supplier_advance_payments",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "party_id", "txn_date"], name = "index_local_supplier_advance_payments_scope_party_date"),
+        Index(value = ["scope", "txn_date"], name = "index_local_supplier_advance_payments_scope_date"),
+    ],
+)
+data class LocalSupplierAdvancePaymentEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "party_id") val partyId: Int,
+    @ColumnInfo(name = "party_name") val partyName: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+    val mode: String,
+    @ColumnInfo(name = "txn_date") val date: String,
+    val narration: String,
+    @ColumnInfo(name = "cheque_number_enc") val encryptedChequeNumber: String? = null,
+    @ColumnInfo(name = "cheque_last4") val chequeLast4: String? = null,
+    @ColumnInfo(name = "cheque_date") val chequeDate: String? = null,
+    @ColumnInfo(name = "cheque_bank_name") val chequeBankName: String? = null,
+    @ColumnInfo(name = "posted_at_millis") val postedAtMillis: Long,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+)
+
+/** Immutable customer on-account receipt with its public Payment-In number. */
+@Entity(
+    tableName = "local_customer_receipts",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "payment_in_no"], unique = true, name = "index_local_customer_receipts_scope_payment_in_no"),
+        Index(value = ["scope", "party_id", "txn_date"], name = "index_local_customer_receipts_scope_party_date"),
+        Index(value = ["scope", "txn_date"], name = "index_local_customer_receipts_scope_date"),
+    ],
+)
+data class LocalCustomerReceiptEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "party_id") val partyId: Int,
+    @ColumnInfo(name = "party_name") val partyName: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+    val mode: String,
+    @ColumnInfo(name = "payment_in_no") val paymentInNo: String,
+    @ColumnInfo(name = "txn_date") val date: String,
+    val narration: String,
+    @ColumnInfo(name = "cheque_number_enc") val encryptedChequeNumber: String? = null,
+    @ColumnInfo(name = "cheque_last4") val chequeLast4: String? = null,
+    @ColumnInfo(name = "cheque_date") val chequeDate: String? = null,
+    @ColumnInfo(name = "cheque_bank_name") val chequeBankName: String? = null,
+    @ColumnInfo(name = "posted_at_millis") val postedAtMillis: Long,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+)
+
+/** Immutable invoice allocations belonging to one posted customer receipt. */
+@Entity(
+    tableName = "local_customer_receipt_allocations",
+    primaryKeys = ["scope", "receipt_client_ref", "document_ref"],
+    indices = [
+        Index(value = ["scope", "receipt_client_ref"], name = "index_local_customer_receipt_allocations_receipt"),
+        Index(value = ["scope", "document_ref"], name = "index_local_customer_receipt_allocations_document"),
+    ],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalCustomerReceiptEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "receipt_client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+        androidx.room.ForeignKey(
+            entity = LocalSaleDocumentEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "document_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalCustomerReceiptAllocationEntity(
+    val scope: String,
+    @ColumnInfo(name = "receipt_client_ref") val receiptClientRef: String,
+    @ColumnInfo(name = "document_ref") val documentRef: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+)
+
+data class LocalCustomerOpenInvoiceEntity(
+    val reference: String,
+    val date: String,
+    val outstandingPaise: Long,
+)
+
+/** Durable idempotency source and local history for a stock-out adjustment. */
+@Entity(
+    tableName = "local_stock_adjustments",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "product_id", "status", "txn_date"], name = "index_local_stock_adjustments_scope_product_status_date"),
+        Index(value = ["scope", "status", "created_at_millis"], name = "index_local_stock_adjustments_scope_status_created_at_millis"),
+    ],
+)
+data class LocalStockAdjustmentEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "product_id") val productId: String,
+    val reason: String,
+    @ColumnInfo(name = "qty_milli") val quantityMilli: Long,
+    @ColumnInfo(name = "txn_date") val date: String,
+    val narration: String,
+    val status: String,
+    @ColumnInfo(name = "fifo_cost_paise") val fifoCostPaise: Long? = null,
+    @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
 )
 
 /** Immutable integer-paise posting lines scoped to both voucher and account. */
@@ -421,6 +629,18 @@ interface PosDao {
     suspend fun localSaleFifoAllocations(scope: String, clientRef: String): List<LocalSaleFifoAllocationEntity>
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalCreditNote(note: LocalCreditNoteEntity)
+
+    @Query("SELECT * FROM local_credit_notes WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localCreditNote(scope: String, clientRef: String): LocalCreditNoteEntity?
+
+    @Query("SELECT * FROM local_credit_notes WHERE scope = :scope AND original_sale_client_ref = :saleClientRef ORDER BY business_date, created_at_millis, client_ref")
+    suspend fun localCreditNotesForSale(scope: String, saleClientRef: String): List<LocalCreditNoteEntity>
+
+    @Query("SELECT * FROM local_credit_notes WHERE scope = :scope AND business_date >= :fromDate AND business_date < :toDate ORDER BY business_date, document_number")
+    suspend fun localCreditNotes(scope: String, fromDate: String, toDate: String): List<LocalCreditNoteEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
     suspend fun insertLocalVoucherCounter(counter: LocalVoucherCounterEntity)
 
     @Query("SELECT next_number FROM local_voucher_counters WHERE scope = :scope AND financial_year = :financialYear AND series = :series LIMIT 1")
@@ -428,6 +648,9 @@ interface PosDao {
 
     @Query("SELECT * FROM local_voucher_counters WHERE scope = :scope ORDER BY financial_year DESC, series")
     suspend fun localVoucherCounters(scope: String): List<LocalVoucherCounterEntity>
+
+    @Query("SELECT * FROM local_voucher_counters WHERE scope = :scope AND financial_year = :financialYear AND series = :series LIMIT 1")
+    suspend fun localVoucherCounter(scope: String, financialYear: String, series: String): LocalVoucherCounterEntity?
 
     @Query("UPDATE local_voucher_counters SET next_number = :nextNumber WHERE scope = :scope AND financial_year = :financialYear AND series = :series AND next_number = :expectedNumber")
     suspend fun advanceLocalVoucherCounter(
@@ -438,26 +661,43 @@ interface PosDao {
         nextNumber: Long,
     ): Int
 
+    @Query("UPDATE local_voucher_counters SET is_locked = :isLocked WHERE scope = :scope AND financial_year = :financialYear AND series = :series")
+    suspend fun updateLocalVoucherCounterLock(scope: String, financialYear: String, series: String, isLocked: Boolean): Int
+
     @Query("SELECT COUNT(*) FROM local_sale_documents WHERE scope = :scope")
     suspend fun localSaleDocumentCount(scope: String): Int
 
-    /** Refresh the server-supplied next number only until the first local sale is committed. */
+    @Query("SELECT COUNT(*) FROM local_ledger_vouchers WHERE scope = :scope AND type = :type")
+    suspend fun localLedgerVoucherCountForType(scope: String, type: String): Int
+
+    /** Refresh the server counter until local numbering starts; afterwards refresh only its lock state. */
     @androidx.room.Transaction
     suspend fun refreshLocalVoucherCounter(
         scope: String,
         financialYear: String,
         series: String,
         nextNumber: Long,
+        postedType: String? = null,
+        isLocked: Boolean = false,
     ): Boolean {
         require(scope.isNotBlank() && financialYear.isNotBlank() && series.isNotBlank())
         require(nextNumber > 0L) { "The server-supplied next voucher number must be positive" }
-        if (localSaleDocumentCount(scope) > 0) return false
+        if (postedType == null && localSaleDocumentCount(scope) > 0) return false
         val current = nextLocalVoucherNumber(scope, financialYear, series)
         if (current == null) {
-            insertLocalVoucherCounter(LocalVoucherCounterEntity(scope, financialYear, series, nextNumber))
+            insertLocalVoucherCounter(LocalVoucherCounterEntity(scope, financialYear, series, nextNumber, isLocked))
         } else {
-            check(advanceLocalVoucherCounter(scope, financialYear, series, current, maxOf(current, nextNumber)) == 1) {
-                "Local invoice counter changed during bootstrap refresh"
+            if (postedType != null && localLedgerVoucherCountForType(scope, postedType) > 0) {
+                check(updateLocalVoucherCounterLock(scope, financialYear, series, isLocked) == 1) {
+                    "Local voucher counter disappeared during bootstrap refresh"
+                }
+            } else {
+                check(advanceLocalVoucherCounter(scope, financialYear, series, current, maxOf(current, nextNumber)) == 1) {
+                    "Local voucher counter changed during bootstrap refresh"
+                }
+                check(updateLocalVoucherCounterLock(scope, financialYear, series, isLocked) == 1) {
+                    "Local voucher counter disappeared during bootstrap refresh"
+                }
             }
         }
         return true
@@ -467,8 +707,10 @@ interface PosDao {
     @androidx.room.Transaction
     suspend fun allocateLocalVoucherNumber(scope: String, financialYear: String, series: String): Long {
         require(scope.isNotBlank() && financialYear.isNotBlank() && series.isNotBlank())
-        val current = nextLocalVoucherNumber(scope, financialYear, series)
-            ?: throw IllegalStateException("Invoice counter has not been seeded by company bootstrap")
+        val counter = localVoucherCounter(scope, financialYear, series)
+            ?: throw IllegalStateException("Voucher counter has not been seeded by company bootstrap")
+        check(!counter.isLocked) { "Financial year is locked" }
+        val current = counter.nextNumber
         require(current > 0L) { "Local voucher counter is invalid" }
         val following = Math.addExact(current, 1L)
         check(advanceLocalVoucherCounter(scope, financialYear, series, current, following) == 1) {
@@ -528,7 +770,7 @@ interface PosDao {
         lots: List<LocalFifoLotEntity>,
     ): Boolean {
         val snapshot = com.example.pos.ledger.LocalFifoLotSnapshotPolicy.validate(scope, lots)
-        if (pendingCount() > 0 || localLedgerVoucherCount(scope) > 0) return false
+        if (pendingCount() > 0 || pendingLocalStockAdjustmentCount(scope) > 0 || localLedgerVoucherCount(scope) > 0) return false
         clearLocalFifoLots(scope)
         upsertLocalFifoLots(snapshot)
         return true
@@ -541,7 +783,7 @@ interface PosDao {
         accounts: List<LocalLedgerAccountEntity>,
     ): Boolean {
         val snapshot = LocalLedgerAccountSnapshotPolicy.validate(scope, accounts)
-        if (pendingCount() > 0 || localLedgerVoucherCount(scope) > 0) return false
+        if (pendingCount() > 0 || pendingLocalStockAdjustmentCount(scope) > 0 || localLedgerVoucherCount(scope) > 0) return false
         clearLocalLedgerAccounts(scope)
         insertLocalLedgerAccounts(snapshot)
         return true
@@ -559,6 +801,100 @@ interface PosDao {
 
     @Query("SELECT * FROM local_ledger_vouchers WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
     suspend fun localLedgerVoucher(scope: String, clientRef: String): LocalLedgerVoucherEntity?
+
+    @Query("SELECT * FROM local_ledger_vouchers WHERE scope = :scope AND type = :type ORDER BY voucher_date DESC, posted_at_millis DESC, client_ref DESC LIMIT :limit")
+    suspend fun recentLocalLedgerVouchers(scope: String, type: String, limit: Int): List<LocalLedgerVoucherEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalOtherIncome(document: LocalOtherIncomeEntity)
+
+    @Query("SELECT * FROM local_other_income_documents WHERE scope = :scope AND (:fromDate IS NULL OR txn_date >= :fromDate) AND (:toDate IS NULL OR txn_date <= :toDate) ORDER BY txn_date DESC, posted_at_millis DESC, client_ref DESC LIMIT :limit OFFSET :offset")
+    suspend fun localOtherIncomeDocuments(
+        scope: String,
+        fromDate: String? = null,
+        toDate: String? = null,
+        limit: Int = 100,
+        offset: Int = 0,
+    ): List<LocalOtherIncomeEntity>
+
+    @Query("SELECT * FROM local_other_income_documents WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localOtherIncomeDocument(scope: String, clientRef: String): LocalOtherIncomeEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalExpense(document: LocalExpenseEntity)
+
+    @Query("SELECT * FROM local_expense_documents WHERE scope = :scope AND category_id = :categoryId ORDER BY txn_date DESC, posted_at_millis DESC, client_ref DESC LIMIT :limit")
+    suspend fun localExpenseDocuments(scope: String, categoryId: Long, limit: Int = 100): List<LocalExpenseEntity>
+
+    @Query("SELECT * FROM local_expense_documents WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localExpenseDocument(scope: String, clientRef: String): LocalExpenseEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalSupplierAdvancePayment(document: LocalSupplierAdvancePaymentEntity)
+
+    @Query("SELECT * FROM local_supplier_advance_payments WHERE scope = :scope AND party_id = :partyId ORDER BY txn_date DESC, posted_at_millis DESC, client_ref DESC LIMIT :limit")
+    suspend fun localSupplierAdvancePayments(scope: String, partyId: Int, limit: Int = 100): List<LocalSupplierAdvancePaymentEntity>
+
+    @Query("SELECT * FROM local_supplier_advance_payments WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localSupplierAdvancePayment(scope: String, clientRef: String): LocalSupplierAdvancePaymentEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalCustomerReceipt(document: LocalCustomerReceiptEntity)
+
+    @Query("SELECT * FROM local_customer_receipts WHERE scope = :scope AND party_id = :partyId ORDER BY txn_date DESC, posted_at_millis DESC, client_ref DESC LIMIT :limit")
+    suspend fun localCustomerReceipts(scope: String, partyId: Int, limit: Int = 100): List<LocalCustomerReceiptEntity>
+
+    @Query("SELECT * FROM local_customer_receipts WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localCustomerReceipt(scope: String, clientRef: String): LocalCustomerReceiptEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalCustomerReceiptAllocations(allocations: List<LocalCustomerReceiptAllocationEntity>)
+
+    @Query("SELECT * FROM local_customer_receipt_allocations WHERE scope = :scope AND receipt_client_ref = :receiptClientRef ORDER BY document_ref")
+    suspend fun localCustomerReceiptAllocations(scope: String, receiptClientRef: String): List<LocalCustomerReceiptAllocationEntity>
+
+    @Query("""SELECT d.client_ref AS reference, d.business_date AS date,
+        d.total_paise
+          - COALESCE((SELECT SUM(a.amount_paise) FROM local_customer_receipt_allocations a
+              JOIN local_customer_receipts r ON r.scope = a.scope AND r.client_ref = a.receipt_client_ref
+              WHERE a.scope = d.scope AND a.document_ref = d.client_ref AND r.txn_date <= :asOfDate), 0)
+          - COALESCE((SELECT SUM(c.total_paise) FROM local_credit_notes c
+              WHERE c.scope = d.scope AND c.original_sale_client_ref = d.client_ref
+                AND c.refund_mode = 'credit' AND c.business_date <= :asOfDate), 0)
+          AS outstandingPaise
+        FROM local_sale_documents d
+        WHERE d.scope = :scope AND d.party_id = :partyId
+          AND d.payment_mode = 'credit' AND d.business_date <= :asOfDate
+          AND d.total_paise
+            - COALESCE((SELECT SUM(a.amount_paise) FROM local_customer_receipt_allocations a
+                JOIN local_customer_receipts r ON r.scope = a.scope AND r.client_ref = a.receipt_client_ref
+                WHERE a.scope = d.scope AND a.document_ref = d.client_ref AND r.txn_date <= :asOfDate), 0)
+            - COALESCE((SELECT SUM(c.total_paise) FROM local_credit_notes c
+                WHERE c.scope = d.scope AND c.original_sale_client_ref = d.client_ref
+                  AND c.refund_mode = 'credit' AND c.business_date <= :asOfDate), 0) > 0
+        ORDER BY d.business_date, d.document_number""")
+    suspend fun localCustomerOpenInvoices(scope: String, partyId: String, asOfDate: String): List<LocalCustomerOpenInvoiceEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalStockAdjustment(document: LocalStockAdjustmentEntity)
+
+    @Query("SELECT * FROM local_stock_adjustments WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localStockAdjustment(scope: String, clientRef: String): LocalStockAdjustmentEntity?
+
+    @Query("SELECT COUNT(*) FROM local_stock_adjustments WHERE scope = :scope AND status = 'pending'")
+    suspend fun pendingLocalStockAdjustmentCount(scope: String): Int
+
+    @Query("SELECT COUNT(*) FROM local_stock_adjustments WHERE status = 'pending'")
+    suspend fun pendingLocalStockAdjustmentCountForAllCompanies(): Int
+
+    @Query("SELECT * FROM local_stock_adjustments WHERE scope = :scope AND product_id = :productId AND status = 'pending' ORDER BY created_at_millis, client_ref LIMIT 1")
+    suspend fun pendingLocalStockAdjustment(scope: String, productId: String): LocalStockAdjustmentEntity?
+
+    @Query("SELECT * FROM local_stock_adjustments WHERE scope = :scope AND product_id = :productId AND status = 'posted' ORDER BY txn_date DESC, created_at_millis DESC, client_ref DESC LIMIT :limit")
+    suspend fun localStockAdjustments(scope: String, productId: String, limit: Int = 100): List<LocalStockAdjustmentEntity>
+
+    @Query("UPDATE local_stock_adjustments SET status = 'posted', fifo_cost_paise = :fifoCostPaise WHERE scope = :scope AND client_ref = :clientRef AND status = 'pending' AND fifo_cost_paise IS NULL")
+    suspend fun markLocalStockAdjustmentPosted(scope: String, clientRef: String, fifoCostPaise: Long): Int
 
     @Query("SELECT * FROM local_ledger_lines WHERE scope = :scope AND client_ref = :clientRef ORDER BY line_number")
     suspend fun localLedgerLines(scope: String, clientRef: String): List<LocalLedgerLineEntity>
@@ -607,6 +943,9 @@ interface PosDao {
 
     @Query("SELECT * FROM company_parties WHERE scope = :scope ORDER BY name, id")
     suspend fun companyParties(scope: String): List<CachedPartyEntity>
+
+    @Query("SELECT * FROM company_parties WHERE scope = :scope AND id = :partyId LIMIT 1")
+    suspend fun companyParty(scope: String, partyId: Int): CachedPartyEntity?
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertCompanyParties(parties: List<CachedPartyEntity>)
@@ -703,7 +1042,12 @@ interface PosDao {
         } else {
             localLedgerVoucherCountForCatalogRefresh(scope)
         }
-        if (!CatalogScopePolicy.canReplaceCatalogSnapshot(pendingCount(), localVoucherCount)) return false
+        val pendingAdjustmentCount = if (scope.isNullOrBlank()) {
+            pendingLocalStockAdjustmentCountForAllCompanies()
+        } else {
+            pendingLocalStockAdjustmentCount(scope)
+        }
+        if (!CatalogScopePolicy.canReplaceCatalogSnapshot(pendingCount(), localVoucherCount) || pendingAdjustmentCount > 0) return false
         replaceCatalog(products)
         return true
     }
@@ -727,6 +1071,10 @@ interface PosDao {
     /** Local sale projection update; zero rows means missing/unknown/insufficient cached stock. */
     @Query("UPDATE products SET stock = stock - :qtyMilli WHERE id = :id AND stock IS NOT NULL AND stock >= :qtyMilli")
     suspend fun decrementStockIfAvailable(id: String, qtyMilli: Long): Int
+
+    /** Restore stock for a locally returned item without overflowing the supported integer quantity. */
+    @Query("UPDATE products SET stock = stock + :qtyMilli WHERE id = :id AND stock IS NOT NULL AND stock <= 9007199254740991 - :qtyMilli")
+    suspend fun incrementStockIfAvailable(id: String, qtyMilli: Long): Int
 
     // No per-term lookup queries here on purpose. A catalog is hundreds of rows,
     // the till already holds all of them in memory to draw the tiles, and
@@ -1247,7 +1595,207 @@ val MIGRATION_18_19 = object : Migration(18, 19) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 19)
+/** Schema version 20 records local voucher actors and cached FY lock state. */
+val MIGRATION_19_20 = object : Migration(19, 20) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_ledger_vouchers ADD COLUMN actor_user_id INTEGER")
+        db.execSQL("ALTER TABLE local_voucher_counters ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/** Schema version 21 stores full Other Income source snapshots beside local ledger entries. */
+val MIGRATION_20_21 = object : Migration(20, 21) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_other_income_documents (
+            scope TEXT NOT NULL,
+            client_ref TEXT NOT NULL,
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            mode TEXT NOT NULL CHECK(mode IN ('cash', 'bank', 'cheque')),
+            txn_date TEXT NOT NULL,
+            narration TEXT NOT NULL,
+            item_id TEXT,
+            item_name TEXT,
+            category_name TEXT,
+            cheque_number_enc TEXT,
+            cheque_last4 TEXT,
+            cheque_date TEXT,
+            cheque_bank_name TEXT,
+            posted_at_millis INTEGER NOT NULL,
+            actor_user_id INTEGER NOT NULL,
+            PRIMARY KEY(scope, client_ref),
+            CHECK((item_id IS NULL AND item_name IS NULL) OR (item_id IS NOT NULL AND item_name IS NOT NULL)),
+            CHECK((mode = 'cheque' AND cheque_number_enc IS NOT NULL AND cheque_last4 IS NOT NULL AND cheque_date IS NOT NULL AND cheque_bank_name IS NOT NULL)
+               OR (mode != 'cheque' AND cheque_number_enc IS NULL AND cheque_last4 IS NULL AND cheque_date IS NULL AND cheque_bank_name IS NULL))
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_other_income_documents_scope_txn_date ON local_other_income_documents(scope, txn_date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_other_income_documents_scope_category_date ON local_other_income_documents(scope, category_name, txn_date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_other_income_documents_scope_item_date ON local_other_income_documents(scope, item_id, txn_date)")
+    }
+}
+
+/** Schema version 22 stores local Expense source snapshots beside immutable ledger entries. */
+val MIGRATION_21_22 = object : Migration(21, 22) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_expense_documents (
+            scope TEXT NOT NULL,
+            client_ref TEXT NOT NULL,
+            category_id INTEGER NOT NULL CHECK(category_id > 0),
+            category_account_code TEXT NOT NULL CHECK(length(category_account_code) > 0),
+            category_name TEXT NOT NULL CHECK(length(category_name) > 0),
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            mode TEXT NOT NULL CHECK(mode IN ('cash', 'bank', 'cheque')),
+            txn_date TEXT NOT NULL,
+            narration TEXT NOT NULL,
+            item_id TEXT,
+            item_name TEXT,
+            cheque_number_enc TEXT,
+            cheque_last4 TEXT,
+            cheque_date TEXT,
+            cheque_bank_name TEXT,
+            posted_at_millis INTEGER NOT NULL,
+            actor_user_id INTEGER NOT NULL,
+            PRIMARY KEY(scope, client_ref),
+            CHECK((item_id IS NULL AND item_name IS NULL) OR (item_id IS NOT NULL AND item_name IS NOT NULL)),
+            CHECK((mode = 'cheque' AND cheque_number_enc IS NOT NULL AND cheque_last4 IS NOT NULL AND cheque_date IS NOT NULL AND cheque_bank_name IS NOT NULL)
+               OR (mode != 'cheque' AND cheque_number_enc IS NULL AND cheque_last4 IS NULL AND cheque_date IS NULL AND cheque_bank_name IS NULL))
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_expense_documents_scope_txn_date ON local_expense_documents(scope, txn_date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_expense_documents_scope_category_date ON local_expense_documents(scope, category_id, txn_date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_expense_documents_scope_item_date ON local_expense_documents(scope, item_id, txn_date)")
+    }
+}
+
+/** Schema version 23 stores immutable company-scoped supplier advance source snapshots. */
+val MIGRATION_22_23 = object : Migration(22, 23) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_supplier_advance_payments (
+            scope TEXT NOT NULL,
+            client_ref TEXT NOT NULL,
+            party_id INTEGER NOT NULL CHECK(party_id > 0),
+            party_name TEXT NOT NULL CHECK(length(party_name) > 0),
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            mode TEXT NOT NULL CHECK(mode IN ('cash', 'bank', 'upi', 'card', 'cheque')),
+            txn_date TEXT NOT NULL,
+            narration TEXT NOT NULL,
+            cheque_number_enc TEXT,
+            cheque_last4 TEXT,
+            cheque_date TEXT,
+            cheque_bank_name TEXT,
+            posted_at_millis INTEGER NOT NULL,
+            actor_user_id INTEGER NOT NULL,
+            PRIMARY KEY(scope, client_ref),
+            CHECK((mode = 'cheque' AND cheque_number_enc IS NOT NULL AND cheque_last4 IS NOT NULL AND cheque_date IS NOT NULL AND cheque_bank_name IS NOT NULL)
+               OR (mode != 'cheque' AND cheque_number_enc IS NULL AND cheque_last4 IS NULL AND cheque_date IS NULL AND cheque_bank_name IS NULL))
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_supplier_advance_payments_scope_party_date ON local_supplier_advance_payments(scope, party_id, txn_date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_supplier_advance_payments_scope_date ON local_supplier_advance_payments(scope, txn_date)")
+    }
+}
+
+/** Schema version 24 stores immutable customer on-account receipt sources. */
+val MIGRATION_23_24 = object : Migration(23, 24) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_customer_receipts (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) BETWEEN 1 AND 128),
+            party_id INTEGER NOT NULL CHECK(party_id > 0),
+            party_name TEXT NOT NULL CHECK(length(trim(party_name)) BETWEEN 1 AND 255),
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            mode TEXT NOT NULL CHECK(mode IN ('cash', 'bank', 'upi', 'card', 'cheque')),
+            payment_in_no TEXT NOT NULL CHECK(length(trim(payment_in_no)) BETWEEN 1 AND 16),
+            txn_date TEXT NOT NULL CHECK(length(txn_date) = 10),
+            narration TEXT NOT NULL CHECK(length(narration) <= 500),
+            cheque_number_enc TEXT,
+            cheque_last4 TEXT,
+            cheque_date TEXT,
+            cheque_bank_name TEXT,
+            posted_at_millis INTEGER NOT NULL CHECK(posted_at_millis > 0),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id > 0),
+            PRIMARY KEY(scope, client_ref),
+            CHECK((mode = 'cheque' AND cheque_number_enc IS NOT NULL AND cheque_last4 IS NOT NULL AND cheque_date IS NOT NULL AND cheque_bank_name IS NOT NULL)
+               OR (mode != 'cheque' AND cheque_number_enc IS NULL AND cheque_last4 IS NULL AND cheque_date IS NULL AND cheque_bank_name IS NULL))
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_customer_receipts_scope_payment_in_no ON local_customer_receipts(scope, payment_in_no)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_customer_receipts_scope_party_date ON local_customer_receipts(scope, party_id, txn_date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_customer_receipts_scope_date ON local_customer_receipts(scope, txn_date)")
+    }
+}
+
+/** Schema version 25 stores durable company-scoped local stock-out sources and history. */
+val MIGRATION_24_25 = object : Migration(24, 25) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_stock_adjustments (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) BETWEEN 1 AND 128),
+            product_id TEXT NOT NULL CHECK(length(trim(product_id)) BETWEEN 1 AND 128),
+            reason TEXT NOT NULL CHECK(reason IN ('recount_down', 'shrinkage')),
+            qty_milli INTEGER NOT NULL CHECK(qty_milli BETWEEN 1 AND 100000000),
+            txn_date TEXT NOT NULL CHECK(length(txn_date) = 10),
+            narration TEXT NOT NULL CHECK(length(narration) <= 500),
+            status TEXT NOT NULL CHECK(status IN ('pending', 'posted')),
+            fifo_cost_paise INTEGER,
+            created_at_millis INTEGER NOT NULL CHECK(created_at_millis > 0),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id > 0),
+            PRIMARY KEY(scope, client_ref),
+            CHECK((status = 'pending' AND fifo_cost_paise IS NULL)
+               OR (status = 'posted' AND fifo_cost_paise IS NOT NULL AND fifo_cost_paise > 0))
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_stock_adjustments_scope_product_status_date ON local_stock_adjustments(scope, product_id, status, txn_date)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_stock_adjustments_scope_status_created_at_millis ON local_stock_adjustments(scope, status, created_at_millis)")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_stock_adjustments_no_update_posted BEFORE UPDATE ON local_stock_adjustments WHEN OLD.status = 'posted' BEGIN SELECT RAISE(ABORT, 'posted stock adjustment source is immutable'); END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_stock_adjustments_no_delete_posted BEFORE DELETE ON local_stock_adjustments WHEN OLD.status = 'posted' BEGIN SELECT RAISE(ABORT, 'posted stock adjustment source is immutable'); END")
+    }
+}
+
+/** Schema version 26 stores immutable company-scoped local credit-note sources. */
+val MIGRATION_25_26 = object : Migration(25, 26) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_credit_notes (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) BETWEEN 1 AND 128),
+            client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) BETWEEN 1 AND 128),
+            original_sale_client_ref TEXT NOT NULL CHECK(length(trim(original_sale_client_ref)) BETWEEN 1 AND 128),
+            business_date TEXT NOT NULL CHECK(length(business_date) = 10),
+            document_number TEXT NOT NULL CHECK(length(trim(document_number)) BETWEEN 1 AND 128),
+            total_paise INTEGER NOT NULL CHECK(total_paise > 0),
+            refund_mode TEXT NOT NULL CHECK(refund_mode IN ('cash', 'bank', 'card', 'upi', 'cheque', 'credit')),
+            tax_adjusted INTEGER NOT NULL CHECK(tax_adjusted IN (0, 1)),
+            source_json TEXT NOT NULL CHECK(length(trim(source_json)) > 1),
+            calculation_json TEXT NOT NULL CHECK(length(trim(calculation_json)) > 1),
+            created_at_millis INTEGER NOT NULL CHECK(created_at_millis > 0),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id > 0),
+            PRIMARY KEY(scope, client_ref),
+            FOREIGN KEY(scope, original_sale_client_ref)
+                REFERENCES local_sale_documents(scope, client_ref) ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_credit_notes_scope_document_number ON local_credit_notes(scope, document_number)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_credit_notes_scope_original_sale_date ON local_credit_notes(scope, original_sale_client_ref, business_date)")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_credit_notes_no_update BEFORE UPDATE ON local_credit_notes BEGIN SELECT RAISE(ABORT, 'posted credit note source is immutable'); END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_credit_notes_no_delete BEFORE DELETE ON local_credit_notes BEGIN SELECT RAISE(ABORT, 'posted credit note source is immutable'); END")
+    }
+}
+
+/** Schema version 27 stores immutable scoped allocations for local receipts. */
+val MIGRATION_26_27 = object : Migration(26, 27) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_customer_receipt_allocations (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) BETWEEN 1 AND 128),
+            receipt_client_ref TEXT NOT NULL CHECK(length(trim(receipt_client_ref)) BETWEEN 1 AND 128),
+            document_ref TEXT NOT NULL CHECK(length(trim(document_ref)) BETWEEN 1 AND 128),
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            PRIMARY KEY(scope, receipt_client_ref, document_ref),
+            FOREIGN KEY(scope, receipt_client_ref)
+                REFERENCES local_customer_receipts(scope, client_ref) ON UPDATE RESTRICT ON DELETE RESTRICT,
+            FOREIGN KEY(scope, document_ref)
+                REFERENCES local_sale_documents(scope, client_ref) ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_customer_receipt_allocations_receipt ON local_customer_receipt_allocations(scope, receipt_client_ref)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_customer_receipt_allocations_document ON local_customer_receipt_allocations(scope, document_ref)")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_customer_receipt_allocations_no_update BEFORE UPDATE ON local_customer_receipt_allocations BEGIN SELECT RAISE(ABORT, 'posted receipt allocation is immutable'); END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_customer_receipt_allocations_no_delete BEFORE DELETE ON local_customer_receipt_allocations BEGIN SELECT RAISE(ABORT, 'posted receipt allocation is immutable'); END")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 27)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -1264,7 +1812,7 @@ abstract class PosDb : RoomDatabase() {
 
         internal fun open(context: Context, name: String): PosDb =
             Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27)
                 .addCallback(LocalBookIntegrity)
                 .build()
 

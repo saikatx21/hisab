@@ -16,6 +16,8 @@ import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.CustomerEntity
+import com.example.pos.data.LocalSupplierAdvancePaymentEntity
+import com.example.pos.data.LocalCustomerReceiptEntity
 import com.example.pos.data.PosDb
 import com.example.pos.databinding.DialogPartyCreateBinding
 import com.example.pos.databinding.DialogPartyGroupCreateBinding
@@ -24,6 +26,11 @@ import com.example.pos.databinding.DialogPartyTransactionBinding
 import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.ViewPartyFiltersBinding
 import com.example.pos.net.PosApi
+import com.example.pos.ledger.LocalLedgerRepository
+import com.example.pos.ledger.LocalSupplierAdvanceDraft
+import com.example.pos.ledger.LocalCustomerReceiptDraft
+import com.example.pos.ledger.LocalCustomerReceiptPolicy
+import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.party.CustomerLookupPolicy
@@ -403,6 +410,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         phone = row.phone,
         groupId = row.groupId,
         lastTransactionDate = row.lastTransactionDate,
+        openingBalancePaise = row.openingBalancePaise,
+        openingBalanceDir = row.openingBalanceDir,
+        openingBalanceAsOn = row.openingBalanceAsOn,
     )
 
     private fun PosApi.Party.toCache(scope: String) = CachedPartyEntity(
@@ -415,6 +425,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         phone = phone,
         groupId = groupId,
         lastTransactionDate = lastTransactionDate,
+        openingBalancePaise = openingBalancePaise,
+        openingBalanceDir = openingBalanceDir,
+        openingBalanceAsOn = openingBalanceAsOn,
     )
 
     private fun showGroups() {
@@ -629,7 +642,22 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     ) {
         val requestCompanyId = PosApi.currentCompanyId
         val requestSessionId = PosApi.customerLookupSessionId
+        val appContext = requireContext().applicationContext
+        val localSupplierWriter = party.partyType == PartyPolicy.PartyType.SUPPLIER.wire &&
+            requestCompanyId != null && PosApi.currentSessionUserId?.let {
+                OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(requestCompanyId, it)
+            } == true
+        val localCustomerWriter = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire &&
+            requestCompanyId != null && PosApi.currentSessionUserId?.let {
+                OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(requestCompanyId, it)
+            } == true
         viewLifecycleOwner.lifecycleScope.launch {
+            val localPayments = if (localSupplierWriter) withContext(Dispatchers.IO) {
+                PosDb.get(appContext).dao().localSupplierAdvancePayments(requestCompanyId!!, party.id)
+            } else emptyList()
+            val localReceipts = if (localCustomerWriter) withContext(Dispatchers.IO) {
+                PosDb.get(appContext).dao().localCustomerReceipts(requestCompanyId!!, party.id)
+            } else emptyList()
             val ledger = SuspendFallbackPolicy.capture {
                 withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
             }.getOrNull()
@@ -642,6 +670,14 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 )
             ) return@launch
             if (ledger == null) {
+                if (localCustomerWriter) {
+                    showLocalCustomerReceiptHistory(party, localReceipts)
+                    return@launch
+                }
+                if (localSupplierWriter && localPayments.isNotEmpty()) {
+                    showLocalSupplierAdvanceHistory(party, localPayments)
+                    return@launch
+                }
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.parties_ledger_title)
                     .setMessage(R.string.parties_ledger_load_failed)
@@ -664,10 +700,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             )
             content.partyLedgerAging.text = getString(
                 R.string.parties_ledger_aging,
-                money(ledger.aging["0_30"] ?: 0),
-                money(ledger.aging["31_60"] ?: 0),
-                money(ledger.aging["61_90"] ?: 0),
-                money(ledger.aging["90_plus"] ?: 0),
+                money(ledger.aging["0_30"] ?: 0L),
+                money(ledger.aging["31_60"] ?: 0L),
+                money(ledger.aging["61_90"] ?: 0L),
+                money(ledger.aging["90_plus"] ?: 0L),
             )
             content.partyLedgerEntries.text = if (ledger.entries.isEmpty()) {
                 getString(R.string.parties_ledger_empty)
@@ -680,6 +716,33 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     } else money(entry.amountPaise)
                     "${IndianDatePolicy.display(entry.date)} · ${displayName(entry.type.replace('_', ' '))}$mode$receiptNumber · $settlement → ${money(entry.balancePaise)}\n${entry.narration}"
                 }
+            }
+            if (localPayments.isNotEmpty()) {
+                val localText = buildString {
+                    append("\n\nLocal supplier advances\n")
+                    localPayments.forEach { payment ->
+                        append(IndianDatePolicy.display(payment.date))
+                        append(" · ").append(displayName(payment.mode))
+                        append(" · ").append(money(payment.amountPaise))
+                        if (payment.narration.isNotBlank()) append("\n").append(payment.narration)
+                        append('\n')
+                    }
+                }.trimEnd()
+                content.partyLedgerEntries.append(localText)
+            }
+            if (localReceipts.isNotEmpty()) {
+                val localText = buildString {
+                    append("\n\nLocal customer receipts\n")
+                    localReceipts.forEach { receipt ->
+                        append(IndianDatePolicy.display(receipt.date))
+                        append(" · ").append(displayName(receipt.mode))
+                        append(" · ").append(receipt.paymentInNo)
+                        append(" · ").append(money(receipt.amountPaise))
+                        if (receipt.narration.isNotBlank()) append("\n").append(receipt.narration)
+                        append('\n')
+                    }
+                }.trimEnd()
+                content.partyLedgerEntries.append(localText)
             }
 
             val isCustomer = party.partyType == PartyPolicy.PartyType.CUSTOMER.wire
@@ -707,6 +770,84 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
             dialog.show()
         }
+    }
+
+    private fun showLocalSupplierAdvanceHistory(
+        party: PosApi.Party,
+        payments: List<LocalSupplierAdvancePaymentEntity>,
+    ) {
+        val rows = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        if (payments.isEmpty()) {
+            rows.addView(TextView(requireContext()).apply {
+                text = "No local supplier advances have been recorded."
+                setPadding(0, dp(12), 0, dp(12))
+            })
+        } else {
+            payments.forEach { payment ->
+                Sections.row(
+                    rows,
+                    R.drawable.ic_nav_books,
+                    "${IndianDatePolicy.display(payment.date)} · ${displayName(payment.mode)}",
+                    payment.narration.ifBlank { payment.clientRef },
+                    IndianNumberPolicy.currencyFromPaise(payment.amountPaise),
+                )
+            }
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.parties_ledger_title) + " · ${masterRecordName(party.name)}")
+            .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(rows) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.parties_record_payment, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                showTransaction(party)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showLocalCustomerReceiptHistory(
+        party: PosApi.Party,
+        receipts: List<LocalCustomerReceiptEntity>,
+    ) {
+        val rows = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(12))
+        }
+        if (receipts.isEmpty()) {
+            rows.addView(TextView(requireContext()).apply {
+                text = "No local customer receipts have been recorded."
+                setPadding(0, dp(12), 0, dp(12))
+            })
+        } else {
+            receipts.forEach { receipt ->
+                Sections.row(
+                    rows,
+                    R.drawable.ic_nav_books,
+                    "${IndianDatePolicy.display(receipt.date)} · ${displayName(receipt.mode)} · ${receipt.paymentInNo}",
+                    receipt.narration.ifBlank { receipt.clientRef },
+                    IndianNumberPolicy.currencyFromPaise(receipt.amountPaise),
+                )
+            }
+        }
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(getString(R.string.parties_ledger_title) + " · ${masterRecordName(party.name)}")
+            .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(rows) })
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.parties_record_receipt, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                dialog.dismiss()
+                showTransaction(party)
+            }
+        }
+        dialog.show()
     }
 
     private fun showEdit(party: PosApi.Party, onPartyUpdated: (PosApi.Party) -> Unit) {
@@ -884,6 +1025,12 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         val kind = if (isCustomer) PartyTransactionPolicy.Kind.RECEIPT else PartyTransactionPolicy.Kind.PAYMENT
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.currentSessionScopeId
+        val appContext = requireContext().applicationContext
+        val actorUserId = PosApi.currentSessionUserId
+        val localSupplierWriter = !isCustomer && companyId != null && actorUserId != null &&
+            OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, actorUserId)
+        val localCustomerWriter = isCustomer && companyId != null && actorUserId != null &&
+            OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, actorUserId)
         val content = DialogPartyTransactionBinding.inflate(layoutInflater)
         val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
         var mode = PartyTransactionPolicy.Mode.CASH
@@ -891,8 +1038,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         var allocationDate: String? = null
         var selectedAllocations: List<PartyTransactionPolicy.InvoiceAllocation>? = null
         val cachedShop = PosApi.cachedShopForCurrentScope()
-        var discountEnabled = cachedShop?.discountDuringPaymentEnabled == true
-        var linkPaymentsEnabled = cachedShop?.linkPaymentsToInvoicesEnabled ?: true
+        var discountEnabled = !localSupplierWriter && !localCustomerWriter && cachedShop?.discountDuringPaymentEnabled == true
+        var linkPaymentsEnabled = localCustomerWriter ||
+            (!localSupplierWriter && !localCustomerWriter && (cachedShop?.linkPaymentsToInvoicesEnabled ?: true))
         fun companySessionIsCurrent(): Boolean = CustomerLookupPolicy.isCurrentScope(
             companyId, sessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
         )
@@ -922,9 +1070,9 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         fun updateDiscountPreview() {
             val total = PartyTransactionPolicy.amountToPaise(content.partyTransactionAmount.text?.toString().orEmpty())
             val discountText = content.partyTransactionDiscount.text?.toString().orEmpty()
-            val discount = if (discountText.isBlank()) 0 else PartyTransactionPolicy.amountToPaise(discountText)
+            val discount = if (discountText.isBlank()) 0L else PartyTransactionPolicy.amountToPaise(discountText)
             content.partyTransactionDiscountPreview.text = if (total != null && discount != null && discount < total) {
-                getString(R.string.party_transaction_cash_after_discount, formatPaise((total - discount).toLong()))
+                getString(R.string.party_transaction_cash_after_discount, formatPaise(total - discount))
             } else {
                 getString(R.string.party_transaction_discount_help)
             }
@@ -958,7 +1106,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             if (!companySessionIsCurrent()) return@setOnClickListener
             val amountPaise = PartyTransactionPolicy.amountToPaise(
                 content.partyTransactionAmount.text?.toString().orEmpty(),
-            )?.toLong()
+            )
             val txnDate = content.partyTransactionDate.text?.toString().orEmpty()
             if (amountPaise == null || !PartyTransactionPolicy.isValidIsoDate(txnDate)) {
                 content.partyTransactionStatus.visibility = View.VISIBLE
@@ -969,7 +1117,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             content.partyTransactionStatus.setText(R.string.parties_posting_transaction)
             viewLifecycleOwner.lifecycleScope.launch {
                 val documents = withContext(Dispatchers.IO) {
-                    fetchOpenAllocationDocuments(party.id, isCustomer, txnDate)
+                    if (localCustomerWriter) fetchLocalCustomerOpenAllocationDocuments(companyId!!, party.id, txnDate)
+                    else fetchOpenAllocationDocuments(party.id, isCustomer, txnDate)
                 }
                 if (!isAdded || !companySessionIsCurrent()) return@launch
                 if (documents == null) {
@@ -1036,7 +1185,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 } else null
                 val amountPaise = PartyTransactionPolicy.amountToPaise(amount) ?: return@setOnClickListener
                 val discountText = content.partyTransactionDiscount.text?.toString().orEmpty()
-                val discountPaise = if (discountText.isBlank()) 0
+                val discountPaise = if (discountText.isBlank()) 0L
                     else PartyTransactionPolicy.amountToPaise(discountText)
                 if (discountPaise == null || discountPaise < 0 || discountPaise >= amountPaise) {
                     content.partyTransactionStatus.visibility = View.VISIBLE
@@ -1046,7 +1195,15 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 content.partyTransactionStatus.visibility = View.VISIBLE
                 content.partyTransactionStatus.setText(R.string.parties_posting_transaction)
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val allocationsAndDocuments = if (!linkPaymentsEnabled) {
+                    val allocationsAndDocuments = if (localCustomerWriter) withContext(Dispatchers.IO) {
+                        val documents = fetchLocalCustomerOpenAllocationDocuments(requireNotNull(companyId), party.id, date)
+                        documents?.let { rows ->
+                            rows to (selectedAllocations ?: PartyTransactionPolicy.fifoProposal(amountPaise, rows))
+                        }
+                    } else if (!LocalCustomerReceiptPolicy.shouldLoadAllocationDocuments(
+                            localCustomerWriter, linkPaymentsEnabled,
+                        )
+                    ) {
                         emptyList<PartyTransactionPolicy.OpenDocument>() to
                             emptyList<PartyTransactionPolicy.InvoiceAllocation>()
                     } else withContext(Dispatchers.IO) {
@@ -1054,7 +1211,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             ?: fetchOpenAllocationDocuments(party.id, isCustomer, date)
                         documents?.let { rows ->
                             val allocations = selectedAllocations
-                                ?: PartyTransactionPolicy.fifoProposal(amountPaise.toLong(), rows)
+                                ?: PartyTransactionPolicy.fifoProposal(amountPaise, rows)
                             rows to allocations
                         }
                     }
@@ -1067,12 +1224,12 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         return@launch
                     }
                     val (documents, allocations) = allocationsAndDocuments
-                    if (!PartyTransactionPolicy.validAllocations(amountPaise.toLong(), documents, allocations)) {
+                    if (!PartyTransactionPolicy.validAllocations(amountPaise, documents, allocations)) {
                         content.partyTransactionStatus.setText(R.string.party_allocation_invalid)
                         return@launch
                     }
                     if (discountPaise > 0 && !PartyTransactionPolicy.validFullSettlement(
-                            amountPaise.toLong(), documents, allocations,
+                            amountPaise, documents, allocations,
                         )
                     ) {
                         content.partyTransactionStatus.visibility = View.VISIBLE
@@ -1086,10 +1243,72 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     content.partyTransactionAllocationSummary.visibility = View.VISIBLE
                     content.partyTransactionAllocationSummary.text = getString(
                         R.string.party_allocation_saved,
-                        formatPaise(allocated), formatPaise(amountPaise.toLong() - allocated),
+                        formatPaise(allocated), formatPaise(amountPaise - allocated),
                     )
                     val result = withContext(Dispatchers.IO) {
-                        if (isCustomer) {
+                        if (localSupplierWriter || localCustomerWriter) {
+                            if (localCustomerWriter && discountPaise != 0L) {
+                                return@withContext PosApi.WriteResult.Rejected(409, "Settlement discounts are not enabled for local customer receipts")
+                            }
+                            if (localSupplierWriter && (discountPaise != 0L || allocations.isNotEmpty())) {
+                                return@withContext PosApi.WriteResult.Rejected(409, "Local supplier payments are on-account only; invoice allocation and discount are not enabled")
+                            }
+                            val scope = requireNotNull(companyId)
+                            val actor = requireNotNull(actorUserId)
+                            val db = PosDb.get(appContext)
+                            if (db.dao().localBootstrapState(scope)?.ready != true) {
+                                PosApi.WriteResult.Rejected(409, "Complete company setup is required before local posting")
+                            } else if (localSupplierWriter) {
+                                try {
+                                    LocalLedgerRepository(db).postSupplierAdvancePayment(
+                                        LocalSupplierAdvanceDraft(
+                                            scope = scope,
+                                            clientRef = clientRef,
+                                            amountPaise = amountPaise,
+                                            date = date,
+                                            mode = mode.wire,
+                                            narration = narration,
+                                            actorUserId = actor,
+                                            partyId = party.id,
+                                            partyName = party.name,
+                                            cheque = cheque,
+                                            postedAtMillis = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                    PosApi.WriteResult.Ok
+                                } catch (failure: IllegalArgumentException) {
+                                    PosApi.WriteResult.Rejected(400, failure.message ?: "Supplier payment is invalid")
+                                } catch (failure: IllegalStateException) {
+                                    PosApi.WriteResult.Rejected(409, failure.message ?: "Supplier payment could not be posted")
+                                }
+                            } else {
+                                try {
+                                    val paymentIn = LocalLedgerRepository(db).postCustomerReceipt(
+                                        LocalCustomerReceiptDraft(
+                                            scope = scope,
+                                            clientRef = clientRef,
+                                            amountPaise = amountPaise,
+                                            date = date,
+                                            mode = mode.wire,
+                                            narration = narration,
+                                            actorUserId = actor,
+                                            partyId = party.id,
+                                            partyName = party.name,
+                                            paymentInSeries = cachedShop?.paymentInSeries ?: "RCV",
+                                            financialYearStart = cachedShop?.financialYearStart ?: "04-01",
+                                            cheque = cheque,
+                                            allocations = allocations,
+                                            postedAtMillis = System.currentTimeMillis(),
+                                        ),
+                                    )
+                                    PosApi.WriteResult.Ok
+                                } catch (failure: IllegalArgumentException) {
+                                    PosApi.WriteResult.Rejected(400, failure.message ?: "Customer receipt is invalid")
+                                } catch (failure: IllegalStateException) {
+                                    PosApi.WriteResult.Rejected(409, failure.message ?: "Customer receipt could not be posted")
+                                }
+                            }
+                        } else if (isCustomer) {
                             PosApi.recordPartyReceipt(
                                 party.id, mode, amountPaise, date, clientRef, narration, cheque, allocations, discountPaise,
                             )
@@ -1120,19 +1339,21 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }
         }
         dialog.show()
-        viewLifecycleOwner.lifecycleScope.launch {
-            val current = withContext(Dispatchers.IO) { PosApi.fetchShop() }
-            if (!isAdded || !dialog.isShowing || !companySessionIsCurrent()) return@launch
-            if (current != null) {
-                discountEnabled = current.discountDuringPaymentEnabled
-                val wasLinkingEnabled = linkPaymentsEnabled
-                linkPaymentsEnabled = current.linkPaymentsToInvoicesEnabled
-                if (!wasLinkingEnabled && linkPaymentsEnabled) {
-                    allocationDocuments = null
-                    allocationDate = null
-                    selectedAllocations = null
+        if (!localSupplierWriter && !localCustomerWriter) {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val current = withContext(Dispatchers.IO) { PosApi.fetchShop() }
+                if (!isAdded || !dialog.isShowing || !companySessionIsCurrent()) return@launch
+                if (current != null) {
+                    discountEnabled = current.discountDuringPaymentEnabled
+                    val wasLinkingEnabled = linkPaymentsEnabled
+                    linkPaymentsEnabled = current.linkPaymentsToInvoicesEnabled
+                    if (!wasLinkingEnabled && linkPaymentsEnabled) {
+                        allocationDocuments = null
+                        allocationDate = null
+                        selectedAllocations = null
+                    }
+                    updateAllocationVisibility()
                 }
-                updateAllocationVisibility()
             }
         }
     }
@@ -1166,6 +1387,15 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             }.sortedWith(compareBy<PartyTransactionPolicy.OpenDocument> { it.date }.thenBy { it.reference })
         }.getOrNull()
     }
+
+    private suspend fun fetchLocalCustomerOpenAllocationDocuments(
+        companyId: String,
+        partyId: Int,
+        asOfDate: String,
+    ): List<PartyTransactionPolicy.OpenDocument>? = runCatching {
+        PosDb.get(requireContext().applicationContext).dao().localCustomerOpenInvoices(companyId, partyId.toString(), asOfDate)
+            .map { PartyTransactionPolicy.OpenDocument(it.reference, it.date, it.outstandingPaise) }
+    }.getOrNull()
 
     private fun showAllocationEditor(
         amountPaise: Long,
@@ -1223,7 +1453,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 for ((document, field) in fields) {
                     val value = field.text?.toString()?.trim().orEmpty()
                     if (value.isEmpty()) continue
-                    val paise = PartyTransactionPolicy.amountToPaise(value)?.toLong()
+                    val paise = PartyTransactionPolicy.amountToPaise(value)
                         ?: run {
                             field.error = getString(R.string.party_allocation_invalid)
                             return@setOnClickListener

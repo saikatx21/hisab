@@ -10,16 +10,21 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Protects cheque instrument metadata at rest in the offline sales queue.
+ * Protects cheque instrument metadata at rest in offline source documents.
  * The key is device-local and never exported; loss of the key fails closed
  * and leaves the sale visible as a permanent sync rejection for recovery.
  */
-object ChequePayloadCipher {
+interface ChequePayloadProtector {
+    fun encrypt(plaintext: String): String
+    fun decrypt(payload: String): String
+}
+
+object ChequePayloadCipher : ChequePayloadProtector {
     private const val KEY_ALIAS = "hisab.cheque.payload.v1"
     private const val PREFIX = "enc:v1:"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
-    fun encrypt(plaintext: String): String {
+    override fun encrypt(plaintext: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val iv = cipher.iv
@@ -27,7 +32,7 @@ object ChequePayloadCipher {
         return PREFIX + Base64.encodeToString(iv + ciphertext, Base64.NO_WRAP)
     }
 
-    fun decrypt(payload: String): String = try {
+    override fun decrypt(payload: String): String = try {
         require(payload.startsWith(PREFIX)) { "Cheque payload is not encrypted" }
         val packed = Base64.decode(payload.removePrefix(PREFIX), Base64.NO_WRAP)
         require(packed.size > 12 + 16) { "Cheque payload is malformed" }

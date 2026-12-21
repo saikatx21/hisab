@@ -39,10 +39,16 @@ object LocalShopSnapshotPolicy {
         snapshot: LocalShopSnapshotEntity,
         series: String,
         financialYearStart: String,
+        creditNoteSeries: String? = null,
         billSettings: OfflineBillSettings? = null,
     ): LocalShopSnapshotEntity {
         validate(scope, snapshot)
         require(series.matches(Regex("[A-Za-z0-9/-]{1,5}"))) { "Invoice series is invalid" }
+        creditNoteSeries?.let {
+            require(it.matches(Regex("[A-Za-z0-9/-]{1,5}")) && it.length + 11 <= 16) {
+                "Credit-note series is invalid"
+            }
+        }
         require(financialYearStart.matches(Regex("(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])"))) {
             "Financial year start must use MM-DD"
         }
@@ -61,6 +67,11 @@ object LocalShopSnapshotPolicy {
             append("\",\"financial_year_start\":\"")
             append(financialYearStart)
             append('"')
+            if (creditNoteSeries != null) {
+                append(",\"credit_note_series\":\"")
+                append(creditNoteSeries)
+                append('"')
+            }
             if (billSettings != null) {
                 append(",\"offline_bill_settings\":")
                 append(billSettings.toJson())

@@ -17,15 +17,17 @@ object PartyTransactionPolicy {
     data class InvoiceAllocation(val documentRef: String, val amountPaise: Long)
 
     private val ISO_DATE = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+    private const val MAX_SAFE_PAISE = 9_007_199_254_740_991L
 
-    fun amountToPaise(value: String): Int? {
+    fun amountToPaise(value: String): Long? {
         val amount = value.trim().toBigDecimalOrNull() ?: return null
         if (amount <= BigDecimal.ZERO || amount.scale() > 2) return null
         return runCatching {
             amount.movePointRight(2)
                 .setScale(0, RoundingMode.UNNECESSARY)
                 .toString()
-                .toIntOrNull()
+                .toLongOrNull()
+                ?.takeIf { it <= MAX_SAFE_PAISE }
         }.getOrNull()
     }
 
@@ -54,14 +56,16 @@ object PartyTransactionPolicy {
     fun requestBody(
         kind: Kind,
         mode: Mode,
-        amountPaise: Int,
+        amountPaise: Long,
         date: String,
         clientRef: String,
         narration: String,
         cheque: ChequeDetails? = null,
         allocations: List<InvoiceAllocation>? = null,
-        discountPaise: Int = 0,
+        discountPaise: Long = 0L,
     ): String {
+        require(amountPaise in 1L..MAX_SAFE_PAISE)
+        require(discountPaise in 0L until amountPaise)
         val escapedNarration = narration
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
@@ -126,5 +130,5 @@ object PartyTransactionPolicy {
         return ChequeDetails(cleanNumber, cleanDate, cleanBank)
     }
 
-    fun formatPaise(amount: Int): String = IndianNumberPolicy.currencyFromPaise(amount.toLong())
+    fun formatPaise(amount: Long): String = IndianNumberPolicy.currencyFromPaise(amount)
 }

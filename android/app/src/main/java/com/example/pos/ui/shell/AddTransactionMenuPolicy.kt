@@ -21,7 +21,7 @@ internal object AddTransactionMenuPolicy {
         Action.PAY_IN, Action.SALE_RETURN, Action.DELIVERY_CHALLAN, Action.PURCHASE_RETURN, Action.SALE_ORDER, Action.SALE_INVOICE,
         Action.SALE_ASSET,
         Action.ESTIMATE, Action.PROFORMA_INVOICE,
-        Action.PAY_OUT, Action.PURCHASE, Action.PURCHASE_ORDER, Action.PURCHASE_ASSET,
+        Action.PAY_OUT, Action.PURCHASE_ORDER, Action.PURCHASE_ASSET,
         Action.JOURNAL, Action.EXPENSE, Action.OTHER_INCOME,
         Action.PARTY_TRANSFER,
     )
