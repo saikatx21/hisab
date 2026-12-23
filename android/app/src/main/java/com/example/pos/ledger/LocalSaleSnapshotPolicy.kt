@@ -18,12 +18,16 @@ object LocalSaleSnapshotPolicy {
         totalPaise: Long,
         roundOffEnabled: Boolean,
         documentDetailsJson: String,
+        recipientGstin: String? = null,
+        recipientKnown: Boolean = false,
     ): String {
         require(lines.isNotEmpty() && lines.size <= 200 && invoiceDiscountPaise >= 0 && totalPaise >= 0L)
         require(paymentMode.isNotBlank())
         require(defaultPriceMode in setOf("inclusive", "exclusive"))
         require(registration in setOf("regular", "composition", "unregistered"))
         require(partyId == null || partyId > 0)
+        require(partyId != null || recipientGstin == null)
+        require(recipientGstin == null || (recipientKnown && recipientGstin.matches(Regex("[0-9]{2}[A-Z0-9]{10}[1-9A-Z]Z[A-Z0-9]"))))
         require(documentDetailsJson.trim().let { it.startsWith('{') && it.endsWith('}') }) {
             "Sale document details must be a JSON object"
         }
@@ -66,6 +70,8 @@ object LocalSaleSnapshotPolicy {
             append(",\"seller_state_code\":").append(sellerStateCode?.let(::jsonString) ?: "null")
             append(",\"party_id\":").append(partyId?.toString() ?: "null")
             append(",\"party_name\":").append(partyName?.let(::jsonString) ?: "null")
+            append(",\"recipient_known\":").append(recipientKnown)
+            append(",\"recipient_gstin\":").append(recipientGstin?.let(::jsonString) ?: "null")
             append(",\"place_of_supply\":").append(placeOfSupply?.let(::jsonString) ?: "null")
             append(",\"payment_mode\":").append(jsonString(paymentMode))
             append(",\"payments\":[")

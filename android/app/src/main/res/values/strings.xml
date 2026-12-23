@@ -645,8 +645,8 @@
     <string name="local_stock_adjustment_history_title">Local Stock Adjustment History</string>
     <string name="local_stock_adjustment_history_empty">No local stock adjustments have been posted for this item.</string>
     <string name="local_stock_adjustment_pending_title">Adjustment Pending</string>
-    <string name="local_stock_adjustment_pending_detail">%1$s units · %2$s · Retry with the saved details to finish posting.</string>
-    <string name="local_stock_adjustment_history_row">%1$s units · %2$s · FIFO value ₹%3$s</string>
+    <string name="local_stock_adjustment_pending_detail">%1$s · %2$s units · %3$s · ₹%4$s · Retry with the saved details to finish posting.</string>
+    <string name="local_stock_adjustment_history_row">%1$s · %2$s units · %3$s · value ₹%4$s</string>
     <string name="item_goods">Goods</string>
     <string name="item_service">Service</string>
     <string name="item_non_stock">Non-Stock Item</string>
@@ -855,6 +855,7 @@
     <string name="report_load_failed">The Server Did Not Return This Report. Check The Connection And Permissions.</string>
     <string name="report_unavailable_title">Report Unavailable</string>
     <string name="report_saved_snapshot">Saved Report Snapshot · %1$s</string>
+    <string name="report_local_book">Local Book · %1$s</string>
     <string name="report_updated_from_server">Updated From Server · %1$s</string>
     <string name="books_section_boundary">Current Access Boundary</string>
     <string name="books_boundary_sell">Counter Sales</string>

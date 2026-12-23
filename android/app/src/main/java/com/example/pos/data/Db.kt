@@ -434,6 +434,28 @@ data class LocalSupplierAdvancePaymentEntity(
     @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
 )
 
+/** Immutable payment-mode breakdown for a locally posted split supplier payment. */
+@Entity(
+    tableName = "local_supplier_advance_settlements",
+    primaryKeys = ["scope", "payment_client_ref", "mode"],
+    indices = [Index(value = ["scope", "payment_client_ref"], name = "index_local_supplier_advance_settlements_payment")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalSupplierAdvancePaymentEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "payment_client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalSupplierAdvanceSettlementEntity(
+    val scope: String,
+    @ColumnInfo(name = "payment_client_ref") val paymentClientRef: String,
+    val mode: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+)
+
 /** Immutable customer on-account receipt with its public Payment-In number. */
 @Entity(
     tableName = "local_customer_receipts",
@@ -494,13 +516,35 @@ data class LocalCustomerReceiptAllocationEntity(
     @ColumnInfo(name = "amount_paise") val amountPaise: Long,
 )
 
+/** Immutable payment-mode breakdown for a locally posted split receipt. */
+@Entity(
+    tableName = "local_customer_receipt_settlements",
+    primaryKeys = ["scope", "receipt_client_ref", "mode"],
+    indices = [Index(value = ["scope", "receipt_client_ref"], name = "index_local_customer_receipt_settlements_receipt")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalCustomerReceiptEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "receipt_client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalCustomerReceiptSettlementEntity(
+    val scope: String,
+    @ColumnInfo(name = "receipt_client_ref") val receiptClientRef: String,
+    val mode: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+)
+
 data class LocalCustomerOpenInvoiceEntity(
     val reference: String,
     val date: String,
     val outstandingPaise: Long,
 )
 
-/** Durable idempotency source and local history for a stock-out adjustment. */
+/** Durable idempotency source and local history for a stock adjustment. */
 @Entity(
     tableName = "local_stock_adjustments",
     primaryKeys = ["scope", "client_ref"],
@@ -519,6 +563,8 @@ data class LocalStockAdjustmentEntity(
     val narration: String,
     val status: String,
     @ColumnInfo(name = "fifo_cost_paise") val fifoCostPaise: Long? = null,
+    @ColumnInfo(name = "direction", defaultValue = "'out'") val direction: String = "out",
+    @ColumnInfo(name = "input_cost_paise") val inputCostPaise: Long? = null,
     @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
     @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
 )
@@ -555,6 +601,29 @@ data class LocalLedgerLineEntity(
     @ColumnInfo(name = "credit_paise") val creditPaise: Long,
 )
 
+data class LocalLedgerReportLineEntity(
+    val accountCode: String,
+    val accountName: String,
+    val accountType: String,
+    val debitPaise: Long,
+    val creditPaise: Long,
+)
+
+data class LocalLedgerVoucherReportLineEntity(
+    val voucherRef: String,
+    val voucherType: String,
+    val reference: String?,
+    val narration: String,
+    val voucherDate: String,
+    val postedAtMillis: Long,
+    val totalPaise: Long,
+    val accountCode: String,
+    val accountName: String,
+    val accountType: String,
+    val debitPaise: Long,
+    val creditPaise: Long,
+)
+
 @Dao
 interface PosDao {
 
@@ -563,6 +632,15 @@ interface PosDao {
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertLocalShopSnapshot(snapshot: LocalShopSnapshotEntity)
+
+    /** Replace cached settings and invalidate derived reports atomically for one company. */
+    @androidx.room.Transaction
+    suspend fun replaceLocalShopSnapshot(snapshot: LocalShopSnapshotEntity) {
+        require(snapshot.scope.isNotBlank() && snapshot.companyId == snapshot.scope)
+        val previous = localShopSnapshot(snapshot.scope)
+        upsertLocalShopSnapshot(snapshot)
+        if (previous?.settingsJson != snapshot.settingsJson) clearReportSnapshots(snapshot.scope)
+    }
 
     @Query("DELETE FROM local_shop_snapshots WHERE scope = :scope")
     suspend fun clearLocalShopSnapshot(scope: String)
@@ -757,6 +835,9 @@ interface PosDao {
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertLocalFifoLots(lots: List<LocalFifoLotEntity>)
 
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalFifoLot(lot: LocalFifoLotEntity)
+
     @Query("DELETE FROM local_fifo_lots WHERE scope = :scope")
     suspend fun clearLocalFifoLots(scope: String)
 
@@ -817,6 +898,9 @@ interface PosDao {
         offset: Int = 0,
     ): List<LocalOtherIncomeEntity>
 
+    @Query("SELECT * FROM local_other_income_documents WHERE scope = :scope AND txn_date >= :fromDate AND txn_date <= :toDate ORDER BY txn_date, client_ref")
+    suspend fun localOtherIncomeSourcesForReport(scope: String, fromDate: String, toDate: String): List<LocalOtherIncomeEntity>
+
     @Query("SELECT * FROM local_other_income_documents WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
     suspend fun localOtherIncomeDocument(scope: String, clientRef: String): LocalOtherIncomeEntity?
 
@@ -829,6 +913,9 @@ interface PosDao {
     @Query("SELECT * FROM local_expense_documents WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
     suspend fun localExpenseDocument(scope: String, clientRef: String): LocalExpenseEntity?
 
+    @Query("SELECT * FROM local_expense_documents WHERE scope = :scope AND txn_date >= :fromDate AND txn_date <= :toDate ORDER BY txn_date, client_ref")
+    suspend fun localExpenseSourcesForReport(scope: String, fromDate: String, toDate: String): List<LocalExpenseEntity>
+
     @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
     suspend fun insertLocalSupplierAdvancePayment(document: LocalSupplierAdvancePaymentEntity)
 
@@ -837,6 +924,15 @@ interface PosDao {
 
     @Query("SELECT * FROM local_supplier_advance_payments WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
     suspend fun localSupplierAdvancePayment(scope: String, clientRef: String): LocalSupplierAdvancePaymentEntity?
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalSupplierAdvanceSettlements(settlements: List<LocalSupplierAdvanceSettlementEntity>)
+
+    @Query("SELECT * FROM local_supplier_advance_settlements WHERE scope = :scope AND payment_client_ref = :paymentClientRef ORDER BY mode")
+    suspend fun localSupplierAdvanceSettlements(scope: String, paymentClientRef: String): List<LocalSupplierAdvanceSettlementEntity>
+
+    @Query("SELECT * FROM local_supplier_advance_settlements WHERE scope = :scope AND payment_client_ref IN (:paymentClientRefs) ORDER BY payment_client_ref, mode")
+    suspend fun localSupplierAdvanceSettlementsForPayments(scope: String, paymentClientRefs: List<String>): List<LocalSupplierAdvanceSettlementEntity>
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
     suspend fun insertLocalCustomerReceipt(document: LocalCustomerReceiptEntity)
@@ -852,6 +948,15 @@ interface PosDao {
 
     @Query("SELECT * FROM local_customer_receipt_allocations WHERE scope = :scope AND receipt_client_ref = :receiptClientRef ORDER BY document_ref")
     suspend fun localCustomerReceiptAllocations(scope: String, receiptClientRef: String): List<LocalCustomerReceiptAllocationEntity>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalCustomerReceiptSettlements(settlements: List<LocalCustomerReceiptSettlementEntity>)
+
+    @Query("SELECT * FROM local_customer_receipt_settlements WHERE scope = :scope AND receipt_client_ref = :receiptClientRef ORDER BY mode")
+    suspend fun localCustomerReceiptSettlements(scope: String, receiptClientRef: String): List<LocalCustomerReceiptSettlementEntity>
+
+    @Query("SELECT * FROM local_customer_receipt_settlements WHERE scope = :scope AND receipt_client_ref IN (:receiptClientRefs) ORDER BY receipt_client_ref, mode")
+    suspend fun localCustomerReceiptSettlementsForReceipts(scope: String, receiptClientRefs: List<String>): List<LocalCustomerReceiptSettlementEntity>
 
     @Query("""SELECT d.client_ref AS reference, d.business_date AS date,
         d.total_paise
@@ -893,17 +998,53 @@ interface PosDao {
     @Query("SELECT * FROM local_stock_adjustments WHERE scope = :scope AND product_id = :productId AND status = 'posted' ORDER BY txn_date DESC, created_at_millis DESC, client_ref DESC LIMIT :limit")
     suspend fun localStockAdjustments(scope: String, productId: String, limit: Int = 100): List<LocalStockAdjustmentEntity>
 
-    @Query("UPDATE local_stock_adjustments SET status = 'posted', fifo_cost_paise = :fifoCostPaise WHERE scope = :scope AND client_ref = :clientRef AND status = 'pending' AND fifo_cost_paise IS NULL")
-    suspend fun markLocalStockAdjustmentPosted(scope: String, clientRef: String, fifoCostPaise: Long): Int
+    @Query("UPDATE local_stock_adjustments SET status = 'posted', fifo_cost_paise = CASE WHEN :direction = 'out' THEN :costPaise ELSE NULL END WHERE scope = :scope AND client_ref = :clientRef AND direction = :direction AND status = 'pending' AND fifo_cost_paise IS NULL")
+    suspend fun markLocalStockAdjustmentPosted(scope: String, clientRef: String, direction: String, costPaise: Long): Int
 
     @Query("SELECT * FROM local_ledger_lines WHERE scope = :scope AND client_ref = :clientRef ORDER BY line_number")
     suspend fun localLedgerLines(scope: String, clientRef: String): List<LocalLedgerLineEntity>
+
+    @Query("""SELECT l.account_code AS accountCode, a.name AS accountName, a.type AS accountType,
+        l.debit_paise AS debitPaise, l.credit_paise AS creditPaise
+        FROM local_ledger_lines l
+        INNER JOIN local_ledger_vouchers v ON v.scope = l.scope AND v.client_ref = l.client_ref
+        INNER JOIN local_ledger_accounts a ON a.scope = l.scope AND a.account_code = l.account_code
+        WHERE l.scope = :scope AND (:fromDate IS NULL OR v.voucher_date >= :fromDate)
+          AND v.voucher_date <= :throughDate
+        ORDER BY l.account_code, v.voucher_date, v.posted_at_millis, v.client_ref, l.line_number""")
+    suspend fun localLedgerReportLines(
+        scope: String,
+        fromDate: String?,
+        throughDate: String,
+    ): List<LocalLedgerReportLineEntity>
+
+    @Query("""SELECT v.client_ref AS voucherRef, v.type AS voucherType, v.reference, v.narration,
+        v.voucher_date AS voucherDate, v.posted_at_millis AS postedAtMillis, v.total_paise AS totalPaise,
+        l.account_code AS accountCode, a.name AS accountName, a.type AS accountType,
+        l.debit_paise AS debitPaise, l.credit_paise AS creditPaise
+        FROM local_ledger_lines l
+        INNER JOIN local_ledger_vouchers v ON v.scope = l.scope AND v.client_ref = l.client_ref
+        INNER JOIN local_ledger_accounts a ON a.scope = l.scope AND a.account_code = l.account_code
+        WHERE l.scope = :scope AND (:fromDate IS NULL OR v.voucher_date >= :fromDate)
+          AND v.voucher_date <= :throughDate
+        ORDER BY v.voucher_date, v.posted_at_millis, v.client_ref, l.line_number""")
+    suspend fun localLedgerVoucherReportLines(
+        scope: String,
+        fromDate: String?,
+        throughDate: String,
+    ): List<LocalLedgerVoucherReportLineEntity>
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
     suspend fun insertLocalLedgerLines(lines: List<LocalLedgerLineEntity>)
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
-    suspend fun insertLocalLedgerVoucher(voucher: LocalLedgerVoucherEntity)
+    suspend fun insertLocalLedgerVoucherRecord(voucher: LocalLedgerVoucherEntity)
+
+    @androidx.room.Transaction
+    suspend fun insertLocalLedgerVoucher(voucher: LocalLedgerVoucherEntity) {
+        insertLocalLedgerVoucherRecord(voucher)
+        clearReportSnapshots(voucher.scope)
+    }
 
     // --- catalog -----------------------------------------------------------
     @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
@@ -991,6 +1132,7 @@ interface PosDao {
         } else parties
         clearCompanyParties(scope)
         upsertCompanyParties(rows)
+        clearReportSnapshots(scope)
     }
 
     /** Replace one entity's minimal customer projection atomically. */
@@ -998,6 +1140,7 @@ interface PosDao {
     suspend fun replaceCustomerCache(scope: String, customers: List<CustomerEntity>) {
         clearCustomers(scope)
         upsertCustomers(customers)
+        clearReportSnapshots(scope)
     }
 
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
@@ -1049,6 +1192,7 @@ interface PosDao {
         }
         if (!CatalogScopePolicy.canReplaceCatalogSnapshot(pendingCount(), localVoucherCount) || pendingAdjustmentCount > 0) return false
         replaceCatalog(products)
+        if (!scope.isNullOrBlank()) clearReportSnapshots(scope)
         return true
     }
 
@@ -1795,7 +1939,77 @@ val MIGRATION_26_27 = object : Migration(26, 27) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 27)
+/** Schema version 28 adds source direction and total input cost for stock-in adjustments. */
+val MIGRATION_27_28 = object : Migration(27, 28) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_stock_adjustments ADD COLUMN direction TEXT NOT NULL DEFAULT 'out'")
+        db.execSQL("ALTER TABLE local_stock_adjustments ADD COLUMN input_cost_paise INTEGER")
+    }
+}
+
+/** Schema version 29 stores immutable split receipt payment-mode breakdowns. */
+val MIGRATION_28_29 = object : Migration(28, 29) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_customer_receipt_settlements (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) BETWEEN 1 AND 128),
+            receipt_client_ref TEXT NOT NULL CHECK(length(trim(receipt_client_ref)) BETWEEN 1 AND 128),
+            mode TEXT NOT NULL CHECK(mode IN ('cash', 'bank', 'upi', 'card')),
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            PRIMARY KEY(scope, receipt_client_ref, mode),
+            FOREIGN KEY(scope, receipt_client_ref)
+                REFERENCES local_customer_receipts(scope, client_ref) ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_customer_receipt_settlements_receipt ON local_customer_receipt_settlements(scope, receipt_client_ref)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_customer_receipt_settlements_require_split
+            BEFORE INSERT ON local_customer_receipt_settlements
+            WHEN COALESCE((SELECT mode FROM local_customer_receipts WHERE scope = NEW.scope AND client_ref = NEW.receipt_client_ref), '') != 'split'
+            BEGIN
+                SELECT RAISE(ABORT, 'receipt settlements require split receipt');
+            END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_customer_receipt_settlements_amount_limit
+            BEFORE INSERT ON local_customer_receipt_settlements
+            WHEN COALESCE((SELECT SUM(amount_paise) FROM local_customer_receipt_settlements WHERE scope = NEW.scope AND receipt_client_ref = NEW.receipt_client_ref), 0)
+                   > COALESCE((SELECT amount_paise - NEW.amount_paise FROM local_customer_receipts WHERE scope = NEW.scope AND client_ref = NEW.receipt_client_ref), -1)
+            BEGIN
+                SELECT RAISE(ABORT, 'receipt settlement total exceeds receipt amount');
+            END""")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_customer_receipt_settlements_no_update BEFORE UPDATE ON local_customer_receipt_settlements BEGIN SELECT RAISE(ABORT, 'posted receipt settlement is immutable'); END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_customer_receipt_settlements_no_delete BEFORE DELETE ON local_customer_receipt_settlements BEGIN SELECT RAISE(ABORT, 'posted receipt settlement is immutable'); END")
+    }
+}
+
+/** Schema version 30 stores immutable split supplier payment breakdowns. */
+val MIGRATION_29_30 = object : Migration(29, 30) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_supplier_advance_settlements (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) BETWEEN 1 AND 128),
+            payment_client_ref TEXT NOT NULL CHECK(length(trim(payment_client_ref)) BETWEEN 1 AND 128),
+            mode TEXT NOT NULL CHECK(mode IN ('cash', 'bank', 'upi', 'card')),
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            PRIMARY KEY(scope, payment_client_ref, mode),
+            FOREIGN KEY(scope, payment_client_ref)
+                REFERENCES local_supplier_advance_payments(scope, client_ref) ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_supplier_advance_settlements_payment ON local_supplier_advance_settlements(scope, payment_client_ref)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_supplier_advance_settlements_require_split
+            BEFORE INSERT ON local_supplier_advance_settlements
+            WHEN COALESCE((SELECT mode FROM local_supplier_advance_payments WHERE scope = NEW.scope AND client_ref = NEW.payment_client_ref), '') != 'split'
+            BEGIN
+                SELECT RAISE(ABORT, 'supplier settlements require split payment');
+            END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_supplier_advance_settlements_amount_limit
+            BEFORE INSERT ON local_supplier_advance_settlements
+            WHEN COALESCE((SELECT SUM(amount_paise) FROM local_supplier_advance_settlements WHERE scope = NEW.scope AND payment_client_ref = NEW.payment_client_ref), 0)
+                   > COALESCE((SELECT amount_paise - NEW.amount_paise FROM local_supplier_advance_payments WHERE scope = NEW.scope AND client_ref = NEW.payment_client_ref), -1)
+            BEGIN
+                SELECT RAISE(ABORT, 'supplier payment settlement total exceeds parent');
+            END""")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_supplier_advance_settlements_no_update BEFORE UPDATE ON local_supplier_advance_settlements BEGIN SELECT RAISE(ABORT, 'posted supplier settlement is immutable'); END")
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS local_supplier_advance_settlements_no_delete BEFORE DELETE ON local_supplier_advance_settlements BEGIN SELECT RAISE(ABORT, 'posted supplier settlement is immutable'); END")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 30)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -1804,6 +2018,7 @@ abstract class PosDb : RoomDatabase() {
 
         private const val CATALOG_SCOPE_PREFS = "hisab.catalog_scope"
         private const val CATALOG_SCOPE_KEY = "company_id"
+        private const val CATALOG_SCOPE_GENERATION_KEY = "generation"
 
         /** Single shared instance; Room is thread-safe once built. */
         fun get(context: Context): PosDb = instance ?: synchronized(this) {
@@ -1812,9 +2027,23 @@ abstract class PosDb : RoomDatabase() {
 
         internal fun open(context: Context, name: String): PosDb =
             Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30)
                 .addCallback(LocalBookIntegrity)
                 .build()
+
+        /** Read the unscoped replaceable catalogue only while its active-company marker is stable. */
+        suspend fun productsForCatalogScope(context: Context, companyId: String): List<ProductEntity>? {
+            val app = context.applicationContext
+            val scope = CatalogScopePolicy.normalize(companyId) ?: return null
+            val prefs = app.getSharedPreferences(CATALOG_SCOPE_PREFS, Context.MODE_PRIVATE)
+            if (prefs.getString(CATALOG_SCOPE_KEY, null) != scope) return null
+            val generation = prefs.getLong(CATALOG_SCOPE_GENERATION_KEY, 0L)
+            val products = get(app).dao().products()
+            return products.takeIf {
+                prefs.getString(CATALOG_SCOPE_KEY, null) == scope &&
+                    prefs.getLong(CATALOG_SCOPE_GENERATION_KEY, 0L) == generation
+            }
+        }
 
         /**
          * Products are a replaceable cache, unlike the offline sales queue.
@@ -1833,9 +2062,11 @@ abstract class PosDb : RoomDatabase() {
             CatalogScopePolicy.bootstrapScopesToInvalidate(previous, current).forEach { scope ->
                 dao.clearLocalBootstrapState(scope)
             }
+            val generation = Math.addExact(prefs.getLong(CATALOG_SCOPE_GENERATION_KEY, 0L), 1L)
             prefs.edit().apply {
                 if (current == null) remove(CATALOG_SCOPE_KEY)
                 else putString(CATALOG_SCOPE_KEY, current)
+                putLong(CATALOG_SCOPE_GENERATION_KEY, generation)
             }.apply()
         }
 

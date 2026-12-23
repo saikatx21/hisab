@@ -113,6 +113,12 @@
     <string name="parties_transaction_posted">Transaction Posted.</string>
     <string name="parties_transaction_failed">Could Not Post Transaction: %1$s</string>
     <string name="party_transaction_amount_hint">Amount (₹)</string>
+    <string name="party_split_settlement_action">Split settlement</string>
+    <string name="party_split_settlement_edit">Enter each payment mode amount. Their total must equal this transaction.</string>
+    <string name="party_split_settlement_summary">Split: %1$s</string>
+    <string name="party_split_settlement_invalid">Enter two to four unique payment modes whose amounts add up to the transaction total.</string>
+    <string name="party_supplier_payment_requires_on_account">Local supplier payments are available only when invoice linking is disabled. Refresh company settings or use the online payment flow.</string>
+    <string name="party_customer_receipt_requires_allocation">Link this receipt to an open invoice while invoice linking is enabled. Refresh company settings before recording an on-account receipt.</string>
     <string name="party_transaction_discount_hint">Settlement Discount (₹)</string>
     <string name="party_transaction_discount_help">Only full invoice settlements are allowed. Invoice GST stays unchanged.</string>
     <string name="party_transaction_cash_after_discount">Cash received/paid: %1$s</string>

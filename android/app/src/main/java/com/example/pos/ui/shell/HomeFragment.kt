@@ -21,6 +21,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.data.CachedPartyEntity
+import com.example.pos.data.LocalLedgerVoucherEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.net.PosApi
@@ -66,6 +67,12 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val paymentStatus: String? = null,
         val purchaseStatus: String? = null,
         val secondaryText: String? = null,
+    )
+    private data class HomeLocalVoucher(
+        val voucher: LocalLedgerVoucherEntity,
+        val partyId: Int?,
+        val partyName: String,
+        val mode: String,
     )
     private data class QuickLink(val icon: Int, val label: Int, val action: () -> Unit)
 
@@ -270,6 +277,86 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         partyLoadFailed = false
                         renderContent()
                     }
+                }
+                if (cacheScope != null && PosApi.signedIn && PosApi.isAdmin) {
+                    val local = withContext(Dispatchers.IO) {
+                        val dao = PosDb.get(context).dao()
+                        val localParties = dao.companyParties(cacheScope).map(::partyFromCache)
+                        val vouchers = listOf("sale", "credit_note", "expense", "other_income", "party_receipt", "party_payment")
+                            .flatMap { type -> dao.recentLocalLedgerVouchers(cacheScope, type, 100) }
+                            .sortedWith(compareByDescending<LocalLedgerVoucherEntity> { it.voucherDate }
+                                .thenByDescending { it.postedAtMillis }
+                                .thenByDescending { it.clientRef })
+                            .take(100)
+                        val sources = vouchers.map { voucher ->
+                            when (voucher.type) {
+                                "party_receipt" -> {
+                                    val receipt = dao.localCustomerReceipt(cacheScope, voucher.clientRef)
+                                    val settlements = if (receipt?.mode == "split") {
+                                        dao.localCustomerReceiptSettlements(cacheScope, voucher.clientRef)
+                                            .joinToString(" + ") { it.mode }
+                                    } else ""
+                                    HomeLocalVoucher(
+                                        voucher, receipt?.partyId, receipt?.partyName.orEmpty(),
+                                        settlements.ifBlank { receipt?.mode.orEmpty() },
+                                    )
+                                }
+                                "party_payment" -> {
+                                    val payment = dao.localSupplierAdvancePayment(cacheScope, voucher.clientRef)
+                                    val settlements = if (payment?.mode == "split") {
+                                        dao.localSupplierAdvanceSettlements(cacheScope, voucher.clientRef)
+                                            .joinToString(" + ") { it.mode }
+                                    } else ""
+                                    HomeLocalVoucher(
+                                        voucher, payment?.partyId, payment?.partyName.orEmpty(),
+                                        settlements.ifBlank { payment?.mode.orEmpty() },
+                                    )
+                                }
+                                else -> HomeLocalVoucher(voucher, null, "", "")
+                            }
+                        }
+                        localParties to sources
+                    }
+                    if (!isAdded || request != loadGeneration || cacheScope != PosApi.customerCacheScope) return@launch
+                    if (local.first.isNotEmpty()) parties = local.first
+                    if (local.second.isNotEmpty()) {
+                        val localTransactions = local.second.mapNotNull { source ->
+                            val voucher = source.voucher
+                            val kind = when (voucher.type) {
+                                "sale", "credit_note", "expense", "other_income" -> voucher.type
+                                "party_receipt" -> "payin"
+                                "party_payment" -> "payout"
+                                else -> return@mapNotNull null
+                            }
+                            Transaction(
+                                kind = kind,
+                                number = voucher.reference?.takeIf(String::isNotBlank) ?: voucher.clientRef,
+                                businessDate = voucher.voucherDate,
+                                date = IndianDatePolicy.display(voucher.voucherDate),
+                                mode = source.mode,
+                                totalPaise = voucher.totalPaise,
+                                outstandingPaise = null,
+                                invoiceStatus = null,
+                                orderStatus = null,
+                                saleRef = voucher.clientRef.takeIf { kind == "sale" },
+                                partyId = source.partyId,
+                                partyName = source.partyName.ifBlank {
+                                    source.partyId?.let { id -> local.first.firstOrNull { it.id == id }?.name }.orEmpty()
+                                },
+                                secondaryText = voucher.narration,
+                            )
+                        }
+                        transactions = (localTransactions + transactions)
+                            .distinctBy { "${it.kind}:${it.saleRef ?: it.number}:${it.businessDate}" }
+                            .sortedByDescending(Transaction::businessDate)
+                            .take(100)
+                        balances = emptyMap()
+                        balancesAvailable = false
+                    }
+                    transactionLoadFailed = false
+                    partyLoadFailed = false
+                    renderContent()
+                    return@launch
                 }
                 val result = withContext(Dispatchers.IO) {
                     coroutineScope {

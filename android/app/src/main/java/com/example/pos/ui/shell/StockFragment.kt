@@ -1697,7 +1697,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         if (shell == null) launch() else shell.launchDocumentPicker(launch)
     }
 
-    /** The stock adjustment dialog; approved primary writers post supported stock-outs locally. */
+    /** The stock adjustment dialog; approved primary writers post supported stock changes locally. */
     private fun showAdjust(item: ProductEntity) {
         val expectedCompany = PosApi.currentCompanyId ?: return
         val expectedSession = PosApi.customerLookupSessionId
@@ -1731,14 +1731,15 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val content = DialogStockAdjustBinding.inflate(layoutInflater)
         content.adjustItemName.text = masterRecordName(item.name)
         val savedLocalAttempt = pendingLocal?.let { source ->
-            if (source.quantityMilli % 1_000L != 0L || source.quantityMilli / 1_000L > Int.MAX_VALUE) null
+            if (source.quantityMilli !in 1..100_000_000L) null
             else StockAdjustmentRetryPolicy.Request(
                 clientRef = source.clientRef,
                 productId = source.productId,
-                direction = StockAdjustPolicy.Direction.OUT,
-                quantity = (source.quantityMilli / 1_000L).toInt(),
+                direction = if (source.direction == StockAdjustPolicy.Direction.IN.wire) StockAdjustPolicy.Direction.IN
+                else StockAdjustPolicy.Direction.OUT,
+                quantityMilli = source.quantityMilli,
                 reason = source.reason,
-                costPaise = null,
+                costPaise = source.inputCostPaise,
             )
         }
         var unresolvedAttempt = savedLocalAttempt ?: unresolvedStockAdjustmentAttempts[attemptKey]
@@ -1748,7 +1749,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         } else {
             StockAdjustPolicy.Direction.IN
         }
-        content.adjustIn.isVisible = !localWriter
+        content.adjustIn.isVisible = true
         content.adjustIn.isChecked = direction == StockAdjustPolicy.Direction.IN
         content.adjustOut.isChecked = direction == StockAdjustPolicy.Direction.OUT
 
@@ -1765,7 +1766,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
         fun applyDirection() {
             // IN needs a cost; OUT derives it from FIFO, so hide the cost field.
-            content.adjustCostLayout.isVisible = !localWriter && direction == StockAdjustPolicy.Direction.IN
+            content.adjustCostLayout.isVisible = direction == StockAdjustPolicy.Direction.IN
             val codes = if (localWriter) LocalStockAdjustmentPolicy.localReasonsFor(direction)
             else StockAdjustPolicy.reasonsFor(direction)
             val labels = codes.map { reasonLabel(it) }
@@ -1794,7 +1795,9 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         applyDirection()
         unresolvedAttempt?.let { attempt ->
-            content.adjustQty.setText(attempt.quantity.toString())
+            content.adjustQty.setText(
+                java.math.BigDecimal.valueOf(attempt.quantityMilli, 3).stripTrailingZeros().toPlainString(),
+            )
             content.adjustReason.setText(reasonLabel(attempt.reason), false)
             content.adjustReason.tag = attempt.reason
             attempt.costPaise?.let { costPaise ->
@@ -1825,10 +1828,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     dialog.dismiss()
                     return@setOnClickListener
                 }
-                val qty = content.adjustQty.text?.toString()?.trim()?.toIntOrNull() ?: 0
+                val quantityMilli = quantityToMilli(content.adjustQty.text?.toString()) ?: 0L
                 val reason = content.adjustReason.tag as? String ?: ""
                 val costPaise = if (direction == StockAdjustPolicy.Direction.IN) {
-                    rupeesToPaise(content.adjustCost.text?.toString())
+                    rupeesToPaiseLong(content.adjustCost.text?.toString())
                 } else null
 
                 val problem = if (localWriter) {
@@ -1837,11 +1840,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                         clientRef = unresolvedAttempt?.clientRef ?: "pending-check",
                         productId = item.id,
                         direction = direction,
-                        quantityMilli = qty.toLong() * 1_000L,
+                        quantityMilli = quantityMilli,
                         reason = reason,
-                        costPaise = costPaise?.toLong(),
+                        costPaise = costPaise,
                     )
-                } else StockAdjustPolicy.validate(item.id, direction, qty, reason, costPaise)
+                } else StockAdjustPolicy.validateMilli(item.id, direction, quantityMilli, reason, costPaise)
                 if (problem != null) {
                     content.adjustStatus.visibility = View.VISIBLE
                     content.adjustStatus.text = problem
@@ -1851,7 +1854,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                     pending = unresolvedAttempt,
                     productId = item.id,
                     direction = direction,
-                    quantity = qty,
+                    quantityMilli = quantityMilli,
                     reason = reason,
                     costPaise = costPaise,
                     newClientRef = UUID.randomUUID().toString(),
@@ -1878,12 +1881,14 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                                     scope = scope,
                                     clientRef = attempt.clientRef,
                                     productId = attempt.productId,
-                                    quantityMilli = Math.multiplyExact(attempt.quantity.toLong(), 1_000L),
+                                    quantityMilli = attempt.quantityMilli,
                                     reason = attempt.reason,
-                                    date = java.time.LocalDate.now().toString(),
+                                    date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString(),
                                     narration = "Stock adjustment ${attempt.reason} for ${masterRecordName(item.name)}",
                                     actorUserId = actor,
                                     postedAtMillis = System.currentTimeMillis(),
+                                    direction = attempt.direction,
+                                    inputCostPaise = attempt.costPaise,
                                 )
                                 repository.prepareLocalStockAdjustment(draft)
                                 repository.postLocalStockAdjustment(draft)
@@ -1892,7 +1897,7 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                                 PosApi.addStockAdjustment(
                                     attempt.productId,
                                     attempt.direction,
-                                    attempt.quantity,
+                                    attempt.quantityMilli,
                                     attempt.reason,
                                     attempt.costPaise,
                                     attempt.clientRef,
@@ -1951,7 +1956,30 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         narration = source.narration,
         actorUserId = source.actorUserId,
         postedAtMillis = source.createdAtMillis,
+        direction = if (source.direction == StockAdjustPolicy.Direction.IN.wire) StockAdjustPolicy.Direction.IN
+        else StockAdjustPolicy.Direction.OUT,
+        inputCostPaise = source.inputCostPaise,
     )
+
+    /** Convert rupees to exact integer paise without rounding or a 32-bit truncation. */
+    private fun rupeesToPaiseLong(text: String?): Long? {
+        val value = text?.trim()?.takeIf(String::isNotEmpty)?.toBigDecimalOrNull() ?: return null
+        if (value.signum() < 0) return null
+        return runCatching {
+            value.movePointRight(2).setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
+                .takeIf { it <= 9_007_199_254_740_991L }
+        }.getOrNull()
+    }
+
+    /** Convert a stock quantity to milli-units without float math or silent rounding. */
+    private fun quantityToMilli(text: String?): Long? {
+        val value = text?.trim()?.takeIf(String::isNotEmpty)?.toBigDecimalOrNull() ?: return null
+        if (value.signum() <= 0) return null
+        return runCatching {
+            value.movePointRight(3).setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
+                .takeIf { it in 1..100_000_000L }
+        }.getOrNull()
+    }
 
     /** Parse a rupee amount string into integer paise; null if blank/invalid. */
     private fun rupeesToPaise(text: String?): Int? {

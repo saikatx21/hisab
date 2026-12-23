@@ -3152,15 +3152,15 @@ object PosApi {
     fun addStockAdjustment(
         productId: String,
         direction: com.example.pos.stock.StockAdjustPolicy.Direction,
-        qty: Int,
+        quantityMilli: Long,
         reason: String,
-        costPaise: Int?,
+        costPaise: Long?,
         clientRef: String,
         narration: String = "",
     ): WriteResult {
         if (sessionToken == null) return WriteResult.NotSignedIn
-        val body = com.example.pos.stock.StockAdjustPolicy.requestBody(
-            productId, direction, qty, reason, costPaise, clientRef, narration,
+        val body = com.example.pos.stock.StockAdjustPolicy.requestBodyMilli(
+            productId, direction, quantityMilli, reason, costPaise, clientRef, narration,
         )
         return sessionPost("/stock-adjustments", body)
     }

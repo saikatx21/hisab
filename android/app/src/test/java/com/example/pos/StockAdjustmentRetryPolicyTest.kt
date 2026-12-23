@@ -15,11 +15,11 @@ class StockAdjustmentRetryPolicyTest {
     @Test
     fun retryUsesTheOriginalIdempotencyKeyWhenDetailsAreUnchanged() {
         val original = StockAdjustmentRetryPolicy.Request(
-            "adjustment-ref-1", "item-a", direction, 3, "found", 4500,
+            "adjustment-ref-1", "item-a", direction, 1_500L, "found", 4500L,
         )
 
         val decision = StockAdjustmentRetryPolicy.resolve(
-            original, "item-a", direction, 3, "found", 4500, "new-ref-must-not-be-used",
+            original, "item-a", direction, 1_500L, "found", 4500L, "new-ref-must-not-be-used",
         )
 
         assertEquals(StockAdjustmentRetryPolicy.Decision.Ready(original), decision)
@@ -28,11 +28,11 @@ class StockAdjustmentRetryPolicyTest {
     @Test
     fun changedDetailsCannotReuseAnUnresolvedPostingKey() {
         val original = StockAdjustmentRetryPolicy.Request(
-            "adjustment-ref-1", "item-a", direction, 3, "found", 4500,
+            "adjustment-ref-1", "item-a", direction, 1_500L, "found", 4500L,
         )
 
         val decision = StockAdjustmentRetryPolicy.resolve(
-            original, "item-a", direction, 4, "found", 6000, "new-ref-2",
+            original, "item-a", direction, 1_501L, "found", 6000L, "new-ref-2",
         )
 
         assertEquals(StockAdjustmentRetryPolicy.Decision.UnresolvedRequestChanged, decision)
@@ -41,12 +41,12 @@ class StockAdjustmentRetryPolicyTest {
     @Test
     fun firstAttemptUsesANewIdempotencyKey() {
         val decision = StockAdjustmentRetryPolicy.resolve(
-            null, "item-a", direction, 3, "found", 4500, "adjustment-ref-1",
+            null, "item-a", direction, 1_500L, "found", 4500L, "adjustment-ref-1",
         )
 
         assertEquals(
             StockAdjustmentRetryPolicy.Decision.Ready(
-                StockAdjustmentRetryPolicy.Request("adjustment-ref-1", "item-a", direction, 3, "found", 4500),
+                StockAdjustmentRetryPolicy.Request("adjustment-ref-1", "item-a", direction, 1_500L, "found", 4500L),
             ),
             decision,
         )

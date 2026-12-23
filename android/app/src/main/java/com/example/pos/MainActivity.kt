@@ -1611,6 +1611,11 @@ class MainActivity : AppCompatActivity() {
                         val partyStates = db.dao().reportSnapshot(scope, "local_party_tax_states")
                             ?.payload?.let(LocalPartyTaxStatePolicy::decode).orEmpty()
                         val salePartyId = CreditSalePolicy.partyIdForUpload(selectedMode, selectedCustomerId) ?: selectedSalePartyId
+                        val saleParty = salePartyId?.let { db.dao().companyParty(scope, it) }
+                        val cachedRecipientGstin = saleParty?.gstin?.trim()?.uppercase()?.takeIf(String::isNotBlank)
+                        val recipientGstin = cachedRecipientGstin?.takeIf {
+                            it.matches(Regex("[0-9]{2}[A-Z0-9]{10}[1-9A-Z]Z[A-Z0-9]"))
+                        }
                         val placeOfSupply = LocalPartyTaxStatePolicy.stateForParty(partyStates, salePartyId)
                         val rateRows = db.dao().localProductGstRates(scope!!).map { row ->
                             ProductGstRatePolicy.Rate(
@@ -1652,6 +1657,8 @@ class MainActivity : AppCompatActivity() {
                             sellerStateCode = sellerStateCode,
                             partyId = salePartyId,
                             partyName = selectedCustomerName ?: selectedSalePartyName,
+                            recipientGstin = recipientGstin,
+                            recipientKnown = salePartyId == null || (saleParty != null && (cachedRecipientGstin == null || recipientGstin != null)),
                             placeOfSupply = placeOfSupply,
                             paymentMode = selectedMode,
                             settlements = settlementRows,

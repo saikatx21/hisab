@@ -18,6 +18,21 @@ class StockAdjustPolicyTest {
         assertNull(StockAdjustPolicy.validate("espresso", Direction.IN, 5, "found", 1000))
     }
 
+    @Test fun inboundTotalCostKeepsSafeIntegerPaiseAcrossTheWireBody() {
+        val totalCostPaise = 4_500_000_000L
+        assertNull(StockAdjustPolicy.validate("espresso", Direction.IN, 5, "found", totalCostPaise))
+        val body = StockAdjustPolicy.requestBody("espresso", Direction.IN, 5, "found", totalCostPaise, "ref-large")
+        assertTrue(body.contains("\"cost_paise\":4500000000"))
+    }
+
+    @Test fun decimalQuantitiesAreSerializedAsExactWorkerUnits() {
+        assertNull(StockAdjustPolicy.validateMilli("espresso", Direction.IN, 1_500, "found", 2_501L))
+        val body = StockAdjustPolicy.requestBodyMilli("espresso", Direction.IN, 1_500, "found", 2_501L, "ref-decimal")
+        assertTrue(body.contains("\"qty\":1.5"))
+        assertTrue(body.contains("\"cost_paise\":2501"))
+        assertTrue(StockAdjustPolicy.validateMilli("espresso", Direction.IN, 1_000_001, "found", 2_501L) != null)
+    }
+
     @Test fun validOutRequestPassesWithoutCost() {
         assertNull(StockAdjustPolicy.validate("espresso", Direction.OUT, 2, "shrinkage", null))
     }
@@ -27,6 +42,7 @@ class StockAdjustPolicyTest {
         assertTrue(StockAdjustPolicy.validate("x", Direction.IN, 0, "found", 1000) != null)     // qty 0
         assertTrue(StockAdjustPolicy.validate("x", Direction.IN, 5, "shrinkage", 1000) != null) // wrong reason for IN
         assertTrue(StockAdjustPolicy.validate("x", Direction.IN, 5, "found", null) != null)     // IN needs cost
+        assertTrue(StockAdjustPolicy.validate("x", Direction.IN, 5, "found", 0) != null)        // no-value receipt cannot post a ledger voucher
         assertTrue(StockAdjustPolicy.validate("x", Direction.OUT, 5, "found", null) != null)    // wrong reason for OUT
     }
 
@@ -42,7 +58,7 @@ class StockAdjustPolicyTest {
     }
 
     @Test fun bodyEscapesStrings() {
-        val body = StockAdjustPolicy.requestBody("a\"b", Direction.IN, 1, "found", 0, "r", "line\nbreak")
+        val body = StockAdjustPolicy.requestBody("a\"b", Direction.IN, 1, "found", 1, "r", "line\nbreak")
         assertTrue(body.contains("a\\\"b"))
         assertTrue(body.contains("line\\nbreak"))
     }

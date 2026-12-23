@@ -7,6 +7,7 @@ import com.example.pos.data.LocalExpenseEntity
 import com.example.pos.data.LocalSupplierAdvancePaymentEntity
 import com.example.pos.data.LocalCustomerReceiptEntity
 import com.example.pos.data.LocalCustomerReceiptAllocationEntity
+import com.example.pos.data.LocalCustomerReceiptSettlementEntity
 import com.example.pos.data.LocalStockAdjustmentEntity
 import com.example.pos.data.LocalLedgerVoucherEntity
 import com.example.pos.data.PosDb
@@ -64,10 +65,10 @@ class LocalLedgerRepository(
             scope = draft.scope,
             clientRef = draft.clientRef,
             productId = draft.productId,
-            direction = com.example.pos.stock.StockAdjustPolicy.Direction.OUT,
+            direction = draft.direction,
             quantityMilli = draft.quantityMilli,
             reason = draft.reason,
-            costPaise = null,
+            costPaise = draft.inputCostPaise,
         )?.let { throw IllegalArgumentException(it) }
         require(runCatching { java.time.LocalDate.parse(draft.date) }.isSuccess) {
             "Adjustment date must be a valid ISO date"
@@ -99,6 +100,8 @@ class LocalLedgerRepository(
                 date = draft.date,
                 narration = draft.narration,
                 status = "pending",
+                direction = draft.direction.wire,
+                inputCostPaise = draft.inputCostPaise,
                 createdAtMillis = draft.postedAtMillis,
                 actorUserId = draft.actorUserId,
             ),
@@ -115,21 +118,25 @@ class LocalLedgerRepository(
         if (source.status == "posted") {
             val voucher = dao.localLedgerVoucher(draft.scope, draft.clientRef)
                 ?: throw IllegalStateException("Posted stock adjustment is missing its ledger voucher")
-            val cost = source.fifoCostPaise
-                ?: throw IllegalStateException("Posted stock adjustment is missing its FIFO cost")
+            val inbound = source.direction == com.example.pos.stock.StockAdjustPolicy.Direction.IN.wire
+            val cost = (if (inbound) source.inputCostPaise else source.fifoCostPaise)
+                ?: throw IllegalStateException("Posted stock adjustment is missing its cost")
             check(cost in 1..9_007_199_254_740_991L) { "Posted stock adjustment FIFO cost is outside the supported range" }
             val storedLines = dao.localLedgerLines(draft.scope, draft.clientRef).map {
                 LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise)
             }
-            val expectedStoredLines = LocalLedgerPostingPolicy.validate(
-                listOf(LocalJournalLine("5100", cost, 0L), LocalJournalLine("1200", 0L, cost)),
-            ).lines
+            val expectedStoredLines = LocalLedgerPostingPolicy.validate(if (inbound) {
+                listOf(LocalJournalLine("1200", cost, 0L), LocalJournalLine("3100", 0L, cost))
+            } else {
+                listOf(LocalJournalLine("5100", cost, 0L), LocalJournalLine("1200", 0L, cost))
+            }).lines
             check(voucher.type == "stock_adjustment" && voucher.totalPaise == cost && storedLines == expectedStoredLines) {
                 "Posted stock adjustment ledger does not match its source"
             }
             return@withTransaction LocalLedgerPostResult.ALREADY_POSTED
         }
-        check(source.status == "pending" && source.fifoCostPaise == null) {
+        check(source.status == "pending" && source.fifoCostPaise == null && source.direction == draft.direction.wire &&
+            source.inputCostPaise == draft.inputCostPaise) {
             "Stock adjustment source has an invalid status"
         }
         check(dao.localLedgerVoucher(draft.scope, draft.clientRef) == null) {
@@ -147,24 +154,31 @@ class LocalLedgerRepository(
             lots,
             dao.localLedgerAccounts(draft.scope).map { it.accountCode }.toSet(),
         )
-        check(dao.decrementStockIfAvailable(draft.productId, draft.quantityMilli) == 1) {
-            "Cached stock projection changed while posting adjustment"
-        }
-        plan.remainingLots.forEach { updated ->
-            val original = lots.single { it.lotId == updated.lotId }
-            if (original.qtyRemainingMilli == updated.qtyRemainingMilli &&
-                original.costRemainingPaise == updated.costRemainingPaise
-            ) return@forEach
-            check(
-                dao.updateLocalFifoLotIfUnchanged(
-                    scope = draft.scope,
-                    lotId = updated.lotId,
-                    expectedQtyMilli = original.qtyRemainingMilli,
-                    expectedCostPaise = original.costRemainingPaise,
-                    qtyRemainingMilli = updated.qtyRemainingMilli,
-                    costRemainingPaise = updated.costRemainingPaise,
-                ) == 1,
-            ) { "FIFO lot changed while posting adjustment" }
+        if (draft.direction == com.example.pos.stock.StockAdjustPolicy.Direction.IN) {
+            check(dao.incrementStockIfAvailable(draft.productId, draft.quantityMilli) == 1) {
+                "Cached stock projection changed while posting adjustment"
+            }
+            dao.insertLocalFifoLot(requireNotNull(plan.inboundLot))
+        } else {
+            check(dao.decrementStockIfAvailable(draft.productId, draft.quantityMilli) == 1) {
+                "Cached stock projection changed while posting adjustment"
+            }
+            plan.remainingLots.forEach { updated ->
+                val original = lots.single { it.lotId == updated.lotId }
+                if (original.qtyRemainingMilli == updated.qtyRemainingMilli &&
+                    original.costRemainingPaise == updated.costRemainingPaise
+                ) return@forEach
+                check(
+                    dao.updateLocalFifoLotIfUnchanged(
+                        scope = draft.scope,
+                        lotId = updated.lotId,
+                        expectedQtyMilli = original.qtyRemainingMilli,
+                        expectedCostPaise = original.costRemainingPaise,
+                        qtyRemainingMilli = updated.qtyRemainingMilli,
+                        costRemainingPaise = updated.costRemainingPaise,
+                    ) == 1,
+                ) { "FIFO lot changed while posting adjustment" }
+            }
         }
         val result = postWithinTransaction(
             LocalJournalVoucherDraft(
@@ -172,14 +186,14 @@ class LocalLedgerRepository(
                 clientRef = draft.clientRef,
                 type = "stock_adjustment",
                 reference = null,
-                narration = draft.narration.ifBlank { "Stock adjustment ${draft.reason} ${draft.productId}" },
+                narration = draft.narration.ifBlank { "Stock ${draft.direction.wire} ${draft.productId} (${draft.reason})" },
                 date = draft.date,
                 postedAtMillis = draft.postedAtMillis,
                 actorUserId = draft.actorUserId,
             ),
             plan.lines,
         )
-        check(dao.markLocalStockAdjustmentPosted(draft.scope, draft.clientRef, plan.costPaise) == 1) {
+        check(dao.markLocalStockAdjustmentPosted(draft.scope, draft.clientRef, draft.direction.wire, plan.costPaise) == 1) {
             "Stock adjustment source changed while posting"
         }
         result
@@ -189,7 +203,8 @@ class LocalLedgerRepository(
         source.scope == draft.scope && source.clientRef == draft.clientRef &&
             source.productId == draft.productId && source.reason == draft.reason &&
             source.quantityMilli == draft.quantityMilli && source.date == draft.date &&
-            source.narration == draft.narration && source.actorUserId == draft.actorUserId
+            source.narration == draft.narration && source.actorUserId == draft.actorUserId &&
+            source.direction == draft.direction.wire && source.inputCostPaise == draft.inputCostPaise
 
     /** Posts a customer receipt, allocates it against cached invoices, and numbers it atomically. */
     suspend fun postCustomerReceipt(draft: LocalCustomerReceiptDraft): LocalCustomerReceiptPostResult = db.withTransaction {
@@ -199,8 +214,6 @@ class LocalLedgerRepository(
         require(party.partyType == "customer" && party.name == draft.partyName) {
             "Saved customer identity does not match this receipt"
         }
-        val accountCodes = dao.localLedgerAccounts(draft.scope).map { it.accountCode }.toSet()
-        val lines = LocalCustomerReceiptPolicy.build(draft, accountCodes)
         val existing = dao.localCustomerReceipt(draft.scope, draft.clientRef)
         if (existing != null) {
             val sameChequeNumber = if (draft.cheque == null) existing.encryptedChequeNumber == null else {
@@ -218,8 +231,15 @@ class LocalLedgerRepository(
             if (savedAllocations != draft.allocations.sortedBy { it.documentRef }) {
                 throw LocalCustomerReceiptIdentityConflict(draft.clientRef)
             }
+            val savedSettlements = dao.localCustomerReceiptSettlements(draft.scope, draft.clientRef)
+                .map { LocalReceiptSettlement(it.mode, it.amountPaise) }
+            if (savedSettlements != draft.settlements.sortedBy { it.mode }) {
+                throw LocalCustomerReceiptIdentityConflict(draft.clientRef)
+            }
             return@withTransaction LocalCustomerReceiptPostResult(LocalLedgerPostResult.ALREADY_POSTED, existing.paymentInNo)
         }
+        val accountCodes = dao.localLedgerAccounts(draft.scope).map { it.accountCode }.toSet()
+        val lines = LocalCustomerReceiptPolicy.build(draft, accountCodes)
         val openInvoices = dao.localCustomerOpenInvoices(draft.scope, draft.partyId.toString(), draft.date).map {
             PartyTransactionPolicy.OpenDocument(it.reference, it.date, it.outstandingPaise)
         }
@@ -288,6 +308,18 @@ class LocalLedgerRepository(
                 },
             )
         }
+        if (draft.settlements.isNotEmpty()) {
+            dao.insertLocalCustomerReceiptSettlements(
+                draft.settlements.map {
+                    LocalCustomerReceiptSettlementEntity(
+                        scope = draft.scope,
+                        receiptClientRef = draft.clientRef,
+                        mode = it.mode,
+                        amountPaise = it.amountPaise,
+                    )
+                },
+            )
+        }
         LocalCustomerReceiptPostResult(ledgerResult, paymentInNo)
     }
 
@@ -299,7 +331,6 @@ class LocalLedgerRepository(
         require(party.partyType == "supplier" && party.name == draft.partyName) {
             "Saved supplier identity does not match this payment"
         }
-        val lines = LocalSupplierAdvancePolicy.build(draft, dao.localLedgerAccounts(draft.scope).map { it.accountCode }.toSet())
         val existing = dao.localSupplierAdvancePayment(draft.scope, draft.clientRef)
         if (existing != null) {
             val sameChequeNumber = if (draft.cheque == null) existing.encryptedChequeNumber == null else {
@@ -312,7 +343,15 @@ class LocalLedgerRepository(
                 existing.date == draft.date && existing.narration == draft.narration && sameChequeNumber &&
                 existing.chequeDate == draft.cheque?.instrumentDate && existing.chequeBankName == draft.cheque?.bankName
             if (!sameSource) throw LocalSupplierAdvanceIdentityConflict(draft.clientRef)
+            val savedSettlements = dao.localSupplierAdvanceSettlements(draft.scope, draft.clientRef)
+                .map { LocalReceiptSettlement(it.mode, it.amountPaise) }
+            if (savedSettlements != draft.settlements.sortedBy { it.mode }) {
+                throw LocalSupplierAdvanceIdentityConflict(draft.clientRef)
+            }
         }
+        val accountCodes = dao.localLedgerAccounts(draft.scope).map { it.accountCode }.toSet()
+        val postingDraft = if (existing == null) draft else draft.copy(linkPaymentsToInvoicesEnabled = false)
+        val lines = LocalSupplierAdvancePolicy.build(postingDraft, accountCodes)
         val ledgerResult = try {
             postWithinTransaction(
                 LocalJournalVoucherDraft(
@@ -350,6 +389,18 @@ class LocalLedgerRepository(
                     actorUserId = draft.actorUserId,
                 ),
             )
+            if (draft.settlements.isNotEmpty()) {
+                dao.insertLocalSupplierAdvanceSettlements(
+                    draft.settlements.map {
+                        LocalSupplierAdvanceSettlementEntity(
+                            scope = draft.scope,
+                            paymentClientRef = draft.clientRef,
+                            mode = it.mode,
+                            amountPaise = it.amountPaise,
+                        )
+                    },
+                )
+            }
         }
         ledgerResult
     }

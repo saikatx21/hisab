@@ -43,7 +43,7 @@ object StockAdjustPolicy {
      * Validate inputs before a network call. Returns an error message, or null
      * when the request is well-formed.
      *
-     * @param costPaise required and >= 0 only for a stock-IN (total cost, not
+     * @param costPaise required positive safe-integer paise only for a stock-IN (total cost, not
      *   per unit). For a stock-OUT it is ignored (server derives FIFO cost).
      */
     fun validate(
@@ -51,13 +51,23 @@ object StockAdjustPolicy {
         direction: Direction,
         qty: Int,
         reason: String,
-        costPaise: Int?,
+        costPaise: Long?,
+    ): String? = validateMilli(productId, direction, qty.toLong() * 1_000L, reason, costPaise)
+
+    fun validateMilli(
+        productId: String,
+        direction: Direction,
+        quantityMilli: Long,
+        reason: String,
+        costPaise: Long?,
     ): String? {
         if (productId.isBlank()) return "pick an item"
-        if (qty <= 0) return "quantity must be a positive whole number"
+        if (quantityMilli !in 1..100_000_000L) return "quantity must be positive with at most three decimal places"
         if (reason !in reasonsFor(direction)) return "pick a reason"
         if (direction == Direction.IN) {
-            if (costPaise == null || costPaise < 0) return "enter the total cost (in paise, 0 or more)"
+            if (costPaise == null || costPaise !in 1..9_007_199_254_740_991L) {
+                return "enter a positive total cost within the safe paise range"
+            }
         }
         return null
     }
@@ -71,7 +81,18 @@ object StockAdjustPolicy {
         direction: Direction,
         qty: Int,
         reason: String,
-        costPaise: Int?,
+        costPaise: Long?,
+        clientRef: String,
+        narration: String = "",
+        txnDate: String? = null,
+    ): String = requestBodyMilli(productId, direction, qty.toLong() * 1_000L, reason, costPaise, clientRef, narration, txnDate)
+
+    fun requestBodyMilli(
+        productId: String,
+        direction: Direction,
+        quantityMilli: Long,
+        reason: String,
+        costPaise: Long?,
         clientRef: String,
         narration: String = "",
         txnDate: String? = null,
@@ -80,7 +101,7 @@ object StockAdjustPolicy {
         sb.append('{')
         sb.append("\"product_id\":\"").append(esc(productId)).append("\",")
         sb.append("\"direction\":\"").append(direction.wire).append("\",")
-        sb.append("\"qty\":").append(qty).append(',')
+        sb.append("\"qty\":").append(java.math.BigDecimal.valueOf(quantityMilli, 3).stripTrailingZeros().toPlainString()).append(',')
         sb.append("\"reason\":\"").append(esc(reason)).append("\",")
         sb.append("\"client_ref\":\"").append(esc(clientRef)).append('"')
         if (direction == Direction.IN && costPaise != null) {

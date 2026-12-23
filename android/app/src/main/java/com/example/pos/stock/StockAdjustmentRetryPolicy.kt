@@ -8,9 +8,9 @@ internal object StockAdjustmentRetryPolicy {
         val clientRef: String,
         val productId: String,
         val direction: StockAdjustPolicy.Direction,
-        val quantity: Int,
+        val quantityMilli: Long,
         val reason: String,
-        val costPaise: Int?,
+        val costPaise: Long?,
     )
 
     sealed interface Decision {
@@ -31,16 +31,16 @@ internal object StockAdjustmentRetryPolicy {
         pending: Request?,
         productId: String,
         direction: StockAdjustPolicy.Direction,
-        quantity: Int,
+        quantityMilli: Long,
         reason: String,
-        costPaise: Int?,
+        costPaise: Long?,
         newClientRef: String,
     ): Decision {
         if (pending != null) {
             return if (pending.productId == productId && pending.direction == direction &&
-                pending.quantity == quantity && pending.reason == reason && pending.costPaise == costPaise
+                pending.quantityMilli == quantityMilli && pending.reason == reason && pending.costPaise == costPaise
             ) Decision.Ready(pending) else Decision.UnresolvedRequestChanged
         }
-        return Decision.Ready(Request(newClientRef, productId, direction, quantity, reason, costPaise))
+        return Decision.Ready(Request(newClientRef, productId, direction, quantityMilli, reason, costPaise))
     }
 }

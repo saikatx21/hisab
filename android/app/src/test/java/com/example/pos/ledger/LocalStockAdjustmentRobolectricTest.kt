@@ -5,6 +5,7 @@ import com.example.pos.data.LocalFifoLotEntity
 import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
+import com.example.pos.stock.StockAdjustPolicy
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -106,12 +107,85 @@ class LocalStockAdjustmentRobolectricTest {
         assertEquals(null, dao.localLedgerVoucher("company-a", "adjust-rollback"))
     }
 
+    @Test
+    fun inboundRetryPostsExactCostLotAndStockOnceWithinCompanyScope() = runBlocking {
+        val db = database()
+        val dao = db.dao()
+        seedCompany(db, "company-a", stockMilli = 5_000)
+        seedCompany(db, "company-b", stockMilli = 5_000)
+        dao.upsertLocalFifoLots(listOf(lot("company-b", 1, 5_000, 9_000)))
+        val draft = draft("company-a", "stock-in-1", qtyMilli = 1_500).copy(
+            direction = StockAdjustPolicy.Direction.IN,
+            reason = "found",
+            inputCostPaise = 2_501,
+        )
+        val repository = LocalLedgerRepository(db)
+
+        assertEquals(LocalStockAdjustmentPrepareResult.READY, repository.prepareLocalStockAdjustment(draft))
+        assertEquals(LocalLedgerPostResult.POSTED, repository.postLocalStockAdjustment(draft))
+        assertEquals(LocalStockAdjustmentPrepareResult.ALREADY_POSTED, repository.prepareLocalStockAdjustment(draft))
+        assertEquals(LocalLedgerPostResult.ALREADY_POSTED, repository.postLocalStockAdjustment(draft))
+        assertEquals(6_500L, dao.product("item-1")?.stockMilli)
+        val companyALots = dao.fifoLots("company-a", "item-1")
+        assertEquals(1, companyALots.size)
+        assertEquals(1_500L, companyALots.single().qtyRemainingMilli)
+        assertEquals(2_501L, companyALots.single().costRemainingPaise)
+        assertEquals(5_000L, dao.fifoLots("company-b", "item-1").single().qtyRemainingMilli)
+        assertEquals(null, dao.localStockAdjustment("company-b", "stock-in-1"))
+
+        val source = dao.localStockAdjustment("company-a", "stock-in-1")!!
+        assertEquals("in", source.direction)
+        assertEquals(2_501L, source.inputCostPaise)
+        assertEquals(null, source.fifoCostPaise)
+        assertEquals(2_501L, dao.localLedgerVoucher("company-a", "stock-in-1")?.totalPaise)
+        assertEquals(
+            listOf(LocalJournalLine("1200", 2_501, 0), LocalJournalLine("3100", 0, 2_501)),
+            dao.localLedgerLines("company-a", "stock-in-1").map { LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise) },
+        )
+        assertThrows(LocalStockAdjustmentIdentityConflict::class.java) {
+            runBlocking { repository.prepareLocalStockAdjustment(draft.copy(inputCostPaise = 2_502)) }
+        }
+        Unit
+    }
+
+    @Test
+    fun inboundVoucherConflictRollsBackStockAndLotMutation() = runBlocking {
+        val db = database()
+        val dao = db.dao()
+        seedCompany(db, "company-a", stockMilli = 2_000)
+        val draft = draft("company-a", "stock-in-rollback", qtyMilli = 1_000).copy(
+            direction = StockAdjustPolicy.Direction.IN,
+            reason = "recount_up",
+            inputCostPaise = 500,
+        )
+        val repository = LocalLedgerRepository(db)
+        repository.prepareLocalStockAdjustment(draft)
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER fail_stock_adjustment_close BEFORE UPDATE ON local_stock_adjustments " +
+                "WHEN NEW.client_ref = 'stock-in-rollback' BEGIN SELECT RAISE(ABORT, 'test rollback'); END",
+        )
+
+        assertThrows(RuntimeException::class.java) {
+            runBlocking { repository.postLocalStockAdjustment(draft) }
+        }
+        assertEquals(2_000L, dao.product("item-1")?.stockMilli)
+        assertEquals(emptyList<LocalFifoLotEntity>(), dao.fifoLots("company-a", "item-1"))
+        assertEquals("pending", dao.localStockAdjustment("company-a", "stock-in-rollback")?.status)
+        assertEquals(null, dao.localLedgerVoucher("company-a", "stock-in-rollback"))
+    }
+
     private fun database(name: String = "sa-${UUID.randomUUID()}.db"): PosDb = PosDb.open(
         RuntimeEnvironment.getApplication(),
         name,
     ).also(databases::add)
 
-    private suspend fun seedCompany(db: PosDb, scope: String, stockMilli: Long, includeWriteOff: Boolean = true) {
+    private suspend fun seedCompany(
+        db: PosDb,
+        scope: String,
+        stockMilli: Long,
+        includeWriteOff: Boolean = true,
+        includeOpeningAdjustment: Boolean = true,
+    ) {
         val dao = db.dao()
         dao.upsertLocalBootstrapState(LocalBootstrapStateEntity(scope, ready = true, completedAtMillis = 1))
         dao.upsertProducts(listOf(ProductEntity("item-1", "Item 1", 100, stockMilli)))
@@ -119,6 +193,7 @@ class LocalStockAdjustmentRobolectricTest {
             buildList {
                 add(LocalLedgerAccountEntity(scope, "1200", "Stock in Hand", "asset"))
                 if (includeWriteOff) add(LocalLedgerAccountEntity(scope, "5100", "Goods Written Off", "expense"))
+                if (includeOpeningAdjustment) add(LocalLedgerAccountEntity(scope, "3100", "Opening Stock Adjustment", "equity"))
             },
         )
     }

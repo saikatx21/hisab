@@ -27,6 +27,7 @@ class LocalSaleSnapshotPolicyTest {
             settlements = listOf("cash" to 5_000L, "credit" to 6_400L), totalPaise = 11_400L,
             roundOffEnabled = true,
             documentDetailsJson = "{\"additional_details\":\"Fragile\"}",
+            recipientGstin = "27ABCDE1234F1Z5", recipientKnown = true,
         )
 
         assertTrue(encoded.contains("\"name\":\"Tea \\\"Premium\\\"\\nPack\""))
@@ -37,6 +38,7 @@ class LocalSaleSnapshotPolicyTest {
         assertTrue(encoded.contains("\"registration\":\"regular\",\"seller_state_code\":\"19\""))
         assertTrue(encoded.contains("\"round_off_enabled\":true"))
         assertTrue(encoded.contains("\"party_id\":7"))
+        assertTrue(encoded.contains("\"recipient_known\":true,\"recipient_gstin\":\"27ABCDE1234F1Z5\""))
         assertTrue(encoded.contains("\"payment_mode\":\"credit\",\"amount_paise\":6400"))
         assertTrue(encoded.endsWith("\"document_details\":{\"additional_details\":\"Fragile\"}}"))
     }
@@ -48,9 +50,11 @@ class LocalSaleSnapshotPolicyTest {
             partyName = null, placeOfSupply = null, paymentMode = "cash",
             settlements = null, totalPaise = 11_800L, roundOffEnabled = false,
             documentDetailsJson = "{}",
+            recipientKnown = true,
         )
 
         assertTrue(encoded.contains("\"qty\":1,\"free_qty\":1,\"price\":11800"))
+        assertTrue(encoded.contains("\"recipient_known\":true,\"recipient_gstin\":null"))
     }
 
     @Test fun calculationSnapshotPreservesPerLineTaxAndRejectsSourceOrderMismatch() {

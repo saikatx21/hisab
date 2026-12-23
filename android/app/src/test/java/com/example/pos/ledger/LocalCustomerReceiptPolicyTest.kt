@@ -11,7 +11,8 @@ class LocalCustomerReceiptPolicyTest {
             scope = "company-a", clientRef = "receipt-1", amountPaise = 75_250L,
             date = "2026-12-20", mode = mode, narration = "Customer advance", actorUserId = 12,
             partyId = 51, partyName = "Customer A", paymentInSeries = "RCV",
-            financialYearStart = "04-01", cheque = cheque, postedAtMillis = 300L,
+            financialYearStart = "04-01", linkPaymentsToInvoicesEnabled = false,
+            cheque = cheque, postedAtMillis = 300L,
         )
 
     @Test fun onAccountReceiptMirrorsWorkerSettlementAndAdvanceAccounts() {
@@ -36,9 +37,19 @@ class LocalCustomerReceiptPolicyTest {
         )
     }
 
+    @Test fun unallocatedReceiptRequiresInvoiceLinkingExplicitlyDisabled() {
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.build(draft().copy(linkPaymentsToInvoicesEnabled = true), setOf("1000", "2010"))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.build(draft().copy(linkPaymentsToInvoicesEnabled = null), setOf("1000", "2010"))
+        }
+    }
+
     @Test fun partiallyAllocatedReceiptCreditsDebtorsAndKeepsRemainderAsAdvance() {
         val receipt = draft().copy(
             amountPaise = 10_000L,
+            linkPaymentsToInvoicesEnabled = true,
             allocations = listOf(PartyTransactionPolicy.InvoiceAllocation("sale-1", 6_000L)),
         )
         assertEquals(
@@ -49,6 +60,78 @@ class LocalCustomerReceiptPolicyTest {
             ),
             LocalCustomerReceiptPolicy.build(receipt, setOf("1000", "1100", "2010")),
         )
+    }
+
+    @Test fun splitReceiptPostsEachModeToItsWorkerSettlementAccount() {
+        val receipt = draft("split").copy(
+            amountPaise = 10_000L,
+            settlements = listOf(
+                LocalReceiptSettlement("cash", 2_000L),
+                LocalReceiptSettlement("bank", 3_000L),
+                LocalReceiptSettlement("upi", 5_000L),
+            ),
+            allocations = listOf(PartyTransactionPolicy.InvoiceAllocation("sale-1", 6_000L)),
+        )
+        assertEquals(
+            listOf(
+                LocalJournalLine("1000", 2_000L, 0L),
+                LocalJournalLine("1010", 3_000L, 0L),
+                LocalJournalLine("1010", 5_000L, 0L),
+                LocalJournalLine("1100", 0L, 6_000L),
+                LocalJournalLine("2010", 0L, 4_000L),
+            ),
+            LocalCustomerReceiptPolicy.build(receipt, setOf("1000", "1010", "1100", "2010")),
+        )
+    }
+
+    @Test fun splitReceiptRequiresUniquePositiveSupportedModesAndExactTotal() {
+        val accounts = setOf("1000", "1010", "1020", "2010")
+        val valid = listOf(LocalReceiptSettlement("cash", 2_000L), LocalReceiptSettlement("bank", 73_250L))
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.build(draft("split").copy(settlements = valid.dropLast(1)), accounts)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.build(draft("split").copy(settlements = listOf(
+                LocalReceiptSettlement("cash", 2_000L), LocalReceiptSettlement("cash", 73_250L),
+            )), accounts)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.build(draft("split").copy(settlements = listOf(
+                LocalReceiptSettlement("cash", 2_000L), LocalReceiptSettlement("credit", 73_250L),
+            )), accounts)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.build(draft("split").copy(settlements = listOf(
+                LocalReceiptSettlement("cash", 2_000L), LocalReceiptSettlement("bank", 73_249L),
+            )), accounts)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.build(draft("split").copy(settlements = listOf(
+                LocalReceiptSettlement("cash", 2_000L), LocalReceiptSettlement("cheque", 73_250L),
+            )), accounts)
+        }
+    }
+
+    @Test fun splitSettlementEditorValidationRequiresExactPositiveModeBreakdown() {
+        LocalCustomerReceiptPolicy.validateSettlements(
+            10_000L,
+            listOf(LocalReceiptSettlement("cash", 4_000L), LocalReceiptSettlement("card", 6_000L)),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.validateSettlements(10_000L, listOf(LocalReceiptSettlement("cash", 10_000L)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.validateSettlements(
+                10_000L,
+                listOf(LocalReceiptSettlement("cash", 5_000L), LocalReceiptSettlement("cash", 5_000L)),
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalCustomerReceiptPolicy.validateSettlements(
+                10_000L,
+                listOf(LocalReceiptSettlement("cash", 9_999L), LocalReceiptSettlement("bank", 2L)),
+            )
+        }
     }
 
     @Test fun allocatedReceiptNeedsDebtorsAccountAndRejectsUnsafeAllocationTotals() {
@@ -69,11 +152,25 @@ class LocalCustomerReceiptPolicyTest {
         }
     }
 
-    @Test fun localOnAccountReceiptDoesNotRequireAllocationDocuments() {
+    @Test fun localReceiptAllocationsUseCachedDocumentsWithoutRemoteLoading() {
+        assertEquals(true, LocalCustomerReceiptPolicy.canPostUnallocatedReceipt(false))
+        assertEquals(false, LocalCustomerReceiptPolicy.canPostUnallocatedReceipt(true))
+        assertEquals(false, LocalCustomerReceiptPolicy.canPostUnallocatedReceipt(null))
         assertEquals(false, LocalCustomerReceiptPolicy.shouldLoadAllocationDocuments(true, true))
         assertEquals(false, LocalCustomerReceiptPolicy.shouldLoadAllocationDocuments(true, false))
         assertEquals(true, LocalCustomerReceiptPolicy.shouldLoadAllocationDocuments(false, true))
-        LocalCustomerReceiptPolicy.requireOnAccount(allocationsSelected = false, discountPaise = 0L)
+        val receipt = draft().copy(
+            amountPaise = 10_000L,
+            allocations = listOf(PartyTransactionPolicy.InvoiceAllocation("sale-1", 6_000L)),
+        )
+        assertEquals(
+            listOf(
+                LocalJournalLine("1000", 10_000L, 0L),
+                LocalJournalLine("1100", 0L, 6_000L),
+                LocalJournalLine("2010", 0L, 4_000L),
+            ),
+            LocalCustomerReceiptPolicy.build(receipt, setOf("1000", "1100", "2010")),
+        )
     }
 
     @Test fun receiptRejectsInvalidCompanyPartyModeAndChequeDetails() {

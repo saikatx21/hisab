@@ -295,7 +295,13 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     section,
                     R.drawable.ic_nav_stock,
                     getString(R.string.local_stock_adjustment_pending_title),
-                    getString(R.string.local_stock_adjustment_pending_detail, displayStockAdjustmentQty(it.quantityMilli), it.reason),
+                    getString(
+                        R.string.local_stock_adjustment_pending_detail,
+                        getString(if (it.direction == "in") R.string.adjust_direction_in else R.string.adjust_direction_out),
+                        displayStockAdjustmentQty(it.quantityMilli),
+                        it.reason,
+                        displayPaise(it.inputCostPaise ?: it.fifoCostPaise ?: 0L),
+                    ),
                 )
             }
             rows.forEach { row ->
@@ -305,9 +311,10 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
                     row.date,
                     getString(
                         R.string.local_stock_adjustment_history_row,
+                        getString(if (row.direction == "in") R.string.adjust_direction_in else R.string.adjust_direction_out),
                         displayStockAdjustmentQty(row.quantityMilli),
                         row.reason,
-                        displayPaise(row.fifoCostPaise ?: 0L),
+                        displayPaise(row.inputCostPaise ?: row.fifoCostPaise ?: 0L),
                     ),
                 )
             }

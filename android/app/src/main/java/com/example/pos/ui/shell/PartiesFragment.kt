@@ -30,6 +30,7 @@ import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.ledger.LocalSupplierAdvanceDraft
 import com.example.pos.ledger.LocalCustomerReceiptDraft
 import com.example.pos.ledger.LocalCustomerReceiptPolicy
+import com.example.pos.ledger.LocalReceiptSettlement
 import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
@@ -655,9 +656,21 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             val localPayments = if (localSupplierWriter) withContext(Dispatchers.IO) {
                 PosDb.get(appContext).dao().localSupplierAdvancePayments(requestCompanyId!!, party.id)
             } else emptyList()
+            val localPaymentSettlements = if (localSupplierWriter && localPayments.isNotEmpty()) withContext(Dispatchers.IO) {
+                PosDb.get(appContext).dao().localSupplierAdvanceSettlementsForPayments(
+                    requestCompanyId!!, localPayments.map { it.clientRef },
+                ).groupBy { it.paymentClientRef }
+            } else emptyMap()
             val localReceipts = if (localCustomerWriter) withContext(Dispatchers.IO) {
                 PosDb.get(appContext).dao().localCustomerReceipts(requestCompanyId!!, party.id)
             } else emptyList()
+            val localReceiptSettlements = if (localCustomerWriter) withContext(Dispatchers.IO) {
+                val dao = PosDb.get(appContext).dao()
+                if (localReceipts.isEmpty()) emptyMap()
+                else dao.localCustomerReceiptSettlementsForReceipts(
+                    requestCompanyId!!, localReceipts.map { it.clientRef },
+                ).groupBy { it.receiptClientRef }
+            } else emptyMap()
             val ledger = SuspendFallbackPolicy.capture {
                 withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(party.id) }
             }.getOrNull()
@@ -671,11 +684,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             ) return@launch
             if (ledger == null) {
                 if (localCustomerWriter) {
-                    showLocalCustomerReceiptHistory(party, localReceipts)
+                    showLocalCustomerReceiptHistory(party, localReceipts, localReceiptSettlements)
                     return@launch
                 }
                 if (localSupplierWriter && localPayments.isNotEmpty()) {
-                    showLocalSupplierAdvanceHistory(party, localPayments)
+                    showLocalSupplierAdvanceHistory(party, localPayments, localPaymentSettlements)
                     return@launch
                 }
                 MaterialAlertDialogBuilder(requireContext())
@@ -724,6 +737,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         append(IndianDatePolicy.display(payment.date))
                         append(" · ").append(displayName(payment.mode))
                         append(" · ").append(money(payment.amountPaise))
+                        val modes = localPaymentSettlements[payment.clientRef].orEmpty()
+                        if (modes.isNotEmpty()) {
+                            append("\n  ")
+                            append(modes.joinToString(" · ") { "${displayName(it.mode)} ${money(it.amountPaise)}" })
+                        }
                         if (payment.narration.isNotBlank()) append("\n").append(payment.narration)
                         append('\n')
                     }
@@ -738,6 +756,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         append(" · ").append(displayName(receipt.mode))
                         append(" · ").append(receipt.paymentInNo)
                         append(" · ").append(money(receipt.amountPaise))
+                        val modes = localReceiptSettlements[receipt.clientRef].orEmpty()
+                        if (modes.isNotEmpty()) {
+                            append("\n  ")
+                            append(modes.joinToString(" · ") { "${displayName(it.mode)} ${money(it.amountPaise)}" })
+                        }
                         if (receipt.narration.isNotBlank()) append("\n").append(receipt.narration)
                         append('\n')
                     }
@@ -775,6 +798,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private fun showLocalSupplierAdvanceHistory(
         party: PosApi.Party,
         payments: List<LocalSupplierAdvancePaymentEntity>,
+        settlements: Map<String, List<com.example.pos.data.LocalSupplierAdvanceSettlementEntity>>,
     ) {
         val rows = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
@@ -791,7 +815,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     rows,
                     R.drawable.ic_nav_books,
                     "${IndianDatePolicy.display(payment.date)} · ${displayName(payment.mode)}",
-                    payment.narration.ifBlank { payment.clientRef },
+                    buildString {
+                        settlements[payment.clientRef].orEmpty().takeIf { it.isNotEmpty() }?.let { rows ->
+                            append(rows.joinToString(" · ") { "${displayName(it.mode)} ${IndianNumberPolicy.currencyFromPaise(it.amountPaise)}" })
+                            append("\n")
+                        }
+                        append(payment.narration.ifBlank { payment.clientRef })
+                    },
                     IndianNumberPolicy.currencyFromPaise(payment.amountPaise),
                 )
             }
@@ -814,6 +844,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private fun showLocalCustomerReceiptHistory(
         party: PosApi.Party,
         receipts: List<LocalCustomerReceiptEntity>,
+        settlements: Map<String, List<com.example.pos.data.LocalCustomerReceiptSettlementEntity>>,
     ) {
         val rows = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
@@ -830,7 +861,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     rows,
                     R.drawable.ic_nav_books,
                     "${IndianDatePolicy.display(receipt.date)} · ${displayName(receipt.mode)} · ${receipt.paymentInNo}",
-                    receipt.narration.ifBlank { receipt.clientRef },
+                    buildString {
+                        settlements[receipt.clientRef].orEmpty().takeIf { it.isNotEmpty() }?.let { rows ->
+                            append(rows.joinToString(" · ") { "${displayName(it.mode)} ${IndianNumberPolicy.currencyFromPaise(it.amountPaise)}" })
+                            append("\n")
+                        }
+                        append(receipt.narration.ifBlank { receipt.clientRef })
+                    },
                     IndianNumberPolicy.currencyFromPaise(receipt.amountPaise),
                 )
             }
@@ -1037,7 +1074,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         var allocationDocuments: List<PartyTransactionPolicy.OpenDocument>? = null
         var allocationDate: String? = null
         var selectedAllocations: List<PartyTransactionPolicy.InvoiceAllocation>? = null
+        var selectedSettlements: List<LocalReceiptSettlement>? = null
         val cachedShop = PosApi.cachedShopForCurrentScope()
+        val localSupplierOnAccountEnabled = localSupplierWriter &&
+            LocalSupplierAdvancePolicy.canPostOnAccount(cachedShop?.linkPaymentsToInvoicesEnabled)
         var discountEnabled = !localSupplierWriter && !localCustomerWriter && cachedShop?.discountDuringPaymentEnabled == true
         var linkPaymentsEnabled = localCustomerWriter ||
             (!localSupplierWriter && !localCustomerWriter && (cachedShop?.linkPaymentsToInvoicesEnabled ?: true))
@@ -1092,6 +1132,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         }
         content.partyTransactionMode.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
+            selectedSettlements = null
+            content.partyTransactionSplitSummary.visibility = View.GONE
             mode = when (checkedId) {
                 R.id.party_mode_bank -> PartyTransactionPolicy.Mode.BANK
                 R.id.party_mode_upi -> PartyTransactionPolicy.Mode.UPI
@@ -1100,6 +1142,25 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 else -> PartyTransactionPolicy.Mode.CASH
             }
             updateChequeFields()
+        }
+        content.partyTransactionSplit.visibility = if (localCustomerWriter || localSupplierOnAccountEnabled) View.VISIBLE else View.GONE
+        content.partyTransactionSplit.setOnClickListener {
+            val amountPaise = PartyTransactionPolicy.amountToPaise(content.partyTransactionAmount.text?.toString().orEmpty())
+            if (amountPaise == null) {
+                content.partyTransactionStatus.visibility = View.VISIBLE
+                content.partyTransactionStatus.setText(R.string.party_split_settlement_invalid)
+                return@setOnClickListener
+            }
+            if (mode == PartyTransactionPolicy.Mode.CHEQUE) {
+                content.partyTransactionMode.check(R.id.party_mode_cash)
+            }
+            showReceiptSplitSettlementEditor(amountPaise, selectedSettlements) { rows ->
+                selectedSettlements = rows
+                val rendered = rows.joinToString(" · ") { "${it.mode}: ${formatPaise(it.amountPaise)}" }
+                content.partyTransactionSplitSummary.visibility = View.VISIBLE
+                content.partyTransactionSplitSummary.text = getString(R.string.party_split_settlement_summary, rendered)
+                content.partyTransactionStatus.visibility = View.GONE
+            }
         }
         content.partyTransactionAllocate.setOnClickListener {
             if (!linkPaymentsEnabled) return@setOnClickListener
@@ -1154,6 +1215,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 if (!transactionScopeIsCurrent()) {
                     dialog.dismiss()
+                    return@setOnClickListener
+                }
+                if (localSupplierWriter && !localSupplierOnAccountEnabled) {
+                    content.partyTransactionStatus.visibility = View.VISIBLE
+                    content.partyTransactionStatus.setText(R.string.party_supplier_payment_requires_on_account)
                     return@setOnClickListener
                 }
                 val amount = content.partyTransactionAmount.text?.toString().orEmpty()
@@ -1228,6 +1294,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         content.partyTransactionStatus.setText(R.string.party_allocation_invalid)
                         return@launch
                     }
+                    if (localCustomerWriter && allocations.isEmpty() &&
+                        !LocalCustomerReceiptPolicy.canPostUnallocatedReceipt(cachedShop?.linkPaymentsToInvoicesEnabled)
+                    ) {
+                        content.partyTransactionStatus.visibility = View.VISIBLE
+                        content.partyTransactionStatus.setText(R.string.party_customer_receipt_requires_allocation)
+                        return@launch
+                    }
                     if (discountPaise > 0 && !PartyTransactionPolicy.validFullSettlement(
                             amountPaise, documents, allocations,
                         )
@@ -1266,13 +1339,15 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                                             clientRef = clientRef,
                                             amountPaise = amountPaise,
                                             date = date,
-                                            mode = mode.wire,
+                                            mode = if (selectedSettlements == null) mode.wire else "split",
                                             narration = narration,
                                             actorUserId = actor,
                                             partyId = party.id,
                                             partyName = party.name,
                                             cheque = cheque,
+                                            settlements = selectedSettlements.orEmpty(),
                                             postedAtMillis = System.currentTimeMillis(),
+                                            linkPaymentsToInvoicesEnabled = cachedShop?.linkPaymentsToInvoicesEnabled,
                                         ),
                                     )
                                     PosApi.WriteResult.Ok
@@ -1289,15 +1364,17 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                                             clientRef = clientRef,
                                             amountPaise = amountPaise,
                                             date = date,
-                                            mode = mode.wire,
+                                            mode = if (selectedSettlements == null) mode.wire else "split",
                                             narration = narration,
                                             actorUserId = actor,
                                             partyId = party.id,
                                             partyName = party.name,
                                             paymentInSeries = cachedShop?.paymentInSeries ?: "RCV",
                                             financialYearStart = cachedShop?.financialYearStart ?: "04-01",
+                                            linkPaymentsToInvoicesEnabled = cachedShop?.linkPaymentsToInvoicesEnabled,
                                             cheque = cheque,
                                             allocations = allocations,
+                                            settlements = selectedSettlements.orEmpty(),
                                             postedAtMillis = System.currentTimeMillis(),
                                         ),
                                     )
@@ -1467,6 +1544,72 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 }
                 editor.dismiss()
                 onSave(allocations)
+            }
+        }
+        editor.show()
+    }
+
+    private fun showReceiptSplitSettlementEditor(
+        receiptAmountPaise: Long,
+        current: List<LocalReceiptSettlement>?,
+        onSave: (List<LocalReceiptSettlement>) -> Unit,
+    ) {
+        val context = requireContext()
+        val rows = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        rows.addView(TextView(context).apply {
+            text = getString(R.string.party_split_settlement_edit)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val modes = listOf("cash" to R.string.party_mode_cash, "bank" to R.string.party_mode_bank,
+            "upi" to R.string.party_mode_upi, "card" to R.string.party_mode_card)
+        val previous = current.orEmpty().associateBy { it.mode }
+        val fields = modes.map { (mode, label) ->
+            rows.addView(TextView(context).apply {
+                setText(label)
+                setPadding(0, dp(6), 0, 0)
+            })
+            val input = com.google.android.material.textfield.TextInputEditText(context).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                previous[mode]?.let { setText(BigDecimal.valueOf(it.amountPaise, 2).toPlainString()) }
+            }
+            rows.addView(com.google.android.material.textfield.TextInputLayout(context).apply { addView(input) })
+            mode to input
+        }
+        val scroll = ScrollView(context).apply {
+            addView(rows)
+            layoutParams = LinearLayout.LayoutParams(-1, dp(380))
+        }
+        val editor = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.party_split_settlement_action)
+            .setView(scroll)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+        editor.setOnShowListener {
+            editor.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val settlements = mutableListOf<LocalReceiptSettlement>()
+                for ((mode, field) in fields) {
+                    val raw = field.text?.toString()?.trim().orEmpty()
+                    if (raw.isEmpty()) continue
+                    val amount = PartyTransactionPolicy.amountToPaise(raw)
+                    if (amount == null) {
+                        field.error = getString(R.string.party_split_settlement_invalid)
+                        return@setOnClickListener
+                    }
+                    settlements += LocalReceiptSettlement(mode, amount)
+                }
+                val valid = runCatching {
+                    LocalCustomerReceiptPolicy.validateSettlements(receiptAmountPaise, settlements)
+                }.isSuccess
+                if (!valid) {
+                    rows.announceForAccessibility(getString(R.string.party_split_settlement_invalid))
+                    return@setOnClickListener
+                }
+                editor.dismiss()
+                onSave(settlements)
             }
         }
         editor.show()
