@@ -385,6 +385,9 @@ class LocalCreditNotePostingRepository(
         require(items.length() == calculated.length() && items.length() > 0) {
             "Original invoice line evidence is incomplete"
         }
+        require(source.has("recipient_gstin") && source.optBoolean("recipient_known", false)) {
+            "Original invoice recipient registration evidence is missing"
+        }
         val sellerGstin = source.optJSONObject("document_details")
             ?.optJSONObject("_offline_bill_settings")?.optString("gstin").orEmpty()
         require(sellerGstin.matches(Regex("[0-9]{2}[A-Z0-9]{10}[1-9A-Z]Z[A-Z0-9]"))) {

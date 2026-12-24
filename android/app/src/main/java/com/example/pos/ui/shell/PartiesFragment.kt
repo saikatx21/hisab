@@ -28,6 +28,7 @@ import com.example.pos.databinding.ViewPartyFiltersBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.ledger.LocalSupplierAdvanceDraft
+import com.example.pos.ledger.LocalSupplierAdvancePolicy
 import com.example.pos.ledger.LocalCustomerReceiptDraft
 import com.example.pos.ledger.LocalCustomerReceiptPolicy
 import com.example.pos.ledger.LocalReceiptSettlement

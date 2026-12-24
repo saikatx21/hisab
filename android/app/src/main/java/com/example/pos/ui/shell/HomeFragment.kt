@@ -284,7 +284,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         val localParties = dao.companyParties(cacheScope).map(::partyFromCache)
                         val vouchers = listOf("sale", "credit_note", "expense", "other_income", "party_receipt", "party_payment")
                             .flatMap { type -> dao.recentLocalLedgerVouchers(cacheScope, type, 100) }
-                            .sortedWith(compareByDescending<LocalLedgerVoucherEntity> { it.voucherDate }
+                            .sortedWith(compareByDescending<LocalLedgerVoucherEntity> { it.date }
                                 .thenByDescending { it.postedAtMillis }
                                 .thenByDescending { it.clientRef })
                             .take(100)
@@ -331,8 +331,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             Transaction(
                                 kind = kind,
                                 number = voucher.reference?.takeIf(String::isNotBlank) ?: voucher.clientRef,
-                                businessDate = voucher.voucherDate,
-                                date = IndianDatePolicy.display(voucher.voucherDate),
+                                businessDate = voucher.date,
+                                date = IndianDatePolicy.display(voucher.date),
                                 mode = source.mode,
                                 totalPaise = voucher.totalPaise,
                                 outstandingPaise = null,

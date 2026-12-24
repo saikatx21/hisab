@@ -151,7 +151,13 @@ class LocalCreditNoteRobolectricTest {
         assertEquals("registered", source.getString("recipient_type"))
         assertEquals("27ABCDE1234F1Z5", source.getString("recipient_gstin"))
         assertEquals("A/26-27/0001", source.getJSONObject("original_invoice").getString("document_number"))
+        assertEquals("2026-12-20", source.getJSONObject("original_invoice").getString("document_date"))
+        assertEquals("26-27", source.getJSONObject("original_invoice").getString("financial_year"))
+        assertEquals("27FGHIJ5678K1Z5", source.getJSONObject("original_invoice").getString("supplier_gstin"))
+        assertEquals("27ABCDE1234F1Z5", source.getJSONObject("original_invoice").getString("recipient_gstin"))
+        assertEquals("27", source.getJSONObject("original_invoice").getString("place_of_supply"))
         assertEquals("0902", source.getJSONObject("original_invoice").getJSONArray("lines").getJSONObject(0).getString("tax_code"))
+        assertEquals(1800L, source.getJSONObject("original_invoice").getJSONArray("lines").getJSONObject(0).getLong("gst_rate_bps"))
         assertEquals("itc_reversed", source.getString("tax_evidence"))
         assertEquals("ims:accepted-123", source.getString("tax_evidence_reference"))
         assertEquals("2027-11-30", source.getString("s34_deadline"))
@@ -531,7 +537,7 @@ class LocalCreditNoteRobolectricTest {
                 )).put("document_details", org.json.JSONObject().put("_offline_bill_settings", org.json.JSONObject()
                     .put("gstin", "27FGHIJ5678K1Z5")))
                     .put("recipient_known", true)
-                    .put("recipient_gstin", recipientGstin).toString(),
+                    .put("recipient_gstin", recipientGstin ?: org.json.JSONObject.NULL).toString(),
                 calculationJson = """{"registration":"$registration","place_of_supply":"27","total_paise":1180,"round_off_paise":0,"lines":[{"product_id":"item-1","kind":"good","quantity_milli":2000,"taxable_paise":1000,"cgst_paise":0,"sgst_paise":0,"igst_paise":180}]}""",
                 createdAtMillis = 100L,
             ),

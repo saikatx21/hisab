@@ -5,6 +5,7 @@ import com.example.pos.data.LocalLedgerLineEntity
 import com.example.pos.data.LocalOtherIncomeEntity
 import com.example.pos.data.LocalExpenseEntity
 import com.example.pos.data.LocalSupplierAdvancePaymentEntity
+import com.example.pos.data.LocalSupplierAdvanceSettlementEntity
 import com.example.pos.data.LocalCustomerReceiptEntity
 import com.example.pos.data.LocalCustomerReceiptAllocationEntity
 import com.example.pos.data.LocalCustomerReceiptSettlementEntity

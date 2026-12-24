@@ -1,5 +1,6 @@
 package com.example.pos.ui.shell
 
+import com.example.pos.ledger.LocalLedgerReportPolicy
 import java.time.LocalDate
 
 /** Derives supported dashboard facts from local sales, credit notes, and posted ledger lines. */

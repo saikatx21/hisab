@@ -74,7 +74,7 @@ internal object LocalLedgerRegisterPolicy {
             val credit = lines.fold(0L) { total, line -> Math.addExact(total, line.creditPaise) }
             require(debit == credit) { "Local posted voucher is unbalanced" }
             mapOf(
-                "ref" to first.reference?.takeIf(String::isNotBlank) ?: first.voucherRef,
+                "ref" to (first.reference?.takeIf(String::isNotBlank) ?: first.voucherRef),
                 "type" to first.voucherType,
                 "date" to first.voucherDate,
                 "debit_paise" to debit,
@@ -127,7 +127,7 @@ internal object LocalLedgerRegisterPolicy {
                 val payments = lines.fold(0L) { total, line -> Math.addExact(total, line.creditPaise) }
                 running = Math.addExact(running, Math.subtractExact(receipts, payments))
                 mapOf(
-                    "ref" to first.reference?.takeIf(String::isNotBlank) ?: first.voucherRef,
+                    "ref" to (first.reference?.takeIf(String::isNotBlank) ?: first.voucherRef),
                     "narration" to first.narration,
                     "date" to first.voucherDate,
                     "receipt_paise" to receipts,
