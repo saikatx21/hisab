@@ -89,19 +89,23 @@ class LocalLedgerRegisterPolicyTest {
     @Test
     fun itemAndCategoryReportsAggregateSavedSourcesWithinInclusiveDates() {
         val expenses = listOf(
-            LocalItemCategoryReportPolicy.Source("co", "2026-12-01", 200, "item-a", "Bolt", "Repairs"),
-            LocalItemCategoryReportPolicy.Source("co", "2026-12-02", 300, null, null, "Repairs"),
-            LocalItemCategoryReportPolicy.Source("other", "2026-12-02", 9_000, "foreign", "Foreign", "Other"),
-            LocalItemCategoryReportPolicy.Source("co", "2026-11-30", 800, "old", "Old", "Other"),
+            LocalLedgerRegisterPolicy.Source("co", "2026-12-01", 200, "item-a", "Bolt", "Repairs"),
+            LocalLedgerRegisterPolicy.Source("co", "2026-12-02", 300, null, null, "Repairs"),
+            LocalLedgerRegisterPolicy.Source("other", "2026-12-02", 9_000, "foreign", "Foreign", "Other"),
+            LocalLedgerRegisterPolicy.Source("co", "2026-11-30", 800, "old", "Old", "Other"),
         )
-        val items = LocalItemCategoryReportPolicy.aggregate("co", "2026-12-01", "2026-12-02", expenses, byCategory = false)
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalLedgerRegisterPolicy.itemCategoryReport("co", "2026-12-01", "2026-12-02", expenses, byCategory = false)
+        }
+        val companyExpenses = expenses.filter { it.scope == "co" }
+        val items = LocalLedgerRegisterPolicy.itemCategoryReport("co", "2026-12-01", "2026-12-02", companyExpenses, byCategory = false)
         assertEquals(500L, items["total_expense_paise"])
-        val itemRows = items["rows"] as List<*>
-        assertEquals("Bolt", (itemRows[0] as Map<*, *>)["name"])
-        assertEquals("Unassigned", (itemRows[1] as Map<*, *>)["name"])
+        val itemRows = items["items"] as List<*>
+        assertEquals("Bolt", (itemRows[0] as Map<*, *>)["item_name"])
+        assertEquals("Unassigned", (itemRows[1] as Map<*, *>)["item_name"])
         assertEquals(300L, (itemRows[1] as Map<*, *>)["total_paise"])
 
-        val categories = LocalItemCategoryReportPolicy.aggregate("co", "2026-12-01", "2026-12-02", expenses, byCategory = true)
+        val categories = LocalLedgerRegisterPolicy.itemCategoryReport("co", "2026-12-01", "2026-12-02", companyExpenses, byCategory = true, income = true)
         assertEquals(500L, categories["total_income_paise"])
         assertEquals("Repairs", ((categories["categories"] as List<*>).single() as Map<*, *>)["category_name"])
     }

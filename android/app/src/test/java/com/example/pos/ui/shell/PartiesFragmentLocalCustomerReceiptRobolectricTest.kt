@@ -136,9 +136,9 @@ class PartiesFragmentLocalCustomerReceiptRobolectricTest {
                 .apply { isAccessible = true }.invoke(fragment, party)
             waitForDialog("Record Receipt")
             val dialog = requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog
-            findView<EditText>(dialog.window!!.decorView, R.id.party_transaction_amount).setText("10.00")
-            findView<EditText>(dialog.window!!.decorView, R.id.party_transaction_date).setText(businessDate.toString())
-            findView<EditText>(dialog.window!!.decorView, R.id.party_transaction_narration).setText("On-account customer receipt")
+            findView(dialog.window!!.decorView, R.id.party_transaction_amount).setText("10.00")
+            findView(dialog.window!!.decorView, R.id.party_transaction_date).setText(businessDate.toString())
+            findView(dialog.window!!.decorView, R.id.party_transaction_narration).setText("On-account customer receipt")
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
             waitUntil { dao.localCustomerReceipts(scope, 62).size == 1 }
             waitUntil {

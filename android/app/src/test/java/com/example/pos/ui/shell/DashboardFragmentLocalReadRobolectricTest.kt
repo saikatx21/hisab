@@ -16,6 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
+import kotlinx.coroutines.runBlocking
 import java.util.UUID
 
 @RunWith(RobolectricTestRunner::class)
@@ -46,7 +47,7 @@ class DashboardFragmentLocalReadRobolectricTest {
                 ),
             )
         assertFalse(PosApi.configured)
-        PosDb.switchCatalogScope(app, scope)
+        runBlocking { PosDb.switchCatalogScope(app, scope) }
         val controller = Robolectric.buildActivity(ShellActivity::class.java).setup()
         try {
             controller.get().navigateTo(ShellDestination.DASHBOARD)
@@ -62,7 +63,7 @@ class DashboardFragmentLocalReadRobolectricTest {
             assertFalse(rendered.contains("Retry"))
         } finally {
             controller.pause().stop().destroy()
-            PosDb.switchCatalogScope(app, null)
+            runBlocking { PosDb.switchCatalogScope(app, null) }
         }
     }
 

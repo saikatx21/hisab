@@ -125,8 +125,8 @@ class PartiesFragmentLocalSupplierPaymentRobolectricTest {
                 .apply { isAccessible = true }.invoke(fragment, party)
             waitForDialog("Record Payment")
             val dialog = requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog
-            findView<EditText>(dialog.window!!.decorView, R.id.party_transaction_amount).setText("11.20")
-            findView<EditText>(dialog.window!!.decorView, R.id.party_transaction_narration).setText("On-account supplier payment")
+            findView(dialog.window!!.decorView, R.id.party_transaction_amount).setText("11.20")
+            findView(dialog.window!!.decorView, R.id.party_transaction_narration).setText("On-account supplier payment")
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
             waitUntil { dao.localSupplierAdvancePayments(scope, 61).size == 1 }
             waitUntil {

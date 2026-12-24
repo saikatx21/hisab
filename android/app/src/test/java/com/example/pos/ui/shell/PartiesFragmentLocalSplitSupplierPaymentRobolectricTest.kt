@@ -131,13 +131,13 @@ class PartiesFragmentLocalSplitSupplierPaymentRobolectricTest {
             waitForDialog("Record Payment")
             val paymentDialog = requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog
             val paymentRoot = paymentDialog.window!!.decorView
-            findView<EditText>(paymentRoot, R.id.party_transaction_amount).setText("11.20")
-            findView<EditText>(paymentRoot, R.id.party_transaction_date).setText(businessDate.toString())
-            findView<EditText>(paymentRoot, R.id.party_transaction_narration).setText("Split on-account supplier payment")
+            findView(paymentRoot, R.id.party_transaction_amount).setText("11.20")
+            findView(paymentRoot, R.id.party_transaction_date).setText(businessDate.toString())
+            findView(paymentRoot, R.id.party_transaction_narration).setText("Split on-account supplier payment")
             paymentRoot.findViewById<View>(R.id.party_transaction_split).performClick()
             waitForDialog("Split settlement")
             val splitDialog = requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog
-            val settlementFields = allViews<EditText>(splitDialog.window!!.decorView)
+            val settlementFields = allEditTexts(splitDialog.window!!.decorView)
             assertEquals("The split editor has cash, bank, UPI and card fields", 4, settlementFields.size)
             settlementFields[0].setText("5.00")
             settlementFields[1].setText("6.20")
@@ -210,9 +210,9 @@ class PartiesFragmentLocalSplitSupplierPaymentRobolectricTest {
         return found
     }
 
-    private inline fun <reified T : View> allViews(root: View): List<T> = buildList {
+    private fun allEditTexts(root: View): List<EditText> = buildList {
         fun collect(node: View) {
-            if (node is T) add(node)
+            if (node is EditText) add(node)
             if (node is ViewGroup) for (index in 0 until node.childCount) collect(node.getChildAt(index))
         }
         collect(root)

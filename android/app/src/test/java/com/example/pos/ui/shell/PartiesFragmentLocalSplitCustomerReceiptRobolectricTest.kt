@@ -137,13 +137,13 @@ class PartiesFragmentLocalSplitCustomerReceiptRobolectricTest {
             waitForDialog("Record Receipt")
             val receiptDialog = requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog
             val receiptRoot = receiptDialog.window!!.decorView
-            findView<EditText>(receiptRoot, R.id.party_transaction_amount).setText("10.00")
-            findView<EditText>(receiptRoot, R.id.party_transaction_date).setText(businessDate.toString())
-            findView<EditText>(receiptRoot, R.id.party_transaction_narration).setText("Split on-account receipt")
+            findView(receiptRoot, R.id.party_transaction_amount).setText("10.00")
+            findView(receiptRoot, R.id.party_transaction_date).setText(businessDate.toString())
+            findView(receiptRoot, R.id.party_transaction_narration).setText("Split on-account receipt")
             receiptRoot.findViewById<View>(R.id.party_transaction_split).performClick()
             waitForDialog("Split settlement")
             val splitDialog = requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog
-            val fields = allViews<EditText>(splitDialog.window!!.decorView)
+            val fields = allEditTexts(splitDialog.window!!.decorView)
             assertEquals("The split editor has cash, bank, UPI and card fields", 4, fields.size)
             fields[0].setText("4.00")
             fields[1].setText("6.00")
@@ -212,9 +212,9 @@ class PartiesFragmentLocalSplitCustomerReceiptRobolectricTest {
         return found
     }
 
-    private inline fun <reified T : View> allViews(root: View): List<T> = buildList {
+    private fun allEditTexts(root: View): List<EditText> = buildList {
         fun collect(node: View) {
-            if (node is T) add(node)
+            if (node is EditText) add(node)
             if (node is ViewGroup) for (index in 0 until node.childCount) collect(node.getChildAt(index))
         }
         collect(root)
