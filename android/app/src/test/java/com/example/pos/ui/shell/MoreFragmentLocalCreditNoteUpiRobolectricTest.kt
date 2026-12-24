@@ -104,7 +104,7 @@ class MoreFragmentLocalCreditNoteUpiRobolectricTest {
         dao.upsertLocalShopSnapshot(
             LocalShopSnapshotEntity(
                 scope, scope,
-                """{"company_id":"$scope","financial_year_start":"04-01","credit_note_series":"CN"}""",
+                """{"company_id":"$scope","financial_year_start":"04-01","credit_note_series":"CN","credit_note_cutoff_mmdd":"11-30"}""",
                 System.currentTimeMillis(),
             ),
         )
@@ -120,7 +120,7 @@ class MoreFragmentLocalCreditNoteUpiRobolectricTest {
         dao.insertLocalSaleDocument(
             LocalSaleDocumentEntity(
                 scope, saleRef, day, "INV-LOCAL-CN-UPI", 1_180L, "cash", null,
-                """{"recipient_gstin":"27ABCDE1234F1Z5","items":[{"id":"local-cn-upi-item","name":"Offline Tea","unit":"Pcs","tax_code":"0902","gst_rate_bps":1800}],"document_details":{"_offline_bill_settings":{"gstin":"27FGHIJ5678K1Z5"}}}""",
+                """{"recipient_known":true,"recipient_gstin":"27ABCDE1234F1Z5","items":[{"id":"local-cn-upi-item","name":"Offline Tea","unit":"Pcs","tax_code":"0902","gst_rate_bps":1800}],"document_details":{"_offline_bill_settings":{"gstin":"27FGHIJ5678K1Z5"}}}""",
                 """{"registration":"regular","place_of_supply":"27","total_paise":1180,"round_off_paise":0,"lines":[{"product_id":"local-cn-upi-item","kind":"good","quantity_milli":2000,"taxable_paise":1000,"cgst_paise":90,"sgst_paise":90,"igst_paise":0}]}""",
                 System.currentTimeMillis(),
             ),
@@ -165,6 +165,7 @@ class MoreFragmentLocalCreditNoteUpiRobolectricTest {
             findView<EditText>(evidenceForm) { it.hint?.toString()?.contains("GSTIN") == true }.setText("27ABCDE1234F1Z5")
             findView<EditText>(evidenceForm) { it.hint?.toString()?.contains("Evidence reference") == true }
                 .setText("recipient-confirmation-1")
+            findView<CheckBox>(evidenceForm) { it.text.toString().contains("annual return") }.performClick()
             (requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog)
                 .getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
             waitForDialog("INV-LOCAL-CN-UPI")
