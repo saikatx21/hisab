@@ -15,6 +15,7 @@ const migrations = [
   '0046_security.sql', '0053_company_purge_immutable_guard.sql',
   '0064_business_orders.sql', '0074_sales_document_kinds.sql',
   '0075_manual_journal_entries.sql',
+  '0106_company_ledger_accounts.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 const localJournalFenceMigration = readFileSync(
   new URL('../migrations/0091_local_primary_writer_journals_fence.sql', import.meta.url), 'utf8',
@@ -114,6 +115,42 @@ test('manual journal rejects control accounts, unbalanced rows, invalid dates an
   } })).status, 400);
   assert.equal((await f.call('/journal-entries', { method: 'POST', body: entry('till'), token: 'till-token' })).status, 401);
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM vouchers').get().count, 0);
+});
+
+test('journal accounts are created under a company head and cannot cross tenants', async t => {
+  const f = fixture(t, 'company-a');
+  const response = await f.call('/journal-accounts', {
+    method: 'POST', body: { name: 'Local Travel', parent_code: '5400' },
+  });
+  assert.equal(response.status, 201);
+  const created = await response.json();
+  assert.equal(created.name, 'Local Travel');
+  assert.equal(created.parent_code, '5400');
+  assert.equal(created.type, 'expense');
+  assert.equal(f.sqlite.prepare('SELECT company_id FROM accounts WHERE code = ?').get(created.code).company_id, 'company-a');
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) count FROM audit_log WHERE action = 'ledger_account.create' AND entity_id = ?").get(created.code).count, 1);
+
+  const companyAAccounts = await (await f.call('/journal-accounts')).json();
+  assert.ok(companyAAccounts.some(account => account.code === created.code));
+  const companyBAccounts = await (await f.callAs('company-b')('/journal-accounts')).json();
+  assert.ok(!companyBAccounts.some(account => account.code === created.code));
+  const foreignParent = await f.callAs('company-b')('/journal-accounts', {
+    method: 'POST', body: { name: 'Wrong Tenant Child', parent_code: created.code },
+  });
+  assert.equal(foreignParent.status, 400);
+  const duplicateName = await f.call('/journal-accounts', {
+    method: 'POST', body: { name: 'local travel', parent_code: '5000' },
+  });
+  assert.equal(duplicateName.status, 409);
+
+  const crossTenantPost = await f.callAs('company-b')('/journal-entries', {
+    method: 'POST', body: { ...entry('cross-company-account'), lines: [
+      { account_code: created.code, debit_paise: 100 },
+      { account_code: '3000', credit_paise: 100 },
+    ] },
+  });
+  assert.equal(crossTenantPost.status, 400);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) count FROM vouchers').get().count, 0);
 });
 
 test('manual journal refuses a locked financial year without consuming a number or posting', async t => {

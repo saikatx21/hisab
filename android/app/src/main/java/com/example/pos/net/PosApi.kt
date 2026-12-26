@@ -1721,7 +1721,7 @@ object PosApi {
         val annualReturnFiledOn: String? = null,
     )
 
-    data class JournalAccount(val code: String, val name: String, val type: String)
+    data class JournalAccount(val code: String, val name: String, val type: String, val parentCode: String? = null)
 
     data class JournalLineInput(val accountCode: String, val debitPaise: Long, val creditPaise: Long)
 
@@ -1868,9 +1868,25 @@ object PosApi {
             val rows = JSONArray(body)
             List(rows.length()) { index ->
                 val row = rows.getJSONObject(index)
-                JournalAccount(row.getString("code"), row.getString("name"), row.getString("type"))
+                JournalAccount(
+                    row.getString("code"), row.getString("name"), row.getString("type"),
+                    row.optString("parent_code").takeUnless { it.isBlank() || it == "null" },
+                )
             }
         }.getOrNull()
+    }
+
+    fun createJournalAccount(name: String, parentCode: String): WriteResult {
+        if (!signedIn) return WriteResult.NotSignedIn
+        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || cleanName.length > 120 || !parentCode.matches(Regex("\\d{4}"))) {
+            return WriteResult.Rejected(400, "Account name or head is invalid")
+        }
+        return sessionPost(
+            "/journal-accounts",
+            JSONObject().put("name", cleanName).put("parent_code", parentCode).toString(),
+        )
     }
 
     fun recordJournalEntry(

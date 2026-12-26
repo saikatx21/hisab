@@ -19,9 +19,9 @@
         android:orientation="vertical"
         android:padding="10dp">
 
-        <FrameLayout
+        <com.example.pos.ui.SquareImageFrameLayout
             android:layout_width="match_parent"
-            android:layout_height="76dp"
+            android:layout_height="wrap_content"
             android:background="@drawable/product_photo_background"
             android:clipToOutline="true">
 
@@ -41,7 +41,7 @@
                 android:gravity="center"
                 android:textColor="@color/color_product_initial"
                 android:textSize="22sp" />
-        </FrameLayout>
+        </com.example.pos.ui.SquareImageFrameLayout>
 
         <TextView
             android:id="@+id/name"

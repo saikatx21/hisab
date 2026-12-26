@@ -12,7 +12,7 @@ test('Room 28 to 29 adds immutable company-scoped split receipt rows without cha
   const end = source.indexOf('val MIGRATION_29_30', start);
   assert.ok(start >= 0 && end > start, 'Room migration 28→29 must be present');
   const block = source.slice(start, end);
-  assert.match(source, /LocalCustomerReceiptSettlementEntity::class[\s\S]*version = 31/);
+  assert.match(source, /LocalCustomerReceiptSettlementEntity::class[\s\S]*version = 32/);
   assert.match(source, /MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30/);
   const statements = [...block.matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);

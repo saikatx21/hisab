@@ -127,6 +127,24 @@ test('a stock-in adjustment posts Dr Stock / Cr 3100 and adds a sellable lot', a
   assert.equal(stock.v, 5000);
 });
 
+test('a stock-in with zero or unsafe total cost is rejected before voucher or lot insertion', async t => {
+  const f = fixture(t); seedGood(f);
+  const lotsBefore = f.sqlite.prepare('SELECT COUNT(*) n FROM stock_lots WHERE product_id = ?').get(PID).n;
+  const vouchersBefore = f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n;
+  for (const [costPaise, clientRef] of [[0, 'ADJ-IN-ZERO-COST'], [9_007_199_254_740_992, 'ADJ-IN-UNSAFE-COST']]) {
+    const res = await adjust(f, {
+      product_id: PID, direction: 'in', qty: 10, cost_paise: costPaise,
+      reason: 'found', client_ref: clientRef, txn_date: '2026-04-10',
+    });
+    const body = await res.json();
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.match(body.error, /positive safe integer/);
+  }
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_lots WHERE product_id = ?').get(PID).n, lotsBefore);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, vouchersBefore);
+});
+
 // --- stock out --------------------------------------------------------------
 
 test('a stock-out adjustment posts Dr 5100 / Cr Stock at exact FIFO cost', async t => {
@@ -134,7 +152,7 @@ test('a stock-out adjustment posts Dr 5100 / Cr Stock at exact FIFO cost', async
   await adjust(f, { product_id: PID, direction: 'in', qty: 10, cost_paise: 5000, reason: 'found', client_ref: 'IN', txn_date: '2026-04-10' });
   // remove 4 of 10 units costing 5000 total => 4/10 * 5000 = 2000
   const res = await adjust(f, {
-    product_id: PID, direction: 'out', qty: 4, reason: 'shrinkage', client_ref: 'OUT', txn_date: '2026-04-11',
+    product_id: PID, direction: 'out', qty: 4, reason: 'recount_down', client_ref: 'OUT', txn_date: '2026-04-11',
   });
   const body = await res.json();
   assert.equal(res.status, 201, JSON.stringify(body));
@@ -234,6 +252,19 @@ test('ITC-reversal reasons (damage/theft/free_sample/expiry) are refused', async
   assert.equal(acc(f.sqlite, '5100', 'debit_paise'), 0);
 });
 
+test('physical shrinkage cannot use the count-correction route without ITC evidence', async t => {
+  const f = fixture(t); seedGood(f);
+  await adjust(f, { product_id: PID, direction: 'in', qty: 10, cost_paise: 5000,
+    reason: 'found', client_ref: 'SHRINK-IN', txn_date: '2026-04-10' });
+  const before = onHand(f.sqlite, PID);
+  const response = await adjust(f, { product_id: PID, direction: 'out', qty: 1,
+    reason: 'shrinkage', client_ref: 'SHRINK-OUT', txn_date: '2026-04-11' });
+  assert.equal(response.status, 409, await response.text());
+  assert.deepEqual(onHand(f.sqlite, PID), before);
+  assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM stock_adjustments WHERE client_ref = 'SHRINK-OUT'").get().n, 0);
+  assert.equal(acc(f.sqlite, '5100', 'debit_paise'), 0);
+});
+
 test('a reason that does not match the direction is a 400', async t => {
   const f = fixture(t);  seedGood(f);
   // 'found' is an in-reason; using it on an out is rejected
@@ -257,6 +288,30 @@ test('adjustments are idempotent on client_ref; a changed body conflicts', async
   // only one adjustment and one lot
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 1);
   assert.equal(onHand(f.sqlite, PID).q, 10);
+});
+
+test('stock adjustment retries conflict when reason, cost, date or narration changes', async t => {
+  const f = fixture(t); seedGood(f);
+  const body = {
+    product_id: PID, direction: 'in', qty: 10, cost_paise: 5000,
+    reason: 'found', client_ref: 'DUP-SOURCE', txn_date: '2026-04-10', narration: 'Counted stock',
+    actor_id: 'user-a', business_date: '2026-04-10',
+  };
+  assert.equal((await adjust(f, body)).status, 201);
+  for (const changed of [
+    { reason: 'recount_up' },
+    { cost_paise: 5001 },
+    { txn_date: '2026-04-11' },
+    { narration: 'Different source note' },
+    { actor_id: 'user-b' },
+    { business_date: '2026-04-11' },
+  ]) {
+    const retry = await adjust(f, { ...body, ...changed });
+    assert.equal(retry.status, 409, JSON.stringify(changed));
+  }
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 1);
+  assert.equal(onHand(f.sqlite, PID).q, 10);
+  assert.equal(onHand(f.sqlite, PID).v, 5000);
 });
 
 test('stock adjustment client_ref is company-scoped with same-company retry protection', async t => {
@@ -325,12 +380,12 @@ test('the till token cannot record or list adjustments', async t => {
 test('GET /stock-adjustments lists and filters by direction', async t => {
   const f = fixture(t);  seedGood(f);
   await adjust(f, { product_id: PID, direction: 'in', qty: 10, cost_paise: 5000, reason: 'found', client_ref: 'L1', txn_date: '2026-04-10' });
-  await adjust(f, { product_id: PID, direction: 'out', qty: 2, reason: 'shrinkage', client_ref: 'L2', txn_date: '2026-04-11' });
+  await adjust(f, { product_id: PID, direction: 'out', qty: 2, reason: 'recount_down', client_ref: 'L2', txn_date: '2026-04-11' });
   const all = await (await f.call('/stock-adjustments')).json();
   assert.equal(all.length, 2);
   const outs = await (await f.call('/stock-adjustments?direction=out')).json();
   assert.equal(outs.length, 1);
-  assert.equal(outs[0].reason, 'shrinkage');
+  assert.equal(outs[0].reason, 'recount_down');
 });
 
 test('local primary writer history fences stock adjustment POST but preserves GET history', async t => {

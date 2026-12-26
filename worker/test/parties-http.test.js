@@ -234,6 +234,21 @@ test('PATCH updates master-data fields but refuses opening-balance edits', async
   assert.equal(trialNet(f.sqlite), 0);
 });
 
+test('PATCH clears a party GSTIN when the editor submits a blank value', async t => {
+  const f = fixture(t);
+  f.env.FIELD_ENCRYPTION_KEY = Buffer.from('0'.repeat(32)).toString('base64');
+  const { id } = await (await makeParty(f, {
+    gstin: '27AAPFU0939F1ZV',
+  })).json();
+
+  const cleared = await f.call(`/parties/${id}`, {
+    method: 'PATCH', body: { gstin: '' },
+  });
+  assert.equal(cleared.status, 200, await cleared.text());
+  const row = await (await f.call(`/parties/${id}`)).json();
+  assert.equal(row.gstin, null);
+});
+
 // --- tenant isolation -------------------------------------------------------
 
 test('parties are scoped per company', async t => {

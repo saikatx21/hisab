@@ -34,4 +34,13 @@ class ImportReportPolicyTest {
         )
         assertEquals("could not parse CSV", ImportReportPolicy.failureText("could not parse CSV", emptyList()))
     }
+
+    @Test
+    fun `preview can show every issue before import`() {
+        val issues = (1..6).map { ImportRowIssue(line = it + 1, message = "issue $it") }
+        assertEquals(
+            (1..6).joinToString("\n") { "Row ${it + 1}: issue $it" },
+            ImportReportPolicy.summary(issues, maxShown = issues.size),
+        )
+    }
 }

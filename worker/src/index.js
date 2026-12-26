@@ -30,7 +30,7 @@ import {
 } from './gst.js';
 import { allocateInvoiceDiscount } from './discounts.js';
 import {
-  planConsume, planPurchaseReturn, lotInsert, InsufficientStock,
+  planConsume, planPurchaseReturn, lotInsert, grnLotInsert, InsufficientStock,
   PurchaseReturnRejection, planTransfer,
 } from './fifo.js';
 import {
@@ -40,6 +40,7 @@ import {
   serviceWipAccrualVoucherLines, serviceWipReleaseVoucherLines,
   serviceOverTimeHourlyAccrualPaise, serviceOverTimeAccrualVoucherLines,
   serviceOverTimeMilestoneInvoiceVoucherLines,
+  grnAccrualVoucherLines,
   partyOpeningBalanceVoucherLines,
   partyReceiptPaymentVoucherLines,
   chequeClearanceVoucherLines,
@@ -52,6 +53,7 @@ import {
   fixedAssetPurchaseVoucherLines,
   fixedAssetDepreciationVoucherLines,
   fixedAssetDisposalVoucherLines,
+  grnInvoiceApprovalVoucherLines,
   vendorPaymentTdsVoucherLines,
   salesTcsVoucherLines,
 } from './ledger.js';
@@ -75,6 +77,7 @@ import {
 } from './upi.js';
 import { parseCsv, planPartyImport, planStockImport, planItemImport, planStockReconciliation } from './bulkimport.js';
 import { parseQuantityMilli, quantityFromMilli, quantityTextFromMilli, paiseForQuantity } from './quantity.js';
+import { resolveGrnCost, totalGrnCostPaise, planGrnInvoiceMatch } from './grn-cost.js';
 import { workbookToCsv } from './spreadsheet-import.js';
 import { listLocations, createLocation, getOrCreateMainLocation, getOrCreateLocation, getOrCreateDeliveryTransitLocation, LocationError } from './locations.js';
 import { emiAmount, splitEmiPayment, validateLoanTerms, LoanError } from './loans.js';
@@ -254,7 +257,8 @@ export default {
         }) ??
         route('/sales', 'GET', 'sales.read', () => listSales(url, env)) ??
         route('/upi/payment-uri', 'GET', 'sales.create', () => upiPaymentUri(url, env)) ??
-        route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env)) ??
+        route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env, auth)) ??
+        route('/grns', 'POST', 'purchases.create', () => recordGoodsReceipt(request, env, auth)) ??
         route('/purchases/returnable', 'GET', 'reports.view', () => listReturnablePurchases(env)) ??
         route('/debit-notes', 'POST', 'purchases.return', () => recordDebitNoteAtomic(request, env)) ??
         route('/reports/sale-profit-preview', 'POST', 'reports.view', () => previewSaleProfit(request, env, Boolean(adminOnly))) ??
@@ -383,6 +387,7 @@ export default {
         route('/delivery-challans', 'POST', 'admin.all', () => recordDeliveryChallan(request, env, auth)) ??
         routeId('/delivery-challans/:id', 'GET', 'admin.all', p => getDeliveryChallan(p.id, env)) ??
         route('/journal-accounts', 'GET', 'admin.all', () => listJournalAccounts(env)) ??
+        route('/journal-accounts', 'POST', 'admin.all', () => createJournalAccount(request, env, auth)) ??
         route('/offline/journal-counter', 'GET', 'admin.all', () => listOfflineJournalCounter(url, env)) ??
         route('/journal-entries', 'GET', 'admin.all', () => listManualJournalEntries(url, env)) ??
         route('/journal-entries', 'POST', 'admin.all', async () => {
@@ -2826,6 +2831,25 @@ async function importItems(request, env) {
           continue;
         }
         processedItems.add(existing.id);
+        if (reconcileExisting && existing.kind === 'service') {
+          errors.push({ line, id: existing.id, error: 'a service cannot hold stock' });
+          continue;
+        }
+        if (reconcileExisting && !stock_qty_supplied) {
+          errors.push({ line, id: existing.id, error: 'Item Stock Qty is required to reconcile an existing item' });
+          continue;
+        }
+        const delta = reconcileExisting ? opening_stock_qty - existing.current_qty : 0;
+        let adjustmentCost;
+        if (reconcileExisting && delta > 0) {
+          adjustmentCost = paiseForQuantity(purchase_price_paise, parseQuantityMilli(delta, {
+            allowZero: false, maxMilli: MAX_LINE_QTY * 1000,
+          }));
+          if (!Number.isSafeInteger(adjustmentCost) || adjustmentCost <= 0) {
+            errors.push({ line, id: existing.id, error: 'a positive Purchase Price is required when reconciliation adds stock' });
+            continue;
+          }
+        }
         actions.push({ line, id: existing.id, name: existing.name, action: 'update' });
         if (preview) continue;
         const itemPatch = { price: item.price, purchase_price_paise };
@@ -2843,28 +2867,9 @@ async function importItems(request, env) {
           skipped.push({ line, id: existing.id, name: existing.name });
           continue;
         }
-        if (existing.kind === 'service') {
-          errors.push({ line, id: existing.id, error: 'a service cannot hold stock' });
-          continue;
-        }
-        if (!stock_qty_supplied) {
-          errors.push({ line, id: existing.id, error: 'Item Stock Qty is required to reconcile an existing item' });
-          continue;
-        }
-        const delta = opening_stock_qty - existing.current_qty;
         if (delta === 0) {
           unchanged.push({ line, id: existing.id, qty: opening_stock_qty });
         } else {
-          let adjustmentCost;
-          if (delta > 0) {
-            adjustmentCost = paiseForQuantity(purchase_price_paise, parseQuantityMilli(delta, {
-              allowZero: false, maxMilli: MAX_LINE_QTY * 1000,
-            }));
-            if (!Number.isSafeInteger(adjustmentCost) || adjustmentCost <= 0) {
-              errors.push({ line, id: existing.id, error: 'a positive Purchase Price is required when reconciliation adds stock' });
-              continue;
-            }
-          }
           const adjustmentResponse = await recordStockAdjustment(new Request('https://worker.internal/stock-adjustments', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -3579,6 +3584,7 @@ async function recordExpenseTransaction(id, request, env) {
   }
   const txnDate = refundDate(body?.txn_date ?? business_date);
   if (!txnDate) return json({ error: 'txn_date must be a valid date' }, 400);
+  const txnDbDate = dbDate(txnDate);
   if (typeof narration !== 'string' || narration.length > 500) {
     return json({ error: 'narration must be a string of at most 500 chars' }, 400);
   }
@@ -3619,7 +3625,6 @@ async function recordExpenseTransaction(id, request, env) {
     throw err;
   }
 
-  const txnDbDate = dbDate(txnDate);
   const statements = [
     env.DB.prepare(
       `INSERT INTO expense_transactions
@@ -6099,6 +6104,14 @@ async function importParties(request, env) {
 
       if (existing.length === 1) {
         const current = existing[0];
+        if (metadata?.supplied?.party_type && party.party_type !== current.party_type) {
+          errors.push({
+            line, id: current.id,
+            error: 'Dr/Cr classification differs from the existing party type; review and change it manually before importing',
+          });
+          actions.push({ line, id: current.id, name: party.name, action: 'error' });
+          continue;
+        }
         const action = { line, id: current.id, name: party.name, action: 'update' };
         actions.push(action);
         if (preview) continue;
@@ -6109,13 +6122,6 @@ async function importParties(request, env) {
           'state_code', 'credit_limit_paise', 'credit_days',
         ]) {
           if (metadata?.supplied?.[field]) patch[field] = party[field];
-        }
-        if (metadata?.supplied?.party_type && party.party_type !== current.party_type) {
-          errors.push({
-            line, id: current.id,
-            error: 'Dr/Cr classification differs from the existing party type; review and change it manually before importing',
-          });
-          continue;
         }
         if (metadata?.openingBalanceSupplied && party.opening_balance_paise > 0 &&
             (party.opening_balance_paise !== current.opening_balance_paise ||
@@ -6288,9 +6294,33 @@ async function recordPartyTransaction(id, request, env, kind) {
   // full payable; tds_paise (resolved here, never trusted from the client)
   // reduces what actually leaves the bank.
   const {
-    mode, amount_paise, discount_paise = 0, client_ref, narration = '', actor_id = null,
+    mode: requestedMode, settlements: rawSettlements, amount_paise, discount_paise = 0, client_ref, narration = '', actor_id = null,
     business_date = null, tds_section_code = null,
   } = body ?? {};
+  let mode = requestedMode;
+  let settlements;
+  if (rawSettlements !== undefined) {
+    if (!Array.isArray(rawSettlements) || rawSettlements.length < 2 || rawSettlements.length > 5) {
+      return json({ error: 'settlements must contain 2 to 5 payment modes' }, 400);
+    }
+    const seenModes = new Set();
+    settlements = [];
+    let settledTotal = 0;
+    for (const row of rawSettlements) {
+      if (!row || typeof row !== 'object' || Array.isArray(row) ||
+          !['cash', 'bank', 'upi', 'card', 'cheque'].includes(row.mode) || seenModes.has(row.mode) ||
+          !Number.isSafeInteger(row.amount_paise) || row.amount_paise <= 0) {
+        return json({ error: 'each settlement needs a unique supported mode and positive integer amount_paise' }, 400);
+      }
+      seenModes.add(row.mode);
+      settledTotal += row.amount_paise;
+      if (!Number.isSafeInteger(settledTotal)) return json({ error: 'settlement total is too large' }, 400);
+      settlements.push({ mode: row.mode, amountPaise: row.amount_paise });
+    }
+    settlements.sort((a, b) => a.mode.localeCompare(b.mode));
+    mode = 'split';
+  }
+  const storedMode = settlements ? settlements[0].mode : mode;
   const hasExplicitAllocations = body != null && Object.hasOwn(body, 'allocations');
   let explicitAllocations = [];
   let allocationTotalPaise = 0;
@@ -6330,6 +6360,15 @@ async function recordPartyTransaction(id, request, env, kind) {
   if (!Number.isSafeInteger(discount_paise) || discount_paise < 0 || discount_paise >= amount_paise) {
     return json({ error: 'discount_paise must be a non-negative integer smaller than amount_paise' }, 400);
   }
+  if (settlements && settlements.reduce((sum, row) => sum + row.amountPaise, 0) !== amount_paise - discount_paise) {
+    return json({ error: 'settlement total must equal amount_paise after discount' }, 400);
+  }
+  if (settlements?.some(row => row.mode === 'cheque')) {
+    return json({ error: 'cheque details cannot be split across settlement modes' }, 400);
+  }
+  if (settlements && tds_section_code !== null) {
+    return json({ error: 'split settlement cannot be combined with vendor TDS' }, 409);
+  }
   if (discount_paise > 0 && tds_section_code !== null) {
     return json({ error: 'settlement discounts cannot be combined with vendor TDS until the accounting treatment is confirmed' }, 409);
   }
@@ -6352,13 +6391,24 @@ async function recordPartyTransaction(id, request, env, kind) {
 
   // Idempotency: a prior transaction with this client_ref short-circuits.
   const prior = await env.DB.prepare(kind === 'receipt'
-    ? 'SELECT id, kind, party_id, amount_paise, discount_paise, mode, payment_in_no, allocation_mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
-    : 'SELECT id, kind, party_id, amount_paise, discount_paise, mode, allocation_mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
+    ? 'SELECT id, kind, party_id, amount_paise, discount_paise, mode, settlement_kind, payment_in_no, allocation_mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
+    : 'SELECT id, kind, party_id, amount_paise, discount_paise, mode, settlement_kind, allocation_mode FROM party_transactions WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
   if (prior) {
     if (prior.party_id !== numeric || prior.kind !== kind || prior.amount_paise !== amount_paise ||
-        (prior.discount_paise ?? 0) !== discount_paise || prior.mode !== mode) {
+        (prior.discount_paise ?? 0) !== discount_paise || prior.mode !== storedMode) {
       return json({ error: 'client_ref already used for a different transaction' }, 409);
+    }
+    if (settlements) {
+      const saved = (await env.DB.prepare(`
+        SELECT mode, amount_paise FROM party_transaction_settlements
+        WHERE company_id = ? AND client_ref = ? ORDER BY mode
+      `).bind(companyId, client_ref).all()).results.map(row => ({ mode: row.mode, amountPaise: Number(row.amount_paise) }));
+      if (prior.settlement_kind !== 'split' || JSON.stringify(saved) !== JSON.stringify(settlements)) {
+        return json({ error: 'client_ref already used with different settlement modes or amounts' }, 409);
+      }
+    } else if (prior.settlement_kind === 'split') {
+      return json({ error: 'client_ref already used with a split settlement' }, 409);
     }
     const requestedMode = effectiveHasAllocations ? 'manual' : 'fifo';
     if ((prior.allocation_mode ?? 'fifo') !== requestedMode) {
@@ -6450,6 +6500,7 @@ async function recordPartyTransaction(id, request, env, kind) {
       : partyReceiptPaymentVoucherLines({
           kind, mode, amountPaise: amount_paise, discountPaise: discount_paise,
           allocatedPaise: allocatedForPostingPaise,
+          ...(settlements ? { settlements } : {}),
         });
   } catch (err) {
     if (err instanceof UnbalancedVoucher) return json({ error: err.message }, 400);
@@ -6479,21 +6530,27 @@ async function recordPartyTransaction(id, request, env, kind) {
     statements.push(env.DB.prepare(`
       INSERT INTO party_transactions
          (company_id, party_id, kind, mode, amount_paise, discount_paise, txn_date, narration,
-          client_ref, voucher_ref, actor_id, business_date, payment_in_no, allocation_mode)
+          client_ref, voucher_ref, actor_id, business_date, payment_in_no, allocation_mode, settlement_kind)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
         (SELECT ? || printf('%04d', last_no) FROM invoice_series
-          WHERE company_id = ? AND series = ? AND fy = ?), ?)
-    `).bind(companyId, numeric, kind, mode, amount_paise, discount_paise, txnDbDate, narration,
+          WHERE company_id = ? AND series = ? AND fy = ?), ?, ?)
+    `).bind(companyId, numeric, kind, storedMode, amount_paise, discount_paise, txnDbDate, narration,
       client_ref, client_ref, actor_id, business_date, paymentInNo, companyId, series, fy,
-      effectiveHasAllocations ? 'manual' : 'fifo'));
+      effectiveHasAllocations ? 'manual' : 'fifo', settlements ? 'split' : 'single'));
   } else {
     statements.push(env.DB.prepare(`
       INSERT INTO party_transactions
          (company_id, party_id, kind, mode, amount_paise, discount_paise, txn_date, narration,
-          client_ref, voucher_ref, actor_id, business_date, allocation_mode)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).bind(companyId, numeric, kind, mode, amount_paise, discount_paise, txnDbDate, narration,
-      client_ref, client_ref, actor_id, business_date, effectiveHasAllocations ? 'manual' : 'fifo'));
+          client_ref, voucher_ref, actor_id, business_date, allocation_mode, settlement_kind)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(companyId, numeric, kind, storedMode, amount_paise, discount_paise, txnDbDate, narration,
+      client_ref, client_ref, actor_id, business_date, effectiveHasAllocations ? 'manual' : 'fifo', settlements ? 'split' : 'single'));
+  }
+  if (settlements) {
+    for (const row of settlements) statements.push(env.DB.prepare(`
+      INSERT INTO party_transaction_settlements (company_id, client_ref, mode, amount_paise)
+      VALUES (?, ?, ?, ?)
+    `).bind(companyId, client_ref, row.mode, row.amountPaise));
   }
   if (hasExplicitAllocations) {
     const documentKind = kind === 'receipt' ? 'sale_invoice' : 'purchase_invoice';
@@ -6691,8 +6748,61 @@ const MANUAL_JOURNAL_CONTROL_ACCOUNTS = new Set([
 ]);
 
 async function listJournalAccounts(env) {
-  const { results } = await env.DB.prepare('SELECT code, name, type FROM accounts ORDER BY code').all();
+  const companyId = companyIdFor(env);
+  const { results } = await env.DB.prepare(
+    'SELECT code, name, type, parent_code, company_id FROM accounts WHERE company_id IS NULL OR company_id = ? ORDER BY code'
+  ).bind(companyId).all();
   return json(results.filter(account => !MANUAL_JOURNAL_CONTROL_ACCOUNTS.has(account.code)));
+}
+
+async function createJournalAccount(request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  const parentCode = typeof body?.parent_code === 'string' ? body.parent_code : '';
+  if (!name || name.length > 120) return json({ error: 'name must contain 1 to 120 characters' }, 400);
+  if (!/^\d{4}$/.test(parentCode)) return json({ error: 'parent_code must be a four-digit account head' }, 400);
+
+  const companyId = companyIdFor(env);
+  const parent = await env.DB.prepare(
+    'SELECT code, type FROM accounts WHERE code = ? AND (company_id IS NULL OR company_id = ?)'
+  ).bind(parentCode, companyId).first();
+  if (!parent || !['asset', 'liability', 'equity', 'income', 'expense'].includes(parent.type)) {
+    return json({ error: 'unknown or invalid account head' }, 400);
+  }
+  const duplicate = await env.DB.prepare(
+    'SELECT code FROM accounts WHERE company_id = ? AND lower(name) = lower(?)'
+  ).bind(companyId, name).first();
+  if (duplicate) return json({ error: 'an account with that name already exists in this company' }, 409);
+
+  const ranges = { asset: [1000, 1999], liability: [2000, 2999], equity: [3000, 3999], income: [4000, 4999], expense: [5000, 5999] };
+  const [rangeStart, rangeEnd] = ranges[parent.type];
+  const last = await env.DB.prepare(
+    'SELECT MAX(CAST(code AS INTEGER)) AS last_code FROM accounts WHERE CAST(code AS INTEGER) BETWEEN ? AND ?'
+  ).bind(rangeStart, rangeEnd).first();
+  const next = Number(last?.last_code ?? rangeStart - 1) + 1;
+  if (next > rangeEnd) return json({ error: 'no account codes remain under this account nature' }, 409);
+  const code = String(next).padStart(4, '0');
+  try {
+    await env.DB.batch([
+      env.DB.prepare('INSERT INTO accounts (code, name, type, parent_code, company_id) VALUES (?, ?, ?, ?, ?)')
+        .bind(code, name, parent.type, parent.code, companyId),
+      auditLogStatement(env.DB, companyId, {
+        actorUserId: auth?.authType === 'session' && Number.isInteger(auth.userId) ? auth.userId : null,
+        action: 'ledger_account.create',
+        entityType: 'ledger_account',
+        entityId: code,
+        detail: JSON.stringify({ parent_code: parent.code, nature: parent.type }),
+      }),
+    ]);
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(error?.message ?? '')) {
+      return json({ error: 'account code or name was created concurrently; refresh and retry' }, 409);
+    }
+    throw error;
+  }
+  return json({ code, name, type: parent.type, parent_code: parent.code, company_id: companyId }, 201);
 }
 
 async function listManualJournalEntries(url, env) {
@@ -6748,10 +6858,11 @@ async function recordManualJournalEntry(request, env, auth) {
     return json({ error: 'journal debits and credits must be equal and positive' }, 400);
   }
   const accountCodes = [...new Set(normalizedLines.map(line => line.account_code))];
+  const companyId = companyIdFor(env);
   const placeholders = accountCodes.map(() => '?').join(', ');
   const { results: accounts } = await env.DB.prepare(
-    `SELECT code FROM accounts WHERE code IN (${placeholders})`
-  ).bind(...accountCodes).all();
+    `SELECT code FROM accounts WHERE code IN (${placeholders}) AND (company_id IS NULL OR company_id = ?)`
+  ).bind(...accountCodes, companyId).all();
   const found = new Set(accounts.map(account => account.code));
   for (const code of accountCodes) {
     if (!found.has(code)) return json({ error: `unknown account code ${code}` }, 400);
@@ -6760,7 +6871,6 @@ async function recordManualJournalEntry(request, env, auth) {
   const canonicalLines = [...normalizedLines].sort((a, b) =>
     a.account_code.localeCompare(b.account_code) || a.debit_paise - b.debit_paise || a.credit_paise - b.credit_paise);
   const fingerprint = JSON.stringify({ entry_date, narration: narration.trim(), lines: canonicalLines });
-  const companyId = companyIdFor(env);
   const prior = await env.DB.prepare(
     'SELECT id, request_fingerprint, entry_number FROM manual_journal_entries WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
@@ -6953,11 +7063,26 @@ async function partyLedger(id, url, env) {
   if (!party) return json({ error: 'unknown party' }, 404);
 
   const { results: txns } = await env.DB.prepare(
-    `SELECT kind, mode, amount_paise, discount_paise, txn_date, narration, client_ref, payment_in_no
+    `SELECT kind, CASE WHEN settlement_kind = 'split' THEN 'split' ELSE mode END AS mode,
+            amount_paise, discount_paise, txn_date, narration, client_ref, payment_in_no,
+            settlement_kind
        FROM party_transactions
       WHERE company_id = ? AND party_id = ?
       ORDER BY txn_date ASC, id ASC`
   ).bind(companyId, numeric).all();
+  const { results: settlementRows } = await env.DB.prepare(`
+    SELECT s.client_ref, s.mode, s.amount_paise
+      FROM party_transaction_settlements s
+      JOIN party_transactions t ON t.company_id = s.company_id AND t.client_ref = s.client_ref
+     WHERE s.company_id = ? AND t.party_id = ? AND t.settlement_kind = 'split'
+     ORDER BY s.client_ref, s.mode
+  `).bind(companyId, numeric).all();
+  const settlementsByRef = new Map();
+  for (const row of settlementRows) {
+    const rows = settlementsByRef.get(row.client_ref) ?? [];
+    rows.push({ mode: row.mode, amount_paise: Number(row.amount_paise) });
+    settlementsByRef.set(row.client_ref, rows);
+  }
 
   // Credit sales attributed to this customer (increase the receivable). Only
   // customers have invoices; a supplier's party_invoices set is empty.
@@ -7035,6 +7160,7 @@ async function partyLedger(id, url, env) {
       date: t.txn_date,
       mode: t.mode,
       payment_in_no: t.payment_in_no,
+      settlements: settlementsByRef.get(t.client_ref),
       amount_paise: t.amount_paise,
       discount_paise: Number(t.discount_paise ?? 0),
       cash_amount_paise: Number(t.amount_paise) - Number(t.discount_paise ?? 0),
@@ -7077,6 +7203,7 @@ async function partyLedger(id, url, env) {
       e.cash_amount_paise = m.cash_amount_paise;
     }
     if (m.payment_in_no) e.payment_in_no = m.payment_in_no;
+    if (m.settlements) e.settlements = m.settlements;
     if (m.sale_ref) e.sale_ref = m.sale_ref;
     if (m.client_ref) e.client_ref = m.client_ref;
     return e;
@@ -9095,13 +9222,13 @@ async function addOpeningStock(id, request, env) {
 // Stock add/remove adjustments (Phase 6)
 // ===========================================================================
 
-// Allowed reasons per direction. The ITC-reversal reasons (damage, theft,
-// free_sample, expiry) are deliberately NOT here: they are 17(5)(h) events that
+// Allowed reasons per direction. Physical shrinkage and the ITC-reversal
+// reasons (damage, theft, free_sample, expiry) are deliberately NOT here: they are 17(5)(h) events that
 // require a separate CA-reviewed ITC-reversal workflow (AGENTS.md 5.2, spec
 // 3.6), so the route refuses them rather than silently writing off stock
 // without reversing the input tax.
 const STOCK_IN_REASONS = new Set(['found', 'recount_up', 'production_in']);
-const STOCK_OUT_REASONS = new Set(['recount_down', 'shrinkage']);
+const STOCK_OUT_REASONS = new Set(['recount_down']);
 const ITC_REVERSAL_REASONS = new Set(['damage', 'theft', 'free_sample', 'expiry']);
 
 /**
@@ -9112,7 +9239,7 @@ const ITC_REVERSAL_REASONS = new Set(['damage', 'theft', 'free_sample', 'expiry'
  *   direction 'out' → Dr Goods Written Off (5100) / Cr Stock in Hand; FIFO lots
  *                     are consumed and the exact cost removed is posted.
  *
- * Damage/theft/free-sample/expiry are refused: they need the gated ITC-reversal
+ * Physical shrinkage/damage/theft/free-sample/expiry are refused: they need the gated ITC-reversal
  * workflow. The adjustment row and its balanced voucher are written in ONE
  * atomic D1 batch; idempotent on client_ref.
  */
@@ -9144,9 +9271,9 @@ async function recordStockAdjustment(request, env) {
     return json({ error: 'reason is required' }, 400);
   }
   // Compliance gate first, with a clear message.
-  if (ITC_REVERSAL_REASONS.has(reason)) {
+  if (ITC_REVERSAL_REASONS.has(reason) || (direction === 'out' && reason === 'shrinkage')) {
     return json({
-      error: `reason '${reason}' is a Section 17(5)(h) event that requires an ITC-reversal workflow, which is a separate reviewed feature`,
+      error: `reason '${reason}' may be a Section 17(5)(h) physical loss and requires a source-linked ITC-reversal workflow`,
     }, 409);
   }
   const allowed = direction === 'in' ? STOCK_IN_REASONS : STOCK_OUT_REASONS;
@@ -9160,24 +9287,31 @@ async function recordStockAdjustment(request, env) {
   }
   const txnDate = refundDate(body?.txn_date ?? business_date);
   if (!txnDate) return json({ error: 'txn_date must be a valid date' }, 400);
+  const txnDbDate = dbDate(txnDate);
 
   // A stock-in needs a total cost; a stock-out derives its cost from FIFO.
   let costIn = null;
   if (direction === 'in') {
     costIn = body?.cost_paise;
-    if (!Number.isInteger(costIn) || costIn < 0) {
-      return json({ error: 'cost_paise must be a non-negative integer (total, not per unit)' }, 400);
+    if (!Number.isSafeInteger(costIn) || costIn <= 0) {
+      return json({ error: 'cost_paise must be a positive safe integer (total, not per unit)' }, 400);
     }
   }
 
   const companyId = companyIdFor(env);
 
   const prior = await env.DB.prepare(
-    'SELECT id, direction, product_id, qty, qty_milli FROM stock_adjustments WHERE company_id = ? AND client_ref = ?'
+    `SELECT id, direction, product_id, qty, qty_milli, cost_paise, reason, txn_date,
+            narration, actor_id, business_date
+       FROM stock_adjustments WHERE company_id = ? AND client_ref = ?`
   ).bind(companyId, client_ref).first();
   if (prior) {
     if (prior.direction !== direction || prior.product_id !== product_id ||
-        (prior.qty_milli ?? Math.round(prior.qty * 1000)) !== qtyMilli) {
+        (prior.qty_milli ?? Math.round(prior.qty * 1000)) !== qtyMilli ||
+        prior.reason !== reason || prior.txn_date !== txnDbDate || prior.narration !== narration ||
+        (direction === 'in' && prior.cost_paise !== costIn) ||
+        (prior.actor_id ?? null) !== (actor_id == null ? null : String(actor_id)) ||
+        (prior.business_date ?? null) !== (business_date == null ? null : String(business_date))) {
       return json({ error: 'client_ref already used for a different adjustment' }, 409);
     }
     return json({ ok: true, duplicate: true, id: prior.id, client_ref }, 200);
@@ -9188,7 +9322,6 @@ async function recordStockAdjustment(request, env) {
   if (!item) return json({ error: 'unknown item' }, 404);
   if (item.kind === 'service') return json({ error: 'a service cannot hold stock' }, 400);
 
-  const txnDbDate = dbDate(txnDate);
   const ref = client_ref;
   let voucher;
   let movementStatements = [];
@@ -10231,7 +10364,326 @@ async function listReturnablePurchases(env) {
   return json({ purchases: [...grouped.values()] });
 }
 
-async function recordPurchase(request, env) {
+async function recordGoodsReceipt(request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const companyId = companyIdFor(env);
+  const actorUserId = auth?.authType === 'session' && Number.isSafeInteger(auth.userId)
+    ? auth.userId
+    : null;
+  if (actorUserId === null) {
+    return json({ error: 'goods receipt requires a signed-in receiver for audit evidence' }, 403);
+  }
+  const {
+    client_ref, business_date, supplier_name, party_id, lines,
+  } = body ?? {};
+  if (typeof client_ref !== 'string' || client_ref.trim().length < 1 || client_ref.length > 255) {
+    return json({ error: 'client_ref must be a string (1-255 chars)' }, 400);
+  }
+  if (typeof supplier_name !== 'string' || supplier_name.trim().length < 1 || supplier_name.length > 200) {
+    return json({ error: 'supplier_name must be a string (1-200 chars)' }, 400);
+  }
+  if (typeof business_date !== 'string' || !refundDate(business_date)) {
+    return json({ error: 'business_date must be a valid calendar date' }, 400);
+  }
+  if (party_id !== undefined && party_id !== null && (!Number.isSafeInteger(party_id) || party_id <= 0)) {
+    return json({ error: 'party_id must be a positive integer' }, 400);
+  }
+  if (party_id != null) {
+    const party = await env.DB.prepare(`
+      SELECT id, party_type, is_active FROM parties WHERE id = ? AND company_id = ?
+    `).bind(party_id, companyId).first();
+    if (!party) return json({ error: 'unknown supplier party' }, 404);
+    if (party.is_active !== 1 || party.party_type !== 'supplier') {
+      return json({ error: 'GRN party must be an active supplier' }, 409);
+    }
+  }
+  if (!Array.isArray(lines) || lines.length < 1 || lines.length > 200) {
+    return json({ error: 'lines must be a non-empty array (max 200)' }, 400);
+  }
+
+  const normalizedLines = [];
+  const orderLineRefs = new Set();
+  for (const [index, line] of lines.entries()) {
+    if (typeof line?.product_id !== 'string' || line.product_id.length < 1 ||
+        !Number.isSafeInteger(line?.qty_milli) || line.qty_milli <= 0 || line.qty_milli > 100_000_000) {
+      return json({ error: `line ${index + 1} needs product_id and positive qty_milli` }, 400);
+    }
+    const hasOrderId = line.purchase_order_id !== undefined && line.purchase_order_id !== null;
+    const hasOrderLine = line.purchase_order_line_no !== undefined && line.purchase_order_line_no !== null;
+    if (hasOrderId !== hasOrderLine || (hasOrderId && (typeof line.purchase_order_id !== 'string' ||
+        line.purchase_order_id.length < 1 || !Number.isSafeInteger(line.purchase_order_line_no) ||
+        line.purchase_order_line_no <= 0))) {
+      return json({ error: `line ${index + 1} has an invalid purchase-order line reference` }, 400);
+    }
+    if (hasOrderId) {
+      const ref = `${line.purchase_order_id}\u0000${line.purchase_order_line_no}`;
+      if (orderLineRefs.has(ref)) return json({ error: 'a purchase-order line may appear only once per GRN' }, 400);
+      orderLineRefs.add(ref);
+    }
+    for (const flag of ['delivery_price_approved', 'last_invoice_price_approved',
+      'cost_pending_approved', 'allow_pending_cost_sale', 'allow_over_receipt']) {
+      if (line[flag] !== undefined && typeof line[flag] !== 'boolean') {
+        return json({ error: `${flag} must be boolean on line ${index + 1}` }, 400);
+      }
+    }
+    const hasOwnerApproval = line.delivery_price_approved === true ||
+      line.last_invoice_price_approved === true || line.cost_pending_approved === true ||
+      line.allow_pending_cost_sale === true || line.allow_over_receipt === true;
+    if (hasOwnerApproval && (actorUserId === null || !hasPermission(auth?.permissions, 'admin.all'))) {
+      return json({ error: `owner approval on line ${index + 1} requires a signed-in owner/admin` }, 403);
+    }
+    if (hasOwnerApproval && (typeof line.owner_approval_reason !== 'string' ||
+        line.owner_approval_reason.trim().length < 1 || line.owner_approval_reason.length > 500)) {
+      return json({ error: `owner_approval_reason is required for line ${index + 1} (max 500 chars)` }, 400);
+    }
+    if (line.delivery_unit_cost_paise !== undefined &&
+        (!Number.isSafeInteger(line.delivery_unit_cost_paise) || line.delivery_unit_cost_paise < 0)) {
+      return json({ error: `delivery_unit_cost_paise must be a non-negative safe integer on line ${index + 1}` }, 400);
+    }
+    if (line.delivery_unit_cost_paise !== undefined &&
+        (typeof line.delivery_document_ref !== 'string' || line.delivery_document_ref.trim().length < 1 ||
+         line.delivery_document_ref.length > 200)) {
+      return json({ error: `delivery_document_ref is required when a delivery price is supplied on line ${index + 1}` }, 400);
+    }
+    if (line.allow_pending_cost_sale === true && line.cost_pending_approved !== true) {
+      return json({ error: `pending-cost sale override needs owner approval on line ${index + 1}` }, 400);
+    }
+    normalizedLines.push({
+      lineNo: index + 1,
+      productId: line.product_id,
+      qtyMilli: line.qty_milli,
+      purchaseOrderId: hasOrderId ? line.purchase_order_id : null,
+      purchaseOrderLineNo: hasOrderLine ? line.purchase_order_line_no : null,
+      allowOverReceipt: line.allow_over_receipt === true,
+      deliveryUnitCostPaise: line.delivery_unit_cost_paise ?? null,
+      deliveryDocumentRef: line.delivery_document_ref ?? null,
+      deliveryPriceApproved: line.delivery_price_approved === true,
+      lastInvoicePriceApproved: line.last_invoice_price_approved === true,
+      costPendingApproved: line.cost_pending_approved === true,
+      allowPendingCostSale: line.allow_pending_cost_sale === true,
+      ownerApprovalReason: line.owner_approval_reason?.trim() ?? null,
+    });
+  }
+
+  const requestFingerprint = JSON.stringify({
+    business_date, supplier_name: supplier_name.trim(), party_id: party_id ?? null,
+    lines: normalizedLines,
+  });
+  const prior = await env.DB.prepare(`
+    SELECT id, company_id, request_fingerprint, total_cost_paise
+      FROM goods_receipts WHERE client_ref = ?
+  `).bind(client_ref).first();
+  if (prior) {
+    if (prior.company_id !== companyId) return json({ error: 'client_ref belongs to another company' }, 409);
+    if (prior.request_fingerprint !== requestFingerprint) return json({ error: 'client_ref was already used for a different GRN' }, 409);
+    return json({ ok: true, duplicate: true, grn_id: prior.id, total_cost_paise: prior.total_cost_paise }, 200);
+  }
+
+  const ids = [...new Set(normalizedLines.map(line => line.productId))];
+  const { results: products } = await env.DB.prepare(`
+    SELECT id, kind FROM products
+     WHERE company_id = ? AND id IN (${ids.map(() => '?').join(',')})
+  `).bind(companyId, ...ids).all();
+  const byId = new Map(products.map(product => [product.id, product]));
+  const missing = ids.filter(id => !byId.has(id));
+  if (missing.length) return json({ error: `unknown items: ${missing.join(', ')}` }, 400);
+  const services = ids.filter(id => byId.get(id).kind === 'service');
+  if (services.length) return json({ error: `cannot receive stock of a service: ${services.join(', ')}` }, 400);
+
+  const resolvedLines = [];
+  let totalCostPaise = 0;
+  for (const line of normalizedLines) {
+    let approvedPo = null;
+    if (line.purchaseOrderId === null) {
+      // A free-text name cannot prove which supplier owns an open PO.
+      const supplierPredicate = party_id == null ? '1 = 1' : 'o.party_id = ?';
+      const supplierValues = party_id == null ? [] : [party_id];
+      const availablePo = await env.DB.prepare(`
+        SELECT o.id
+          FROM business_orders o
+          JOIN business_order_lines ol ON ol.company_id = o.company_id AND ol.order_id = o.id
+         WHERE o.company_id = ? AND o.order_type = 'purchase' AND o.status = 'open'
+           AND ${supplierPredicate} AND ol.product_id = ?
+           AND ol.quantity_milli > COALESCE((
+             SELECT SUM(gl.quantity_milli) FROM goods_receipt_lines gl
+              WHERE gl.company_id = o.company_id AND gl.purchase_order_id = o.id
+                AND gl.purchase_order_line_no = ol.line_no
+           ), 0)
+         LIMIT 1
+      `).bind(companyId, ...supplierValues, line.productId).first();
+      if (availablePo) {
+        return json({ error: `line ${line.lineNo} has an open purchase-order price; select the supplier and link its PO line before receiving` }, 409);
+      }
+    }
+    if (line.purchaseOrderId !== null) {
+      const orderLine = await env.DB.prepare(`
+        SELECT o.id, o.party_id, o.status, o.order_type,
+               l.product_id, l.quantity_milli, l.unit_price_paise
+          FROM business_orders o
+          JOIN business_order_lines l ON l.company_id = o.company_id AND l.order_id = o.id
+         WHERE o.company_id = ? AND o.id = ? AND l.line_no = ?
+      `).bind(companyId, line.purchaseOrderId, line.purchaseOrderLineNo).first();
+      if (!orderLine || orderLine.order_type !== 'purchase' || orderLine.status !== 'open') {
+        return json({ error: `line ${line.lineNo} references an unknown or closed purchase-order line` }, 409);
+      }
+      if (orderLine.product_id !== line.productId || orderLine.party_id !== party_id) {
+        return json({ error: `line ${line.lineNo} does not match the purchase order item/supplier` }, 409);
+      }
+      const received = await env.DB.prepare(`
+        SELECT COALESCE(SUM(quantity_milli), 0) AS quantity_milli
+          FROM goods_receipt_lines
+         WHERE company_id = ? AND purchase_order_id = ? AND purchase_order_line_no = ?
+      `).bind(companyId, line.purchaseOrderId, line.purchaseOrderLineNo).first();
+      const receivedQtyMilli = Number(received?.quantity_milli ?? 0);
+      const remaining = orderLine.quantity_milli - receivedQtyMilli;
+      const withinOrder = line.qtyMilli <= remaining;
+      if (!withinOrder && !line.allowOverReceipt) {
+        return json({ error: `line ${line.lineNo} exceeds the unreceived purchase-order quantity; owner approval is required` }, 409);
+      }
+      approvedPo = {
+        unitCostPaise: orderLine.unit_price_paise,
+        quantityWithinOrder: withinOrder,
+        ownerApprovedOverReceipt: line.allowOverReceipt,
+      };
+    } else if (line.allowOverReceipt) {
+      return json({ error: `allow_over_receipt requires a purchase-order line on line ${line.lineNo}` }, 400);
+    }
+
+    const deliveryDocument = line.deliveryUnitCostPaise === null ? null : {
+      unitCostPaise: line.deliveryUnitCostPaise,
+      ownerApproved: line.deliveryPriceApproved,
+    };
+    let lastApprovedInvoice = null;
+    let lastApprovedInvoiceRef = null;
+    if (line.lastInvoicePriceApproved) {
+      const supplierPredicate = party_id == null ? 'p.supplier_name = ?' : 'p.party_id = ?';
+      const supplierValue = party_id == null ? supplier_name.trim() : party_id;
+      const previous = await env.DB.prepare(`
+        SELECT p.id AS purchase_id, p.supplier_inv_no, pl.stock_cost_paise, pl.qty
+          FROM purchase_lines pl
+          JOIN purchases p ON p.id = pl.purchase_id AND p.company_id = ?
+         WHERE ${supplierPredicate} AND pl.product_id = ?
+         ORDER BY p.invoice_date DESC, p.id DESC, pl.id DESC LIMIT 1
+      `).bind(companyId, supplierValue, line.productId).first();
+      if (previous && Number.isSafeInteger(previous.stock_cost_paise) && Number(previous.qty) > 0) {
+        let priorQtyMilli;
+        try { priorQtyMilli = parseQuantityMilli(previous.qty, { allowZero: false, maxMilli: 100_000_000 }); }
+        catch { return json({ error: `last approved invoice quantity is invalid for item ${line.productId}` }, 409); }
+        const numerator = BigInt(previous.stock_cost_paise) * 1000n;
+        const denominator = BigInt(priorQtyMilli);
+        const unitCost = (numerator + denominator / 2n) / denominator;
+        if (unitCost > BigInt(Number.MAX_SAFE_INTEGER)) return json({ error: 'last invoice unit cost is outside the safe range' }, 409);
+        lastApprovedInvoice = { unitCostPaise: Number(unitCost), ownerApproved: true };
+        lastApprovedInvoiceRef = previous.supplier_inv_no || `purchase:${previous.purchase_id}`;
+      }
+    }
+
+    let cost;
+    try {
+      cost = resolveGrnCost({
+        approvedPo,
+        deliveryDocument,
+        lastApprovedInvoice,
+        ownerApprovedPending: line.costPendingApproved,
+        allowPendingCostSale: line.allowPendingCostSale,
+      });
+    } catch (error) {
+      return json({ error: `line ${line.lineNo}: ${error.message}` }, 400);
+    }
+    let lineCostPaise;
+    try { lineCostPaise = totalGrnCostPaise(cost.unitCostPaise, line.qtyMilli); }
+    catch (error) { return json({ error: `line ${line.lineNo}: ${error.message}` }, 400); }
+    if (!Number.isSafeInteger(totalCostPaise + lineCostPaise)) {
+      return json({ error: 'GRN total cost exceeds the safe integer paise range' }, 400);
+    }
+    totalCostPaise += lineCostPaise;
+    const sourceDocumentRef = cost.source === 'delivery_document'
+      ? line.deliveryDocumentRef
+      : cost.source === 'approved_po' ? line.purchaseOrderId
+        : cost.source === 'last_approved_invoice' ? lastApprovedInvoiceRef : null;
+    const ownerApproved = line.allowOverReceipt || line.deliveryPriceApproved ||
+      line.lastInvoicePriceApproved || line.costPendingApproved || line.allowPendingCostSale;
+    resolvedLines.push({ ...line, ...cost, costPaise: lineCostPaise, sourceDocumentRef, ownerApproved });
+  }
+
+  const locationId = await getOrCreateMainLocation(env.DB, companyId);
+  const statements = [env.DB.prepare(`
+    INSERT INTO goods_receipts
+      (company_id, client_ref, business_date, supplier_name, party_id, total_cost_paise,
+       request_fingerprint, actor_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `).bind(companyId, client_ref, business_date, supplier_name.trim(), party_id ?? null,
+    totalCostPaise, requestFingerprint, actorUserId)];
+  for (const line of resolvedLines) {
+    statements.push(env.DB.prepare(`
+      INSERT INTO goods_receipt_lines
+        (company_id, goods_receipt_id, line_no, product_id, quantity_milli,
+         unit_cost_paise, cost_paise, cost_source, estimated, cost_status,
+         owner_approved, owner_approval_reason, allow_pending_sale,
+         purchase_order_id, purchase_order_line_no, source_document_ref,
+         over_receipt_approved, over_receipt_approval_user_id)
+      VALUES (?, (SELECT id FROM goods_receipts WHERE company_id = ? AND client_ref = ?),
+        ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      companyId, companyId, client_ref, line.lineNo, line.productId, line.qtyMilli,
+      line.unitCostPaise, line.costPaise, line.source, line.estimated ? 1 : 0,
+      line.status, line.ownerApproved ? 1 : 0, line.ownerApprovalReason,
+      line.allowPendingCostSale ? 1 : 0, line.purchaseOrderId,
+      line.purchaseOrderLineNo, line.sourceDocumentRef,
+      line.allowOverReceipt ? 1 : 0, line.allowOverReceipt ? actorUserId : null,
+    ));
+    statements.push(grnLotInsert(env.DB, {
+      productId: line.productId,
+      qtyMilli: line.qtyMilli,
+      costPaise: line.costPaise,
+      receivedAt: `${business_date} 00:00:00`,
+      companyId,
+      locationId,
+      goodsReceiptClientRef: client_ref,
+      lineNo: line.lineNo,
+      costPending: line.saleBlocked,
+    }));
+  }
+  const voucher = totalCostPaise > 0 ? grnAccrualVoucherLines({ costPaise: totalCostPaise }) : null;
+  if (voucher) {
+    statements.push(...voucherStatements(env.DB, {
+      type: 'grn_accrual', ref: client_ref, narration: `Goods received from ${supplier_name.trim()}`,
+      date: business_date,
+    }, voucher.lines, companyId));
+  }
+  statements.push(auditLogStatement(env.DB, companyId, {
+    actorUserId,
+    action: 'goods_receipt.create',
+    entityType: 'goods_receipt',
+    entityId: client_ref,
+    detail: `supplier=${supplier_name.trim()}; lines=${resolvedLines.length}; cost_paise=${totalCostPaise}`,
+  }));
+  try {
+    await env.DB.batch(statements);
+  } catch (error) {
+    if (/GRN (?:purchase order source is stale|exceeds open PO quantity|over-receipt approval identity|open purchase order price takes precedence)/i.test(error?.message ?? '')) {
+      return json({ error: 'purchase order quantity or approval changed while receiving; refresh and retry' }, 409);
+    }
+    if (/UNIQUE constraint failed/i.test(error.message ?? '')) {
+      const concurrent = await env.DB.prepare(`
+        SELECT id, company_id, request_fingerprint, total_cost_paise FROM goods_receipts WHERE client_ref = ?
+      `).bind(client_ref).first();
+      if (concurrent?.company_id === companyId && concurrent.request_fingerprint === requestFingerprint) {
+        return json({ ok: true, duplicate: true, grn_id: concurrent.id, total_cost_paise: concurrent.total_cost_paise }, 200);
+      }
+      return json({ error: 'GRN idempotency conflict; retry with the original request' }, 409);
+    }
+    throw error;
+  }
+  const saved = await env.DB.prepare(`
+    SELECT id, total_cost_paise FROM goods_receipts WHERE company_id = ? AND client_ref = ?
+  `).bind(companyId, client_ref).first();
+  return json({ ok: true, grn_id: saved.id, business_date, total_cost_paise: saved.total_cost_paise }, 201);
+}
+
+async function recordPurchase(request, env, auth = null) {
   let body;
   try {
     body = await request.json();
@@ -10256,13 +10708,18 @@ async function recordPurchase(request, env) {
     lines: Array.isArray(lines) ? lines.map(line => ({
       product_id: line.product_id, qty: line.qty,
       taxable_paise: line.taxable_paise, gst_rate_bps: line.gst_rate_bps ?? null,
-      tax_paise: line.tax_paise ?? null,
+      tax_paise: line.tax_paise ?? null, grn_line_id: line.grn_line_id ?? null,
+      invoice_price_approved: line.invoice_price_approved ?? false,
+      invoice_price_approval_reason: line.invoice_price_approval_reason ?? null,
     })) : lines,
     payment_mode: mode, actor_id: actor_id ?? null,
     business_date: business_date ?? null, party_id: party_id ?? null,
     cheque: body?.cheque ?? null,
   });
   const companyId = companyIdFor(env);
+  const actorUserId = auth?.authType === 'session' && Number.isSafeInteger(auth.userId)
+    ? auth.userId
+    : null;
   // Older clients omit business_date; preserve their behavior by dating those
   // purchases today, while still rejecting an explicitly malformed date.
   const purchaseDate = business_date == null ? new Date() : refundDate(business_date);
@@ -10295,6 +10752,14 @@ async function recordPurchase(request, env) {
   if (!Array.isArray(lines) || lines.length === 0 || lines.length > 200) {
     return json({ error: 'lines must be a non-empty array (max 200)' }, 400);
   }
+  const hasGrnLine = lines.map(line => line?.grn_line_id != null);
+  const grnInvoiceMatch = hasGrnLine.some(Boolean);
+  if (grnInvoiceMatch && (client_ref == null || hasGrnLine.some(matched => !matched))) {
+    return json({ error: 'GRN invoice matches require a client_ref and every invoice line matched to a GRN line' }, 400);
+  }
+  if (grnInvoiceMatch && new Set(lines.map(line => line.grn_line_id)).size !== lines.length) {
+    return json({ error: 'a GRN line may appear only once per supplier invoice' }, 400);
+  }
   for (const l of lines) {
     if (typeof l?.product_id !== 'string' ||
         !Number.isInteger(l?.qty) || l.qty <= 0 || l.qty > MAX_LINE_QTY ||
@@ -10302,6 +10767,24 @@ async function recordPurchase(request, env) {
       return json({
         error: 'each line needs product_id, positive integer qty, non-negative integer taxable_paise',
       }, 400);
+    }
+    if (l.grn_line_id != null && (!Number.isSafeInteger(l.grn_line_id) || l.grn_line_id <= 0)) {
+      return json({ error: 'grn_line_id must be a positive safe integer' }, 400);
+    }
+    if (l.invoice_price_approved !== undefined && typeof l.invoice_price_approved !== 'boolean') {
+      return json({ error: 'invoice_price_approved must be boolean' }, 400);
+    }
+    if (l.invoice_price_approved === true) {
+      if (l.grn_line_id == null) return json({ error: 'invoice price approval requires a matched GRN line' }, 400);
+      if (actorUserId === null || !hasPermission(auth?.permissions, 'admin.all')) {
+        return json({ error: 'invoice price override requires a signed-in owner/admin' }, 403);
+      }
+      if (typeof l.invoice_price_approval_reason !== 'string' ||
+          l.invoice_price_approval_reason.trim().length < 1 || l.invoice_price_approval_reason.length > 500) {
+        return json({ error: 'invoice_price_approval_reason is required for a price override (max 500 chars)' }, 400);
+      }
+    } else if (l.invoice_price_approval_reason != null) {
+      return json({ error: 'invoice_price_approval_reason requires invoice_price_approved=true' }, 400);
     }
     // Optional overrides, but they feed the ledger, so a negative one would
     // produce an entry that does not balance. Reject rather than discover it
@@ -10359,6 +10842,9 @@ async function recordPurchase(request, env) {
   // otherwise the balance sheet shows a receivable that can never be claimed.
   let taxable = 0, cgst = 0, sgst = 0, igst = 0, total = 0;
   const lots = [];
+  let grnAccrualPaise = 0;
+  let inventoryVariancePaise = 0;
+  let cogsVariancePaise = 0;
 
   for (const l of lines) {
     const rate = Number.isInteger(l.gst_rate_bps) ? l.gst_rate_bps : byId.get(l.product_id).gst_rate_bps;
@@ -10369,8 +10855,10 @@ async function recordPurchase(request, env) {
       ? l.tax_paise
       : splitExclusive(l.taxable_paise, rate).tax;
 
-    taxable += l.taxable_paise;
-    total += l.taxable_paise + tax;
+    taxable = safeAdd(taxable, l.taxable_paise, 'purchase taxable amount exceeds the safe integer paise range');
+    total = safeAdd(total, safeAdd(l.taxable_paise, tax,
+      'purchase line total exceeds the safe integer paise range'),
+    'purchase total exceeds the safe integer paise range');
 
     let lineCgst = 0, lineSgst = 0, lineIgst = 0;
     if (claimsCredit) {
@@ -10378,9 +10866,97 @@ async function recordPurchase(request, env) {
       lineCgst = split.cgst;
       lineSgst = split.sgst;
       lineIgst = split.igst;
-      cgst += lineCgst;
-      sgst += lineSgst;
-      igst += lineIgst;
+      cgst = safeAdd(cgst, lineCgst, 'purchase CGST exceeds the safe integer paise range');
+      sgst = safeAdd(sgst, lineSgst, 'purchase SGST exceeds the safe integer paise range');
+      igst = safeAdd(igst, lineIgst, 'purchase IGST exceeds the safe integer paise range');
+    }
+
+    const costPaise = claimsCredit ? l.taxable_paise : safeAdd(l.taxable_paise, tax,
+      'non-creditable purchase cost exceeds the safe integer paise range');
+    let grnMatch = null;
+    if (grnInvoiceMatch) {
+      const source = await env.DB.prepare(`
+        SELECT g.company_id, g.party_id, g.supplier_name, g.actor_id AS grn_receiver_user_id,
+               gl.product_id, gl.quantity_milli, gl.unit_cost_paise,
+               gl.cost_status, gl.purchase_order_id, gl.purchase_order_line_no,
+               po.unit_price_paise AS po_unit_price_paise,
+               COALESCE(SUM(m.matched_quantity_milli), 0) AS matched_quantity_milli
+          FROM goods_receipt_lines gl
+          JOIN goods_receipts g ON g.company_id = gl.company_id AND g.id = gl.goods_receipt_id
+          LEFT JOIN business_order_lines po
+            ON po.company_id = gl.company_id AND po.order_id = gl.purchase_order_id
+           AND po.line_no = gl.purchase_order_line_no
+          LEFT JOIN grn_invoice_matches m
+            ON m.company_id = gl.company_id AND m.grn_line_id = gl.id
+         WHERE gl.company_id = ? AND gl.id = ?
+         GROUP BY gl.id
+      `).bind(companyId, l.grn_line_id).first();
+      if (!source) return json({ error: `unknown GRN line ${l.grn_line_id}` }, 404);
+      if (source.purchase_order_id !== null && !Number.isSafeInteger(source.po_unit_price_paise)) {
+        return json({ error: `purchase-order price is missing for GRN line ${l.grn_line_id}` }, 409);
+      }
+      if (source.product_id !== l.product_id) {
+        return json({ error: `invoice item does not match GRN line ${l.grn_line_id}` }, 409);
+      }
+      if (source.party_id != null ? source.party_id !== partyId :
+          typeof supplier_name !== 'string' || source.supplier_name !== supplier_name.trim()) {
+        return json({ error: `invoice supplier does not match GRN line ${l.grn_line_id}` }, 409);
+      }
+      const onHand = await env.DB.prepare(`
+        SELECT COALESCE(SUM(qty_in_milli), 0) AS received_qty_milli,
+               COALESCE(SUM(qty_remaining_milli), 0) AS on_hand_qty_milli
+          FROM stock_lots WHERE company_id = ? AND grn_line_id = ?
+      `).bind(companyId, l.grn_line_id).first();
+      if (!Number.isSafeInteger(onHand?.received_qty_milli) ||
+          onHand.received_qty_milli !== source.quantity_milli ||
+          !Number.isSafeInteger(onHand.on_hand_qty_milli) ||
+          onHand.on_hand_qty_milli > source.quantity_milli) {
+        return json({ error: `GRN FIFO stock is incomplete for line ${l.grn_line_id}` }, 409);
+      }
+      let matchPlan;
+      try {
+        matchPlan = planGrnInvoiceMatch({
+          receivedQtyMilli: source.quantity_milli,
+          alreadyMatchedQtyMilli: source.matched_quantity_milli,
+          matchQtyMilli: l.qty * 1000,
+          onHandQtyMilli: onHand.on_hand_qty_milli,
+          provisionalUnitCostPaise: source.unit_cost_paise,
+          invoiceCostPaise: costPaise,
+        });
+      } catch (error) {
+        return json({ error: `GRN line ${l.grn_line_id}: ${error.message}` }, 409);
+      }
+      let invoicePriceOverrideUserId = null;
+      let invoicePriceOverrideReason = null;
+      if (source.purchase_order_id !== null) {
+        const poCost = totalGrnCostPaise(source.po_unit_price_paise, l.qty * 1000);
+        const exceedsDefaultTolerance = l.taxable_paise > poCost;
+        if (exceedsDefaultTolerance && l.invoice_price_approved !== true) {
+          return json({ error: `invoice price exceeds PO price for GRN line ${l.grn_line_id}; owner approval is required` }, 409);
+        }
+        if (l.invoice_price_approved === true && !exceedsDefaultTolerance) {
+          return json({ error: `invoice price override is unnecessary for GRN line ${l.grn_line_id}` }, 400);
+        }
+        if (exceedsDefaultTolerance) {
+          if (!Number.isSafeInteger(source.grn_receiver_user_id)) {
+            return json({ error: `GRN receiver identity is missing for price approval on line ${l.grn_line_id}` }, 409);
+          }
+          if (source.grn_receiver_user_id === actorUserId) {
+            return json({ error: `GRN receiver cannot approve their own invoice price override on line ${l.grn_line_id}` }, 403);
+          }
+          invoicePriceOverrideUserId = actorUserId;
+          invoicePriceOverrideReason = l.invoice_price_approval_reason.trim();
+        }
+      } else if (l.invoice_price_approved === true) {
+        return json({ error: `invoice price override requires a purchase-order line on GRN line ${l.grn_line_id}` }, 400);
+      }
+      grnAccrualPaise = safeAdd(grnAccrualPaise, matchPlan.provisionalCostPaise,
+        'matched GRN accrual exceeds the safe integer paise range');
+      inventoryVariancePaise = safeAdd(inventoryVariancePaise, matchPlan.inventoryVariancePaise,
+        'matched inventory variance exceeds the safe integer paise range');
+      cogsVariancePaise = safeAdd(cogsVariancePaise, matchPlan.cogsVariancePaise,
+        'matched COGS variance exceeds the safe integer paise range');
+      grnMatch = { ...matchPlan, invoicePriceOverrideUserId, invoicePriceOverrideReason };
     }
 
     lots.push({
@@ -10389,25 +10965,39 @@ async function recordPurchase(request, env) {
       taxablePaise: l.taxable_paise,
       // Non-creditable tax becomes part of the cost of the goods; creditable
       // tax does not, because it will be recovered against output tax.
-      costPaise: claimsCredit ? l.taxable_paise : l.taxable_paise + tax,
+      costPaise,
       rate,
       tax,
       cgstPaise: lineCgst,
       sgstPaise: lineSgst,
       igstPaise: lineIgst,
+      grnLineId: l.grn_line_id ?? null,
+      grnMatch,
     });
   }
 
   // Cost put into lots must equal what the ledger debits to Stock in Hand, or
   // the stock report and the balance sheet would disagree.
-  const stockValue = lots.reduce((s, l) => s + l.costPaise, 0);
+  const stockValue = lots.reduce((sum, line) => safeAdd(sum, line.costPaise,
+    'purchase stock cost exceeds the safe integer paise range'), 0);
 
   let voucher;
   try {
-    voucher = purchaseVoucherLines({
-      taxable: stockValue, cgst, sgst, igst, total,
-      paymentMode: mode,
-    });
+    voucher = grnInvoiceMatch
+      ? (() => {
+        const lines = grnInvoiceApprovalVoucherLines({
+        grnAccrualPaise,
+        inventoryVariancePaise,
+        cogsVariancePaise,
+        inputCgstPaise: cgst,
+        inputSgstPaise: sgst,
+        inputIgstPaise: igst,
+        invoicePayablePaise: total,
+        paymentMode: mode,
+        });
+        return Array.isArray(lines) ? { lines, total: 0 } : lines;
+      })()
+      : purchaseVoucherLines({ taxable: stockValue, cgst, sgst, igst, total, paymentMode: mode });
   } catch (err) {
     if (err instanceof UnbalancedVoucher) {
       // Refuse rather than write books that don't balance. Reaching here means
@@ -10453,22 +11043,43 @@ async function recordPurchase(request, env) {
            (purchase_id, product_id, qty, taxable_paise, gst_rate_bps, tax_paise,
             cgst_paise, sgst_paise, igst_paise, stock_cost_paise,
             returnable_qty, taxable_returnable_paise, cgst_returnable_paise,
-            sgst_returnable_paise, igst_returnable_paise, stock_cost_returnable_paise)
-         VALUES ((SELECT MAX(id) FROM purchases), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            sgst_returnable_paise, igst_returnable_paise, stock_cost_returnable_paise${grnInvoiceMatch ? ', grn_line_id' : ''})
+         VALUES ((SELECT MAX(id) FROM purchases), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?${grnInvoiceMatch ? ', ?' : ''})`
       ).bind(
         l.productId, l.qty, l.taxablePaise, l.rate, l.tax,
         l.cgstPaise, l.sgstPaise, l.igstPaise, l.costPaise,
         l.qty, l.taxablePaise, l.cgstPaise, l.sgstPaise, l.igstPaise, l.costPaise,
+        ...(grnInvoiceMatch ? [l.grnLineId] : []),
       ),
-      // Must stay immediately after its purchase_lines insert: linkPurchaseLine
-      // resolves that row by MAX(id) within this transaction, so anything
-      // inserted between the two would be picked up instead.
-      lotInsert(env.DB, {
-        productId: l.productId, qty: l.qty, costPaise: l.costPaise,
-        linkPurchaseLine: true, companyId, locationId,
-      }),
+      ...(l.grnMatch ? [env.DB.prepare(`
+        INSERT INTO grn_invoice_matches
+          (company_id, grn_line_id, purchase_id, purchase_line_id,
+           matched_start_qty_milli, matched_quantity_milli, matched_on_hand_qty_milli,
+           provisional_cost_paise, invoice_cost_paise,
+           inventory_variance_paise, cogs_variance_paise,
+           invoice_price_approval_user_id, invoice_price_approval_reason)
+        VALUES (?, ?,
+          (SELECT id FROM purchases WHERE company_id = ? AND client_ref = ?),
+          (SELECT id FROM purchase_lines
+            WHERE purchase_id = (SELECT id FROM purchases WHERE company_id = ? AND client_ref = ?)
+              AND grn_line_id = ? ORDER BY id DESC LIMIT 1),
+          ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).bind(
+        companyId, l.grnLineId, companyId, client_ref, companyId, client_ref, l.grnLineId,
+        l.grnMatch.matchedStartQtyMilli, l.qty * 1000, l.grnMatch.matchedOnHandQtyMilli,
+        l.grnMatch.provisionalCostPaise, l.costPaise,
+        l.grnMatch.inventoryVariancePaise, l.grnMatch.cogsVariancePaise,
+        l.grnMatch.invoicePriceOverrideUserId, l.grnMatch.invoicePriceOverrideReason,
+      )] : [
+        // Must stay immediately after its purchase_lines insert: linkPurchaseLine
+        // resolves the new row by MAX(id) inside this D1 batch.
+        lotInsert(env.DB, {
+          productId: l.productId, qty: l.qty, costPaise: l.costPaise,
+          linkPurchaseLine: true, companyId, locationId,
+        }),
+      ]),
     ]),
-    ...voucherStatements(
+    ...(voucher.lines.length ? voucherStatements(
       env.DB,
       {
         type: 'purchase',
@@ -10477,12 +11088,15 @@ async function recordPurchase(request, env) {
       },
       voucher.lines,
       companyIdFor(env),
-    ),
+    ) : []),
   );
   try {
     await env.DB.batch(statements);
   } catch (error) {
     if (client_ref == null) throw error;
+    if (/GRN invoice match is stale or does not consume the next received quantity/i.test(error?.message ?? '')) {
+      return json({ error: 'GRN quantity or on-hand stock changed while the supplier invoice was being approved; refresh and retry' }, 409);
+    }
     const concurrent = await env.DB.prepare(
       'SELECT id, company_id, request_fingerprint, taxable_paise, total_paise FROM purchases WHERE client_ref = ?'
     ).bind(client_ref).first();
@@ -11414,9 +12028,9 @@ async function recordCreditNoteAtomic(request, env) {
     annualReturnFiledOn = suppliedAnnualReturnDate;
   }
   if (tax_adjusted === 1) {
-    if (!incidenceNotPassed)
-      return json({ error: 'confirm that the tax incidence was not passed on before adjusting GST' }, 400);
     const registeredBuyer = Boolean(String(sale.customer_gstin ?? '').trim());
+    if (!registeredBuyer && !incidenceNotPassed)
+      return json({ error: 'confirm that the tax incidence was not passed on before adjusting GST' }, 400);
     const validRecipientStatus = registeredBuyer
       ? ['not_claimed', 'reversed'].includes(recipientItcStatus)
       : recipientItcStatus === 'not_applicable';

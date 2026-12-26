@@ -38,6 +38,7 @@ const migrations = [
   '0069_auth_session_refresh_tokens.sql',
   '0019_parties.sql',
   '0046_security.sql',
+  '0053_company_purge_immutable_guard.sql',
   '0055_party_network_invites.sql',
   '0020_party_transactions.sql',
   '0021_party_invoices.sql',
@@ -49,6 +50,7 @@ const migrations = [
   '0082_party_transaction_allocations.sql',
   '0083_party_settlement_discounts.sql',
   '0049_import_template_fields.sql',
+  '0101_party_transaction_settlements.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {

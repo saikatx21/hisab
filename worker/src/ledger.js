@@ -234,6 +234,78 @@ export function purchaseVoucherLines({ taxable, cgst, sgst, igst, total, payment
 }
 
 /**
+ * Journal for goods received before the supplier's tax invoice.
+ *
+ *   Dr Stock in Hand       provisional cost excluding GST
+ *   Cr Sundry Creditors    GRN accrual until invoice approval
+ *
+ * A zero-value cost-pending GRN is retained as source/stock state but has no
+ * monetary journal; callers must not send an empty list to voucherStatements.
+ */
+export function grnAccrualVoucherLines({ costPaise }) {
+  if (!Number.isSafeInteger(costPaise) || costPaise < 0) {
+    throw new UnbalancedVoucher('GRN cost must be a non-negative safe integer in paise');
+  }
+  if (costPaise === 0) return [];
+  return buildVoucher([
+    dr(ACC.STOCK, costPaise),
+    cr(ACC.CREDITORS, costPaise),
+  ]);
+}
+
+/**
+ * Approve a supplier invoice against a prior GRN. The GRN accrual is cleared,
+ * recoverable invoice GST is recognized, and any purchase-price variance is
+ * split between the same lot's remaining inventory and COGS. Old sale vouchers
+ * are never restated.
+ */
+export function grnInvoiceApprovalVoucherLines({
+  grnAccrualPaise,
+  inventoryVariancePaise,
+  cogsVariancePaise,
+  inputCgstPaise,
+  inputSgstPaise,
+  inputIgstPaise,
+  invoicePayablePaise,
+  paymentMode = 'credit',
+}) {
+  for (const [label, amount] of [
+    ['GRN accrual', grnAccrualPaise],
+    ['input CGST', inputCgstPaise],
+    ['input SGST', inputSgstPaise],
+    ['input IGST', inputIgstPaise],
+    ['invoice payable', invoicePayablePaise],
+  ]) {
+    if (!Number.isSafeInteger(amount) || amount < 0) {
+      throw new UnbalancedVoucher(`${label} must be a non-negative safe integer in paise`);
+    }
+  }
+  for (const [label, amount] of [
+    ['inventory variance', inventoryVariancePaise],
+    ['COGS variance', cogsVariancePaise],
+  ]) {
+    if (!Number.isSafeInteger(amount)) {
+      throw new UnbalancedVoucher(`${label} must be a safe integer in paise`);
+    }
+  }
+
+  const varianceLine = (account, amount) => amount >= 0
+    ? dr(account, amount)
+    : cr(account, -amount);
+  const lines = [
+    dr(ACC.CREDITORS, grnAccrualPaise),
+    varianceLine(ACC.STOCK, inventoryVariancePaise),
+    varianceLine(ACC.COGS, cogsVariancePaise),
+    dr(ACC.INPUT_CGST, inputCgstPaise),
+    dr(ACC.INPUT_SGST, inputSgstPaise),
+    dr(ACC.INPUT_IGST, inputIgstPaise),
+    cr(paymentMode === 'credit' ? ACC.CREDITORS : issueSettlementAccount(paymentMode), invoicePayablePaise),
+  ];
+  if (lines.every(line => line.debit === 0 && line.credit === 0)) return [];
+  return buildVoucher(lines);
+}
+
+/**
  * Journal entry for a SERVICE ADVANCE RECEIPT (Phase 3 Step 3, CA answer Q3).
  *
  * GST is payable when the advance is received (s.13(2) CGST Act), the advance
@@ -538,7 +610,7 @@ export function partyOpeningBalanceVoucherLines({ partyType, dir, amountPaise })
 const PARTY_SETTLEMENT_MODES = new Set(['cash', 'bank', 'upi', 'card', 'cheque']);
 
 export function partyReceiptPaymentVoucherLines({
-  kind, mode, amountPaise, discountPaise = 0, allocatedPaise = amountPaise,
+  kind, mode, settlements, amountPaise, discountPaise = 0, allocatedPaise = amountPaise,
 }) {
   if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
     throw new UnbalancedVoucher('receipt/payment amount must be a positive integer in paise');
@@ -549,26 +621,48 @@ export function partyReceiptPaymentVoucherLines({
   if (!Number.isSafeInteger(allocatedPaise) || allocatedPaise < 0 || allocatedPaise > amountPaise) {
     throw new UnbalancedVoucher('allocated amount must be an integer from zero to the amount');
   }
-  if (!PARTY_SETTLEMENT_MODES.has(mode)) {
-    throw new UnbalancedVoucher(`unsupported party settlement mode: ${mode}`);
+  let settlementRows;
+  if (settlements !== undefined) {
+    if (!Array.isArray(settlements) || settlements.length < 2 || settlements.length > PARTY_SETTLEMENT_MODES.size) {
+      throw new UnbalancedVoucher('split settlement must contain 2 to 5 payment modes');
+    }
+    const seen = new Set();
+    let settledPaise = 0;
+    settlementRows = settlements.map(({ mode: settlementMode, amountPaise: settlementAmount }) => {
+      if (!PARTY_SETTLEMENT_MODES.has(settlementMode) || seen.has(settlementMode)) {
+        throw new UnbalancedVoucher(`invalid or duplicate split settlement mode: ${settlementMode}`);
+      }
+      if (!Number.isSafeInteger(settlementAmount) || settlementAmount <= 0 ||
+          !Number.isSafeInteger(settledPaise + settlementAmount)) {
+        throw new UnbalancedVoucher(`invalid split settlement amount for ${settlementMode}`);
+      }
+      seen.add(settlementMode);
+      settledPaise += settlementAmount;
+      return { mode: settlementMode, amountPaise: settlementAmount };
+    });
+    if (settledPaise !== amountPaise - discountPaise) {
+      throw new UnbalancedVoucher('split settlements must equal the amount received after discount');
+    }
+  } else {
+    if (!PARTY_SETTLEMENT_MODES.has(mode)) {
+      throw new UnbalancedVoucher(`unsupported party settlement mode: ${mode}`);
+    }
+    settlementRows = [{ mode, amountPaise: amountPaise - discountPaise }];
   }
-  const cashPaise = amountPaise - discountPaise;
   const onAccountPaise = amountPaise - allocatedPaise;
   if (kind === 'receipt') {
-    const settlement = receiptSettlementAccount(mode);
     return buildVoucher([
-      dr(settlement, cashPaise),
+      ...settlementRows.map(row => dr(receiptSettlementAccount(row.mode), row.amountPaise)),
       ...(discountPaise ? [dr(ACC.DISCOUNT_ALLOWED, discountPaise)] : []),
       ...(allocatedPaise ? [cr(ACC.DEBTORS, allocatedPaise)] : []),
       ...(onAccountPaise ? [cr(ACC.ADVANCE_FROM_CUSTOMER, onAccountPaise)] : []),
     ]);
   }
   if (kind === 'payment') {
-    const settlement = issueSettlementAccount(mode);
     return buildVoucher([
       ...(allocatedPaise ? [dr(ACC.CREDITORS, allocatedPaise)] : []),
       ...(onAccountPaise ? [dr(ACC.SUPPLIER_ADVANCES, onAccountPaise)] : []),
-      cr(settlement, cashPaise),
+      ...settlementRows.map(row => cr(issueSettlementAccount(row.mode), row.amountPaise)),
       ...(discountPaise ? [cr(ACC.DISCOUNT_RECEIVED, discountPaise)] : []),
     ]);
   }

@@ -21,6 +21,7 @@ const migrations = [
   '0081_party_receipt_numbering.sql',
   '0082_party_transaction_allocations.sql',
   '0083_party_settlement_discounts.sql',
+  '0101_party_transaction_settlements.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'company-a') {

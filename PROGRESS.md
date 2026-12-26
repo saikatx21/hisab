@@ -1,11 +1,25 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-24)
 
+### Party, sale-picker and bulk-import fixes (2026-12-27)
+
+- Worker `PATCH /parties/:id` now treats a blank GSTIN as an explicit clear, matching the Android party editor. Regression: `node --test test/parties-http.test.js` passed 20/20.
+- Android's Start Sale picker now downloads the role-scoped customer directory, overlays geofence pin metadata without replacing it with the geofence-only response, preserves non-customer cache rows, and offers name/code search. POS item photo tile uses a square measured image frame.
+- Party and item import previews now show every row and issue. Party type conflicts and existing-item reconciliation errors are reported during preflight, before any corresponding update/posting. Targeted Worker checks passed 60/60 and JS syntax checks passed. Android unit/Robolectric and release APK checks remain pending exact-worktree hosted CI.
+- Added an admin-only company chart child-account route. The selected existing head supplies the account nature; account-list and manual-journal posting checks scope custom accounts to the company. Android journal UI exposes account creation and refreshes the offline chart cache. Migration 0106 is additive, unapplied, and needs production review/deployment before this API is live. `journal-entries-http.test.js` covers tenant isolation and route creation.
+- Stable signed APK has not been built. Exact-worktree Android unit/Robolectric and release signing checks remain pending hosted CI. No production migration was applied.
+
 ### Android CI failure repair (2026-12-27)
 
 - [Run 51992027325](https://github.com/saikatx21/hisab/actions/runs/51992027325) on `ae52aa83` compiled and reported 11 failures in 696 tests, with 3 skipped. Corrected the offline dashboard prompts and duplicate currency symbol. Updated fixtures and assertions for balanced journal posting, the Room upgrade, stock limits and UI, payment ordering, credit-note rollback and the distinct sales and GST register presentations.
 - [Run 51993785850](https://github.com/saikatx21/hisab/actions/runs/51993785850) reduced the failures to two. Fixed Home's missing expense narration and split mode display, then removed the obsolete dialog override forcing a local Stock In selection back to Stock Out. The existing stock validation, posted journal, FIFO and retry rules remain in force.
 - Room migration checks passed 15/15. The WSL Node 22 Worker run exposed an undefined SQLite binding in the credit-note fixture. With its default tenant explicit, credit-note tests passed 20/20 on Node 22 and 26, and the local Worker suite passed 14 pretests plus 923/923.
 - This branch now checks the offline debug APK without production credentials, plus lint, Room migrations, Worker unit tests, and the three separately configured loopback and in-memory Worker integrations. Signed builds remain available through an explicit stable version. Hosted verification is pending. No posting, tax or schema changes.
+
+### Slice 3 Android purchase-order source storage (2026-12-27)
+
+- Added Room 31→32 storage for company-scoped purchase-order headers and lines, the DAO read/write surface, and the migration registration. The cached line values preserve the approved purchase order's item, quantity, and unit price needed for local G1 GRN cost precedence. Existing GRN storage remains unchanged.
+- The new SQLite migration contract passed test-first (failed before the migration existed, then passed). The full `node --test test/room-migration-v*.test.mjs` suite passed **16/16**, including tenant/FK, duplicate-line, invalid-quantity, and invalid-price cases. Historical Room version/chain assertions were refreshed to v32.
+- This is a storage foundation only: no API cache ingestion, GRN posting, pending-cost sale fence, purchase UI/history, or local supplier return was added. Android Room/KSP compilation and generated schema 32 are pending exact-worktree CI; local Gradle remains prohibited. Slice 3 remains **2/9 (22%)**.
 
 ### Slice 3 local credit-note UI safety follow-up (2026-12-26)
 

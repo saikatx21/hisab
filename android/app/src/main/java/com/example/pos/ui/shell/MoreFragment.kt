@@ -4104,19 +4104,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val accounts = withContext(Dispatchers.IO) {
                 val db = PosDb.get(appContext)
                 val cached = db.dao().localLedgerAccounts(companyId.orEmpty())
-                val loaded = if (cached.isNotEmpty()) cached
+                val fetched = PosApi.fetchJournalAccounts()
+                    ?.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
+                val loaded = fetched ?: cached
                     .filterNot { LocalManualJournalPolicy.isControlAccount(it.accountCode) }
                     .map { PosApi.JournalAccount(it.accountCode, it.name, it.type) }
-                else {
-                    val fetched = PosApi.fetchJournalAccounts().orEmpty()
-                        .filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
-                    if (fetched.isNotEmpty() && !companyId.isNullOrBlank()) {
-                        db.dao().mergeLocalLedgerAccounts(
-                            companyId,
-                            fetched.map { LocalLedgerAccountEntity(companyId, it.code, it.name, it.type) },
-                        )
-                    }
-                    fetched
+                if (loaded.isNotEmpty() && !companyId.isNullOrBlank()) {
+                    db.dao().mergeLocalLedgerAccounts(
+                        companyId,
+                        loaded.map { LocalLedgerAccountEntity(companyId, it.code, it.name, it.type) },
+                    )
                 }
                 if (!companyId.isNullOrBlank()) {
                     val businessDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
@@ -4158,6 +4155,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
 
             val form = financeForm()
+            val chartAccounts = accounts.toMutableList()
             form.addView(TextView(requireContext()).apply {
                 text = getString(R.string.journal_entry_control_account_note)
                 setTextAppearance(R.style.TextAppearance_Hisab_Label)
@@ -4175,9 +4173,25 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setOnClickListener { showLocalJournalHistory(companyId, sessionId) }
             })
             val rowsContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
-            form.addView(rowsContainer)
             val rowUis = mutableListOf<JournalRowUi>()
-            val accountLabels = accounts.map { "${displayName(it.name)} · ${it.code}" }
+            form.addView(android.widget.Button(requireContext()).apply {
+                text = "Add account to company chart"
+                setOnClickListener {
+                    showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
+                        if (chartAccounts.none { it.code == created.code }) chartAccounts += created
+                        val labels = chartAccounts.map { "${displayName(it.name)} · ${it.code}" }
+                        rowUis.forEach { row ->
+                            val selectedCode = chartAccounts.getOrNull(row.account.selectedItemPosition)?.code
+                            row.account.adapter = android.widget.ArrayAdapter(
+                                requireContext(), android.R.layout.simple_spinner_item, labels,
+                            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                            row.account.setSelection(chartAccounts.indexOfFirst { it.code == selectedCode }.coerceAtLeast(0))
+                        }
+                    }
+                }
+            })
+            form.addView(rowsContainer)
+            fun accountLabels() = chartAccounts.map { "${displayName(it.name)} · ${it.code}" }
             val sides = arrayOf(getString(R.string.journal_entry_debit), getString(R.string.journal_entry_credit))
             val totals = TextView(requireContext()).apply {
                 setTextAppearance(R.style.TextAppearance_Hisab_Title)
@@ -4226,10 +4240,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val lineForm = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
                 val account = android.widget.Spinner(requireContext()).apply {
                     adapter = android.widget.ArrayAdapter(
-                        requireContext(), android.R.layout.simple_spinner_item, accountLabels,
+                        requireContext(), android.R.layout.simple_spinner_item, accountLabels(),
                     ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                     minimumHeight = dp(48)
-                    setSelection(defaultAccount.coerceIn(0, accounts.lastIndex))
+                    setSelection(defaultAccount.coerceIn(0, chartAccounts.lastIndex))
                 }
                 val side = android.widget.Spinner(requireContext()).apply {
                     adapter = android.widget.ArrayAdapter(
@@ -4262,7 +4276,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 updateTotals()
             }
             addLine()
-            addLine(defaultAccount = minOf(1, accounts.lastIndex), defaultSide = 1)
+            addLine(defaultAccount = minOf(1, chartAccounts.lastIndex), defaultSide = 1)
             form.addView(android.widget.Button(requireContext()).apply {
                 setText(R.string.journal_entry_add_line)
                 setOnClickListener { if (rowUis.size < 100) addLine() }
@@ -4289,7 +4303,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val dateText = date.text?.toString()?.trim().orEmpty()
                     val narrationText = narration.text?.toString()?.trim().orEmpty()
                     val inputs = rowUis.mapNotNull { row ->
-                        val account = accounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
+                        val account = chartAccounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
                         val raw = row.amount.text?.toString()?.trim().orEmpty()
                         val amountPaise = runCatching {
                             java.math.BigDecimal(raw).movePointRight(2)
@@ -4350,6 +4364,93 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             builder.show()
         }
+    }
+
+    private fun showJournalAccountCreateDialog(
+        accounts: List<PosApi.JournalAccount>,
+        companyId: String?,
+        sessionId: String?,
+        onCreated: (PosApi.JournalAccount) -> Unit,
+    ) {
+        val heads = accounts.filter { it.parentCode == null }.sortedBy { it.code }
+        if (heads.isEmpty()) {
+            Snackbar.make(b.root, "Account heads are unavailable. Refresh the chart while online.", Snackbar.LENGTH_LONG).show()
+            return
+        }
+        val form = financeForm()
+        val name = financeInput(form, "Account name", InputType.TYPE_CLASS_TEXT)
+        val head = android.widget.Spinner(requireContext()).apply {
+            adapter = android.widget.ArrayAdapter(
+                requireContext(), android.R.layout.simple_spinner_item,
+                heads.map { "${displayName(it.name)} · ${it.code}" },
+            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+            minimumHeight = dp(52)
+        }
+        form.addView(head)
+        val nature = TextView(requireContext()).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(12), dp(8), dp(12), dp(12))
+        }
+        fun renderNature() {
+            nature.text = "Nature: ${displayName(heads.getOrNull(head.selectedItemPosition)?.type.orEmpty())}"
+        }
+        head.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) = renderNature()
+        }
+        renderNature()
+        form.addView(nature)
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle("Add chart account")
+            .setView(form)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.order_save, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val cleanName = name.text?.toString()?.trim().orEmpty()
+                val selectedHead = heads.getOrNull(head.selectedItemPosition) ?: return@setOnClickListener
+                if (cleanName.isBlank() || cleanName.length > 120) {
+                    name.error = "Enter an account name up to 120 characters"
+                    return@setOnClickListener
+                }
+                val scope = companyId?.takeIf(String::isNotBlank)
+                    ?: return@setOnClickListener
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        val write = PosApi.createJournalAccount(cleanName, selectedHead.code)
+                        if (write != PosApi.WriteResult.Ok) return@withContext write to null
+                        val refreshed = PosApi.fetchJournalAccounts().orEmpty()
+                        val created = refreshed.firstOrNull {
+                            it.name.equals(cleanName, ignoreCase = true) && it.parentCode == selectedHead.code
+                        }
+                        if (created != null) {
+                            PosDb.get(requireContext().applicationContext).dao().mergeLocalLedgerAccounts(
+                                scope,
+                                listOf(LocalLedgerAccountEntity(scope, created.code, created.name, created.type)),
+                            )
+                        }
+                        write to created
+                    }
+                    if (!isAdded || scope != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    val (write, created) = result
+                    if (write == PosApi.WriteResult.Ok && created != null) {
+                        dialog.dismiss()
+                        onCreated(created)
+                    } else {
+                        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        val message = (write as? PosApi.WriteResult.Rejected)?.message
+                            ?: "Account could not be refreshed. Refresh the chart and retry."
+                        Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun submitJournalEntry(

@@ -773,3 +773,19 @@ test('GST-adjusted return enforces registered-buyer ITC evidence and the earlier
   }});
   assert.equal(onDeadline.status, 201, JSON.stringify(await onDeadline.clone().json()));
 });
+
+test('registered recipient tax adjustment relies on ITC reversal evidence, not unregistered incidence proof', async t => {
+  const f = fixture(t);
+  const rows = await serviceSale(f);
+  f.sqlite.prepare(`UPDATE sales SET sold_at = '2025-04-01 12:00:00', customer_gstin = '29ABCDE1234F1Z5'
+    WHERE client_ref = 'service-refund-sale'`).run();
+  const response = await f.call('/credit-notes', { method: 'POST', body: {
+    ...returnBody(rows[0].id, 'registered-evidence-without-incidence-flag'),
+    tax_adjusted: 1,
+    tax_incidence_not_passed: false,
+    recipient_itc_status: 'reversed',
+    annual_return_not_filed: true,
+    note_date: '2026-11-30',
+  }});
+  assert.equal(response.status, 201, JSON.stringify(await response.clone().json()));
+});

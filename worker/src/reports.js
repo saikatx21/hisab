@@ -368,7 +368,9 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
     ORDER BY pi.party_id, pi.invoice_date, pi.id
   `).bind(companyId, asOfPeriod.to_exclusive).all();
   const { results: partyTransactions } = await db.prepare(`
-    SELECT t.id, t.party_id, p.name AS party_name, p.party_type, t.kind, t.mode,
+    SELECT t.id, t.party_id, p.name AS party_name, p.party_type, t.kind,
+           CASE WHEN t.settlement_kind = 'split' THEN 'split' ELSE t.mode END AS mode,
+           t.settlement_kind,
            t.amount_paise, t.discount_paise, t.txn_date, t.narration, t.client_ref, t.voucher_ref,
            t.payment_in_no, t.allocation_mode
     FROM party_transactions t
@@ -376,6 +378,19 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
     WHERE t.company_id = ? AND t.txn_date < ?
     ORDER BY t.party_id, t.txn_date, t.id
   `).bind(companyId, asOfPeriod.to_exclusive).all();
+  const { results: partySettlementRows } = await db.prepare(`
+    SELECT s.client_ref, s.mode, s.amount_paise
+    FROM party_transaction_settlements s
+    JOIN party_transactions t ON t.company_id = s.company_id AND t.client_ref = s.client_ref
+    WHERE s.company_id = ? AND t.txn_date < ? AND t.settlement_kind = 'split'
+    ORDER BY s.client_ref, s.mode
+  `).bind(companyId, asOfPeriod.to_exclusive).all();
+  const settlementsByTransaction = new Map();
+  for (const row of partySettlementRows) {
+    const breakdown = settlementsByTransaction.get(row.client_ref) ?? [];
+    breakdown.push({ mode: row.mode, amount_paise: money(row.amount_paise) });
+    settlementsByTransaction.set(row.client_ref, breakdown);
+  }
   const { results: transactionAllocations } = await db.prepare(`
     SELECT a.client_ref, a.document_kind, a.document_ref, a.amount_paise
     FROM party_transaction_allocations a
@@ -662,6 +677,7 @@ export async function reportPartyInvoiceBalances(db, options = {}) {
         party_type: txn.party_type,
         kind: txn.kind,
         mode: txn.mode,
+        ...(txn.settlement_kind === 'split' ? { settlements: settlementsByTransaction.get(txn.client_ref) ?? [] } : {}),
         transaction_date: txnDate,
         narration: txn.narration,
         amount_paise: amount,

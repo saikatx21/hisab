@@ -11,7 +11,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { planConsume, planConsumeLots, InsufficientStock } from '../src/fifo.js';
+import { planConsume, planConsumeLots, InsufficientStock, CostPendingStock } from '../src/fifo.js';
 
 /**
  * Minimal stand-in for the D1 binding.
@@ -105,6 +105,51 @@ test('consumes the oldest lot first', async () => {
   assert.equal(plan.allocations.length, 1, 'should draw from one lot only');
   assert.equal(plan.allocations[0].lotId, 1, 'the older lot');
   assert.equal(plan.cogsPaise, 400);
+});
+
+test('FIFO blocks a cost-pending lot before sale instead of skipping it', () => {
+  const lots = [
+    { id: 1, qty_remaining_milli: 1000, cost_remaining_paise: 0, received_at: '2026-01-01 00:00:00', cost_pending: 1 },
+    { id: 2, qty_remaining_milli: 1000, cost_remaining_paise: 500, received_at: '2026-01-02 00:00:00', cost_pending: 0 },
+  ];
+  assert.throws(() => planConsumeLots(GOOD, lots, 500), CostPendingStock);
+});
+
+test('FIFO may sell a fully earlier ready lot before a later cost-pending lot', () => {
+  const lots = [
+    { id: 1, qty_remaining_milli: 1000, cost_remaining_paise: 500, received_at: '2026-01-01 00:00:00', cost_pending: 0 },
+    { id: 2, qty_remaining_milli: 1000, cost_remaining_paise: 0, received_at: '2026-01-02 00:00:00', cost_pending: 1 },
+  ];
+  const plan = planConsumeLots(GOOD, lots, 500);
+  assert.equal(plan.cogsPaise, 250);
+  assert.deepEqual(plan.allocations.map(line => line.lotId), [1]);
+});
+
+test('FIFO prices partial GRN invoice cost layers in received-quantity order', () => {
+  const lot = {
+    id: 31, qty_in_milli: 2_000, qty_remaining_milli: 2_000,
+    cost_remaining_paise: 900, received_at: '2026-12-24 00:00:00', cost_pending: 0,
+    grn_cost_segments: [
+      { startQtyMilli: 0, quantityMilli: 1_000, costPaise: 500 },
+      { startQtyMilli: 1_000, quantityMilli: 1_000, costPaise: 400 },
+    ],
+  };
+  const first = planConsumeLots({ id: 'widget', kind: 'good' }, [lot], 1_000);
+  assert.equal(first.cogsPaise, 500);
+  const both = planConsumeLots({ id: 'widget', kind: 'good' }, [lot], 1_500);
+  assert.equal(both.cogsPaise, 700);
+});
+
+test('FIFO continues after a prior sale at the remaining GRN invoice cost layer', () => {
+  const lot = {
+    id: 32, qty_in_milli: 2_000, qty_remaining_milli: 1_000,
+    cost_remaining_paise: 400, received_at: '2026-12-24 00:00:00', cost_pending: 0,
+    grn_cost_segments: [
+      { startQtyMilli: 0, quantityMilli: 1_000, costPaise: 500 },
+      { startQtyMilli: 1_000, quantityMilli: 1_000, costPaise: 400 },
+    ],
+  };
+  assert.equal(planConsumeLots({ id: 'widget', kind: 'good' }, [lot], 1_000).cogsPaise, 400);
 });
 
 test('FIFO consumes fractional stock exactly in milli-units', async () => {

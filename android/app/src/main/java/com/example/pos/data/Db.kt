@@ -320,6 +320,54 @@ data class LocalGrnLineEntity(
     @ColumnInfo(name = "allow_pending_sale", defaultValue = "0") val allowPendingSale: Boolean = false,
 )
 
+/** Cached company-scoped source for an approved, non-posting supplier order. */
+@Entity(
+    tableName = "local_purchase_orders",
+    primaryKeys = ["scope", "order_id"],
+    indices = [
+        Index(value = ["scope", "status", "order_date", "order_id"], name = "index_local_purchase_orders_scope_status_date"),
+        Index(value = ["scope", "client_ref"], unique = true, name = "index_local_purchase_orders_scope_client_ref"),
+    ],
+)
+data class LocalPurchaseOrderEntity(
+    val scope: String,
+    @ColumnInfo(name = "order_id") val orderId: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "supplier_id") val supplierId: Int,
+    @ColumnInfo(name = "order_date") val orderDate: String,
+    @ColumnInfo(name = "document_kind") val documentKind: String,
+    @ColumnInfo(name = "document_number") val documentNumber: String?,
+    val status: String,
+    @ColumnInfo(name = "source_json") val sourceJson: String,
+    @ColumnInfo(name = "fetched_at_millis") val fetchedAtMillis: Long,
+)
+
+/** Immutable line inputs copied from a company-scoped purchase order source. */
+@Entity(
+    tableName = "local_purchase_order_lines",
+    primaryKeys = ["scope", "order_id", "line_number"],
+    indices = [Index(value = ["scope", "product_id", "order_id"], name = "index_local_purchase_order_lines_scope_product")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalPurchaseOrderEntity::class,
+            parentColumns = ["scope", "order_id"],
+            childColumns = ["scope", "order_id"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.CASCADE,
+        ),
+    ],
+)
+data class LocalPurchaseOrderLineEntity(
+    val scope: String,
+    @ColumnInfo(name = "order_id") val orderId: String,
+    @ColumnInfo(name = "line_number") val lineNumber: Int,
+    @ColumnInfo(name = "product_id") val productId: String,
+    @ColumnInfo(name = "product_name") val productName: String,
+    val unit: String,
+    @ColumnInfo(name = "quantity_milli") val quantityMilli: Long,
+    @ColumnInfo(name = "unit_price_paise") val unitPricePaise: Long,
+)
+
 /** Durable verifier outbox, separate from the legacy per-sale posting queue. */
 @Entity(
     tableName = "local_sale_verification_outbox",
@@ -743,6 +791,31 @@ interface PosDao {
 
     @Query("SELECT * FROM local_grns WHERE scope = :scope AND business_date >= :fromDate AND business_date <= :toDate ORDER BY business_date DESC, document_number DESC LIMIT :limit")
     suspend fun localGrns(scope: String, fromDate: String, toDate: String, limit: Int): List<LocalGrnEntity>
+
+    // --- cached approved purchase order source inputs for offline GRNs -----
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalPurchaseOrder(order: LocalPurchaseOrderEntity)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.ABORT)
+    suspend fun insertLocalPurchaseOrderLines(lines: List<LocalPurchaseOrderLineEntity>)
+
+    @Query("SELECT * FROM local_purchase_orders WHERE scope = :scope AND order_id = :orderId LIMIT 1")
+    suspend fun localPurchaseOrder(scope: String, orderId: String): LocalPurchaseOrderEntity?
+
+    @Query("SELECT * FROM local_purchase_orders WHERE scope = :scope AND status = 'open' ORDER BY order_date, order_id")
+    suspend fun openLocalPurchaseOrders(scope: String): List<LocalPurchaseOrderEntity>
+
+    @Query("SELECT * FROM local_purchase_order_lines WHERE scope = :scope AND order_id = :orderId ORDER BY line_number")
+    suspend fun localPurchaseOrderLines(scope: String, orderId: String): List<LocalPurchaseOrderLineEntity>
+
+    @Query("UPDATE local_purchase_orders SET status = :status, fetched_at_millis = :fetchedAtMillis WHERE scope = :scope AND order_id = :orderId")
+    suspend fun updateLocalPurchaseOrderStatus(scope: String, orderId: String, status: String, fetchedAtMillis: Long): Int
+
+    @Query("DELETE FROM local_purchase_orders WHERE scope = :scope AND order_id = :orderId")
+    suspend fun deleteLocalPurchaseOrder(scope: String, orderId: String)
+
+    @Query("DELETE FROM local_purchase_orders WHERE scope = :scope")
+    suspend fun clearLocalPurchaseOrders(scope: String)
 
     @Query("SELECT MAX(device_sequence) FROM local_sale_documents WHERE scope = :scope AND device_id = :deviceId")
     suspend fun lastLocalSaleDeviceSequence(scope: String, deviceId: String): Long?
@@ -2145,7 +2218,35 @@ val MIGRATION_30_31 = object : Migration(30, 31) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 31)
+/** Schema version 32 caches company-scoped approved purchase order source lines. */
+val MIGRATION_31_32 = object : Migration(31, 32) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_purchase_orders (
+            scope TEXT NOT NULL, order_id TEXT NOT NULL, client_ref TEXT NOT NULL,
+            supplier_id INTEGER NOT NULL CHECK(supplier_id > 0), order_date TEXT NOT NULL,
+            document_kind TEXT NOT NULL CHECK(document_kind = 'order'), document_number TEXT,
+            status TEXT NOT NULL CHECK(status IN ('open', 'cancelled')),
+            source_json TEXT NOT NULL, fetched_at_millis INTEGER NOT NULL CHECK(fetched_at_millis > 0),
+            PRIMARY KEY(scope, order_id)
+        )""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_purchase_order_lines (
+            scope TEXT NOT NULL, order_id TEXT NOT NULL, line_number INTEGER NOT NULL CHECK(line_number > 0),
+            product_id TEXT NOT NULL CHECK(length(trim(product_id)) BETWEEN 1 AND 128),
+            product_name TEXT NOT NULL CHECK(length(trim(product_name)) BETWEEN 1 AND 200),
+            unit TEXT NOT NULL CHECK(length(trim(unit)) BETWEEN 1 AND 50),
+            quantity_milli INTEGER NOT NULL CHECK(quantity_milli > 0 AND quantity_milli <= 100000000000),
+            unit_price_paise INTEGER NOT NULL CHECK(unit_price_paise >= 0 AND unit_price_paise <= 9007199254740991),
+            PRIMARY KEY(scope, order_id, line_number),
+            FOREIGN KEY(scope, order_id) REFERENCES local_purchase_orders(scope, order_id)
+                ON UPDATE RESTRICT ON DELETE CASCADE
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_purchase_orders_scope_client_ref ON local_purchase_orders(scope, client_ref)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_purchase_orders_scope_status_date ON local_purchase_orders(scope, status, order_date, order_id)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_purchase_order_lines_scope_product ON local_purchase_order_lines(scope, product_id, order_id)")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 32)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -2163,7 +2264,7 @@ abstract class PosDb : RoomDatabase() {
 
         internal fun open(context: Context, name: String): PosDb =
             Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32)
                 .addCallback(LocalBookIntegrity)
                 .build()
 

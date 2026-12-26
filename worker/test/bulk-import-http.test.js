@@ -166,6 +166,24 @@ test('party import preview classifies create/update rows without writing parties
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM vouchers WHERE type='party_opening_balance'").get().n, 0);
 });
 
+test('party import preview reports an existing party type conflict before import', async t => {
+  const f = fixture(t);
+  const existing = await f.call('/parties', { method: 'POST', body: {
+    code: 'CUSTOMER', name: 'Same Name', party_type: 'customer',
+  } });
+  assert.equal(existing.status, 201, await existing.text());
+
+  const response = await f.call('/parties/import?preview=1', {
+    method: 'POST', csv: 'Name*,Party Type\nSame Name,supplier',
+  });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.deepEqual(body.actions.map(row => row.action), ['error']);
+  assert.equal(body.errors.length, 1);
+  assert.match(body.errors[0].error, /classification differs/);
+  assert.equal(f.sqlite.prepare("SELECT party_type FROM parties WHERE code='CUSTOMER'").get().party_type, 'customer');
+});
+
 test('reimporting a party updates supplied fields, preserves blanks, and never posts opening balance twice', async t => {
   const f = fixture(t);
   const first = 'Name*,Dr/Cr,Contact No.,Email ID,Address,Opening Balance,Opening Date (dd/MM/yyyy)\nAcme,DR,9876543210,old@example.test,Old Road,125.50,01/04/2026';
@@ -526,6 +544,25 @@ test('item import preview identifies name-matched updates and new rows without w
   assert.notEqual(body.actions[1].id, 'untrusted-id');
   assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM products').get().n, before);
   assert.equal(f.sqlite.prepare("SELECT price FROM products WHERE id='server-id'").get().price, 10000);
+});
+
+test('item import preview reports invalid existing-item reconciliation rows before any write', async t => {
+  const f = fixture(t);
+  f.sqlite.prepare("INSERT INTO products (id,name,price,stock,category,kind,purchase_price_paise) VALUES ('service-id','Existing Service',10000,0,'old','service',8000)").run();
+  const csv = [
+    'Item Name,Sale Price,Purchase Price,Item Stock Qty',
+    'Existing Service,120.00,80.00,1',
+  ].join('\n');
+
+  const response = await f.call('/items/import?preview=1&reconcile_stock=1', { method: 'POST', csv });
+  const body = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(body));
+  assert.equal(body.preview, true);
+  assert.equal(body.actions.length, 0);
+  assert.equal(body.errors.length, 1);
+  assert.match(body.errors[0].error, /service cannot hold stock/);
+  assert.equal(f.sqlite.prepare("SELECT price FROM products WHERE id='service-id'").get().price, 10000);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM stock_adjustments').get().n, 0);
 });
 
 test('existing item keeps its app ID, updates supplied master fields, and reconciles stock only when requested', async t => {

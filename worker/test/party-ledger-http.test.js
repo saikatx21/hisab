@@ -37,14 +37,15 @@ const migrations = [
   '0018_auth_users_sessions.sql',
   '0069_auth_session_refresh_tokens.sql',
   '0019_parties.sql',
+  '0020_party_transactions.sql',
   '0046_security.sql',
   '0053_company_purge_immutable_guard.sql',
   '0055_party_network_invites.sql',
-  '0020_party_transactions.sql',
   '0021_party_invoices.sql',
   '0022_stock_adjustments.sql',
   '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0061_cheque_party_transaction_mode.sql',
   '0040_locations.sql', '0049_import_template_fields.sql',
   '0050_quantity_milliunits.sql', '0051_stock_adjustment_quantity_milli.sql',
   '0052_item_party_attribution.sql',
@@ -59,12 +60,20 @@ const migrations = [
   '0083_party_settlement_discounts.sql',
   '0084_supplier_advances.sql',
   '0098_company_scoped_voucher_ref.sql',
-].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+  '0101_party_transaction_settlements.sql',
+];
 
 function fixture(t) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON');
-  for (const sql of migrations) sqlite.exec(sql);
+  for (const name of migrations) {
+    try {
+      sqlite.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+    } catch (error) {
+      error.message = `${name}: ${error.message}`;
+      throw error;
+    }
+  }
   sqlite.exec('CREATE TABLE offline_sync_device_events (company_id TEXT NOT NULL, after_json TEXT NOT NULL)');
   sqlite.exec(readFileSync(new URL('../migrations/0094_local_primary_writer_party_payment_fence.sql', import.meta.url), 'utf8'));
   sqlite.exec(readFileSync(new URL('../migrations/0095_local_primary_writer_receipt_fence.sql', import.meta.url), 'utf8'));
@@ -100,6 +109,31 @@ function fixture(t) {
   };
   return { sqlite, env, call };
 }
+
+test('party settlement migration preserves existing single-mode transactions as single', () => {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const name of migrations.filter(name => name !== '0101_party_transaction_settlements.sql')) {
+    sqlite.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
+  }
+  sqlite.prepare('INSERT INTO parties (company_id, code, name, party_type) VALUES (?, ?, ?, ?)')
+    .run('default', 'MIG-CUST', 'Migration Customer', 'customer');
+  sqlite.prepare(`INSERT INTO party_transactions
+      (company_id, party_id, kind, mode, amount_paise, txn_date, client_ref, voucher_ref)
+    VALUES ('default', 1, 'receipt', 'cash', 12500, '2026-04-10', 'MIG-RECEIPT', 'MIG-RECEIPT')`).run();
+
+  sqlite.exec(readFileSync(new URL('../migrations/0101_party_transaction_settlements.sql', import.meta.url), 'utf8'));
+  const preserved = sqlite.prepare(`
+    SELECT id, mode, amount_paise, settlement_kind FROM party_transactions
+    WHERE company_id = 'default' AND client_ref = 'MIG-RECEIPT'
+  `).get();
+  assert.equal(preserved.id, 1);
+  assert.equal(preserved.mode, 'cash');
+  assert.equal(preserved.amount_paise, 12500);
+  assert.equal(preserved.settlement_kind, 'single');
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM party_transaction_settlements').get().n, 0);
+  sqlite.close();
+});
 
 const makeParty = (f, extra = {}) => f.call('/parties', {
   method: 'POST',
@@ -171,6 +205,177 @@ test('a customer receipt preserves Worker-safe paise above the Android Int range
   assert.equal(res.status, 201, await res.text());
   assert.equal(acc(f.sqlite, '1000', 'debit_paise'), amountPaise, 'Cash debited exactly');
   assert.equal(acc(f.sqlite, '1100', 'credit_paise'), amountPaise, 'Debtors credited exactly');
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('a split customer receipt stores its exact settlements and posts balanced cash and bank lines', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const body = {
+    amount_paise: 50000,
+    client_ref: 'RCPT-SPLIT-01',
+    txn_date: '2026-04-10',
+    settlements: [
+      { mode: 'cash', amount_paise: 20000 },
+      { mode: 'bank', amount_paise: 30000 },
+    ],
+  };
+  const res = await f.call(`/parties/${id}/receipts`, { method: 'POST', body });
+  assert.equal(res.status, 201, await res.text());
+  assert.equal(acc(f.sqlite, '1000', 'debit_paise'), 20000);
+  assert.equal(acc(f.sqlite, '1010', 'debit_paise'), 30000);
+  assert.equal(acc(f.sqlite, '1100', 'credit_paise'), 50000);
+  assert.equal(trialNet(f.sqlite), 0);
+  const savedTransaction = f.sqlite.prepare('SELECT mode, settlement_kind FROM party_transactions WHERE company_id = ? AND client_ref = ?')
+    .get('default', body.client_ref);
+  assert.equal(savedTransaction.mode, 'bank');
+  assert.equal(savedTransaction.settlement_kind, 'split');
+  assert.deepEqual(
+    f.sqlite.prepare('SELECT mode, amount_paise FROM party_transaction_settlements WHERE company_id = ? AND client_ref = ? ORDER BY mode')
+      .all('default', body.client_ref).map(row => ({ mode: row.mode, amount_paise: row.amount_paise })),
+    [{ mode: 'bank', amount_paise: 30000 }, { mode: 'cash', amount_paise: 20000 }],
+  );
+  const ledger = await (await f.call(`/parties/${id}/ledger`)).json();
+  const receipt = ledger.entries.find(entry => entry.client_ref === body.client_ref);
+  assert.equal(receipt.mode, 'split');
+  assert.deepEqual(receipt.settlements, [
+    { mode: 'bank', amount_paise: 30000 },
+    { mode: 'cash', amount_paise: 20000 },
+  ]);
+  const balances = await (await f.call('/reports/party-invoice-balances?from=2026-04-01&to=2026-04-30&as_of=2026-04-30')).json();
+  const reported = balances.transactions.find(entry => entry.client_ref === body.client_ref);
+  assert.equal(reported.mode, 'split');
+  assert.deepEqual(reported.settlements, receipt.settlements);
+  assert.throws(() => f.sqlite.prepare(`
+    INSERT INTO party_transaction_settlements (company_id, client_ref, mode, amount_paise)
+    VALUES (?, ?, 'card', 1)
+  `).run('default', body.client_ref), /settlement does not match a split party transaction/);
+});
+
+test('split customer receipt retries compare saved per-mode amounts and reject a changed breakdown', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const body = {
+    amount_paise: 50000,
+    client_ref: 'RCPT-SPLIT-RETRY',
+    txn_date: '2026-04-10',
+    settlements: [
+      { mode: 'cash', amount_paise: 20000 },
+      { mode: 'bank', amount_paise: 30000 },
+    ],
+  };
+  const first = await f.call(`/parties/${id}/receipts`, { method: 'POST', body });
+  assert.equal(first.status, 201, await first.text());
+  const reordered = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { ...body, settlements: [...body.settlements].reverse() },
+  });
+  assert.equal(reordered.status, 200);
+  assert.equal((await reordered.json()).duplicate, true);
+  const changed = await f.call(`/parties/${id}/receipts`, {
+    method: 'POST', body: { ...body, settlements: [
+      { mode: 'cash', amount_paise: 25000 },
+      { mode: 'bank', amount_paise: 25000 },
+    ] },
+  });
+  assert.equal(changed.status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, 1);
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('split settlement rejects duplicate modes, invalid rows and totals that do not equal received cash', async t => {
+  const f = fixture(t);
+  await makeParty(f);
+  const id = partyId(f);
+  const base = { amount_paise: 50000, txn_date: '2026-04-10' };
+  const cases = [
+    [{ mode: 'cash', amount_paise: 20000 }, { mode: 'cash', amount_paise: 30000 }],
+    [{ mode: 'cash', amount_paise: 20000 }, { mode: 'bank', amount_paise: 29999 }],
+    [{ mode: 'credit', amount_paise: 20000 }, { mode: 'bank', amount_paise: 30000 }],
+    [{ mode: 'cash', amount_paise: 20000 }, { mode: 'cheque', amount_paise: 30000 }],
+  ];
+  for (let index = 0; index < cases.length; index += 1) {
+    const res = await f.call(`/parties/${id}/receipts`, {
+      method: 'POST',
+      body: { ...base, client_ref: `RCPT-SPLIT-BAD-${index}`, settlements: cases[index] },
+    });
+    assert.equal(res.status, 400, await res.text());
+  }
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_transactions').get().n, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, 0);
+});
+
+test('split supplier payment refuses TDS and does not write a transaction', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUPPLIER', name: 'Supplier', party_type: 'supplier' });
+  const id = partyId(f, 'SUPPLIER');
+  const res = await f.call(`/parties/${id}/payments`, {
+    method: 'POST',
+    body: {
+      amount_paise: 50000,
+      client_ref: 'PAY-SPLIT-TDS',
+      txn_date: '2026-04-10',
+      tds_section_code: '194C',
+      settlements: [
+        { mode: 'cash', amount_paise: 20000 },
+        { mode: 'bank', amount_paise: 30000 },
+      ],
+    },
+  });
+  assert.equal(res.status, 409);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM party_transactions').get().n, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) n FROM vouchers').get().n, 0);
+});
+
+test('a split supplier payment debits Creditors and credits each settlement account', async t => {
+  const f = fixture(t);
+  await makeParty(f, { code: 'SUPPLIER', name: 'Supplier', party_type: 'supplier' });
+  const id = partyId(f, 'SUPPLIER');
+  const res = await f.call(`/parties/${id}/payments`, {
+    method: 'POST',
+    body: {
+      amount_paise: 50000,
+      client_ref: 'PAY-SPLIT-01',
+      txn_date: '2026-04-10',
+      settlements: [
+        { mode: 'cash', amount_paise: 20000 },
+        { mode: 'bank', amount_paise: 30000 },
+      ],
+    },
+  });
+  assert.equal(res.status, 201, await res.text());
+  assert.equal(acc(f.sqlite, '2000', 'debit_paise'), 50000);
+  assert.equal(acc(f.sqlite, '1000', 'credit_paise'), 20000);
+  assert.equal(acc(f.sqlite, '1010', 'credit_paise'), 30000);
+  assert.equal(trialNet(f.sqlite), 0);
+});
+
+test('a split supplier on-account payment debits Supplier Advances when invoice linking is disabled', async t => {
+  const f = fixture(t);
+  const setting = await f.call('/settings', {
+    method: 'PUT', body: { link_payments_to_invoices_enabled: false },
+  });
+  assert.equal(setting.status, 200, await setting.text());
+  await makeParty(f, { code: 'SUP-ONACCOUNT-SPLIT', name: 'Supplier', party_type: 'supplier' });
+  const id = partyId(f, 'SUP-ONACCOUNT-SPLIT');
+  const res = await f.call(`/parties/${id}/payments`, {
+    method: 'POST',
+    body: {
+      amount_paise: 50000,
+      client_ref: 'PAY-SPLIT-ONACCOUNT-01',
+      txn_date: '2026-04-10',
+      allocations: [],
+      settlements: [
+        { mode: 'cash', amount_paise: 20000 },
+        { mode: 'bank', amount_paise: 30000 },
+      ],
+    },
+  });
+  assert.equal(res.status, 201, await res.text());
+  assert.equal(acc(f.sqlite, '1120', 'debit_paise'), 50000);
+  assert.equal(acc(f.sqlite, '1000', 'credit_paise'), 20000);
+  assert.equal(acc(f.sqlite, '1010', 'credit_paise'), 30000);
   assert.equal(trialNet(f.sqlite), 0);
 });
 

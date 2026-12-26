@@ -18,6 +18,7 @@ import {
   UnbalancedVoucher, ACC, advanceReceiptVoucherLines, loanDisbursementVoucherLines,
   loanPaymentVoucherLines, expenseVoucherLines, otherIncomeVoucherLines,
   fixedAssetPurchaseVoucherLines, vendorPaymentTdsVoucherLines, creditNoteVoucherLines,
+  grnAccrualVoucherLines, grnInvoiceApprovalVoucherLines,
 } from '../src/ledger.js';
 
 /**
@@ -210,6 +211,63 @@ test('the trial balance nets to zero even when lines are misattributed', () => {
   }
   const t = db.get('SELECT SUM(debit_paise) dr, SUM(credit_paise) cr FROM voucher_lines');
   assert.equal(t.dr, t.cr, 'a misattributed ledger still balances — hence this file');
+});
+
+test('GRN accrual debits Stock and credits Sundry Creditors at provisional cost', () => {
+  const voucher = grnAccrualVoucherLines({ costPaise: 125_500 });
+  assert.deepEqual(voucher, {
+    lines: [
+      { account: ACC.STOCK, debit: 125_500, credit: 0 },
+      { account: ACC.CREDITORS, debit: 0, credit: 125_500 },
+    ],
+    total: 125_500,
+  });
+});
+
+test('zero-value cost-pending GRN produces no zero-value voucher', () => {
+  assert.deepEqual(grnAccrualVoucherLines({ costPaise: 0 }), []);
+});
+
+test('GRN accrual rejects unsafe and negative costs before posting', () => {
+  assert.throws(() => grnAccrualVoucherLines({ costPaise: -1 }), /non-negative safe integer/);
+  assert.throws(() => grnAccrualVoucherLines({ costPaise: Number.MAX_SAFE_INTEGER + 1 }), /non-negative safe integer/);
+});
+
+test('GRN invoice approval clears accrual and books variance, COGS, GST and invoice payable', () => {
+  const voucher = grnInvoiceApprovalVoucherLines({
+    grnAccrualPaise: 10_000,
+    inventoryVariancePaise: 400,
+    cogsVariancePaise: 600,
+    inputCgstPaise: 990,
+    inputSgstPaise: 990,
+    inputIgstPaise: 0,
+    invoicePayablePaise: 12_980,
+  });
+  assert.deepEqual(voucher, {
+    lines: [
+      { account: ACC.CREDITORS, debit: 10_000, credit: 0 },
+      { account: ACC.STOCK, debit: 400, credit: 0 },
+      { account: ACC.COGS, debit: 600, credit: 0 },
+      { account: ACC.INPUT_CGST, debit: 990, credit: 0 },
+      { account: ACC.INPUT_SGST, debit: 990, credit: 0 },
+      { account: ACC.CREDITORS, debit: 0, credit: 12_980 },
+    ],
+    total: 12_980,
+  });
+});
+
+test('GRN invoice approval credits the actual settlement account for paid invoices', () => {
+  const voucher = grnInvoiceApprovalVoucherLines({
+    grnAccrualPaise: 800,
+    inventoryVariancePaise: 100,
+    cogsVariancePaise: 0,
+    inputCgstPaise: 0,
+    inputSgstPaise: 0,
+    inputIgstPaise: 0,
+    invoicePayablePaise: 900,
+    paymentMode: 'cash',
+  });
+  assert.deepEqual(voucher.lines.at(-1), { account: ACC.CASH, debit: 0, credit: 900 });
 });
 
 test('a null-ref and a non-null-ref voucher of the same type coexist correctly', () => {

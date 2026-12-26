@@ -1,4 +1,4 @@
-/** Linked supplier debit notes against the approved 0008 schema. */
+/** Linked supplier debit notes against the approved purchase/GRN schema. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -21,13 +21,16 @@ const migrations = [
   '0022_stock_adjustments.sql',
   '0023_party_groups.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
+  '0018_auth_users_sessions.sql',
   '0040_locations.sql',
   '0050_quantity_milliunits.sql',
   '0051_stock_adjustment_quantity_milli.sql',
   '0052_item_party_attribution.sql',
+  '0064_business_orders.sql',
   '0070_purchase_idempotency.sql',
   '0071_sale_document_details.sql', '0072_sale_eway_bill_number.sql',
   '0073_sale_line_display_and_discount.sql',
+  '0102_goods_receipt_notes.sql', '0103_grn_invoice_matching.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, companyId = 'shop-a') {
@@ -242,6 +245,120 @@ test('multiple partial debit notes conserve FIFO cost, tax and numbering exactly
   });
   assert.equal(f.sqlite.prepare('SELECT returnable_qty FROM purchase_lines WHERE id = ?').get(line.id).returnable_qty, 0);
   assert.equal(f.sqlite.prepare("SELECT last_no FROM invoice_series WHERE series = 'DN' AND fy = '26-27'").get().last_no, 3);
+});
+
+test('supplier debit note returns only on-hand stock from its matched GRN invoice line', async t => {
+  const f = fixture(t);
+  seedProduct(f);
+  const { purchase: original, line } = await purchase(f, { qty: 3, taxablePaise: 900 });
+  f.sqlite.prepare(`INSERT INTO goods_receipts
+    (company_id, client_ref, business_date, supplier_name, total_cost_paise, request_fingerprint)
+    VALUES ('shop-a', 'return-grn', '2026-10-08', 'Supplier A', 900, '{}')`).run();
+  const receiptId = f.sqlite.prepare("SELECT id FROM goods_receipts WHERE client_ref = 'return-grn'").get().id;
+  f.sqlite.prepare(`INSERT INTO goods_receipt_lines
+    (company_id, goods_receipt_id, line_no, product_id, quantity_milli,
+     unit_cost_paise, cost_paise, cost_source, cost_status)
+    VALUES ('shop-a', ?, 1, ?, 3000, 200, 600, 'approved_po', 'ready')`)
+    .run(receiptId, line.product_id);
+  const grnLineId = f.sqlite.prepare('SELECT id FROM goods_receipt_lines').get().id;
+  f.sqlite.prepare('UPDATE purchase_lines SET grn_line_id = ? WHERE id = ?').run(grnLineId, line.id);
+  f.sqlite.prepare(`UPDATE stock_lots
+    SET grn_line_id = ?, purchase_line_id = NULL, cost_in_paise = 600, cost_remaining_paise = 600
+    WHERE purchase_line_id = ?`)
+    .run(grnLineId, line.id);
+  f.sqlite.prepare(`INSERT INTO grn_invoice_matches
+    (company_id, grn_line_id, purchase_id, purchase_line_id,
+     matched_start_qty_milli, matched_quantity_milli, matched_on_hand_qty_milli,
+     provisional_cost_paise, invoice_cost_paise, inventory_variance_paise, cogs_variance_paise)
+    VALUES ('shop-a', ?, ?, ?, 0, 3000, 3000, 600, 900, 300, 0)`)
+    .run(grnLineId, original.id, line.id);
+
+  const sale = await f.call('/sales', { method: 'POST', body: {
+    client_ref: 'return-grn-sale', total: 100, payment_mode: 'cash',
+    items: [{ id: line.product_id, qty: 1 }],
+  } });
+  assert.equal(sale.status, 201, await sale.text());
+  const noteBody = {
+    client_ref: 'return-grn-note', original_purchase_id: original.id,
+    lines: [{ purchase_line_id: line.id, qty: 2 }], reason: 'quality_issue', note_date: '2026-10-08',
+  };
+  const response = await f.call('/debit-notes', { method: 'POST', body: noteBody });
+  assert.equal(response.status, 201, await response.text());
+  assert.deepEqual({ ...f.sqlite.prepare('SELECT qty_remaining, cost_remaining_paise FROM stock_lots WHERE grn_line_id = ?')
+    .get(grnLineId) }, { qty_remaining: 0, cost_remaining_paise: 0 });
+  assert.equal(f.sqlite.prepare('SELECT qty FROM purchase_return_allocations WHERE purchase_line_id = ?')
+    .get(line.id).qty, 2);
+  const retry = await f.call('/debit-notes', { method: 'POST', body: noteBody });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).duplicate, true);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM purchase_return_allocations WHERE purchase_line_id = ?')
+    .get(line.id).n, 1);
+  const overReturn = await f.call('/debit-notes', { method: 'POST', body: {
+    ...noteBody, client_ref: 'return-grn-note-2', lines: [{ purchase_line_id: line.id, qty: 1 }],
+  } });
+  assert.equal(overReturn.status, 409);
+});
+
+test('partial invoices keep supplier returns inside their own FIFO cost segments', async t => {
+  const f = fixture(t);
+  seedProduct(f);
+  f.sqlite.prepare(`INSERT INTO goods_receipts
+    (company_id, client_ref, business_date, supplier_name, total_cost_paise, request_fingerprint)
+    VALUES ('shop-a', 'partial-return-grn', '2026-10-08', 'Supplier A', 1200, '{}')`).run();
+  const receiptId = f.sqlite.prepare("SELECT id FROM goods_receipts WHERE client_ref = 'partial-return-grn'").get().id;
+  f.sqlite.prepare(`INSERT INTO goods_receipt_lines
+    (company_id, goods_receipt_id, line_no, product_id, quantity_milli,
+     unit_cost_paise, cost_paise, cost_source, cost_status)
+    VALUES ('shop-a', ?, 1, 'return-good', 3000, 400, 1200, 'approved_po', 'ready')`).run(receiptId);
+  const grnLineId = f.sqlite.prepare('SELECT id FROM goods_receipt_lines ORDER BY id DESC LIMIT 1').get().id;
+  f.sqlite.prepare(`INSERT INTO stock_lots
+    (product_id, qty_in, qty_remaining, qty_in_milli, qty_remaining_milli,
+     cost_in_paise, cost_remaining_paise, received_at, company_id, grn_line_id, cost_pending)
+    VALUES ('return-good', 3, 3, 3000, 3000, 1200, 1200, '2026-10-08', 'shop-a', ?, 0)`).run(grnLineId);
+
+  async function invoice(clientRef, qty, taxablePaise) {
+    const response = await f.call('/purchases', { method: 'POST', body: {
+      client_ref: clientRef, supplier_name: 'Supplier A', supplier_inv_no: clientRef,
+      business_date: '2026-10-08', payment_mode: 'credit',
+      lines: [{ product_id: 'return-good', qty, taxable_paise: taxablePaise,
+        gst_rate_bps: 0, tax_paise: 0, grn_line_id: grnLineId }],
+    } });
+    assert.equal(response.status, 201, await response.text());
+    const purchase = f.sqlite.prepare('SELECT id FROM purchases WHERE client_ref = ?').get(clientRef);
+    const line = f.sqlite.prepare('SELECT id FROM purchase_lines WHERE purchase_id = ?').get(purchase.id);
+    return { purchaseId: purchase.id, lineId: line.id };
+  }
+  const first = await invoice('partial-grn-invoice-1', 1, 500);
+  const second = await invoice('partial-grn-invoice-2', 2, 1200);
+  const sale = await f.call('/sales', { method: 'POST', body: {
+    client_ref: 'partial-grn-return-sale', total: 100, payment_mode: 'cash',
+    items: [{ id: 'return-good', qty: 1 }],
+  } });
+  assert.equal(sale.status, 201, await sale.text());
+  assert.equal(f.sqlite.prepare(`SELECT SUM(cost_paise) AS n FROM cogs_allocations c
+    JOIN sale_lines sl ON sl.id = c.sale_line_id WHERE sl.sale_ref = 'partial-grn-return-sale'`).get().n, 500);
+
+  const firstLineReturn = await f.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'return-sold-first-invoice', original_purchase_id: first.purchaseId,
+    lines: [{ purchase_line_id: first.lineId, qty: 1 }], reason: 'quality_issue', note_date: '2026-10-08',
+  } });
+  assert.equal(firstLineReturn.status, 409, await firstLineReturn.text());
+  const partialReturn = await f.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'return-second-invoice-part-1', original_purchase_id: second.purchaseId,
+    lines: [{ purchase_line_id: second.lineId, qty: 1 }], reason: 'quality_issue', note_date: '2026-10-08',
+  } });
+  assert.equal(partialReturn.status, 201, await partialReturn.text());
+  assert.equal(f.sqlite.prepare('SELECT cost_paise FROM purchase_return_allocations WHERE purchase_line_id = ?')
+    .get(second.lineId).cost_paise, 600);
+  const finalReturn = await f.call('/debit-notes', { method: 'POST', body: {
+    client_ref: 'return-second-invoice-part-2', original_purchase_id: second.purchaseId,
+    lines: [{ purchase_line_id: second.lineId, qty: 1 }], reason: 'quality_issue', note_date: '2026-10-08',
+  } });
+  assert.equal(finalReturn.status, 201, await finalReturn.text());
+  assert.deepEqual({ ...f.sqlite.prepare('SELECT qty_remaining_milli, cost_remaining_paise FROM stock_lots WHERE grn_line_id = ?')
+    .get(grnLineId) }, { qty_remaining_milli: 0, cost_remaining_paise: 0 });
+  assert.equal(f.sqlite.prepare('SELECT SUM(cost_paise) AS n FROM purchase_return_allocations WHERE purchase_line_id = ?')
+    .get(second.lineId).n, 1200);
 });
 
 test('exact retries are idempotent and changed bodies under one key conflict', async t => {

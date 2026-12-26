@@ -517,11 +517,30 @@ class MainActivity : AppCompatActivity() {
             if (isFinishing) return@launch
             renderPartySelection(parties, preferredIds)
             lifecycleScope.launch(Dispatchers.IO) {
-                val latest = PosApi.fetchPartyGeofences() ?: return@launch
+                val customers = (PosApi.fetchCustomers() as? PosApi.CustomerLookupResult.Loaded)?.customers
+                    ?: return@launch
+                val latest = PosApi.fetchPartyGeofences().orEmpty()
                 if (scope != PosApi.customerCacheScope) return@launch
-                val rows = latest.map { entry ->
-                    CachedPartyEntity(scope, entry.id, entry.code, entry.name, "customer", null, null, null, null,
-                        entry.latitudeE7, entry.longitudeE7, entry.radiusM, entry.captureAccuracyM)
+                val pins = latest.associateBy { it.id }
+                val existing = dao.companyParties(scope).associateBy { it.id }
+                val rows = existing.values.filter { it.partyType != "customer" } + customers.map { customer ->
+                    val old = existing[customer.id]
+                    val pin = pins[customer.id]
+                    CachedPartyEntity(
+                        scope = scope,
+                        id = customer.id,
+                        code = customer.code,
+                        name = customer.name,
+                        partyType = "customer",
+                        gstin = old?.gstin,
+                        phone = old?.phone,
+                        groupId = old?.groupId,
+                        lastTransactionDate = old?.lastTransactionDate,
+                        latitudeE7 = pin?.latitudeE7,
+                        longitudeE7 = pin?.longitudeE7,
+                        radiusM = pin?.radiusM,
+                        captureAccuracyM = pin?.captureAccuracyM,
+                    )
                 }
                 dao.replaceCompanyParties(scope, rows, preserveGeofencePins = false)
                 PartyGeofenceManager.refreshRegistration(this@MainActivity, scope, latest)
@@ -548,13 +567,26 @@ class MainActivity : AppCompatActivity() {
         })
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val search = EditText(this).apply {
+            hint = "Search customers"
+            singleLine = true
+            setPadding(12, 10, 12, 10)
+        }
+        root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8 })
         lateinit var pickerDialog: AlertDialog
         val scroller = ScrollView(this).apply { addView(list) }
         root.addView(scroller, LinearLayout.LayoutParams(-1, 0, 1f))
+        var visibleCandidates: List<Pair<CachedPartyEntity, Int?>> = emptyList()
 
         fun showRows(candidates: List<Pair<CachedPartyEntity, Int?>>) {
+            visibleCandidates = candidates
+            val query = search.text?.toString()?.trim().orEmpty()
+            val filtered = candidates.filter { (party, _) ->
+                query.isEmpty() || party.name.contains(query, ignoreCase = true) ||
+                    party.code.contains(query, ignoreCase = true)
+            }
             list.removeAllViews()
-            candidates.forEach { (party, distance) ->
+            filtered.forEach { (party, distance) ->
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -585,11 +617,12 @@ class MainActivity : AppCompatActivity() {
                 row.setOnLongClickListener { if (PosApi.isSalesUser) calibrateParty(party); true }
                 list.addView(row)
             }
-            if (candidates.isEmpty()) list.addView(TextView(this).apply {
-                text = "No cached parties yet. Connect once to download the customer list."
+            if (filtered.isEmpty()) list.addView(TextView(this).apply {
+                text = if (query.isEmpty()) "No cached parties yet. Connect once to download the customer list." else "No customers match this search."
                 setPadding(8, 18, 8, 18)
             })
         }
+        search.doAfterTextChanged { showRows(visibleCandidates) }
 
         val prioritized = parties.sortedWith(
             compareByDescending<CachedPartyEntity> { it.id in preferredIds }.thenBy { it.name.lowercase() },
@@ -628,11 +661,28 @@ class MainActivity : AppCompatActivity() {
             text = "Download customer list"
             setOnClickListener {
                 lifecycleScope.launch(Dispatchers.IO) {
-                    val latest = PosApi.fetchPartyGeofences() ?: return@launch
+                    val customers = (PosApi.fetchCustomers() as? PosApi.CustomerLookupResult.Loaded)?.customers
+                        ?: return@launch
+                    val latest = PosApi.fetchPartyGeofences().orEmpty()
                     if (scope != PosApi.customerCacheScope) return@launch
-                    val rows = latest.map { entry ->
-                        CachedPartyEntity(scope, entry.id, entry.code, entry.name, "customer", null, null, null, null,
-                            entry.latitudeE7, entry.longitudeE7, entry.radiusM, entry.captureAccuracyM)
+                    val pins = latest.associateBy { it.id }
+                    val rows = dao.companyParties(scope).filter { it.partyType != "customer" } + customers.map { customer ->
+                        val pin = pins[customer.id]
+                        CachedPartyEntity(
+                            scope = scope,
+                            id = customer.id,
+                            code = customer.code,
+                            name = customer.name,
+                            partyType = "customer",
+                            gstin = null,
+                            phone = null,
+                            groupId = null,
+                            lastTransactionDate = null,
+                            latitudeE7 = pin?.latitudeE7,
+                            longitudeE7 = pin?.longitudeE7,
+                            radiusM = pin?.radiusM,
+                            captureAccuracyM = pin?.captureAccuracyM,
+                        )
                     }
                     dao.replaceCompanyParties(scope, rows, preserveGeofencePins = false)
                     withContext(Dispatchers.Main) { showRows(rows.map { it to null }) }

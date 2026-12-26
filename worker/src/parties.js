@@ -82,8 +82,11 @@ export function validateParty(body, { partial = false } = {}) {
 
   if (has('gstin')) {
     const g = String(body.gstin).trim().toUpperCase();
-    if (!GSTIN_RE.test(g)) bad('gstin must be a valid 15-character GSTIN');
-    out.gstin = g;
+    if (!g && partial) out.gstin = null;
+    else {
+      if (!GSTIN_RE.test(g)) bad('gstin must be a valid 15-character GSTIN');
+      out.gstin = g;
+    }
   } else if (!partial) {
     out.gstin = null;
   }

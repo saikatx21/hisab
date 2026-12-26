@@ -41,6 +41,7 @@ const migrations = [
   '0058_cheque_instruments.sql',
   '0059_cheque_expense_income_modes.sql',
   '0060_cheque_loan_modes.sql',
+  '0098_company_scoped_voucher_ref.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -212,6 +213,77 @@ test('payments are idempotent on client_ref and reject a reused ref for a differ
     method: 'POST', body: { ...body, amount_paise: 600000 },
   });
   assert.equal(conflict.status, 409);
+});
+
+test('loan payment references are isolated by company across posting, retry, and statements', async t => {
+  const f = fixture(t);
+  f.env.COMPANY_ID = 'loan-company-a';
+  const loanAResponse = await takeLoan(f);
+  assert.equal(loanAResponse.status, 201);
+  const loanA = f.sqlite.prepare(
+    'SELECT id FROM loan_accounts WHERE company_id = ? AND client_ref = ?'
+  ).get('loan-company-a', 'loan1').id;
+
+  f.env.COMPANY_ID = 'loan-company-b';
+  const loanBResponse = await takeLoan(f);
+  assert.equal(loanBResponse.status, 201);
+  const loanB = f.sqlite.prepare(
+    'SELECT id FROM loan_accounts WHERE company_id = ? AND client_ref = ?'
+  ).get('loan-company-b', 'loan1').id;
+  assert.notEqual(loanA, loanB);
+
+  const amount = emiAmount({ principalPaise: PRINCIPAL, annualRateBps: RATE_BPS, tenureMonths: TENURE });
+  const payment = { amount_paise: amount, mode: 'bank', client_ref: 'shared-loan-payment', txn_date: '2026-02-01' };
+  f.env.COMPANY_ID = 'loan-company-a';
+  const postedA = await f.call(`/loan-accounts/${loanA}/payments`, { method: 'POST', body: payment });
+  const postedABody = await postedA.json();
+  assert.equal(postedA.status, 201, JSON.stringify(postedABody));
+  const retryA = await f.call(`/loan-accounts/${loanA}/payments`, { method: 'POST', body: payment });
+  const retryABody = await retryA.json();
+  assert.equal(retryA.status, 200);
+  assert.equal(retryABody.duplicate, true);
+
+  f.env.COMPANY_ID = 'loan-company-b';
+  const postedB = await f.call(`/loan-accounts/${loanB}/payments`, { method: 'POST', body: payment });
+  const postedBBody = await postedB.json();
+  assert.equal(postedB.status, 201, JSON.stringify(postedBBody));
+  const retryB = await f.call(`/loan-accounts/${loanB}/payments`, { method: 'POST', body: payment });
+  const retryBBody = await retryB.json();
+  assert.equal(retryB.status, 200);
+  assert.equal(retryBBody.duplicate, true);
+
+  f.env.COMPANY_ID = 'loan-company-a';
+  const conflict = await f.call(`/loan-accounts/${loanA}/payments`, {
+    method: 'POST', body: { ...payment, amount_paise: payment.amount_paise + 1 },
+  });
+  assert.equal(conflict.status, 409);
+
+  const rows = f.sqlite.prepare(
+    `SELECT id, company_id, loan_account_id, amount_paise, client_ref FROM loan_transactions
+      WHERE client_ref = ? ORDER BY company_id`
+  ).all(payment.client_ref);
+  assert.deepEqual(rows.map(row => [row.company_id, row.loan_account_id, row.amount_paise]), [
+    ['loan-company-a', loanA, amount], ['loan-company-b', loanB, amount],
+  ]);
+  const vouchers = f.sqlite.prepare(
+    `SELECT company_id, ref FROM vouchers WHERE type = 'loan_payment' AND ref = ? ORDER BY company_id`
+  ).all(payment.client_ref);
+  assert.deepEqual(vouchers.map(row => [row.company_id, row.ref]), [
+    ['loan-company-a', payment.client_ref],
+    ['loan-company-b', payment.client_ref],
+  ]);
+  assert.equal(retryABody.id, rows[0].id);
+  assert.equal(retryBBody.id, rows[1].id);
+  assert.notEqual(retryABody.id, retryBBody.id);
+
+  f.env.COMPANY_ID = 'loan-company-a';
+  const statementA = await (await f.call(`/loan-accounts/${loanA}/payments`)).json();
+  assert.deepEqual(statementA.map(row => row.client_ref), [payment.client_ref]);
+  f.env.COMPANY_ID = 'loan-company-b';
+  const statementB = await (await f.call(`/loan-accounts/${loanB}/payments`)).json();
+  assert.deepEqual(statementB.map(row => row.client_ref), [payment.client_ref]);
+  assert.equal(statementA[0].id, rows[0].id);
+  assert.equal(statementB[0].id, rows[1].id);
 });
 
 test('a payment on an unknown loan account is refused', async t => {

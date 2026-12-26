@@ -1706,11 +1706,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     ) {
         val lines = buildList {
             add(getString(R.string.party_import_preview_counts, preview.newRows, preview.updatedRows, preview.issues.size))
-            preview.rowSummary.take(20).forEach { add(it) }
-            if (preview.rowSummary.size > 20) add(getString(R.string.party_import_preview_more, preview.rowSummary.size - 20))
+            preview.rowSummary.forEach { add(it) }
             if (preview.issues.isNotEmpty()) {
                 add("")
-                add(ImportReportPolicy.summary(preview.issues))
+                add(ImportReportPolicy.summary(preview.issues, maxShown = preview.issues.size))
             }
         }.joinToString("\n")
         val dialog = MaterialAlertDialogBuilder(requireContext())

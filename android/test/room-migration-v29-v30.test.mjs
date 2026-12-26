@@ -12,7 +12,7 @@ test('Room 29 to 30 adds immutable company-scoped supplier split payment rows', 
   const end = source.indexOf('val MIGRATION_30_31', start);
   assert.ok(start >= 0 && end > start, 'Room migration 29→30 must be present');
   const block = source.slice(start, end);
-  assert.match(source, /LocalSupplierAdvanceSettlementEntity::class[\s\S]*version = 31/);
+  assert.match(source, /LocalSupplierAdvanceSettlementEntity::class[\s\S]*version = 32/);
   assert.match(source, /MIGRATION_28_29, MIGRATION_29_30/);
   const statements = [...block.matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
