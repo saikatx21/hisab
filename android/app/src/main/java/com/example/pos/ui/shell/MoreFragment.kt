@@ -4104,11 +4104,16 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val accounts = withContext(Dispatchers.IO) {
                 val db = PosDb.get(appContext)
                 val cached = db.dao().localLedgerAccounts(companyId.orEmpty())
-                val fetched = PosApi.fetchJournalAccounts()
-                    ?.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
-                val loaded = fetched ?: cached
+                val cachedLoaded = cached
                     .filterNot { LocalManualJournalPolicy.isControlAccount(it.accountCode) }
                     .map { PosApi.JournalAccount(it.accountCode, it.name, it.type) }
+                val loaded = if (cachedLoaded.isNotEmpty()) {
+                    cachedLoaded
+                } else {
+                    PosApi.fetchJournalAccounts()
+                        ?.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
+                        ?: emptyList()
+                }
                 if (loaded.isNotEmpty() && !companyId.isNullOrBlank()) {
                     db.dao().mergeLocalLedgerAccounts(
                         companyId,
