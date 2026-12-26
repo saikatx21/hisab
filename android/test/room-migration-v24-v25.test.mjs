@@ -12,8 +12,8 @@ test('Room 24 to 25 creates durable scoped stock adjustment sources with retry a
   const end = source.indexOf('val MIGRATION_25_26', start);
   assert.ok(start >= 0 && end > start, 'Room migration 24→25 must be present');
   const block = source.slice(start, end);
-  assert.match(source, /LocalStockAdjustmentEntity::class[\s\S]*version = 27/);
-  assert.match(source, /MIGRATION_23_24, MIGRATION_24_25/);
+  assert.match(source, /@Database\([\s\S]*?version = 31/);
+  assert.match(source, /MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30/);
   const create = block.match(/db\.execSQL\(\s*"""([\s\S]*?)"""\s*\)/);
   assert.ok(create, 'Room migration must create the stock adjustment source table');
   const statements = [create[1].trim(), ...[...block.slice(create.index + create[0].length)

@@ -13,7 +13,9 @@ import com.example.pos.R
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.databinding.FragmentPageBinding
+import com.example.pos.ledger.LocalLedgerReportPolicy
 import com.example.pos.net.PosApi
+import com.example.pos.stock.LocalStockSummaryPolicy
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
@@ -33,7 +35,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** Read-only company dashboard; all financial amounts come from Worker reports. */
+/** Read-only dashboard from company-scoped Room sources, with server fallback for unsupported sources. */
 class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::inflate) {
 
     private var loading = false
@@ -100,6 +102,91 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 }
                 return@launch
             }
+            val localDashboard = runCatching {
+                withContext(Dispatchers.IO) {
+                    val dao = PosDb.get(appContext).dao()
+                    val throughExclusive = java.time.LocalDate.parse(asOf).plusDays(1).toString()
+                    val currentSales = dao.localSaleDocuments(scope, range.first, throughExclusive)
+                    val currentCredits = dao.localCreditNotes(scope, range.first, throughExclusive)
+                    val previousThroughExclusive = java.time.LocalDate.parse(previousRange.second).plusDays(1).toString()
+                    val previousSales = dao.localSaleDocuments(scope, previousRange.first, previousThroughExclusive)
+                    val previousCredits = dao.localCreditNotes(scope, previousRange.first, previousThroughExclusive)
+                    val monthLines = dao.localLedgerReportLines(scope, range.first, asOf).map {
+                        LocalDashboardPolicy.LedgerLine(
+                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                        )
+                    }
+                    val allLines = dao.localLedgerReportLines(scope, null, asOf).map {
+                        LocalDashboardPolicy.LedgerLine(
+                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                        )
+                    }
+                    LocalLedgerReportPolicy.trialBalance(allLines.map {
+                        LocalLedgerReportPolicy.Line(
+                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                        )
+                    })
+                    val inventoryLedgerValue = allLines.asSequence().filter { it.accountCode == "1200" }
+                        .fold(0L) { total, line ->
+                            Math.addExact(total, Math.subtractExact(line.debitPaise, line.creditPaise))
+                        }
+                    LocalLedgerReportPolicy.trialBalance(monthLines.map {
+                        LocalLedgerReportPolicy.Line(
+                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                        )
+                    })
+                    val stock = LocalStockSummaryPolicy.payload(
+                        scope,
+                        requireNotNull(PosDb.productsForCatalogScope(appContext, scope)) {
+                            "Company catalogue changed during dashboard read"
+                        }.map { item ->
+                            LocalStockSummaryPolicy.Item(
+                                item.id, item.name, item.category, item.pricePaise.toLong(),
+                                item.purchasePricePaise, item.stockMilli, item.kind == "good",
+                            )
+                        },
+                        dao.allLocalFifoLots(scope).map { lot ->
+                            LocalStockSummaryPolicy.Lot(lot.scope, lot.productId, lot.qtyRemainingMilli, lot.costRemainingPaise)
+                        },
+                        inventoryLedgerValuePaise = inventoryLedgerValue,
+                    )
+                    DashboardData(
+                        trend = JSONObject(
+                            LocalDashboardPolicy.salesTrend(
+                                range.first, asOf,
+                                currentSales.map { LocalDashboardPolicy.Document(it.businessDate, it.totalPaise) },
+                                currentCredits.map { LocalDashboardPolicy.Document(it.businessDate, it.totalPaise) },
+                            ),
+                        ),
+                        previousTrend = JSONObject(
+                            LocalDashboardPolicy.salesTrend(
+                                previousRange.first, previousRange.second,
+                                previousSales.map { LocalDashboardPolicy.Document(it.businessDate, it.totalPaise) },
+                                previousCredits.map { LocalDashboardPolicy.Document(it.businessDate, it.totalPaise) },
+                            ),
+                        ),
+                        balance = JSONObject(LocalDashboardPolicy.dashboardBalances(allLines)),
+                        profit = JSONObject(LocalDashboardPolicy.profitLoss(monthLines)),
+                        purchases = null,
+                        expenses = null,
+                        loans = null,
+                        bankRegister = null,
+                        stock = JSONObject(stock),
+                        lowStockCount = null,
+                        pendingSales = null,
+                        rejectedSales = null,
+                        openSaleOrders = null,
+                        openSalesInvoices = null,
+                        localOnly = true,
+                    )
+                }
+            }.getOrNull()
+            if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
+            if (localDashboard != null) {
+                render(localDashboard, range, asOf, System.currentTimeMillis(), fromCache = true)
+                return@launch
+            }
+
             val paths = dashboardPaths(range, previousRange)
             val cached = SuspendFallbackPolicy.capture {
                 withContext(Dispatchers.IO) {
@@ -297,7 +384,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         fromCache: Boolean,
         refreshFailed: Boolean = false,
     ) {
-        if (updatedAtMillis != null) {
+        if (data.localOnly) {
+            b.header.headerSubtitle.text = getString(R.string.report_local_book, IndianDatePolicy.display(asOf))
+        } else if (updatedAtMillis != null) {
             val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(updatedAtMillis))
             b.header.headerSubtitle.text = getString(
                 if (fromCache) R.string.dashboard_saved_snapshot else R.string.dashboard_data_refreshed,
@@ -693,7 +782,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         val unavailable = data.trend == null || data.previousTrend == null || data.balance == null || data.profit == null || data.purchases == null ||
             data.expenses == null || data.loans == null || data.bankRegister == null || data.stock == null || data.lowStockCount == null ||
             data.pendingSales == null || data.rejectedSales == null
-        if (unavailable) {
+        if (unavailable && !data.localOnly) {
             MaterialButton(requireContext()).apply {
                 text = getString(R.string.dashboard_retry)
                 setOnClickListener { loadDashboard() }
@@ -804,6 +893,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         val rejectedSales: Int?,
         val openSaleOrders: JSONObject?,
         val openSalesInvoices: JSONObject?,
+        val localOnly: Boolean = false,
     )
 
     private fun JSONArray.findDate(date: String): JSONObject? =

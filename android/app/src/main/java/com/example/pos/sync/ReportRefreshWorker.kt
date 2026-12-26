@@ -80,7 +80,7 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
                 )
             }.getOrNull()
             if (snapshot != null) {
-                withContext(Dispatchers.IO) { dao.upsertLocalShopSnapshot(snapshot) }
+                withContext(Dispatchers.IO) { dao.replaceLocalShopSnapshot(snapshot) }
             } else {
                 failed = true
             }
@@ -205,7 +205,7 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
                     failed = true
                 } else {
                     withContext(Dispatchers.IO) {
-                        dao.upsertLocalShopSnapshot(enrichedSnapshot)
+                        dao.replaceLocalShopSnapshot(enrichedSnapshot)
                         PosApi.restoreShopSnapshot(scope, enrichedSnapshot)
                     }
                 }

@@ -9,11 +9,11 @@ const source = readFileSync(sourcePath, 'utf8');
 
 test('Room 26 to 27 stores immutable company-scoped receipt allocations linked to receipts and sales', () => {
   const start = source.indexOf('val MIGRATION_26_27');
-  const end = source.indexOf('@Database', start);
+  const end = source.indexOf('val MIGRATION_27_28', start);
   assert.ok(start >= 0 && end > start, 'Room migration 26→27 must be present');
   const block = source.slice(start, end);
-  assert.match(source, /LocalCustomerReceiptAllocationEntity::class[\s\S]*version = 27/);
-  assert.match(source, /MIGRATION_25_26, MIGRATION_26_27/);
+  assert.match(source, /@Database\([\s\S]*?version = 31/);
+  assert.match(source, /MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30/);
   const statements = [...block.matchAll(/db\.execSQL\(\s*"""([\s\S]*?)"""\s*\)|db\.execSQL\(\s*"([^"]+)"\s*\)/g)]
     .map(match => (match[1] ?? match[2]).trim());
   assert.equal(statements.length, 5, 'Migration creates the allocation table, two indexes, and two immutability triggers');

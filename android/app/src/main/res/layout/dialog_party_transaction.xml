@@ -93,6 +93,23 @@
     </com.google.android.material.button.MaterialButtonToggleGroup>
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/party_transaction_split"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:text="@string/party_split_settlement_action"
+        android:textAllCaps="false"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/party_transaction_split_summary"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:visibility="gone"
+        android:textAppearance="@style/TextAppearance.Hisab.Label" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/party_transaction_allocate"
         style="?attr/materialButtonOutlinedStyle"
         android:layout_width="match_parent"

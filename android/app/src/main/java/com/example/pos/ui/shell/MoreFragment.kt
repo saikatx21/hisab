@@ -58,6 +58,7 @@ import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.ledger.LocalOtherIncomeDraft
 import com.example.pos.ledger.LocalExpenseDraft
 import com.example.pos.ledger.LocalCreditNoteLineRequest
+import com.example.pos.ledger.LocalCreditNotePolicy
 import com.example.pos.ledger.LocalCreditNotePostingDraft
 import com.example.pos.ledger.LocalCreditNotePostingRepository
 import com.example.pos.ui.ThemeDialog
@@ -4815,6 +4816,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             form.addView(check)
             Triple(line, check, input)
         }
+        val taxAdjusted = CheckBox(requireContext()).apply {
+            text = "Reduce output GST (requires recipient evidence)"
+        }
+        form.addView(taxAdjusted)
         val error = financeError(form)
         val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle("${getString(R.string.sale_return_title)} · ${displayName(sale.documentNumber)}")
             .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
@@ -4826,19 +4831,264 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     if (milli == null || milli <= 0L || milli > line.remainingMilli) null else LocalCreditNoteLineRequest(line.index, milli)
                 }
                 if (picked.isEmpty() || picked.size != selections.count { it.second.isChecked }) { error.text = getString(R.string.sale_return_select_line); return@setOnClickListener }
+                if (taxAdjusted.isChecked) {
+                    val sellerRegistration = runCatching { org.json.JSONObject(sale.calculationJson).optString("registration") }.getOrNull()
+                    if (sellerRegistration != "regular" || picked.any { line ->
+                        val original = calc.getJSONObject(line.saleLineNumber)
+                        original.optString("kind") != "good" ||
+                            original.optLong("cgst_paise") + original.optLong("sgst_paise") + original.optLong("igst_paise") <= 0L
+                    }) {
+                        error.text = "GST adjustment requires taxable goods lines from a regular-taxpayer invoice."
+                        return@setOnClickListener
+                    }
+                    if (picked.any { line -> priorNotes.any { note ->
+                        !note.taxAdjusted && runCatching {
+                            val prior = org.json.JSONObject(note.calculationJson).getJSONArray("lines")
+                            (0 until prior.length()).any { prior.getJSONObject(it).getInt("sale_line_number") == line.saleLineNumber }
+                        }.getOrDefault(true)
+                    } }) {
+                        error.text = "A prior commercial-only return of this line prevents offline GST adjustment."
+                        return@setOnClickListener
+                    }
+                }
                 dialog.dismiss()
                 MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_refund_mode)
-                    .setItems(arrayOf(getString(R.string.purchase_mode_cash), getString(R.string.sale_return_party_credit))) { _, modeIndex ->
-                        val mode = if (modeIndex == 0) "cash" else "credit"
-                        MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
-                            .setMessage(getString(R.string.sale_return_confirm, sale.documentNumber)).setNegativeButton(R.string.close, null)
-                            .setPositiveButton(R.string.order_save) { _, _ ->
-                                postLocalCreditNote(companyId, userId, sessionId, sale, picked, mode)
-                            }.show()
+                    .setItems(arrayOf(
+                        getString(R.string.purchase_mode_cash),
+                        getString(R.string.purchase_mode_bank),
+                        getString(R.string.purchase_mode_card),
+                        getString(R.string.purchase_mode_upi),
+                        getString(R.string.pos_cheque_dialog_title),
+                        getString(R.string.sale_return_party_credit),
+                    )) { _, modeIndex ->
+                        val mode = when (modeIndex) {
+                            0 -> "cash"
+                            1 -> "bank"
+                            2 -> "card"
+                            3 -> "upi"
+                            4 -> "cheque"
+                            else -> "credit"
+                        }
+                        if (mode == "cheque") showLocalCreditNoteCheque(
+                            companyId, userId, sessionId, sale, picked, taxAdjusted.isChecked,
+                        ) else if (taxAdjusted.isChecked) showLocalCreditNoteTaxEvidence(
+                            companyId, userId, sessionId, sale, picked, mode,
+                        ) else confirmLocalCreditNote(companyId, userId, sessionId, sale, picked, mode)
                     }.setNegativeButton(R.string.close, null).show()
             }
         }
         dialog.show()
+    }
+
+    private fun showLocalCreditNoteTaxEvidence(
+        companyId: String,
+        userId: Int,
+        sessionId: String?,
+        sale: com.example.pos.data.LocalSaleDocumentEntity,
+        lines: List<LocalCreditNoteLineRequest>,
+        mode: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+    ) {
+        val source = runCatching { org.json.JSONObject(sale.sourceJson) }.getOrNull()
+        val recipientKnown = source?.optBoolean("recipient_known", false) == true
+        val recipientGstin = source?.optString("recipient_gstin")?.takeIf { it.isNotBlank() && it != "null" }
+            ?.uppercase()
+        val recipient = when {
+            !recipientKnown -> null
+            recipientGstin == null -> LocalCreditNotePolicy.RecipientType.UNREGISTERED
+            recipientGstin.matches(Regex("[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]")) ->
+                LocalCreditNotePolicy.RecipientType.REGISTERED
+            else -> null
+        }
+        if (recipient == null) {
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.sale_return_title)
+                .setMessage("The original sale has no trustworthy recipient registration snapshot. Record a commercial-only return or refresh the sale history.")
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val deadline = withContext(Dispatchers.IO) {
+                val settings = org.json.JSONObject(PosDb.get(appContext).dao()
+                    .localShopSnapshot(companyId)?.settingsJson ?: "{}")
+                val cutoff = settings.optString("credit_note_cutoff_mmdd")
+                    .takeIf { it.matches(Regex("[0-9]{2}-[0-9]{2}")) }
+                val fyStart = settings.optString("financial_year_start", "04-01")
+                    .takeIf { it.matches(Regex("[0-9]{2}-[0-9]{2}")) }
+                val saleDate = java.time.LocalDate.parse(sale.businessDate)
+                val statutory = if (cutoff != null && fyStart != null) {
+                    val fyEnd = saleDate.year + if (saleDate.toString().substring(5) >= fyStart) 1 else 0
+                    runCatching { java.time.LocalDate.parse("$fyEnd-$cutoff") }.getOrNull()
+                } else null
+                val filed = settings.optString("gstr9_filed_${LocalInvoiceNumberPolicy.financialYear(saleDate, fyStart ?: "04-01")}")
+                    .takeIf(String::isNotBlank)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+                statutory to filed
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            val configuredDeadline = listOfNotNull(deadline.first, deadline.second).minOrNull()
+            if (configuredDeadline == null || deadline.second == null) {
+                MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
+                    .setMessage("A trusted annual-return filing record is unavailable offline; GST adjustment is held.")
+                    .setPositiveButton(R.string.close, null).show()
+            } else {
+                showLocalCreditNoteEvidenceChoice(
+                    companyId, userId, sessionId, sale, lines, mode, cheque, recipient,
+                    recipientGstin, configuredDeadline,
+                )
+            }
+        }
+    }
+
+    private fun showLocalCreditNoteEvidenceChoice(
+        companyId: String,
+        userId: Int,
+        sessionId: String?,
+        sale: com.example.pos.data.LocalSaleDocumentEntity,
+        lines: List<LocalCreditNoteLineRequest>,
+        mode: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails?,
+        recipient: LocalCreditNotePolicy.RecipientType,
+        recipientGstin: String?,
+        configuredDeadline: java.time.LocalDate,
+    ) {
+        val choices = if (recipient == LocalCreditNotePolicy.RecipientType.REGISTERED) {
+            listOf("Recipient reversed ITC", "Recipient did not avail ITC", "IMS pending / unknown (commercial only)")
+        } else listOf("Tax incidence was not passed on", "Evidence unavailable (commercial only)")
+        MaterialAlertDialogBuilder(requireContext()).setTitle("Recipient tax evidence")
+            .setItems(choices.toTypedArray()) { _, selected ->
+                val evidence = when {
+                    recipient == LocalCreditNotePolicy.RecipientType.REGISTERED && selected == 0 -> LocalCreditNotePolicy.TaxEvidence.ITC_REVERSED
+                    recipient == LocalCreditNotePolicy.RecipientType.REGISTERED && selected == 1 -> LocalCreditNotePolicy.TaxEvidence.ITC_NOT_AVAILED
+                    recipient == LocalCreditNotePolicy.RecipientType.UNREGISTERED && selected == 0 -> LocalCreditNotePolicy.TaxEvidence.INCIDENCE_NOT_PASSED
+                    recipient == LocalCreditNotePolicy.RecipientType.REGISTERED -> LocalCreditNotePolicy.TaxEvidence.IMS_PENDING
+                    else -> LocalCreditNotePolicy.TaxEvidence.UNKNOWN
+                }
+                if (evidence == LocalCreditNotePolicy.TaxEvidence.IMS_PENDING || evidence == LocalCreditNotePolicy.TaxEvidence.UNKNOWN) {
+                    val pending = LocalCreditNotePolicy.TaxDecisionInput(
+                        LocalCreditNotePolicy.TaxReason.GOODS_RETURN,
+                        java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")),
+                        localCreditNoteStatutoryDeadline(sale), recipient, evidence, "",
+                    )
+                    confirmLocalCreditNote(companyId, userId, sessionId, sale, lines, mode, cheque, pending)
+                    return@setItems
+                }
+                val form = financeForm()
+                form.addView(TextView(requireContext()).apply {
+                    text = if (recipient == LocalCreditNotePolicy.RecipientType.REGISTERED) {
+                        "Enter the recipient's written confirmation, accepted IMS record, or GSTR-2B/3B evidence reference."
+                    } else "Enter the refund voucher or refund proof reference; confirm the tax was not recovered elsewhere."
+                })
+                val reference = financeInput(form, "Evidence reference", InputType.TYPE_CLASS_TEXT)
+                val incidenceDeclaration = if (recipient == LocalCreditNotePolicy.RecipientType.UNREGISTERED) {
+                    CheckBox(requireContext()).apply {
+                        text = "I confirm tax incidence was not passed on and tax was not recovered from another person."
+                        form.addView(this)
+                    }
+                } else null
+                val error = financeError(form)
+                MaterialAlertDialogBuilder(requireContext()).setTitle("Recipient tax evidence")
+                    .setView(form).setNegativeButton(R.string.close, null).setPositiveButton(R.string.order_save, null)
+                    .create().also { dialog ->
+                        dialog.setOnShowListener {
+                            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                                val ref = reference.text?.toString()?.trim().orEmpty()
+                                if (ref.isBlank() || ref.length > 200 || ref.any { it.isISOControl() }) {
+                                    error.text = "Enter a valid evidence reference."
+                                    return@setOnClickListener
+                                }
+                                if (incidenceDeclaration != null && !incidenceDeclaration.isChecked) {
+                                    error.text = "Confirm the tax incidence was not passed on."
+                                    return@setOnClickListener
+                                }
+                                val noteDate = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+                                val decision = LocalCreditNotePolicy.TaxDecisionInput(
+                                    LocalCreditNotePolicy.TaxReason.GOODS_RETURN, noteDate,
+                                    configuredDeadline, recipient, evidence, ref,
+                                    annualReturnNotFiled = false,
+                                )
+                                dialog.dismiss()
+                                confirmLocalCreditNote(companyId, userId, sessionId, sale, lines, mode, cheque, decision, recipientGstin)
+                            }
+                        }
+                        dialog.show()
+                    }
+            }.setNegativeButton(R.string.close, null).show()
+    }
+
+    private fun showLocalCreditNoteCheque(
+        companyId: String,
+        userId: Int,
+        sessionId: String?,
+        sale: com.example.pos.data.LocalSaleDocumentEntity,
+        lines: List<LocalCreditNoteLineRequest>,
+        taxAdjusted: Boolean = false,
+    ) {
+        val form = financeForm()
+        val number = financeInput(form, getString(R.string.pos_cheque_number), InputType.TYPE_CLASS_NUMBER).apply {
+            filters = arrayOf(InputFilter.LengthFilter(20))
+        }
+        val date = financeInput(form, getString(R.string.pos_cheque_date), InputType.TYPE_CLASS_TEXT)
+            .apply { setText(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()) }
+        val bank = financeInput(form, getString(R.string.pos_cheque_bank), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+        val error = financeError(form)
+        MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
+            .setView(form).setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.order_save, null).create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val cheque = com.example.pos.party.PartyTransactionPolicy.chequeDetails(
+                            number.text?.toString().orEmpty(), date.text?.toString().orEmpty(), bank.text?.toString().orEmpty(),
+                        )
+                        if (cheque == null) {
+                            when {
+                                !number.text?.toString().orEmpty().matches(Regex("^[0-9]{1,20}$")) -> {
+                                    number.error = getString(R.string.pos_cheque_error_number)
+                                }
+                                runCatching { java.time.LocalDate.parse(date.text?.toString().orEmpty().trim()) }.isFailure -> {
+                                    date.error = getString(R.string.pos_cheque_error_date)
+                                }
+                                else -> bank.error = getString(R.string.pos_cheque_error_bank)
+                            }
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        if (taxAdjusted) showLocalCreditNoteTaxEvidence(companyId, userId, sessionId, sale, lines, "cheque", cheque)
+                        else confirmLocalCreditNote(companyId, userId, sessionId, sale, lines, "cheque", cheque)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private data class LocalCreditNoteAttempt(
+        val clientRef: String,
+        val businessDate: String,
+        val postedAtMillis: Long,
+    )
+
+    private fun confirmLocalCreditNote(
+        companyId: String,
+        userId: Int,
+        sessionId: String?,
+        sale: com.example.pos.data.LocalSaleDocumentEntity,
+        lines: List<LocalCreditNoteLineRequest>,
+        mode: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails? = null,
+        taxDecision: LocalCreditNotePolicy.TaxDecisionInput? = null,
+        recipientGstin: String? = null,
+    ) {
+        MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
+            .setMessage(getString(R.string.sale_return_confirm, sale.documentNumber)).setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.order_save) { _, _ ->
+                val attempt = LocalCreditNoteAttempt(
+                    localCreditNoteAttemptRef(sale, lines, mode, cheque, taxDecision, recipientGstin),
+                    java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString(),
+                    System.currentTimeMillis(),
+                )
+                postLocalCreditNote(companyId, userId, sessionId, sale, lines, mode, cheque, taxDecision, recipientGstin, attempt)
+            }.show()
     }
 
     private fun postLocalCreditNote(
@@ -4848,6 +5098,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         sale: com.example.pos.data.LocalSaleDocumentEntity,
         lines: List<LocalCreditNoteLineRequest>,
         mode: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails?,
+        taxDecision: LocalCreditNotePolicy.TaxDecisionInput?,
+        recipientGstin: String?,
+        attempt: LocalCreditNoteAttempt,
     ) {
         val context = requireContext().applicationContext
         val counterUnavailable = getString(R.string.sale_return_counter_unavailable)
@@ -4864,29 +5118,58 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         ?: throw IllegalStateException(counterUnavailable)
                     val series = settings.optString("credit_note_series").takeIf(String::isNotBlank)
                         ?: throw IllegalStateException(counterUnavailable)
-                    val date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+                    val date = java.time.LocalDate.parse(attempt.businessDate)
                     val fy = LocalInvoiceNumberPolicy.financialYear(date, start)
                     val counter = db.dao().localVoucherCounters(companyId).singleOrNull { it.financialYear == fy && it.series == series }
                         ?: throw IllegalStateException(counterUnavailable)
                     LocalCreditNotePostingRepository(db).post(LocalCreditNotePostingDraft(
-                        scope = companyId, clientRef = java.util.UUID.randomUUID().toString(), originalSaleClientRef = sale.clientRef,
+                        scope = companyId, clientRef = attempt.clientRef, originalSaleClientRef = sale.clientRef,
                         businessDate = date.toString(), financialYear = fy, series = counter.series,
-                        postedAtMillis = System.currentTimeMillis(), actorUserId = userId, refundMode = mode,
-                        narration = "Sale return ${sale.documentNumber}", lines = lines, financialYearStart = start,
+                        postedAtMillis = attempt.postedAtMillis, actorUserId = userId, refundMode = mode,
+                        narration = "Sale return ${sale.documentNumber}", lines = lines, financialYearStart = start, cheque = cheque,
+                        taxAdjusted = taxDecision?.let(LocalCreditNotePolicy::allowsTaxAdjustment) == true,
+                        taxDecision = taxDecision, recipientGstin = recipientGstin,
                     ))
                 }
             }
             if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
             result.fold(
                 { posted -> MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_title)
-                    .setMessage(getString(R.string.sale_return_local_recorded, posted.documentNumber))
+                    .setMessage(getString(R.string.sale_return_local_recorded, posted.documentNumber) +
+                        if (taxDecision?.let(LocalCreditNotePolicy::allowsTaxAdjustment) == true) {
+                            "\nOutput GST adjusted using recorded recipient evidence."
+                        } else "\nCommercial-only; output GST unchanged.")
                     .setPositiveButton(R.string.close, null)
                     .setNeutralButton(R.string.sale_return_local_history) { _, _ -> showLocalCreditNoteHistory(companyId) }
                     .show() },
                 { error -> MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_failed)
-                    .setMessage(error.message ?: getString(R.string.sale_return_failed)).setPositiveButton(R.string.close, null).show() },
+                    .setMessage((error.message ?: getString(R.string.sale_return_failed)) +
+                        "\n" + getString(R.string.sale_return_retry_same_reference))
+                    .setNegativeButton(R.string.close, null)
+                    .setNeutralButton(R.string.company_users_retry) { _, _ ->
+                        postLocalCreditNote(companyId, userId, sessionId, sale, lines, mode, cheque, taxDecision, recipientGstin, attempt)
+                    }.show() },
             )
         }
+    }
+
+    private fun localCreditNoteAttemptRef(
+        sale: com.example.pos.data.LocalSaleDocumentEntity,
+        lines: List<LocalCreditNoteLineRequest>,
+        mode: String,
+        cheque: com.example.pos.party.PartyTransactionPolicy.ChequeDetails?,
+        taxDecision: LocalCreditNotePolicy.TaxDecisionInput?,
+        recipientGstin: String?,
+    ): String {
+        val fingerprint = buildString {
+            append(sale.clientRef).append('|').append(mode).append('|').append(recipientGstin.orEmpty())
+            append('|').append(taxDecision?.toString().orEmpty())
+            append('|').append(cheque?.toString().orEmpty())
+            lines.sortedBy(LocalCreditNoteLineRequest::saleLineNumber).forEach {
+                append('|').append(it.saleLineNumber).append(':').append(it.quantityMilli)
+            }
+        }
+        return java.util.UUID.nameUUIDFromBytes(fingerprint.toByteArray(Charsets.UTF_8)).toString()
     }
 
     private fun showLocalCreditNoteHistory(companyId: String) {
@@ -4898,13 +5181,21 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .setMessage(R.string.sale_return_local_history_empty).setPositiveButton(R.string.close, null).show()
                 return@launch
             }
-            val labels = notes.asReversed().map { "${it.documentNumber} · ${it.businessDate} · ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)}" }
+            val labels = notes.asReversed().map {
+                "${it.documentNumber} · ${it.businessDate} · ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)} · ${if (it.taxAdjusted) "GST adjusted" else "Commercial only"}"
+            }
             MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_local_history)
                 .setItems(labels.toTypedArray(), null).setPositiveButton(R.string.close, null).show()
         }
     }
 
     private fun formatMilli(value: Long): String = java.math.BigDecimal.valueOf(value, 3).stripTrailingZeros().toPlainString()
+
+    private fun localCreditNoteStatutoryDeadline(sale: com.example.pos.data.LocalSaleDocumentEntity): java.time.LocalDate {
+        val saleDate = java.time.LocalDate.parse(sale.businessDate)
+        val deadlineYear = if (saleDate.monthValue >= 4) saleDate.year + 1 else saleDate.year
+        return java.time.LocalDate.of(deadlineYear, 11, 30)
+    }
 
     private fun openSaleReturnLines(saleRef: String, companyId: String?, sessionId: String?) {
         viewLifecycleOwner.lifecycleScope.launch {
@@ -7608,6 +7899,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         onSaved: (PosApi.Shop) -> Unit,
     ) {
         if (!PosApi.signedIn || !PosApi.isAdmin || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return
+        val context = requireContext()
         status.visibility = View.VISIBLE
         status.text = "Saving company settings…"
         viewLifecycleOwner.lifecycleScope.launch {
@@ -7629,6 +7921,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             when (result) {
                 is PosApi.WriteResult.Ok -> {
+                    withContext(Dispatchers.IO) {
+                        val db = PosDb.get(context)
+                        companyId?.let { scope ->
+                            db.withTransaction { db.dao().clearReportSnapshots(scope) }
+                        }
+                    }
                     val updated = previous?.copy(
                         priceMode = priceMode ?: previous.priceMode,
                         roundOff = roundOffEnabled ?: previous.roundOff,

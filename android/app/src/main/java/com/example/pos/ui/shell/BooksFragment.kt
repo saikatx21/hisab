@@ -11,7 +11,12 @@ import androidx.lifecycle.lifecycleScope
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.example.pos.R
 import com.example.pos.data.ReportSnapshotStore
+import com.example.pos.ledger.LocalGstTransactionRegisterPolicy
+import com.example.pos.ledger.LocalLedgerReportPolicy
+import com.example.pos.ledger.LocalLedgerRegisterPolicy
+import com.example.pos.ledger.LocalSalesRegisterPolicy
 import com.example.pos.net.PosApi
+import com.example.pos.stock.LocalStockSummaryPolicy
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
@@ -31,7 +36,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** Server-backed books and reports. No report is calculated or cached locally. */
+/** Books and reports, with selected reports calculated from the local ledger. */
 class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBinding>(com.example.pos.databinding.FragmentPageBinding::inflate) {
     private var reportQuery = ""
     private var companyProfile: PosApi.CompanyProfile? = null
@@ -546,7 +551,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
 
     /**
      * One native report screen: period chips, metric cards, tabular sections,
-     * status chips, and CSV/PDF sharing. Reports are read-only server reads.
+     * status chips, and CSV/PDF sharing. Local ledger books bypass the server.
      */
     private fun showReport(kind: BookReportKind, partyId: Int? = null) {
         val context = requireContext()
@@ -619,14 +624,26 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             }, 2.coerceAtMost(content.childCount))
         }
 
-        fun renderReport(report: BookReportPresentation, cachedAt: Long, savedSnapshot: Boolean) {
+        fun renderReport(
+            report: BookReportPresentation,
+            cachedAt: Long,
+            savedSnapshot: Boolean,
+            localBook: Boolean = false,
+        ) {
             latest = report
             reportLoadedAt = cachedAt
             reportSavedSnapshot = savedSnapshot
             content.removeAllViews()
             val time = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(cachedAt))
             content.addView(android.widget.TextView(context).apply {
-                text = context.getString(if (savedSnapshot) R.string.report_saved_snapshot else R.string.report_updated_from_server, time)
+                text = context.getString(
+                    when {
+                        localBook -> R.string.report_local_book
+                        savedSnapshot -> R.string.report_saved_snapshot
+                        else -> R.string.report_updated_from_server
+                    },
+                    time,
+                )
                 textSize = 12f
                 setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.color_text_secondary))
                 setPadding(0, 0, 0, 8)
@@ -689,6 +706,291 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
             )
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
+                    if (kind == BookReportKind.GST_TRANSACTIONS) {
+                        val scope = PosApi.customerCacheScope
+                        activeScope = scope
+                        if (scope == null || !PosApi.signedIn || !PosApi.isAdmin) {
+                            showLoadError()
+                            return@launch
+                        }
+                        val range = (period as? ReportPeriod.Range) ?: ReportPeriod.thisMonth()
+                        val throughExclusive = java.time.LocalDate.parse(range.to).plusDays(1).toString()
+                        val payload = withContext(Dispatchers.IO) {
+                            val dao = com.example.pos.data.PosDb.get(context).dao()
+                            LocalGstTransactionRegisterPolicy.payload(
+                                scope = scope,
+                                fromDate = range.from,
+                                throughDate = range.to,
+                                sales = dao.localSaleDocuments(scope, range.from, throughExclusive),
+                                creditNotes = dao.localCreditNotes(scope, range.from, throughExclusive),
+                            )
+                        }
+                        if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                            scope != PosApi.customerCacheScope
+                        ) {
+                            dismissReport?.invoke()
+                            return@launch
+                        }
+                        val report = BookReportPresentation.fromResponse(kind, payload)
+                        if (report == null) showLoadError()
+                        else renderReport(report, System.currentTimeMillis(), savedSnapshot = true, localBook = true)
+                        return@launch
+                    }
+                    if (kind == BookReportKind.SALES_REGISTER) {
+                        val scope = PosApi.customerCacheScope
+                        activeScope = scope
+                        if (scope == null || !PosApi.signedIn || !PosApi.isAdmin) {
+                            showLoadError()
+                            return@launch
+                        }
+                        val range = (period as? ReportPeriod.Range) ?: ReportPeriod.thisMonth()
+                        val throughExclusive = java.time.LocalDate.parse(range.to).plusDays(1).toString()
+                        val payload = runCatching {
+                            withContext(Dispatchers.IO) {
+                                val dao = com.example.pos.data.PosDb.get(context).dao()
+                                LocalSalesRegisterPolicy.payload(
+                                    scope,
+                                    range.from,
+                                    range.to,
+                                    dao.localSaleDocuments(scope, range.from, throughExclusive),
+                                    dao.localCreditNotes(scope, range.from, throughExclusive),
+                                )
+                            }
+                        }.getOrNull()
+                        if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                            scope != PosApi.customerCacheScope
+                        ) {
+                            dismissReport?.invoke()
+                            return@launch
+                        }
+                        val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
+                        if (report == null) showLoadError()
+                        else renderReport(report, System.currentTimeMillis(), savedSnapshot = true, localBook = true)
+                        return@launch
+                    }
+                    if (kind == BookReportKind.DAY_BOOK || kind == BookReportKind.ALL_TRANSACTIONS ||
+                        kind == BookReportKind.CASH_BOOK || kind == BookReportKind.BANK_REGISTER ||
+                        kind == BookReportKind.EXPENSE_SUMMARY || kind == BookReportKind.EXPENSE_TRANSACTIONS ||
+                        kind == BookReportKind.EXPENSE_ITEMS || kind == BookReportKind.OTHER_INCOME_TRANSACTIONS ||
+                        kind == BookReportKind.OTHER_INCOME_ITEMS || kind == BookReportKind.OTHER_INCOME_CATEGORIES
+                    ) {
+                        val scope = PosApi.customerCacheScope
+                        activeScope = scope
+                        if (scope == null || !PosApi.signedIn || !PosApi.isAdmin) {
+                            showLoadError()
+                            return@launch
+                        }
+                        val range = (period as? ReportPeriod.Range) ?: ReportPeriod.thisMonth()
+                        val payload = runCatching {
+                            withContext(Dispatchers.IO) {
+                                val dao = com.example.pos.data.PosDb.get(context).dao()
+                                when (kind) {
+                                    BookReportKind.CASH_BOOK -> LocalLedgerRegisterPolicy.cashBook(
+                                        range.from, range.to, dao.localLedgerVoucherReportLines(scope, null, range.to),
+                                    )
+                                    BookReportKind.BANK_REGISTER -> LocalLedgerRegisterPolicy.bankRegister(
+                                        range.from, range.to, dao.localLedgerVoucherReportLines(scope, range.from, range.to),
+                                    )
+                                    BookReportKind.EXPENSE_SUMMARY -> LocalLedgerRegisterPolicy.expenseSummary(
+                                        range.from, range.to, dao.localLedgerVoucherReportLines(scope, range.from, range.to),
+                                    )
+                                    BookReportKind.EXPENSE_TRANSACTIONS -> LocalLedgerRegisterPolicy.expenseTransactions(
+                                        range.from, range.to, dao.localLedgerVoucherReportLines(scope, range.from, range.to),
+                                    )
+                                    BookReportKind.OTHER_INCOME_TRANSACTIONS -> LocalLedgerRegisterPolicy.otherIncomeTransactions(
+                                        range.from, range.to, dao.localLedgerVoucherReportLines(scope, range.from, range.to),
+                                    )
+                                    BookReportKind.EXPENSE_ITEMS -> LocalLedgerRegisterPolicy.itemCategoryReport(
+                                        scope, range.from, range.to,
+                                        dao.localExpenseSourcesForReport(scope, range.from, range.to).map {
+                                            LocalLedgerRegisterPolicy.Source(scope, it.date, it.amountPaise, it.itemId, it.itemName, null)
+                                        },
+                                        byCategory = false,
+                                    )
+                                    BookReportKind.OTHER_INCOME_ITEMS, BookReportKind.OTHER_INCOME_CATEGORIES -> {
+                                        val byCategory = kind == BookReportKind.OTHER_INCOME_CATEGORIES
+                                        LocalLedgerRegisterPolicy.itemCategoryReport(
+                                            scope, range.from, range.to,
+                                            dao.localOtherIncomeSourcesForReport(scope, range.from, range.to).map {
+                                                LocalLedgerRegisterPolicy.Source(scope, it.date, it.amountPaise, it.itemId, it.itemName, it.categoryName)
+                                            },
+                                            byCategory = byCategory,
+                                            income = true,
+                                        )
+                                    }
+                                    else -> LocalLedgerRegisterPolicy.dayBook(
+                                        range.from, range.to, dao.localLedgerVoucherReportLines(scope, range.from, range.to),
+                                    )
+                                }
+                            }
+                        }.getOrNull()
+                        if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                            scope != PosApi.customerCacheScope
+                        ) {
+                            dismissReport?.invoke()
+                            return@launch
+                        }
+                        val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
+                        if (report == null) showLoadError()
+                        else renderReport(report, System.currentTimeMillis(), savedSnapshot = true, localBook = true)
+                        return@launch
+                    }
+                    if (kind == BookReportKind.TRIAL_BALANCE) {
+                        val scope = PosApi.customerCacheScope
+                        activeScope = scope
+                        if (scope == null || !PosApi.signedIn || !PosApi.isAdmin) {
+                            showLoadError()
+                            return@launch
+                        }
+                        val range = (period as? ReportPeriod.Range) ?: ReportPeriod.thisMonth()
+                        val result = withContext(Dispatchers.IO) {
+                            val dao = com.example.pos.data.PosDb.get(context).dao()
+                            LocalLedgerReportPolicy.trialBalance(
+                                dao.localLedgerReportLines(scope, null, range.to).map {
+                                    LocalLedgerReportPolicy.Line(
+                                        accountCode = it.accountCode,
+                                        accountName = it.accountName,
+                                        accountType = it.accountType,
+                                        debitPaise = it.debitPaise,
+                                        creditPaise = it.creditPaise,
+                                    )
+                                },
+                            )
+                        }
+                        if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                            scope != PosApi.customerCacheScope
+                        ) {
+                            dismissReport?.invoke()
+                            return@launch
+                        }
+                        val report = BookReportPresentation.fromResponse(
+                            kind,
+                            LocalLedgerReportPolicy.presentationPayload(result),
+                        )
+                        if (report == null) showLoadError()
+                        else renderReport(report, System.currentTimeMillis(), savedSnapshot = true, localBook = true)
+                        return@launch
+                    }
+                    if (kind == BookReportKind.PROFIT_LOSS || kind == BookReportKind.BALANCE_SHEET) {
+                        val scope = PosApi.customerCacheScope
+                        activeScope = scope
+                        if (scope == null || !PosApi.signedIn || !PosApi.isAdmin) {
+                            showLoadError()
+                            return@launch
+                        }
+                        val range = (period as? ReportPeriod.Range) ?: ReportPeriod.thisMonth()
+                        val payload = runCatching {
+                            withContext(Dispatchers.IO) {
+                                val dao = com.example.pos.data.PosDb.get(context).dao()
+                                if (kind == BookReportKind.PROFIT_LOSS) {
+                                    val lines = dao.localLedgerReportLines(scope, range.from, range.to).map {
+                                        LocalDashboardPolicy.LedgerLine(
+                                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                                        )
+                                    }
+                                    LocalLedgerReportPolicy.trialBalance(lines.map {
+                                        LocalLedgerReportPolicy.Line(
+                                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                                        )
+                                    })
+                                    LocalDashboardPolicy.profitLoss(lines) + mapOf(
+                                        "period" to mapOf("from" to range.from, "to" to range.to),
+                                    )
+                                } else {
+                                    val asOf = (period as? ReportPeriod.AsOf)?.date ?: range.to
+                                    val lines = dao.localLedgerReportLines(scope, null, asOf).map {
+                                        LocalDashboardPolicy.LedgerLine(
+                                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                                        )
+                                    }
+                                    val settingsJson = dao.localShopSnapshot(scope)?.settingsJson.orEmpty()
+                                    val fyStart = runCatching {
+                                        JSONObject(settingsJson).optString("financial_year_start", "04-01")
+                                    }.getOrDefault("04-01")
+                                    val earningsFrom = LocalDashboardPolicy.financialYearStart(asOf, fyStart)
+                                    val earningsLines = dao.localLedgerReportLines(scope, earningsFrom, asOf).map {
+                                        LocalDashboardPolicy.LedgerLine(
+                                            it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                                        )
+                                    }
+                                    LocalDashboardPolicy.balanceSheet(asOf, lines, earningsLines)
+                                }
+                            }
+                        }.getOrNull()
+                        if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                            scope != PosApi.customerCacheScope
+                        ) {
+                            dismissReport?.invoke()
+                            return@launch
+                        }
+                        val report = payload?.let { BookReportPresentation.fromResponse(kind, it) }
+                        if (report == null) showLoadError()
+                        else renderReport(report, System.currentTimeMillis(), savedSnapshot = true, localBook = true)
+                        return@launch
+                    }
+                    if (kind == BookReportKind.STOCK_SUMMARY || kind == BookReportKind.STOCK_CATEGORY_SUMMARY) {
+                        val scope = PosApi.customerCacheScope
+                        activeScope = scope
+                        if (scope == null || !PosApi.signedIn || !PosApi.isAdmin) {
+                            showLoadError()
+                            return@launch
+                        }
+                        val localPayload = runCatching {
+                            withContext(Dispatchers.IO) {
+                                val dao = com.example.pos.data.PosDb.get(context).dao()
+                                val items = requireNotNull(
+                                    com.example.pos.data.PosDb.productsForCatalogScope(context, scope),
+                                ) { "Company catalogue changed during report read" }.map { item ->
+                                    LocalStockSummaryPolicy.Item(
+                                        id = item.id,
+                                        name = item.name,
+                                        category = item.category,
+                                        pricePaise = item.pricePaise.toLong(),
+                                        purchasePricePaise = item.purchasePricePaise,
+                                        stockMilli = item.stockMilli,
+                                        isGood = item.kind == "good",
+                                    )
+                                }
+                                val lots = dao.allLocalFifoLots(scope).map { lot ->
+                                    LocalStockSummaryPolicy.Lot(
+                                        scope = lot.scope,
+                                        productId = lot.productId,
+                                        quantityMilli = lot.qtyRemainingMilli,
+                                        costPaise = lot.costRemainingPaise,
+                                    )
+                                }
+                                val allLedgerLines = dao.localLedgerReportLines(scope, null, ReportPeriod.today().to).map {
+                                    LocalLedgerReportPolicy.Line(
+                                        it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
+                                    )
+                                }
+                                LocalLedgerReportPolicy.trialBalance(allLedgerLines)
+                                val inventoryLedgerValue = allLedgerLines.asSequence()
+                                    .filter { it.accountCode == "1200" }
+                                    .fold(0L) { total, line ->
+                                        Math.addExact(total, Math.subtractExact(line.debitPaise, line.creditPaise))
+                                    }
+                                LocalStockSummaryPolicy.payload(
+                                    scope = scope,
+                                    items = items,
+                                    lots = lots,
+                                    categories = kind == BookReportKind.STOCK_CATEGORY_SUMMARY,
+                                    onlyItemsWithStock = onlyItemsWithStock && kind == BookReportKind.STOCK_SUMMARY,
+                                    inventoryLedgerValuePaise = inventoryLedgerValue,
+                                )
+                            }
+                        }.getOrNull()
+                        if (!isAdded || request != reportGeneration || !PosApi.signedIn || !PosApi.isAdmin ||
+                            scope != PosApi.customerCacheScope
+                        ) {
+                            dismissReport?.invoke()
+                            return@launch
+                        }
+                        val report = localPayload?.let { BookReportPresentation.fromResponse(kind, it) }
+                        if (report == null) showLoadError()
+                        else renderReport(report, System.currentTimeMillis(), savedSnapshot = true, localBook = true)
+                        return@launch
+                    }
                     val key = kind.path(
                         period,
                         preflight = kind == BookReportKind.GSTR1,

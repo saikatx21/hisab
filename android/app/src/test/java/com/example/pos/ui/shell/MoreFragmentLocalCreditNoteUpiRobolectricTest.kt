@@ -104,7 +104,7 @@ class MoreFragmentLocalCreditNoteUpiRobolectricTest {
         dao.upsertLocalShopSnapshot(
             LocalShopSnapshotEntity(
                 scope, scope,
-                """{"company_id":"$scope","financial_year_start":"04-01","credit_note_series":"CN","credit_note_cutoff_mmdd":"11-30"}""",
+                """{"company_id":"$scope","financial_year_start":"04-01","credit_note_series":"CN","credit_note_cutoff_mmdd":"11-30","gstr9_filed_26-27":"2027-05-01"}""",
                 System.currentTimeMillis(),
             ),
         )
@@ -156,16 +156,12 @@ class MoreFragmentLocalCreditNoteUpiRobolectricTest {
             val refundDialog = requireNotNull(ShadowDialog.getLatestDialog())
             assertTrue(dialogText(refundDialog).contains("UPI"))
             clickListItem(3)
-            waitForDialog("Recipient registration")
-            clickListItem(0)
             waitForDialog("Recipient tax evidence")
             clickListItem(0)
             waitForDialog("Evidence reference")
             val evidenceForm = requireNotNull(ShadowDialog.getLatestDialog()).window!!.decorView
-            findView<EditText>(evidenceForm) { it.hint?.toString()?.contains("GSTIN") == true }.setText("27ABCDE1234F1Z5")
             findView<EditText>(evidenceForm) { it.hint?.toString()?.contains("Evidence reference") == true }
                 .setText("recipient-confirmation-1")
-            findView<CheckBox>(evidenceForm) { it.text.toString().contains("annual return") }.performClick()
             (requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog)
                 .getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
             waitForDialog("INV-LOCAL-CN-UPI")

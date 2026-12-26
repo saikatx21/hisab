@@ -7,10 +7,9 @@ package com.example.pos.stock
  *
  * Mirrors the server contract in worker/src/index.js recordStockAdjustment:
  *   direction 'in'  reasons: found, recount_up, production_in  (needs cost_paise)
- *   direction 'out' reasons: recount_down, shrinkage           (cost derived FIFO)
- * ITC-reversal reasons (damage/theft/free_sample/expiry) are deliberately NOT
- * offered: the server refuses them (409) because they need the separate
- * Section 17(5)(h) ITC-reversal workflow.
+ *   direction 'out' reason: recount_down                       (cost derived FIFO)
+ * Physical shrinkage and ITC-reversal reasons are deliberately NOT offered:
+ * they need a source-linked Section 17(5)(h) ITC-reversal workflow.
  */
 object StockAdjustPolicy {
 
@@ -18,7 +17,7 @@ object StockAdjustPolicy {
 
     /** Reasons the server accepts, per direction. Order is display order. */
     val IN_REASONS = listOf("found", "recount_up", "production_in")
-    val OUT_REASONS = listOf("recount_down", "shrinkage")
+    val OUT_REASONS = listOf("recount_down")
 
     fun reasonsFor(direction: Direction): List<String> =
         if (direction == Direction.IN) IN_REASONS else OUT_REASONS
@@ -43,7 +42,7 @@ object StockAdjustPolicy {
      * Validate inputs before a network call. Returns an error message, or null
      * when the request is well-formed.
      *
-     * @param costPaise required and >= 0 only for a stock-IN (total cost, not
+     * @param costPaise required positive safe-integer paise only for a stock-IN (total cost, not
      *   per unit). For a stock-OUT it is ignored (server derives FIFO cost).
      */
     fun validate(
@@ -51,13 +50,23 @@ object StockAdjustPolicy {
         direction: Direction,
         qty: Int,
         reason: String,
-        costPaise: Int?,
+        costPaise: Long?,
+    ): String? = validateMilli(productId, direction, qty.toLong() * 1_000L, reason, costPaise)
+
+    fun validateMilli(
+        productId: String,
+        direction: Direction,
+        quantityMilli: Long,
+        reason: String,
+        costPaise: Long?,
     ): String? {
         if (productId.isBlank()) return "pick an item"
-        if (qty <= 0) return "quantity must be a positive whole number"
+        if (quantityMilli !in 1..100_000_000L) return "quantity must be positive with at most three decimal places"
         if (reason !in reasonsFor(direction)) return "pick a reason"
         if (direction == Direction.IN) {
-            if (costPaise == null || costPaise < 0) return "enter the total cost (in paise, 0 or more)"
+            if (costPaise == null || costPaise !in 1..9_007_199_254_740_991L) {
+                return "enter a positive total cost within the safe paise range"
+            }
         }
         return null
     }
@@ -71,7 +80,18 @@ object StockAdjustPolicy {
         direction: Direction,
         qty: Int,
         reason: String,
-        costPaise: Int?,
+        costPaise: Long?,
+        clientRef: String,
+        narration: String = "",
+        txnDate: String? = null,
+    ): String = requestBodyMilli(productId, direction, qty.toLong() * 1_000L, reason, costPaise, clientRef, narration, txnDate)
+
+    fun requestBodyMilli(
+        productId: String,
+        direction: Direction,
+        quantityMilli: Long,
+        reason: String,
+        costPaise: Long?,
         clientRef: String,
         narration: String = "",
         txnDate: String? = null,
@@ -80,7 +100,7 @@ object StockAdjustPolicy {
         sb.append('{')
         sb.append("\"product_id\":\"").append(esc(productId)).append("\",")
         sb.append("\"direction\":\"").append(direction.wire).append("\",")
-        sb.append("\"qty\":").append(qty).append(',')
+        sb.append("\"qty\":").append(java.math.BigDecimal.valueOf(quantityMilli, 3).stripTrailingZeros().toPlainString()).append(',')
         sb.append("\"reason\":\"").append(esc(reason)).append("\",")
         sb.append("\"client_ref\":\"").append(esc(clientRef)).append('"')
         if (direction == Direction.IN && costPaise != null) {

@@ -45,6 +45,7 @@ class LocalCompanyBookTest {
                 scope = "receipt-a", clientRef = "receipt-cheque-1", amountPaise = 75_250L,
                 date = "2026-12-20", mode = "cheque", narration = "Advance received", actorUserId = 12,
                 partyId = 51, partyName = "Customer A", paymentInSeries = "RCV", financialYearStart = "04-01",
+                linkPaymentsToInvoicesEnabled = false,
                 cheque = com.example.pos.party.PartyTransactionPolicy.ChequeDetails("00123456", "2026-12-21", "Sample Bank"),
                 postedAtMillis = 300L,
             )
@@ -95,6 +96,7 @@ class LocalCompanyBookTest {
                 scope = "supplier-a", clientRef = "supplier-cheque-1", amountPaise = 825_000L,
                 date = "2026-12-20", mode = "cheque", narration = "Advance for next order", actorUserId = 17,
                 partyId = 44, partyName = "Supplier A",
+                linkPaymentsToInvoicesEnabled = false,
                 cheque = com.example.pos.party.PartyTransactionPolicy.ChequeDetails("00123456", "2026-12-21", "Sample Bank"),
                 postedAtMillis = 1_234L,
             )

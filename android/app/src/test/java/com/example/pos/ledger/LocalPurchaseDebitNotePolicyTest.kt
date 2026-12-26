@@ -107,4 +107,15 @@ class LocalPurchaseDebitNotePolicyTest {
             )
         }
     }
+
+    @Test fun workerSafeIntegerPortionBoundsMatchFinalRemainderBehavior() {
+        val maxSafeInteger = 9_007_199_254_740_991L
+        assertEquals(maxSafeInteger, LocalPurchaseDebitNotePolicy.portion(maxSafeInteger, 1, 1))
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalPurchaseDebitNotePolicy.portion(maxSafeInteger, 1, 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalPurchaseDebitNotePolicy.portion(maxSafeInteger + 1, 1, 1)
+        }
+    }
 }

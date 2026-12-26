@@ -56,6 +56,67 @@ class LocalSupplierAdvanceRobolectricTest {
     }
 
     @Test
+    fun splitSupplierAdvancePersistsBreakdownAndBindsItToRetry() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "ss-${UUID.randomUUID()}.db")
+        try {
+            val dao = db.dao()
+            seedCompany(dao, "supplier-split")
+            dao.insertLocalLedgerAccounts(
+                listOf(LocalLedgerAccountEntity("supplier-split", "1000", "Cash", "asset")),
+            )
+            val parts = listOf(
+                LocalReceiptSettlement("cash", 2_000L),
+                LocalReceiptSettlement("bank", 3_000L),
+                LocalReceiptSettlement("upi", 5_000L),
+            )
+            val draft = advanceDraft("supplier-split", "supplier-split-1").copy(
+                amountPaise = 10_000L,
+                mode = "split",
+                settlements = parts,
+            )
+            val repository = LocalLedgerRepository(db)
+
+            assertEquals(LocalLedgerPostResult.POSTED, repository.postSupplierAdvancePayment(draft))
+            assertEquals(
+                LocalLedgerPostResult.ALREADY_POSTED,
+                repository.postSupplierAdvancePayment(
+                    draft.copy(settlements = parts.reversed(), linkPaymentsToInvoicesEnabled = true),
+                ),
+            )
+            assertEquals(
+                parts.sortedBy { it.mode },
+                dao.localSupplierAdvanceSettlements(draft.scope, draft.clientRef)
+                    .map { LocalReceiptSettlement(it.mode, it.amountPaise) },
+            )
+            assertEquals(
+                parts.sortedBy { it.mode },
+                dao.localSupplierAdvanceSettlementsForPayments(draft.scope, listOf(draft.clientRef))
+                    .map { LocalReceiptSettlement(it.mode, it.amountPaise) },
+            )
+            val lines = dao.localLedgerLines(draft.scope, draft.clientRef)
+            assertEquals(4, lines.size)
+            assertEquals(10_000L, lines.single { it.accountCode == "1120" }.debitPaise)
+            assertEquals(2_000L, lines.single { it.accountCode == "1000" }.creditPaise)
+            assertEquals(8_000L, lines.filter { it.accountCode == "1010" }.sumOf { it.creditPaise })
+            assertEquals(lines.sumOf { it.debitPaise }, lines.sumOf { it.creditPaise })
+            assertThrows(LocalSupplierAdvanceIdentityConflict::class.java) {
+                runBlocking {
+                    repository.postSupplierAdvancePayment(
+                        draft.copy(settlements = listOf(
+                            LocalReceiptSettlement("cash", 2_001L),
+                            LocalReceiptSettlement("bank", 2_999L),
+                            LocalReceiptSettlement("upi", 5_000L),
+                        )),
+                    )
+                }
+            }
+            assertEquals(1, dao.localLedgerVoucherCountForType(draft.scope, "party_payment"))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun chequeNumberIsEncryptedAndRetryIdentityUsesFullNumber() = runBlocking {
         val db = PosDb.open(RuntimeEnvironment.getApplication(), "sc-${UUID.randomUUID()}.db")
         try {
@@ -114,6 +175,7 @@ class LocalSupplierAdvanceRobolectricTest {
         partyId = 61,
         partyName = "Supplier A",
         postedAtMillis = 1_000L,
+        linkPaymentsToInvoicesEnabled = false,
     )
 
     private class TestChequeProtector : ChequePayloadProtector {

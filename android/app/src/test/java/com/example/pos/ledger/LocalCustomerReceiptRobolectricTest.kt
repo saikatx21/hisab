@@ -146,12 +146,13 @@ class LocalReceiptRobolectricTest {
                 partyName = "Customer A",
                 paymentInSeries = "RCV",
                 financialYearStart = "04-01",
+                linkPaymentsToInvoicesEnabled = false,
                 postedAtMillis = 1_000L,
             )
 
             val repository = LocalLedgerRepository(db)
             val first = repository.postCustomerReceipt(draft)
-            val retry = repository.postCustomerReceipt(draft)
+            val retry = repository.postCustomerReceipt(draft.copy(linkPaymentsToInvoicesEnabled = true))
 
             assertEquals(LocalLedgerPostResult.POSTED, first.ledgerResult)
             assertEquals(LocalLedgerPostResult.ALREADY_POSTED, retry.ledgerResult)
@@ -179,6 +180,68 @@ class LocalReceiptRobolectricTest {
             assertEquals(1, dao.localLedgerVoucherCountForType("receipt-company", "party_receipt"))
             assertEquals(10L, dao.localVoucherCounter("receipt-company", "26-27", "RCV")?.nextNumber)
             assertTrue(dao.localCustomerReceipts("another-company", 51).isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun splitReceiptPersistsBreakdownAndBindsItToExactRetry() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "rs-${UUID.randomUUID()}.db")
+        try {
+            val dao = db.dao()
+            dao.upsertCompanyParties(
+                listOf(CachedPartyEntity("receipt-split", 51, "CUST-51", "Customer A", "customer", null, null, null, null)),
+            )
+            dao.insertLocalLedgerAccounts(
+                listOf(
+                    LocalLedgerAccountEntity("receipt-split", "1000", "Cash", "asset"),
+                    LocalLedgerAccountEntity("receipt-split", "1010", "Bank", "asset"),
+                    LocalLedgerAccountEntity("receipt-split", "2010", "Advance from Customer", "liability"),
+                ),
+            )
+            dao.insertLocalVoucherCounter(LocalVoucherCounterEntity("receipt-split", "26-27", "RCV", 1L))
+            val settlements = listOf(
+                LocalReceiptSettlement("cash", 2_000L),
+                LocalReceiptSettlement("bank", 3_000L),
+                LocalReceiptSettlement("upi", 5_000L),
+            )
+            val draft = receiptDraft("receipt-split", "split-receipt-1").copy(
+                amountPaise = 10_000L,
+                mode = "split",
+                settlements = settlements,
+            )
+
+            val repository = LocalLedgerRepository(db)
+            val posted = repository.postCustomerReceipt(draft)
+            val retry = repository.postCustomerReceipt(draft.copy(settlements = settlements.reversed()))
+
+            assertEquals(LocalLedgerPostResult.POSTED, posted.ledgerResult)
+            assertEquals(LocalLedgerPostResult.ALREADY_POSTED, retry.ledgerResult)
+            assertEquals(
+                settlements.sortedBy { it.mode },
+                dao.localCustomerReceiptSettlements(draft.scope, draft.clientRef)
+                    .map { LocalReceiptSettlement(it.mode, it.amountPaise) },
+            )
+            val lines = dao.localLedgerLines(draft.scope, draft.clientRef)
+            assertEquals(4, lines.size)
+            assertEquals(2_000L, lines.single { it.accountCode == "1000" }.debitPaise)
+            assertEquals(8_000L, lines.filter { it.accountCode == "1010" }.sumOf { it.debitPaise })
+            assertEquals(10_000L, lines.single { it.accountCode == "2010" }.creditPaise)
+            assertEquals(lines.sumOf { it.debitPaise }, lines.sumOf { it.creditPaise })
+            assertThrows(LocalCustomerReceiptIdentityConflict::class.java) {
+                runBlocking {
+                    repository.postCustomerReceipt(
+                        draft.copy(settlements = listOf(
+                            LocalReceiptSettlement("cash", 2_001L),
+                            LocalReceiptSettlement("bank", 2_999L),
+                            LocalReceiptSettlement("upi", 5_000L),
+                        )),
+                    )
+                }
+            }
+            assertEquals(1, dao.localLedgerVoucherCountForType(draft.scope, "party_receipt"))
+            assertEquals(2L, dao.localVoucherCounter(draft.scope, "26-27", "RCV")?.nextNumber)
         } finally {
             db.close()
         }
@@ -255,14 +318,15 @@ class LocalReceiptRobolectricTest {
     }
 
     @Test
-    fun onAccountReceiptRules() {
-        assertThrows(IllegalArgumentException::class.java) {
-            LocalCustomerReceiptPolicy.requireOnAccount(allocationsSelected = true, discountPaise = 0L)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            LocalCustomerReceiptPolicy.requireOnAccount(allocationsSelected = false, discountPaise = 1L)
-        }
-        LocalCustomerReceiptPolicy.requireOnAccount(allocationsSelected = false, discountPaise = 0L)
+    fun localReceiptAllocationPolicyKeepsUnappliedRemainderAsCustomerAdvance() {
+        val draft = receiptDraft("receipt-local", "partial-allocation")
+            .copy(amountPaise = 10_000L, allocations = listOf(PartyTransactionPolicy.InvoiceAllocation("sale-1", 6_000L)))
+        val lines = LocalCustomerReceiptPolicy.build(draft, setOf("1000", "1100", "2010"))
+
+        assertEquals(10_000L, lines.single { it.accountCode == "1000" }.debitPaise)
+        assertEquals(6_000L, lines.single { it.accountCode == "1100" }.creditPaise)
+        assertEquals(4_000L, lines.single { it.accountCode == "2010" }.creditPaise)
+        assertEquals(lines.sumOf { it.debitPaise }, lines.sumOf { it.creditPaise })
     }
 
     private fun receiptDraft(scope: String, clientRef: String) = LocalCustomerReceiptDraft(
@@ -277,6 +341,7 @@ class LocalReceiptRobolectricTest {
         partyName = "Customer A",
         paymentInSeries = "RCV",
         financialYearStart = "04-01",
+        linkPaymentsToInvoicesEnabled = false,
         postedAtMillis = 1_000L,
     )
 

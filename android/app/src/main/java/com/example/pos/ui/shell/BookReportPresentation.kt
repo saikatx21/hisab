@@ -1762,11 +1762,13 @@ private fun gstTransactions(
             ?: transaction.text("document_ref")?.takeIf(String::isNotBlank)
             ?: return null
         val counterparty = transaction.text("counterparty_name")?.takeIf(String::isNotBlank)
-        val taxable = transaction.paise("taxable_paise")?.takeIf { it >= 0 } ?: return null
-        val cgst = transaction.paise("cgst_paise")?.takeIf { it >= 0 } ?: return null
-        val sgst = transaction.paise("sgst_paise")?.takeIf { it >= 0 } ?: return null
-        val igst = transaction.paise("igst_paise")?.takeIf { it >= 0 } ?: return null
-        val total = transaction.paise("total_paise")?.takeIf { it >= 0 } ?: return null
+        val signedCreditNote = documentType == "credit_note"
+        val validAmount: (Long) -> Boolean = { signedCreditNote || it >= 0L }
+        val taxable = transaction.paise("taxable_paise")?.takeIf(validAmount) ?: return null
+        val cgst = transaction.paise("cgst_paise")?.takeIf(validAmount) ?: return null
+        val sgst = transaction.paise("sgst_paise")?.takeIf(validAmount) ?: return null
+        val igst = transaction.paise("igst_paise")?.takeIf(validAmount) ?: return null
+        val total = transaction.paise("total_paise")?.takeIf(validAmount) ?: return null
         val eligibility = when (documentType) {
             "credit_note" -> {
                 val adjusted = transaction.paise("tax_adjusted")?.takeIf { it in 0L..1L } ?: return null
