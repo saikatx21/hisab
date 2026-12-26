@@ -26,6 +26,7 @@ import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerLookupPolicy
+import com.example.pos.payment.SINGLE_PAYMENT_MODES
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
@@ -288,13 +289,16 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 .thenByDescending { it.postedAtMillis }
                                 .thenByDescending { it.clientRef })
                             .take(100)
+                        // Use the payment selector's order for display without reordering journal lines.
+                        fun splitLabel(modes: List<String>) =
+                            modes.sortedBy { SINGLE_PAYMENT_MODES.indexOf(it) }.joinToString(" + ")
+
                         val sources = vouchers.map { voucher ->
                             when (voucher.type) {
                                 "party_receipt" -> {
                                     val receipt = dao.localCustomerReceipt(cacheScope, voucher.clientRef)
                                     val settlements = if (receipt?.mode == "split") {
-                                        dao.localCustomerReceiptSettlements(cacheScope, voucher.clientRef)
-                                            .joinToString(" + ") { it.mode }
+                                        splitLabel(dao.localCustomerReceiptSettlements(cacheScope, voucher.clientRef).map { it.mode })
                                     } else ""
                                     HomeLocalVoucher(
                                         voucher, receipt?.partyId, receipt?.partyName.orEmpty(),
@@ -304,8 +308,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 "party_payment" -> {
                                     val payment = dao.localSupplierAdvancePayment(cacheScope, voucher.clientRef)
                                     val settlements = if (payment?.mode == "split") {
-                                        dao.localSupplierAdvanceSettlements(cacheScope, voucher.clientRef)
-                                            .joinToString(" + ") { it.mode }
+                                        splitLabel(dao.localSupplierAdvanceSettlements(cacheScope, voucher.clientRef).map { it.mode })
                                     } else ""
                                     HomeLocalVoucher(
                                         voucher, payment?.partyId, payment?.partyName.orEmpty(),
@@ -342,7 +345,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 partyId = source.partyId,
                                 partyName = source.partyName.ifBlank {
                                     source.partyId?.let { id -> local.first.firstOrNull { it.id == id }?.name }.orEmpty()
-                                },
+                                }.takeIf(String::isNotBlank),
                                 secondaryText = voucher.narration,
                             )
                         }

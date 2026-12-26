@@ -178,9 +178,10 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             }
             val rendered = allText(decor)
             assertTrue("Local Home feed did not render: $rendered", rendered.contains(ref))
-            assertTrue(rendered.contains("Local rent"))
-            assertTrue(rendered.contains("Asha Traders"))
-            assertTrue(rendered.contains("Cash + Bank"))
+            assertTrue("Missing expense narration in $rendered", rendered.contains("Local rent"))
+            assertTrue("Missing receipt party in $rendered", rendered.contains("Asha Traders"))
+            assertFalse("Party name takes precedence over narration", rendered.contains("Asha receipt"))
+            assertTrue("Missing split payment modes in $rendered", rendered.contains("Cash + Bank"))
         } finally {
             controller.pause().stop().destroy()
             PosDb.switchCatalogScope(app, null)

@@ -1784,11 +1784,6 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         }
         content.adjustDirection.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
-            if (localWriter && checkedId == R.id.adjust_in) {
-                direction = StockAdjustPolicy.Direction.OUT
-                content.adjustDirection.check(R.id.adjust_out)
-                return@addOnButtonCheckedListener
-            }
             direction = if (checkedId == R.id.adjust_out) StockAdjustPolicy.Direction.OUT
             else StockAdjustPolicy.Direction.IN
             applyDirection()

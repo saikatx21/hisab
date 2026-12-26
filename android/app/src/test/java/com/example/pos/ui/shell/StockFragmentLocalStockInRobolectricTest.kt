@@ -95,7 +95,7 @@ class StockFragmentLocalStockInRobolectricTest {
             ShadowLooper.idleMainLooper()
             val stock = activity.supportFragmentManager.findFragmentByTag(ShellDestination.STOCK.name) as StockFragment
             val catalogue = findView<RecyclerView>(stock.requireView(), R.id.catalogue_list)
-            waitUntil { catalogue.adapter?.itemCount == 1 }
+            waitUntil("one item in the stock catalogue") { catalogue.adapter?.itemCount == 1 }
             // Bind the row explicitly when Robolectric has not laid out the RecyclerView yet.
             val adapter = catalogue.adapter as CatalogAdapter
             val holder = adapter.createViewHolder(catalogue, adapter.getItemViewType(0))
@@ -112,14 +112,26 @@ class StockFragmentLocalStockInRobolectricTest {
             clickListItem(0)
             waitForDialog("Adjust Stock")
             val adjustment = requireNotNull(ShadowDialog.getLatestDialog()) as androidx.appcompat.app.AlertDialog
-            findView<View>(adjustment.window!!.decorView, R.id.adjust_in).performClick()
+            val form = adjustment.window!!.decorView
+            val inbound = findView<com.google.android.material.button.MaterialButton>(form, R.id.adjust_in)
+            val costLayout = findView<View>(form, R.id.adjust_cost_layout)
+            assertEquals(View.GONE, costLayout.visibility)
+            inbound.performClick()
+            assertTrue("Stock In must stay selected for an approved writer", inbound.isChecked)
+            assertEquals(View.VISIBLE, costLayout.visibility)
             findView<EditText>(adjustment.window!!.decorView, R.id.adjust_qty).setText("1.5")
             val reason = findView<AutoCompleteTextView>(adjustment.window!!.decorView, R.id.adjust_reason)
-            reason.setText(activity.getString(R.string.adjust_reason_found), false)
-            reason.tag = "found"
+            val found = activity.getString(R.string.adjust_reason_found)
+            val index = (0 until reason.adapter.count).single { reason.adapter.getItem(it) == found }
+            val choices = android.widget.ListView(activity)
+            reason.setText(found, false)
+            requireNotNull(reason.onItemClickListener).onItemClick(
+                choices, reason.adapter.getView(index, null, choices), index, reason.adapter.getItemId(index),
+            )
+            assertEquals("found", reason.tag)
             findView<EditText>(adjustment.window!!.decorView, R.id.adjust_cost).setText("45000000.00")
             adjustment.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).performClick()
-            waitUntil {
+            waitUntil("a posted stock-in adjustment") {
                 dao.localStockAdjustments(scope, "stock-in-item", 10).singleOrNull()?.status == "posted"
             }
 
@@ -134,7 +146,7 @@ class StockFragmentLocalStockInRobolectricTest {
             assertEquals(4_500_000_000L, lines.single { it.accountCode == "3100" }.creditPaise)
 
             activity.openItemDetails(dao.product("stock-in-item")!!)
-            waitUntil { allText(activity.window.decorView).contains("found") }
+            waitUntil("the item history entry") { allText(activity.window.decorView).contains("found") }
             val visible = allText(activity.window.decorView)
             assertTrue(visible.contains("Stock In"))
             assertTrue(visible.contains("found"))
@@ -152,17 +164,18 @@ class StockFragmentLocalStockInRobolectricTest {
         list.performItemClick(list.getChildAt(index), index, list.adapter.getItemId(index))
     }
 
-    private suspend fun waitForDialog(text: String) = waitUntil {
+    private suspend fun waitForDialog(text: String) = waitUntil("dialog containing $text") {
         ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.let { allText(it.window!!.decorView).contains(text, true) } == true
     }
 
-    private suspend fun waitUntil(predicate: suspend () -> Boolean) {
+    private suspend fun waitUntil(expected: String, predicate: suspend () -> Boolean) {
         repeat(150) {
             ShadowLooper.idleMainLooper()
             if (predicate()) return
             Thread.sleep(20)
         }
-        assertTrue("Timed out waiting for local stock-in UI state", predicate())
+        val dialog = ShadowDialog.getLatestDialog()?.window?.decorView?.let(::allText)
+        assertTrue("Timed out waiting for $expected. Dialog contents: $dialog", predicate())
     }
 
     private inline fun <reified T : View> findView(root: View, id: Int? = null): T =
