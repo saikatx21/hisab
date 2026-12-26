@@ -3,7 +3,9 @@
 ### Android CI failure repair (2026-12-27)
 
 - [Run 51992027325](https://github.com/saikatx21/hisab/actions/runs/51992027325) on `ae52aa83` compiled and reported 11 failures in 696 tests, with 3 skipped. Corrected the offline dashboard prompts and duplicate currency symbol. Updated fixtures and assertions for balanced journal posting, the Room upgrade, stock limits and UI, payment ordering, credit-note rollback and the distinct sales and GST register presentations.
-- Room migration contract checks passed 15/15. GitHub Actions will run `:app:testDebugUnitTest :app:assembleDebug` and `:app:lintDebug` on this branch with empty API settings. Signed builds remain available through an explicit stable version. Hosted verification is pending. No posting, tax or schema changes.
+- [Run 51993785850](https://github.com/saikatx21/hisab/actions/runs/51993785850) reduced the failures to two. Fixed Home's missing expense narration and split mode display, then removed the obsolete dialog override forcing a local Stock In selection back to Stock Out. The existing stock validation, posted journal, FIFO and retry rules remain in force.
+- Room migration checks passed 15/15. The WSL Node 22 Worker run exposed an undefined SQLite binding in the credit-note fixture. With its default tenant explicit, credit-note tests passed 20/20 on Node 22 and 26, and the local Worker suite passed 14 pretests plus 923/923.
+- This branch now checks the offline debug APK without production credentials, plus lint, Room migrations, Worker unit tests, and the three separately configured loopback and in-memory Worker integrations. Signed builds remain available through an explicit stable version. Hosted verification is pending. No posting, tax or schema changes.
 
 ### Slice 3 local credit-note UI safety follow-up (2026-12-26)
 

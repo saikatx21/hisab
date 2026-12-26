@@ -70,6 +70,7 @@ jobs:
           printf '%s\n' 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8 -XX:+HeapDumpOnOutOfMemoryError' > "$HOME/.gradle/gradle.properties"
 
       - name: Install required Android SDK packages
+        id: sdk
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
       - name: Configure permanent Hisab release signer
@@ -95,27 +96,71 @@ jobs:
             echo "CM_KEY_PASSWORD=$HISAB_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Run local ledger tests and assemble offline debug APK
-        if: env.LOCAL_LEDGER_DEBUG == 'true'
+      - name: Run tests and assemble offline debug APK
+        if: github.event_name == 'pull_request' || env.LOCAL_LEDGER_DEBUG == 'true'
         working-directory: android
-        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --build-cache --stacktrace --console=plain -PapiBase= -PapiToken=
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --continue --no-daemon --build-cache --stacktrace --console=plain -PapiBase= -PapiToken=
 
       - name: Lint offline debug APK
-        if: env.LOCAL_LEDGER_DEBUG == 'true'
+        if: "!cancelled() && steps.sdk.outcome == 'success' && (github.event_name == 'pull_request' || env.LOCAL_LEDGER_DEBUG == 'true')"
         working-directory: android
         run: gradle :app:lintDebug --no-daemon --build-cache --stacktrace --console=plain -PapiBase= -PapiToken=
 
-      - name: Run pull request tests, assemble debug APK and lint
-        if: github.event_name == 'pull_request'
+      # The three integration cases are skipped by design when API_BASE is empty.
+      # Separate build directories preserve the offline APK and all test reports.
+      - name: Test local bootstrap and verification retries
+        if: "!cancelled() && steps.sdk.outcome == 'success' && env.LOCAL_LEDGER_DEBUG == 'true'"
         working-directory: android
-        env:
-          API_BASE: ${{ secrets.API_BASE }}
-          API_TOKEN: ${{ secrets.API_TOKEN }}
         run: |
-          gradle :app:testDebugUnitTest :app:assembleDebug :app:lintDebug \
-            --no-daemon --build-cache --stacktrace --console=plain \
-            -PapiBase="${API_BASE:-}" \
-            -PapiToken="${API_TOKEN:-}"
+          gradle :app:testDebugUnitTest --no-daemon --build-cache --console=plain \
+            -PbuildOut="$RUNNER_TEMP/loopback" \
+            -PapiBase=http://127.0.0.1:18765 -PapiToken=robolectric-local-worker-test \
+            --tests com.example.pos.sync.ReportRefreshWorkerBootstrapTest.freshCompanyDownloadsMastersAndIsReadyForOfflineReads \
+            --tests com.example.pos.sync.LocalSaleVerificationWorkerRecoveryTest.transportFailureKeepsOutboxPendingAndRetryVerifiesIt
+
+      - name: Install locked Worker dependencies
+        id: worker
+        if: "!cancelled() && steps.sdk.outcome == 'success' && env.LOCAL_LEDGER_DEBUG == 'true'"
+        run: |
+          node --version
+          npm ci --prefix worker --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: Verify Android sales against the in-memory Worker
+        if: "!cancelled() && steps.worker.outcome == 'success'"
+        run: |
+          GRADLE_EXE="$(command -v gradle)" ANDROID_BUILD_OUT="$RUNNER_TEMP/verifier" \
+            node worker/test/run-android-verifier-integration.mjs
+
+      - name: Check integration cases actually ran
+        if: env.LOCAL_LEDGER_DEBUG == 'true'
+        shell: python
+        run: |
+          import os
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          for suite, count in (("loopback", 2), ("verifier", 1)):
+              reports = Path(os.environ["RUNNER_TEMP"], suite, "app/test-results/testDebugUnitTest")
+              cases = [case for path in reports.glob("TEST-*.xml") for case in ElementTree.parse(path).iter("testcase")]
+              if len(cases) != count or any(case.find("skipped") is not None for case in cases):
+                  raise SystemExit(f"Expected {count} executed tests in {suite}")
+              print(f"{suite} passed {count} tests")
+
+      - name: Upload integration results
+        if: always() && env.LOCAL_LEDGER_DEBUG == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: hisab-integration-${{ github.run_number }}
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/loopback/app/test-results/testDebugUnitTest/*.xml
+            ${{ runner.temp }}/verifier/app/test-results/testDebugUnitTest/*.xml
+
+      - name: Check Room migrations and Worker unit tests
+        if: "!cancelled() && steps.worker.outcome == 'success'"
+        run: |
+          node --test android/test/room-migration-v*.test.mjs
+          npm --prefix worker run test:unit -- --test-concurrency=1
 
       - name: Run Android tests and assemble signed release APK
         if: github.event_name != 'pull_request' && env.LOCAL_LEDGER_DEBUG != 'true'
