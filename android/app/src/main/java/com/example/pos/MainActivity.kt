@@ -569,7 +569,7 @@ class MainActivity : AppCompatActivity() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val search = EditText(this).apply {
             hint = "Search customers"
-            singleLine = true
+            setSingleLine(true)
             setPadding(12, 10, 12, 10)
         }
         root.addView(search, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8 })

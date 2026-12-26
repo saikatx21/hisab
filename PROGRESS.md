@@ -2,6 +2,7 @@
 
 ### Party, sale-picker and bulk-import fixes (2026-12-27)
 
+- Fixed the hosted Android compile failure in the party search field by calling `EditText.setSingleLine(true)` instead of assigning the unresolved `singleLine` property. This machine has neither a Gradle executable nor an Android Gradle wrapper, so hosted CI is the available verification path.
 - Worker `PATCH /parties/:id` now treats a blank GSTIN as an explicit clear, matching the Android party editor. Regression: `node --test test/parties-http.test.js` passed 20/20.
 - Android's Start Sale picker now downloads the role-scoped customer directory, overlays geofence pin metadata without replacing it with the geofence-only response, preserves non-customer cache rows, and offers name/code search. POS item photo tile uses a square measured image frame.
 - Party and item import previews now show every row and issue. Party type conflicts and existing-item reconciliation errors are reported during preflight, before any corresponding update/posting. Targeted Worker checks passed 60/60 and JS syntax checks passed. Android unit/Robolectric and release APK checks remain pending exact-worktree hosted CI.
