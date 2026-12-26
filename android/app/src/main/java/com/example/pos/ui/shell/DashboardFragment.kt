@@ -555,6 +555,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             health.addView(this)
         }
 
+        fun unavailableBody(@androidx.annotation.StringRes onlineMessage: Int): String =
+            getString(if (data.localOnly) R.string.dashboard_local_unavailable else onlineMessage)
+
         val openSalesSection = Sections.section(b.pageBody, getString(R.string.dashboard_open_sale_orders))
         val openSalesSnapshot = openSaleOrderSnapshot(data.openSaleOrders)
         when {
@@ -562,7 +565,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 openSalesSection,
                 R.drawable.ic_info,
                 getString(R.string.dashboard_open_sale_orders_unavailable_title),
-                getString(R.string.dashboard_open_sale_orders_unavailable_body),
+                unavailableBody(R.string.dashboard_open_sale_orders_unavailable_body),
             )
             openSalesSnapshot.orders.isEmpty() -> Sections.empty(
                 openSalesSection,
@@ -601,7 +604,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 openInvoicesSection,
                 R.drawable.ic_info,
                 getString(R.string.dashboard_open_sales_invoices_unavailable_title),
-                getString(R.string.dashboard_open_sales_invoices_unavailable_body),
+                unavailableBody(R.string.dashboard_open_sales_invoices_unavailable_body),
             )
             openInvoiceSnapshot.invoices.isEmpty() -> Sections.empty(
                 openInvoicesSection,
@@ -648,7 +651,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 expenseSection,
                 R.drawable.ic_info,
                 getString(R.string.dashboard_expenses_unavailable_title),
-                getString(R.string.dashboard_expenses_unavailable_body),
+                unavailableBody(R.string.dashboard_expenses_unavailable_body),
             )
         } else {
             val categories = expensePayload.optJSONArray("categories")
@@ -686,7 +689,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 loanSection,
                 R.drawable.ic_info,
                 getString(R.string.dashboard_loans_unavailable_title),
-                getString(R.string.dashboard_loans_unavailable_body),
+                unavailableBody(R.string.dashboard_loans_unavailable_body),
             )
         } else {
             val loans = loanPayload.optJSONArray("loans")
@@ -729,7 +732,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 bankSection,
                 R.drawable.ic_info,
                 getString(R.string.dashboard_bank_unavailable_title),
-                getString(R.string.dashboard_bank_unavailable_body),
+                unavailableBody(R.string.dashboard_bank_unavailable_body),
             )
         } else {
             val accounts = bankPayload.optJSONArray("accounts")

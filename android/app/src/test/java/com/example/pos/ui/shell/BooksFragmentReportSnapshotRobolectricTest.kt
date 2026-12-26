@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.work.Configuration
 import androidx.work.WorkManager
+import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalCreditNoteEntity
 import com.example.pos.data.LocalSaleDocumentEntity
@@ -106,10 +107,22 @@ class BooksFragmentReportSnapshotRobolectricTest {
                 assertTrue(rendered.contains("INV-GST-UI"))
                 assertTrue(rendered.contains("CN-GST-UI"))
                 assertTrue(rendered.contains("Local Book"))
-                listOf(2_000L, 90L, 90L, 180L, 2_360L, -1_000L, -90L, -90L, -1_180L).forEach { paise ->
-                    val formatted = ReportRenderer.display(app, ReportValue.ofPaise(paise))
-                    assertTrue("Rendered report should contain $formatted for $paise paise", rendered.contains(formatted))
+                // GST history lists the saved positive amounts. Sales Register nets the credit.
+                fun assertAmounts(number: String, expected: List<Long>) {
+                    val fields = rendered.substringAfter("$number\n", missingDelimiterValue = "").lines()
+                        .takeWhile { !it.contains("INV-GST-UI") && !it.contains("CN-GST-UI") }
+                    val labels = listOf(R.string.report_taxable_value, R.string.report_cgst, R.string.report_sgst,
+                        R.string.report_igst, R.string.report_total)
+                    labels.zip(expected).forEach { (label, paise) ->
+                        val index = fields.indexOf(app.getString(label))
+                        assertTrue("Missing ${app.getString(label)} on $number", index >= 0)
+                        assertEquals(number, ReportRenderer.display(app, ReportValue.ofPaise(paise)), fields[index + 1])
+                    }
                 }
+                assertAmounts("INV-GST-UI", listOf(2_000L, 90L, 90L, 180L, 2_360L))
+                assertAmounts("CN-GST-UI", listOf(1_000L, 90L, 90L, 0L, 1_180L))
+                assertTrue(rendered.contains(app.getString(R.string.report_gst_tax_adjusted) + "\n" +
+                    app.getString(R.string.report_saved_no)))
             } finally {
                 controller.pause().stop().destroy()
             }

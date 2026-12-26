@@ -81,15 +81,15 @@ class LocalSupplierAdvancePolicyTest {
             postedAtMillis = 1,
             linkPaymentsToInvoicesEnabled = false,
         )
-        assertEquals(
-            listOf(
-                LocalJournalLine("1120", 10_000L, 0L),
-                LocalJournalLine("1000", 0L, 2_000L),
-                LocalJournalLine("1010", 0L, 3_000L),
-                LocalJournalLine("1010", 0L, 5_000L),
-            ),
-            LocalSupplierAdvancePolicy.build(draft, accounts),
+        // Worker sorts the split by mode before building the voucher (bank, cash, upi).
+        val expected = listOf(
+            LocalJournalLine("1120", 10_000L, 0L),
+            LocalJournalLine("1010", 0L, 3_000L),
+            LocalJournalLine("1000", 0L, 2_000L),
+            LocalJournalLine("1010", 0L, 5_000L),
         )
+        assertEquals(expected, LocalSupplierAdvancePolicy.build(draft, accounts))
+        assertEquals(expected, LocalSupplierAdvancePolicy.build(draft.copy(settlements = draft.settlements.reversed()), accounts))
         assertThrows(IllegalArgumentException::class.java) {
             LocalSupplierAdvancePolicy.build(draft.copy(settlements = draft.settlements.dropLast(1)), accounts)
         }

@@ -61,6 +61,8 @@ class DashboardFragmentLocalReadRobolectricTest {
             assertTrue("Dashboard did not render local data: $rendered", rendered.contains("Local Book"))
             assertTrue(rendered.contains("0.00"))
             assertFalse(rendered.contains("Retry"))
+            assertFalse(rendered.contains("Refresh Dashboard"))
+            assertTrue(rendered.contains(app.getString(com.example.pos.R.string.dashboard_local_unavailable)))
         } finally {
             controller.pause().stop().destroy()
             runBlocking { PosDb.switchCatalogScope(app, null) }

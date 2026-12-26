@@ -63,6 +63,7 @@
     <string name="dashboard_queue_clear">Queue Clear</string>
     <string name="dashboard_queue_status">%1$d Pending · %2$d Need Attention</string>
     <string name="dashboard_unavailable">Unavailable</string>
+    <string name="dashboard_local_unavailable">This section isn’t available in the local book yet.</string>
     <string name="dashboard_loading">Loading Company Reports…</string>
     <string name="dashboard_refresh_failed_title">Dashboard Data Could Not Be Refreshed</string>
     <string name="dashboard_failed">Could Not Load Some Company Figures. Check Your Connection And Retry.</string>

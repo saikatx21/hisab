@@ -30,7 +30,10 @@ class StockAdjustPolicyTest {
         val body = StockAdjustPolicy.requestBodyMilli("espresso", Direction.IN, 1_500, "found", 2_501L, "ref-decimal")
         assertTrue(body.contains("\"qty\":1.5"))
         assertTrue(body.contains("\"cost_paise\":2501"))
-        assertTrue(StockAdjustPolicy.validateMilli("espresso", Direction.IN, 1_000_001, "found", 2_501L) != null)
+        // Worker MAX_LINE_QTY is in whole units, while this API accepts thousandths.
+        assertNull(StockAdjustPolicy.validateMilli("espresso", Direction.IN, 1_000_001, "found", 2_501L))
+        assertNull(StockAdjustPolicy.validateMilli("espresso", Direction.IN, 100_000_000L, "found", 2_501L))
+        assertTrue(StockAdjustPolicy.validateMilli("espresso", Direction.IN, 100_000_001L, "found", 2_501L) != null)
     }
 
     @Test fun validOutRequestPassesWithoutCost() {

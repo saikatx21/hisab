@@ -6,8 +6,9 @@ import android.widget.TextView
 import androidx.room.withTransaction
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalLedgerAccountEntity
-import com.example.pos.data.LocalLedgerLineEntity
-import com.example.pos.data.LocalLedgerVoucherEntity
+import com.example.pos.ledger.LocalJournalLine
+import com.example.pos.ledger.LocalJournalVoucherDraft
+import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.data.ReportSnapshotEntity
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.CustomerEntity
@@ -135,13 +136,12 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                     LocalLedgerAccountEntity(scope, "6000", "Rent", "expense"),
                 ),
             )
-            dao.insertLocalLedgerVoucher(
-                LocalLedgerVoucherEntity(scope, ref, "expense", ref, "Local rent", date, 1_250, 1, 1),
-            )
-            dao.insertLocalLedgerLines(
+            val ledger = LocalLedgerRepository(db)
+            ledger.post(
+                LocalJournalVoucherDraft(scope, ref, "expense", ref, "Local rent", date, 1, 1),
                 listOf(
-                    LocalLedgerLineEntity(scope, ref, 1, "6000", 1_250, 0),
-                    LocalLedgerLineEntity(scope, ref, 2, "1000", 0, 1_250),
+                    LocalJournalLine("6000", 1_250, 0),
+                    LocalJournalLine("1000", 0, 1_250),
                 ),
             )
             assertNull(dao.reportSnapshot(scope, reportCacheKey))
@@ -150,14 +150,12 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                 listOf(CachedPartyEntity(scope, 7, "C-7", "Asha Traders", "customer", null, null, null, date)),
             )
             val receiptRef = "RCP-${UUID.randomUUID()}"
-            dao.insertLocalLedgerVoucher(
-                LocalLedgerVoucherEntity(scope, receiptRef, "party_receipt", "PIN-1", "Asha receipt", date, 1_500, 2, 1),
-            )
-            dao.insertLocalLedgerLines(
+            ledger.post(
+                LocalJournalVoucherDraft(scope, receiptRef, "party_receipt", "PIN-1", "Asha receipt", date, 2, 1),
                 listOf(
-                    LocalLedgerLineEntity(scope, receiptRef, 1, "1000", 500, 0),
-                    LocalLedgerLineEntity(scope, receiptRef, 2, "1010", 1_000, 0),
-                    LocalLedgerLineEntity(scope, receiptRef, 3, "1100", 0, 1_500),
+                    LocalJournalLine("1000", 500, 0),
+                    LocalJournalLine("1010", 1_000, 0),
+                    LocalJournalLine("1100", 0, 1_500),
                 ),
             )
             dao.insertLocalCustomerReceipt(

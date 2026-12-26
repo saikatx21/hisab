@@ -8,7 +8,12 @@ import com.example.pos.ui.shell.ReportValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class LocalSalesRegisterPolicyTest {
     @Test
     fun netsCompanyAndDateScopedCommercialCreditNotesWithNegativeSalesValues() {
@@ -34,7 +39,14 @@ class LocalSalesRegisterPolicyTest {
         assertEquals(1_180L, (payload["totals"] as Map<*, *>)["total_paise"])
         assertEquals(1_000L, (payload["totals"] as Map<*, *>)["taxable_paise"])
         val rows = payload["documents"] as List<*>
-        assertEquals(-1_180L, (rows[0] as Map<*, *>)["total_paise"])
+        assertEquals(2, rows.size)
+        val invoice = rows[0] as Map<*, *>
+        val credit = rows[1] as Map<*, *>
+        assertEquals("INV-1", invoice["document_no"])
+        assertEquals(2_360L, invoice["total_paise"])
+        assertEquals("CN-1", credit["document_no"])
+        assertEquals(-1_180L, credit["total_paise"])
+        assertEquals(-1_000L, credit["taxable_paise"])
         val report = BookReportPresentation.fromResponse(BookReportKind.SALES_REGISTER, payload)
         assertNotNull(report)
         assertEquals(ReportValue.ofPaise(1_180), report!!.metrics.first().value)

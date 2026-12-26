@@ -5,6 +5,7 @@ import android.view.ViewGroup
 import android.widget.AutoCompleteTextView
 import android.widget.EditText
 import android.widget.TextView
+import androidx.recyclerview.widget.RecyclerView
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.pos.R
@@ -92,9 +93,21 @@ class StockFragmentLocalStockInRobolectricTest {
             val activity = controller.get()
             activity.navigateTo(ShellDestination.STOCK)
             ShadowLooper.idleMainLooper()
-            activity.supportFragmentManager.findFragmentByTag(ShellDestination.STOCK.name) as StockFragment
-            waitUntil { allText(activity.window.decorView).contains("Offline Stock Item") }
-            findView<View>(activity.window.decorView, R.id.adjust_stock).performClick()
+            val stock = activity.supportFragmentManager.findFragmentByTag(ShellDestination.STOCK.name) as StockFragment
+            val catalogue = findView<RecyclerView>(stock.requireView(), R.id.catalogue_list)
+            waitUntil { catalogue.adapter?.itemCount == 1 }
+            // Bind the row explicitly when Robolectric has not laid out the RecyclerView yet.
+            val adapter = catalogue.adapter as CatalogAdapter
+            val holder = adapter.createViewHolder(catalogue, adapter.getItemViewType(0))
+            adapter.bindViewHolder(holder, 0)
+            assertEquals("Offline Stock Item", holder.binding.name.text.toString())
+            findView<View>(stock.requireView(), R.id.stock_quick_actions).performClick()
+            waitForDialog(activity.getString(R.string.stock_adjust_action))
+            val actions = requireNotNull(ShadowDialog.getLatestDialog()).window!!.decorView
+            val labels = arrayListOf<View>()
+            actions.findViewsWithText(labels, activity.getString(R.string.stock_adjust_action), View.FIND_VIEWS_WITH_TEXT)
+            val tile = generateSequence(labels.single()) { it.parent as? View }.first { it.isClickable }
+            tile.performClick()
             waitForDialog("Offline Stock Item")
             clickListItem(0)
             waitForDialog("Adjust Stock")
@@ -121,10 +134,12 @@ class StockFragmentLocalStockInRobolectricTest {
             assertEquals(4_500_000_000L, lines.single { it.accountCode == "3100" }.creditPaise)
 
             activity.openItemDetails(dao.product("stock-in-item")!!)
-            waitUntil { allText(activity.window.decorView).contains("Stock In") }
+            waitUntil { allText(activity.window.decorView).contains("found") }
             val visible = allText(activity.window.decorView)
+            assertTrue(visible.contains("Stock In"))
             assertTrue(visible.contains("found"))
-            assertTrue(allText(activity.window.decorView).contains("₹45000000.00"))
+            assertTrue(visible.contains("₹45000000.00"))
+            assertTrue(!visible.contains("₹₹"))
         } finally {
             controller.pause().stop().destroy()
             PosDb.switchCatalogScope(app, null)

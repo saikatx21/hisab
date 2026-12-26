@@ -7,8 +7,9 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalLedgerAccountEntity
-import com.example.pos.data.LocalLedgerLineEntity
-import com.example.pos.data.LocalLedgerVoucherEntity
+import com.example.pos.ledger.LocalJournalLine
+import com.example.pos.ledger.LocalJournalVoucherDraft
+import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.data.LocalFifoLotEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ProductEntity
@@ -71,32 +72,27 @@ class BooksFragmentLocalTrialBalanceRobolectricTest {
                 LocalLedgerAccountEntity(otherScope, "4000", "Other Sales", "income"),
             ),
         )
-        dao.insertLocalLedgerVoucher(
-            LocalLedgerVoucherEntity(scope, "voucher-a", "sale", "INV-LOCAL", "cash sale", date, 1_000, 2, 1),
-        )
-        dao.insertLocalLedgerLines(
+        val ledger = LocalLedgerRepository(PosDb.get(app))
+        ledger.post(
+            LocalJournalVoucherDraft(scope, "voucher-a", "sale", "INV-LOCAL", "cash sale", date, 1, 1),
             listOf(
-                LocalLedgerLineEntity(scope, "voucher-a", 1, "1000", 1_000, 0),
-                LocalLedgerLineEntity(scope, "voucher-a", 2, "4000", 0, 1_000),
+                LocalJournalLine("1000", 1_000, 0),
+                LocalJournalLine("4000", 0, 1_000),
             ),
         )
         val priorDate = "${date.substring(0, 4).toInt() - 1}-12-31"
-        dao.insertLocalLedgerVoucher(
-            LocalLedgerVoucherEntity(scope, "voucher-opening", "opening", "OPENING", "opening balance", priorDate, 500, 2, 0),
-        )
-        dao.insertLocalLedgerLines(
+        ledger.post(
+            LocalJournalVoucherDraft(scope, "voucher-opening", "opening", "OPENING", "opening balance", priorDate, 0, 1),
             listOf(
-                LocalLedgerLineEntity(scope, "voucher-opening", 1, "1000", 500, 0),
-                LocalLedgerLineEntity(scope, "voucher-opening", 2, "4000", 0, 500),
+                LocalJournalLine("1000", 500, 0),
+                LocalJournalLine("4000", 0, 500),
             ),
         )
-        dao.insertLocalLedgerVoucher(
-            LocalLedgerVoucherEntity(otherScope, "voucher-b", "sale", "INV-OTHER", "other sale", date, 9_000, 2, 2),
-        )
-        dao.insertLocalLedgerLines(
+        ledger.post(
+            LocalJournalVoucherDraft(otherScope, "voucher-b", "sale", "INV-OTHER", "other sale", date, 2, 1),
             listOf(
-                LocalLedgerLineEntity(otherScope, "voucher-b", 1, "1000", 9_000, 0),
-                LocalLedgerLineEntity(otherScope, "voucher-b", 2, "4000", 0, 9_000),
+                LocalJournalLine("1000", 9_000, 0),
+                LocalJournalLine("4000", 0, 9_000),
             ),
         )
 
@@ -190,13 +186,12 @@ class BooksFragmentLocalTrialBalanceRobolectricTest {
                 LocalLedgerAccountEntity(scope, "3000", "Opening Capital", "equity"),
             ),
         )
-        dao.insertLocalLedgerVoucher(
-            LocalLedgerVoucherEntity(scope, "stock-opening", "opening", "STOCK-OPEN", "opening stock", "2026-12-01", 1_625, 1, 1),
-        )
-        dao.insertLocalLedgerLines(
+        val ledger = LocalLedgerRepository(PosDb.get(app))
+        ledger.post(
+            LocalJournalVoucherDraft(scope, "stock-opening", "opening", "STOCK-OPEN", "opening stock", "2026-12-01", 1, 1),
             listOf(
-                LocalLedgerLineEntity(scope, "stock-opening", 1, "1200", 1_625, 0),
-                LocalLedgerLineEntity(scope, "stock-opening", 2, "3000", 0, 1_625),
+                LocalJournalLine("1200", 1_625, 0),
+                LocalJournalLine("3000", 0, 1_625),
             ),
         )
         dao.upsertProducts(listOf(ProductEntity(productId, "Tea", 1_250, 1_500, category = "Grocery")))

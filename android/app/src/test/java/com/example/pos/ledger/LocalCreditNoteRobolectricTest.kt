@@ -206,9 +206,15 @@ class LocalCreditNoteRobolectricTest {
             java.time.LocalDate.parse("2026-12-20"), java.time.LocalDate.parse("2027-11-30"),
             LocalCreditNotePolicy.RecipientType.UNREGISTERED,
             LocalCreditNotePolicy.TaxEvidence.INCIDENCE_NOT_PASSED, "refund-voucher-1",
+            annualReturnNotFiled = true,
         )
         val attempted = draft(scope, "cn-tax-rollback", saleRef, 1_000L).copy(taxAdjusted = true, taxDecision = evidence)
-        assertThrows(IllegalStateException::class.java) { runBlocking { LocalCreditNotePostingRepository(db).post(attempted) } }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            runBlocking { LocalCreditNotePostingRepository(db).post(attempted) }
+        }
+        assertEquals("Cached item quantity cannot accept the returned stock", failure.message)
+        assertEquals(null, dao.product("item-1")?.stockMilli)
+        assertEquals(0L, dao.allLocalFifoLots(scope).single().costRemainingPaise)
         assertEquals(null, dao.localCreditNote(scope, attempted.clientRef))
         assertEquals(null, dao.localLedgerVoucher(scope, attempted.clientRef))
         assertEquals(1L, dao.nextLocalVoucherNumber(scope, "26-27", "CN"))

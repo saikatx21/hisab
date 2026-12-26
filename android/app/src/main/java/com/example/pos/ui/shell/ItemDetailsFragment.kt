@@ -324,7 +324,7 @@ class ItemDetailsFragment : BindingFragment<FragmentPageBinding>(FragmentPageBin
     private fun displayStockAdjustmentQty(quantityMilli: Long): String =
         BigDecimal.valueOf(quantityMilli, 3).stripTrailingZeros().toPlainString()
 
-    private fun displayPaise(paise: Long): String = "₹" + BigDecimal.valueOf(paise, 2).toPlainString()
+    private fun displayPaise(paise: Long): String = BigDecimal.valueOf(paise, 2).toPlainString()
 
     private fun loadLiveInventoryDetails(
         itemId: String,

@@ -23,13 +23,19 @@ class RoomMigrationV18V19Test {
             val room = PosDb.open(app, name)
             try {
                 val db = room.openHelper.writableDatabase
-                assertEquals(27, db.version)
+                assertEquals(31, db.version)
                 db.execSQL("INSERT INTO local_product_gst_rates (scope, product_id, gst_rate_bps, effective_from) VALUES ('company-a', 'tea', 1800, '2026-01-01')")
                 val cursor = db.query("SELECT gst_rate_bps FROM local_product_gst_rates WHERE scope = 'company-a' AND product_id = 'tea' AND effective_from = '2026-01-01'")
                 cursor.use { assertTrue(it.moveToFirst()); assertEquals(1800, it.getInt(0)) }
                 var duplicateRejected = false
                 try { db.execSQL("INSERT INTO local_product_gst_rates (scope, product_id, gst_rate_bps, effective_from) VALUES ('company-a', 'tea', 500, '2026-01-01')") } catch (_: Exception) { duplicateRejected = true }
                 assertTrue("duplicate effective date must be rejected", duplicateRejected)
+                db.execSQL("INSERT INTO local_product_gst_rates (scope, product_id, gst_rate_bps, effective_from) VALUES ('company-b', 'tea', 500, '2026-01-01')")
+                db.query("SELECT gst_rate_bps FROM local_product_gst_rates WHERE scope = 'company-a' AND product_id = 'tea' AND effective_from = '2026-01-01'").use {
+                    assertEquals(1, it.count)
+                    assertTrue(it.moveToFirst())
+                    assertEquals(1800, it.getInt(0))
+                }
             } finally { room.close() }
         } finally { file.delete() }
     }
