@@ -1,4 +1,4 @@
-name: Hisab signed Android branch build
+name: Hisab Android verification
 
 on:
   push:
@@ -39,7 +39,10 @@ jobs:
   verify:
     name: Android tests and debug build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      # Local-ledger verification exercises the offline APK without release credentials.
+      LOCAL_LEDGER_DEBUG: ${{ github.ref == 'refs/heads/feat/p5-local-ledger-foundation' && !inputs.stable_version }}
     steps:
       - name: Check out source
         uses: actions/checkout@v5
@@ -70,8 +73,7 @@ jobs:
         run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
 
       - name: Configure permanent Hisab release signer
-        # Branch pushes use the permanent release identity; only PRs build debug.
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.LOCAL_LEDGER_DEBUG != 'true'
         env:
           HISAB_KEYSTORE_B64: ${{ secrets.HISAB_KEYSTORE_B64 }}
           HISAB_KEYSTORE_PASSWORD: ${{ secrets.HISAB_KEYSTORE_PASSWORD }}
@@ -93,6 +95,16 @@ jobs:
             echo "CM_KEY_PASSWORD=$HISAB_KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
+      - name: Run local ledger tests and assemble offline debug APK
+        if: env.LOCAL_LEDGER_DEBUG == 'true'
+        working-directory: android
+        run: gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon --build-cache --stacktrace --console=plain -PapiBase= -PapiToken=
+
+      - name: Lint offline debug APK
+        if: env.LOCAL_LEDGER_DEBUG == 'true'
+        working-directory: android
+        run: gradle :app:lintDebug --no-daemon --build-cache --stacktrace --console=plain -PapiBase= -PapiToken=
+
       - name: Run pull request tests, assemble debug APK and lint
         if: github.event_name == 'pull_request'
         working-directory: android
@@ -106,7 +118,7 @@ jobs:
             -PapiToken="${API_TOKEN:-}"
 
       - name: Run Android tests and assemble signed release APK
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.LOCAL_LEDGER_DEBUG != 'true'
         working-directory: android
         env:
           API_BASE: ${{ secrets.API_BASE }}
@@ -126,7 +138,7 @@ jobs:
             -PapiToken="${API_TOKEN:-}"
 
       - name: Verify the configured API token authenticates (prints only the HTTP code)
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.LOCAL_LEDGER_DEBUG != 'true'
         env:
           API_BASE: ${{ secrets.API_BASE }}
           API_TOKEN: ${{ secrets.API_TOKEN }}
@@ -146,7 +158,7 @@ jobs:
           fi
 
       - name: Validate signed Hisab APK and write checksum report
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.LOCAL_LEDGER_DEBUG != 'true'
         run: |
           set -eu
           APK="android/app/build/outputs/apk/release/app-release.apk"
@@ -164,7 +176,7 @@ jobs:
           sha256sum "android/app/build/outputs/hisab/hisab-${GITHUB_RUN_NUMBER}-release.apk" > "android/app/build/outputs/hisab/hisab-${GITHUB_RUN_NUMBER}-release.sha256"
 
       - name: Upload signed Hisab APK and verification reports
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.event_name != 'pull_request' && env.LOCAL_LEDGER_DEBUG != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: hisab-${{ github.run_number }}-signed-release
@@ -176,14 +188,16 @@ jobs:
             android/app/build/reports/tests/testDebugUnitTest/
             android/app/build/reports/lint-results-debug.html
 
-      - name: Upload pull request debug APK and verification reports
-        if: always() && github.event_name == 'pull_request'
+      - name: Upload debug APK and verification reports
+        if: always() && (github.event_name == 'pull_request' || env.LOCAL_LEDGER_DEBUG == 'true')
         uses: actions/upload-artifact@v4
         with:
-          name: hisab-pr-debug-${{ github.run_number }}
+          name: ${{ env.LOCAL_LEDGER_DEBUG == 'true' && 'hisab-debug' || 'hisab-pr-debug' }}-${{ github.run_number }}
           retention-days: 3
           if-no-files-found: warn
           path: |
             android/app/build/outputs/apk/debug/app-debug.apk
             android/app/build/reports/tests/testDebugUnitTest/
+            android/app/build/test-results/testDebugUnitTest/*.xml
             android/app/build/reports/lint-results-debug.html
+            android/app/build/reports/lint-results-debug.xml

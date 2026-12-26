@@ -1,5 +1,10 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-24)
 
+### Android CI failure repair (2026-12-27)
+
+- [Run 51992027325](https://github.com/saikatx21/hisab/actions/runs/51992027325) on `ae52aa83` compiled and reported 11 failures in 696 tests, with 3 skipped. Corrected the offline dashboard prompts and duplicate currency symbol. Updated fixtures and assertions for balanced journal posting, the Room upgrade, stock limits and UI, payment ordering, credit-note rollback and the distinct sales and GST register presentations.
+- Room migration contract checks passed 15/15. GitHub Actions will run `:app:testDebugUnitTest :app:assembleDebug` and `:app:lintDebug` on this branch with empty API settings. Signed builds remain available through an explicit stable version. Hosted verification is pending. No posting, tax or schema changes.
+
 ### Slice 3 local credit-note UI safety follow-up (2026-12-26)
 
 - Tightened the local tax-adjusted credit-note UI to use the original sale's immutable recipient snapshot rather than caller-entered GSTIN/type. It now fails closed when the snapshot, configured cutoff, or saved `gstr9_filed_<FY>` record is unavailable, and derives the effective deadline from trusted settings. The confirmation identity is content-derived so an unchanged retry reuses the same client reference.
