@@ -464,6 +464,7 @@ class ShellActivity : AppCompatActivity() {
 
     internal fun openHomeTransactionShortcut(action: AddTransactionMenuPolicy.Action) {
         navigateTo(ShellDestination.MORE)
+        supportFragmentManager.executePendingTransactions()
         (supportFragmentManager.findFragmentByTag(ShellDestination.MORE.name) as? MoreFragment)
             ?.openHomeTransactionShortcut(action)
     }
