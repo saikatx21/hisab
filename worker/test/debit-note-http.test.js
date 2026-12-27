@@ -161,6 +161,22 @@ test('linked intra-state debit note removes FIFO stock and reverses exact input 
   assert.equal(response.status, 201, responseText);
   const result = JSON.parse(responseText);
   assert.equal(result.debit_note_no, 'DN/26-27/0001');
+  assert.equal(result.client_ref, body.client_ref);
+  assert.equal(result.purchase_id, source.id);
+  assert.equal(result.purchase_client_ref, source.client_ref);
+  assert.deepEqual(result.lines.map(line => ({
+    purchase_line_id: line.purchase_line_id,
+    product_id: line.product_id,
+    quantity: line.quantity,
+    allocations: line.allocations,
+  })), [{
+    purchase_line_id: line.id,
+    product_id: 'return-good',
+    quantity: 1,
+    allocations: [{ remote_lot_id: result.lines[0].allocations[0].remote_lot_id, quantity: 1, cost_paise: 333 }],
+  }]);
+  assert.equal(result.voucher_lines.reduce((sum, item) => sum + item.debit_paise, 0), 393);
+  assert.equal(result.voucher_lines.reduce((sum, item) => sum + item.credit_paise, 0), 393);
 
   const note = f.sqlite.prepare('SELECT * FROM purchase_debit_notes WHERE client_ref = ?').get(body.client_ref);
   assert.deepEqual({
@@ -375,7 +391,7 @@ test('exact retries are idempotent and changed bodies under one key conflict', a
   const before = snapshot(f);
   const retry = await f.call('/debit-notes', { method: 'POST', body });
   assert.equal(retry.status, 200);
-  assert.deepEqual(await retry.json(), { ok: true, duplicate: true, debit_note_no: firstResult.debit_note_no });
+  assert.deepEqual(await retry.json(), { ...firstResult, duplicate: true });
   assert.deepEqual(snapshot(f), before);
 
   const conflict = await f.call('/debit-notes', { method: 'POST', body: {

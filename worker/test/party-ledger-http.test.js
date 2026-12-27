@@ -74,6 +74,25 @@ function fixture(t) {
       throw error;
     }
   }
+  // Purchase response reconciliation reads the later GRN invoice-match shape
+  // even for an ordinary purchase with no matched receipts. Keep these empty
+  // tables in this focused pre-0102 fixture so that the no-match path is real.
+  sqlite.exec(`
+    CREATE TABLE goods_receipts (
+      id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, client_ref TEXT NOT NULL
+    );
+    CREATE TABLE goods_receipt_lines (
+      id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, goods_receipt_id INTEGER NOT NULL,
+      line_no INTEGER NOT NULL, product_id TEXT NOT NULL
+    );
+    CREATE TABLE grn_invoice_matches (
+      id INTEGER PRIMARY KEY, company_id TEXT NOT NULL, grn_line_id INTEGER NOT NULL,
+      purchase_id INTEGER NOT NULL, purchase_line_id INTEGER NOT NULL,
+      matched_quantity_milli INTEGER NOT NULL, matched_on_hand_qty_milli INTEGER NOT NULL,
+      provisional_cost_paise INTEGER NOT NULL, invoice_cost_paise INTEGER NOT NULL,
+      inventory_variance_paise INTEGER NOT NULL, cogs_variance_paise INTEGER NOT NULL
+    );
+  `);
   sqlite.exec('CREATE TABLE offline_sync_device_events (company_id TEXT NOT NULL, after_json TEXT NOT NULL)');
   sqlite.exec(readFileSync(new URL('../migrations/0094_local_primary_writer_party_payment_fence.sql', import.meta.url), 'utf8'));
   sqlite.exec(readFileSync(new URL('../migrations/0095_local_primary_writer_receipt_fence.sql', import.meta.url), 'utf8'));

@@ -64,6 +64,9 @@ function fixture(t) {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }), env);
+  const get = (path, token = TOKEN) => worker.fetch(new Request(`https://worker.test${path}`, {
+    method: 'GET', headers: { Authorization: `Bearer ${token}` },
+  }), env);
   const sessionToken = (role = 'admin') => {
     const nextId = sqlite.prepare('SELECT COUNT(*) n FROM auth_users').get().n + 1;
     const token = nextId.toString(16).padStart(64, '0');
@@ -77,7 +80,7 @@ function fixture(t) {
     return token;
   };
   let beforeBatch;
-  return { sqlite, call, sessionAdminToken: () => sessionToken('admin'), sessionToken,
+  return { sqlite, call, get, sessionAdminToken: () => sessionToken('admin'), sessionToken,
     setBeforeBatch(hook) { beforeBatch = hook; } };
 }
 
@@ -109,6 +112,26 @@ test('GRN posts the PO cost, adds the linked FIFO lot, and is idempotent', async
   const created = await response.json();
   assert.equal(response.status, 201, JSON.stringify(created));
   assert.equal(created.total_cost_paise, 800);
+  const savedLine = f.sqlite.prepare(`SELECT sl.id AS stock_lot_id, gl.unit_cost_paise, gl.cost_paise,
+      gl.cost_source, gl.cost_status
+    FROM goods_receipt_lines gl JOIN stock_lots sl ON sl.company_id = gl.company_id AND sl.grn_line_id = gl.id
+    WHERE gl.goods_receipt_id = ? AND gl.line_no = 1`).get(created.grn_id);
+  assert.deepEqual(created.lots, [{
+    line_no: 1,
+    product_id: 'grn-widget',
+    unit_cost_paise: savedLine.unit_cost_paise,
+    cost_paise: savedLine.cost_paise,
+    cost_source: savedLine.cost_source,
+    cost_pending: savedLine.cost_status === 'cost_pending',
+    stock_lot_id: savedLine.stock_lot_id,
+  }]);
+  assert.ok(Number.isSafeInteger(created.lots[0].stock_lot_id) && created.lots[0].stock_lot_id > 0);
+  const availableResponse = await f.get(`/purchases/received-lines?party_id=${partyId}`, receiverToken);
+  const available = await availableResponse.json();
+  assert.equal(availableResponse.status, 200, JSON.stringify(available));
+  assert.deepEqual(available.lines.map(({ grn_line_id, product_id, available_quantity_milli }) => ({
+    grn_line_id, product_id, available_quantity_milli,
+  })), [{ grn_line_id: 1, product_id: 'grn-widget', available_quantity_milli: 2000 }]);
   assert.equal(f.sqlite.prepare("SELECT total_cost_paise FROM goods_receipts WHERE client_ref = 'grn-1'").get().total_cost_paise, 800);
   const lot = f.sqlite.prepare("SELECT qty_remaining_milli, cost_remaining_paise, grn_line_id FROM stock_lots WHERE product_id = 'grn-widget'").get();
   assert.equal(lot.qty_remaining_milli, 2000);
@@ -123,6 +146,7 @@ test('GRN posts the PO cost, adds the linked FIFO lot, and is idempotent', async
   const retried = await retry.json();
   assert.equal(retry.status, 200, JSON.stringify(retried));
   assert.equal(retried.duplicate, true);
+  assert.deepEqual(retried.lots, created.lots, 'idempotent retry returns the original Worker FIFO lot mapping');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM goods_receipts WHERE client_ref = 'grn-1'").get().n, 1);
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) n FROM stock_lots WHERE product_id = 'grn-widget'").get().n, 1);
 });
@@ -262,6 +286,38 @@ test('purchase invoice matching a GRN accruals only the variance and updates the
   const approvedInvoice = await f.call('/purchases', invoiceBody, approverToken);
   const invoiceResult = await approvedInvoice.json();
   assert.equal(approvedInvoice.status, 201, JSON.stringify(invoiceResult));
+  const purchaseLineId = f.sqlite.prepare('SELECT id FROM purchase_lines WHERE grn_line_id = ?').get(grnLineId).id;
+  assert.deepEqual(invoiceResult.grn_matches, [{
+    purchase_line_id: purchaseLineId,
+    grn_line_id: grnLineId,
+    grn_client_ref: 'grn-invoice-source',
+    grn_line_number: 1,
+    product_id: 'grn-invoice-widget',
+    invoice_taxable_paise: 900,
+    invoice_cgst_paise: 0,
+    invoice_sgst_paise: 0,
+    invoice_igst_paise: 0,
+    matched_quantity_milli: 2_000,
+    matched_on_hand_qty_milli: 1_000,
+    provisional_cost_paise: 800,
+    invoice_cost_paise: 900,
+    inventory_variance_paise: 50,
+    cogs_variance_paise: 50,
+  }]);
+  assert.equal(invoiceResult.voucher_lines.reduce((sum, line) => sum + line.debit_paise, 0), 900);
+  assert.equal(invoiceResult.voucher_lines.reduce((sum, line) => sum + line.credit_paise, 0), 900);
+  const retry = await f.call('/purchases', invoiceBody, approverToken);
+  const retried = await retry.json();
+  assert.equal(retry.status, 200, JSON.stringify(retried));
+  assert.equal(retried.duplicate, true);
+  assert.deepEqual(retried.grn_matches, invoiceResult.grn_matches);
+  assert.deepEqual(retried.voucher_lines, invoiceResult.voucher_lines);
+  assert.equal(invoiceResult.voucher_lines.reduce((sum, line) => sum + line.debit_paise, 0),
+    invoiceResult.voucher_lines.reduce((sum, line) => sum + line.credit_paise, 0));
+  const remainingResponse = await f.get(`/purchases/received-lines?party_id=${partyId}`, approverToken);
+  const remaining = await remainingResponse.json();
+  assert.equal(remainingResponse.status, 200, JSON.stringify(remaining));
+  assert.deepEqual(remaining.lines, [], 'a fully invoice-matched GRN line is no longer available to purchase UI');
   const lot = f.sqlite.prepare(`SELECT qty_remaining_milli, cost_in_paise,
       cost_remaining_paise, purchase_line_id, grn_line_id
     FROM stock_lots WHERE grn_line_id = ?`).get(grnLineId);

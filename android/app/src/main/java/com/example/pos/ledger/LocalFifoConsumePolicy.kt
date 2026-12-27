@@ -33,6 +33,7 @@ object LocalFifoConsumePolicy {
         requestedMilli: Long,
         lots: List<LocalFifoLotEntity>,
         locationId: String? = null,
+        allowedPendingSaleLotIds: Set<Long> = emptySet(),
     ): LocalFifoConsumePlan {
         require(scope.isNotBlank() && productId.isNotBlank()) { "Company and product scope are required" }
         require(kind == "good" || kind == "service") { "Unsupported item kind: $kind" }
@@ -61,6 +62,9 @@ object LocalFifoConsumePolicy {
         val updatedLots = mutableMapOf<Long, LocalFifoLotEntity>()
         orderedLots.forEach { lot ->
             if (needed == 0L || lot.qtyRemainingMilli == 0L) return@forEach
+            check(!lot.costPending || lot.lotId in allowedPendingSaleLotIds) {
+                "FIFO lot ${lot.lotId} has pending cost and is blocked from sale"
+            }
             val take = minOf(needed, lot.qtyRemainingMilli)
             // Whole-lot consumption takes the exact remainder so no paisa is stranded.
             val cost = if (take == lot.qtyRemainingMilli) lot.costRemainingPaise

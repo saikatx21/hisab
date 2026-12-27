@@ -94,6 +94,35 @@ export function validateItem(body, { registration = 'regular', partial = false, 
     out.unit = unit;
   }
 
+  if (!partial || has('primary_unit_label')) {
+    const uqc = out.unit ?? body.unit ?? ((out.kind ?? body.kind) === 'service' ? 'NA' : 'PCS');
+    const label = has('primary_unit_label') ? String(body.primary_unit_label).trim() : uqc;
+    if (!label || label.length > 40) bad('primary_unit_label must contain 1 to 40 characters');
+    out.primary_unit_label = label;
+  }
+
+  const secondaryFields = ['secondary_unit_label', 'secondary_unit_uqc', 'secondary_to_primary_milli'];
+  if (!partial || secondaryFields.some(has)) {
+    const label = typeof body.secondary_unit_label === 'string' ? body.secondary_unit_label.trim() : '';
+    const secondaryUqc = typeof body.secondary_unit_uqc === 'string' ? body.secondary_unit_uqc.trim() : '';
+    const factor = body.secondary_to_primary_milli ?? null;
+    if (!label) {
+      if (secondaryUqc || factor !== null) bad('secondary unit code and conversion must be empty when no secondary unit is set');
+      out.secondary_unit_label = '';
+      out.secondary_unit_uqc = '';
+      out.secondary_to_primary_milli = null;
+    } else {
+      if (label.length > 40) bad('secondary_unit_label must be at most 40 characters');
+      if (!UNITS.includes(secondaryUqc)) bad(`secondary_unit_uqc must be a valid UQC: ${UNITS.join(', ')}`);
+      if (!Number.isSafeInteger(factor) || factor <= 0) {
+        bad('a positive conversion factor in milli-primary units is required whenever a secondary unit is set');
+      }
+      out.secondary_unit_label = label;
+      out.secondary_unit_uqc = secondaryUqc;
+      out.secondary_to_primary_milli = factor;
+    }
+  }
+
   if (!partial || has('tax_code')) {
     const code = (body.tax_code ?? '').toString().trim();
     // 4, 6 or 8 digits — not "4 to 8". An HSN is 4, 6 or 8 digits and a SAC is

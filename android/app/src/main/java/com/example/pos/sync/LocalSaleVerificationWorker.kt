@@ -13,6 +13,7 @@ import androidx.work.workDataOf
 import com.example.pos.data.LocalLedgerLineEntity
 import com.example.pos.data.LocalSaleFifoAllocationEntity
 import com.example.pos.data.PosDb
+import com.example.pos.ledger.LocalGrnRemoteLotMappingPolicy
 import com.example.pos.net.PosApi
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -45,14 +46,24 @@ class LocalSaleVerificationWorker(context: Context, params: WorkerParameters) :
 
         val dao = PosDb.get(applicationContext).dao()
         try {
+            if (dao.unverifiedLocalGrnSyncCount(scope) > 0) return Result.retry()
+            val localGrnLotIds = dao.localGrnLotIds(scope).toSet()
+            val remoteLotIds = dao.localGrnRemoteLotMappings(scope).associate { it.localLotId to it.remoteLotId }
             while (true) {
                 val pending = dao.localSaleVerificationDay(scope, businessDate, cutoffMillis)
                 val documents = pending.map { row ->
                     dao.localSaleDocument(scope, row.clientRef) ?: return Result.retry()
                 }.sortedBy { it.deviceSequence }
-                val evidence = pending.associate { row ->
-                    row.clientRef to PostingEvidence(
-                        fifoAllocations = dao.localSaleFifoAllocations(scope, row.clientRef),
+                val evidence = mutableMapOf<String, PostingEvidence>()
+                for (row in pending) {
+                    val localAllocations = dao.localSaleFifoAllocations(scope, row.clientRef)
+                    val mappedAllocations = LocalGrnRemoteLotMappingPolicy.mapSaleAllocations(
+                        localAllocations,
+                        localGrnLotIds,
+                        remoteLotIds,
+                    ) ?: return Result.retry()
+                    evidence[row.clientRef] = PostingEvidence(
+                        fifoAllocations = mappedAllocations,
                         voucherLines = dao.localLedgerLines(scope, row.clientRef),
                     )
                 }

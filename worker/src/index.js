@@ -57,7 +57,7 @@ import {
   vendorPaymentTdsVoucherLines,
   salesTcsVoucherLines,
 } from './ledger.js';
-import { validateItem, Invalid } from './items.js';
+import { validateItem, Invalid, UNITS } from './items.js';
 import {
   validateBillingBasis, validateRateCard, resolveRate,
   resolveTds, engagementPostingAllowed, advanceTaxSplit,
@@ -230,6 +230,8 @@ export default {
           includeInactive: adminOnly && url.searchParams.get('all') === '1',
         })) ??
         route('/items/location-stock', 'GET', 'inventory.read', () => listItemLocationStock(env)) ??
+        route('/unit-library', 'GET', 'inventory.read', () => listCompanyUnits(env)) ??
+        route('/unit-library', 'POST', 'inventory.write', () => createCompanyUnit(request, env)) ??
         route('/offline/gst-rates', 'GET', 'admin.all', () => listOfflineGstRates(url, env)) ??
         route('/offline/opening-vouchers', 'GET', 'admin.all', () => listOfflineOpeningVouchers(url, env)) ??
         route('/offline/stock-lots', 'GET', 'admin.all', () => listOfflineStockLots(url, env)) ??
@@ -259,6 +261,7 @@ export default {
         route('/upi/payment-uri', 'GET', 'sales.create', () => upiPaymentUri(url, env)) ??
         route('/purchases', 'POST', 'purchases.create', () => recordPurchase(request, env, auth)) ??
         route('/grns', 'POST', 'purchases.create', () => recordGoodsReceipt(request, env, auth)) ??
+        route('/purchases/received-lines', 'GET', 'reports.view', () => listUnmatchedGrnLines(request, env)) ??
         route('/purchases/returnable', 'GET', 'reports.view', () => listReturnablePurchases(env)) ??
         route('/debit-notes', 'POST', 'purchases.return', () => recordDebitNoteAtomic(request, env)) ??
         route('/reports/sale-profit-preview', 'POST', 'reports.view', () => previewSaleProfit(request, env, Boolean(adminOnly))) ??
@@ -403,6 +406,8 @@ export default {
         routeId('/bank-accounts/:id', 'GET', 'admin.all', p => getBankAccount(p.id, env)) ??
         routeId('/bank-accounts/:id/transactions', 'GET', 'admin.all', p => listBankTransactions(p.id, url, env)) ??
         routeId('/bank-accounts/:id/transactions', 'POST', 'admin.all', p => recordBankTransaction(p.id, request, env)) ??
+        routeId('/bank-accounts/:id/reconciliation-adjustments', 'POST', 'admin.all', p => recordBankReconciliationAdjustment(p.id, request, env, auth)) ??
+        route('/cash-count-adjustments', 'POST', 'admin.all', () => recordCashCountAdjustment(request, env, auth)) ??
         route('/loan-accounts', 'GET', 'admin.all', () => listLoanAccounts(env)) ??
         route('/loan-accounts', 'POST', 'admin.all', () => createLoanAccount(request, env)) ??
         routeId('/loan-accounts/:id', 'GET', 'admin.all', p => getLoanAccount(p.id, env)) ??
@@ -2163,7 +2168,10 @@ async function listItems(env, { includeInactive = false } = {}) {
   const companyId = companyIdFor(env);
   const { results } = await env.DB.prepare(
     `SELECT p.id, p.name, p.price AS price_paise, p.purchase_price_paise, p.kind, p.tax_code,
-            p.gst_rate_bps, p.unit, p.price_mode, p.barcode, p.code,
+            p.gst_rate_bps, p.unit,
+            COALESCE(NULLIF(p.primary_unit_label, ''), p.unit) AS primary_unit_label,
+            p.secondary_unit_label,
+            p.secondary_unit_uqc, p.secondary_to_primary_milli, p.price_mode, p.barcode, p.code,
             p.billing_basis,
             p.image_key, p.category, p.is_active,
             COALESCE(SUM(l.qty_remaining), 0) AS stock,
@@ -2211,6 +2219,52 @@ async function listItemLocationStock(env) {
       stock_value_paise: Number(row.value_paise ?? 0),
     })),
   });
+}
+
+async function listCompanyUnits(env) {
+  const companyId = companyIdFor(env);
+  const { results } = await env.DB.prepare(
+    `SELECT id, name, uqc, is_active FROM company_units
+      WHERE company_id = ? ORDER BY name COLLATE NOCASE`
+  ).bind(companyId).all();
+  return json({ built_in: UNITS, custom: results });
+}
+
+async function createCompanyUnit(request, env) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  const uqc = typeof body?.uqc === 'string' ? body.uqc.trim() : '';
+  if (!name || name.length > 40) return json({ error: 'name must contain 1 to 40 characters' }, 400);
+  if (!UNITS.includes(uqc)) return json({ error: `uqc must be a supported code: ${UNITS.join(', ')}` }, 400);
+  const companyId = companyIdFor(env);
+  const id = `unit_${crypto.randomUUID()}`;
+  try {
+    await env.DB.prepare(
+      'INSERT INTO company_units (company_id, id, name, uqc) VALUES (?, ?, ?, ?)'
+    ).bind(companyId, id, name, uqc).run();
+  } catch (error) {
+    if (/UNIQUE constraint failed/i.test(error?.message ?? '')) return json({ error: 'a unit with that name already exists' }, 409);
+    throw error;
+  }
+  return json({ id, name, uqc, is_active: 1 }, 201);
+}
+
+async function validateItemUnitLibrary(db, companyId, item) {
+  const check = async (label, uqc, field) => {
+    if (!label || label === uqc) return null;
+    const found = await db.prepare(
+      'SELECT id FROM company_units WHERE company_id = ? AND name = ? COLLATE NOCASE AND uqc = ? AND is_active = 1'
+    ).bind(companyId, label, uqc).first();
+    return found ? null : `${field} must match a unit in this company's unit library`;
+  };
+  const primaryError = await check(item.primary_unit_label, item.unit, 'primary_unit_label');
+  if (primaryError) return primaryError;
+  if (item.secondary_unit_label) {
+    return check(item.secondary_unit_label, item.secondary_unit_uqc, 'secondary_unit_label');
+  }
+  return null;
 }
 
 /** Return the authenticated company's current next invoice number for local offline posting. */
@@ -2700,6 +2754,8 @@ async function createItem(request, env) {
   } catch (err) {
     return invalidToResponse(err) ?? json({ error: 'internal error' }, 500);
   }
+  const unitError = await validateItemUnitLibrary(env.DB, companyId, item);
+  if (unitError) return json({ error: unitError }, 400);
 
   // Phase 3: a service may declare how it is billed. NULL for goods and for a
   // service that has not been classified. A basis on a good is meaningless, so
@@ -2724,12 +2780,15 @@ async function createItem(request, env) {
     const statements = [env.DB.prepare(
       `INSERT INTO products
          (id, company_id, name, price, stock, category, kind, tax_code, gst_rate_bps, unit,
+           primary_unit_label, secondary_unit_label, secondary_unit_uqc, secondary_to_primary_milli,
            price_mode, barcode, code, billing_basis, purchase_price_paise, discount_type,
            sale_discount, minimum_stock_qty, default_location_id, is_active)
-        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+        VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
      ).bind(
       item.id, companyId, item.name, item.price, item.category, item.kind, item.tax_code,
-      item.gst_rate_bps, item.unit, item.price_mode, item.barcode, item.code,
+      item.gst_rate_bps, item.unit, item.primary_unit_label,
+      item.secondary_unit_label, item.secondary_unit_uqc, item.secondary_to_primary_milli,
+      item.price_mode, item.barcode, item.code,
       billingBasis, item.purchase_price_paise, item.discount_type, item.sale_discount,
       item.minimum_stock_qty, locationId,
     )];
@@ -3040,6 +3099,16 @@ async function updateItem(id, request, env) {
     delete patch.item_location;
     patch.default_location_id = locationId;
   }
+
+  const mergedUnitFields = {
+    unit: patch.unit ?? existing.unit,
+    primary_unit_label: patch.primary_unit_label ?? existing.primary_unit_label ?? existing.unit,
+    secondary_unit_label: patch.secondary_unit_label ?? existing.secondary_unit_label ?? '',
+    secondary_unit_uqc: patch.secondary_unit_uqc ?? existing.secondary_unit_uqc ?? '',
+    secondary_to_primary_milli: patch.secondary_to_primary_milli ?? existing.secondary_to_primary_milli ?? null,
+  };
+  const unitError = await validateItemUnitLibrary(env.DB, companyId, mergedUnitFields);
+  if (unitError) return json({ error: unitError }, 400);
 
 
   // Phase 3: billing_basis is patchable, but only on a service. Setting it on a
@@ -5293,10 +5362,200 @@ async function listBankTransactions(id, url, env) {
     txn_date: row.cleared_on, narration: 'Cheque ' + row.direction + ' cleared · ' + row.instrument_last4,
     client_ref: 'cheque:' + row.id, payment_mode: 'cheque', sale_ref: row.source_ref, source: 'cheque',
   }));
-  const rows = [...manualRows.map(row => ({ ...row, source: 'bank_transaction', payment_mode: null, sale_ref: null })), ...saleRows, ...chequeRows]
+  const { results: adjustmentRows } = await env.DB.prepare(
+    `SELECT id, kind, amount_paise, txn_date, reason, client_ref
+       FROM bank_reconciliation_adjustments
+      WHERE company_id = ? AND bank_account_id = ?
+      ORDER BY txn_date DESC, id DESC LIMIT ?`
+  ).bind(companyId, id, limit).all();
+  const adjustments = adjustmentRows.map(row => ({
+    id: 'adjustment:' + row.id,
+    kind: row.kind === 'bank_charge' || row.kind === 'unidentified_debit' ? 'withdrawal' : 'deposit',
+    counterparty: 'adjustment', counter_bank_account_id: null,
+    amount_paise: row.amount_paise, txn_date: row.txn_date, narration: row.reason,
+    client_ref: row.client_ref, payment_mode: null, sale_ref: null,
+    source: 'bank_reconciliation_adjustment', adjustment_kind: row.kind,
+  }));
+  const rows = [...manualRows.map(row => ({ ...row, source: 'bank_transaction', payment_mode: null, sale_ref: null })), ...saleRows, ...chequeRows, ...adjustments]
     .sort((a, b) => String(b.txn_date).localeCompare(String(a.txn_date)) || String(b.id).localeCompare(String(a.id)))
     .slice(0, limit);
   return json(rows);
+}
+
+/** Post one confirmed bank reconciliation item and its bank subledger row atomically. */
+async function recordBankReconciliationAdjustment(id, request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const kind = body?.kind;
+  const amountPaise = body?.amount_paise;
+  const accountCode = typeof body?.contra_account_code === 'string' ? body.contra_account_code.trim() : '';
+  const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  const clientRef = typeof body?.client_ref === 'string' ? body.client_ref.trim() : '';
+  const txnDate = refundDate(body?.txn_date);
+  const kinds = ['bank_charge', 'interest_received', 'unidentified_receipt', 'unidentified_debit'];
+  if (!kinds.includes(kind)) return json({ error: 'kind must be a supported bank adjustment' }, 400);
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return json({ error: 'amount_paise must be a positive integer' }, 400);
+  if (!/^\d{4}$/.test(accountCode)) return json({ error: 'contra_account_code must identify a posting ledger' }, 400);
+  if (!txnDate) return json({ error: 'txn_date must be a valid date' }, 400);
+  if (!reason || reason.length > 500) return json({ error: 'reason must contain 1 to 500 characters' }, 400);
+  if (!clientRef || clientRef.length > 128) return json({ error: 'client_ref must contain 1 to 128 characters' }, 400);
+
+  const companyId = companyIdFor(env);
+  const prior = await env.DB.prepare(
+    `SELECT id, bank_account_id, kind, contra_account_code, amount_paise, txn_date, reason
+       FROM bank_reconciliation_adjustments WHERE company_id = ? AND client_ref = ?`
+  ).bind(companyId, clientRef).first();
+  if (prior) {
+    const same = prior.bank_account_id === id && prior.kind === kind &&
+      prior.contra_account_code === accountCode && prior.amount_paise === amountPaise &&
+      prior.txn_date === dbDate(txnDate) && prior.reason === reason;
+    return same ? json({ ok: true, duplicate: true, id: prior.id, client_ref: clientRef })
+      : json({ error: 'client_ref already used for a different adjustment' }, 409);
+  }
+  const bank = await env.DB.prepare(
+    'SELECT id, is_active FROM bank_accounts WHERE company_id = ? AND id = ?'
+  ).bind(companyId, id).first();
+  if (!bank) return json({ error: 'unknown bank account' }, 404);
+  if (bank.is_active !== 1) return json({ error: 'bank account is inactive' }, 409);
+  const contra = await env.DB.prepare(
+    'SELECT code, name, type, parent_code, is_group FROM accounts WHERE code = ? AND (company_id IS NULL OR company_id = ?)'
+  ).bind(accountCode, companyId).first();
+  if (!contra || contra.is_group === 1 || accountCode === ACC.BANK) {
+    return json({ error: 'select an active posting ledger other than Bank' }, 400);
+  }
+  const required = {
+    bank_charge: { name: 'Bank Charges', type: 'expense' },
+    interest_received: { name: 'Interest Income', type: 'income' },
+    unidentified_receipt: { parentCode: '2420' },
+    unidentified_debit: { parentCode: '2420' },
+  }[kind];
+  const validContra = required.name
+    ? contra.name.toLocaleLowerCase() === required.name.toLocaleLowerCase() && contra.type === required.type
+    : contra.parent_code === required.parentCode;
+  if (!validContra) return json({ error: 'select the matching Bank Charges, Interest Income, or Suspense posting ledger' }, 400);
+  const debitBank = kind === 'interest_received' || kind === 'unidentified_receipt';
+  const voucherLines = debitBank
+    ? [{ account: ACC.BANK, debit: amountPaise, credit: 0 }, { account: accountCode, debit: 0, credit: amountPaise }]
+    : [{ account: accountCode, debit: amountPaise, credit: 0 }, { account: ACC.BANK, debit: 0, credit: amountPaise }];
+  const adjustmentId = `bra_${crypto.randomUUID()}`;
+  const date = dbDate(txnDate);
+  const actorId = auth?.authType === 'session' && Number.isInteger(auth.userId) ? String(auth.userId) : null;
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO bank_reconciliation_adjustments
+         (id, company_id, bank_account_id, kind, contra_account_code, amount_paise, txn_date, reason, client_ref, actor_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(adjustmentId, companyId, id, kind, accountCode, amountPaise, date, reason, clientRef, actorId),
+    ...voucherStatements(env.DB, {
+      type: 'bank_reconciliation_adjustment', ref: clientRef,
+      narration: reason, date,
+    }, voucherLines, companyId),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: auth?.authType === 'session' && Number.isInteger(auth.userId) ? auth.userId : null,
+      action: 'bank.reconciliation_adjustment', entityType: 'bank_account', entityId: id,
+      detail: JSON.stringify({ kind, amount_paise: amountPaise, account_code: accountCode, reason, client_ref: clientRef }),
+    }),
+  ];
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
+      return json({ error: 'bank adjustment idempotency conflict; refresh and retry' }, 409);
+    }
+    throw error;
+  }
+  return json({ ok: true, id: adjustmentId, kind, amount_paise: amountPaise, txn_date: date, client_ref: clientRef }, 201);
+}
+
+/** Post a physical cash count difference to the dedicated loss/excess ledger. */
+async function recordCashCountAdjustment(request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const kind = body?.kind;
+  const amountPaise = body?.amount_paise;
+  const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+  const clientRef = typeof body?.client_ref === 'string' ? body.client_ref.trim() : '';
+  const txnDate = refundDate(body?.txn_date);
+  if (kind !== 'shortage' && kind !== 'excess') return json({ error: "kind must be 'shortage' or 'excess'" }, 400);
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) return json({ error: 'amount_paise must be a positive integer' }, 400);
+  if (!txnDate) return json({ error: 'txn_date must be a valid date' }, 400);
+  if (!reason || reason.length > 500) return json({ error: 'reason must contain 1 to 500 characters' }, 400);
+  if (!clientRef || clientRef.length > 128) return json({ error: 'client_ref must contain 1 to 128 characters' }, 400);
+  const companyId = companyIdFor(env);
+  const prior = await env.DB.prepare(
+    `SELECT id, kind, amount_paise, txn_date, reason FROM cash_count_adjustments
+      WHERE company_id = ? AND client_ref = ?`
+  ).bind(companyId, clientRef).first();
+  if (prior) {
+    const same = prior.kind === kind && prior.amount_paise === amountPaise &&
+      prior.txn_date === dbDate(txnDate) && prior.reason === reason;
+    return same ? json({ ok: true, duplicate: true, id: prior.id, client_ref: clientRef })
+      : json({ error: 'client_ref already used for a different count' }, 409);
+  }
+  let differenceAccount = await env.DB.prepare(
+    `SELECT code, name, type, is_group FROM accounts
+      WHERE lower(name) = lower('Cash Short & Excess')
+        AND (company_id IS NULL OR company_id = ?)
+      ORDER BY CASE WHEN company_id = ? THEN 0 ELSE 1 END LIMIT 1`
+  ).bind(companyId, companyId).first();
+  if (!differenceAccount) {
+    const parent = await env.DB.prepare(
+      'SELECT code, type, is_group FROM accounts WHERE code = ? AND (company_id IS NULL OR company_id = ?)'
+    ).bind('5510', companyId).first();
+    if (!parent || parent.type !== 'expense' || parent.is_group !== 1) {
+      return json({ error: 'Indirect Expenses account head is unavailable; refresh the chart and retry' }, 409);
+    }
+    const last = await env.DB.prepare(
+      'SELECT MAX(CAST(code AS INTEGER)) AS last_code FROM accounts WHERE CAST(code AS INTEGER) BETWEEN 5000 AND 5999'
+    ).first();
+    const next = Number(last?.last_code ?? 4999) + 1;
+    if (next > 5999) return json({ error: 'no expense account codes remain' }, 409);
+    const code = String(next).padStart(4, '0');
+    try {
+      await env.DB.prepare(
+        'INSERT INTO accounts (code, name, type, parent_code, company_id) VALUES (?, ?, ?, ?, ?)'
+      ).bind(code, 'Cash Short & Excess', 'expense', '5510', companyId).run();
+    } catch (error) {
+      if (!/UNIQUE constraint failed/i.test(error?.message ?? '')) throw error;
+    }
+    differenceAccount = await env.DB.prepare(
+      `SELECT code, name, type, is_group FROM accounts
+        WHERE lower(name) = lower('Cash Short & Excess')
+          AND (company_id IS NULL OR company_id = ?)
+        ORDER BY CASE WHEN company_id = ? THEN 0 ELSE 1 END LIMIT 1`
+    ).bind(companyId, companyId).first();
+  }
+  if (!differenceAccount || differenceAccount.type !== 'expense' || differenceAccount.is_group === 1) {
+    return json({ error: 'Cash Short & Excess must be a posting ledger under Indirect Expenses' }, 409);
+  }
+  const adjustmentId = `cca_${crypto.randomUUID()}`;
+  const date = dbDate(txnDate);
+  const lines = kind === 'shortage'
+    ? [{ account: differenceAccount.code, debit: amountPaise, credit: 0 }, { account: ACC.CASH, debit: 0, credit: amountPaise }]
+    : [{ account: ACC.CASH, debit: amountPaise, credit: 0 }, { account: differenceAccount.code, debit: 0, credit: amountPaise }];
+  const actorId = auth?.authType === 'session' && Number.isInteger(auth.userId) ? String(auth.userId) : null;
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO cash_count_adjustments
+         (id, company_id, kind, amount_paise, txn_date, reason, client_ref, difference_account_code, actor_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).bind(adjustmentId, companyId, kind, amountPaise, date, reason, clientRef, differenceAccount.code, actorId),
+    ...voucherStatements(env.DB, {
+      type: 'cash_count_adjustment', ref: clientRef, narration: reason, date,
+    }, lines, companyId),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: auth?.authType === 'session' && Number.isInteger(auth.userId) ? auth.userId : null,
+      action: 'cash.count_adjustment', entityType: 'cash_book', entityId: adjustmentId,
+      detail: JSON.stringify({ kind, amount_paise: amountPaise, reason, client_ref: clientRef }),
+    }),
+  ];
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) return json({ error: 'cash count idempotency conflict; retry' }, 409);
+    throw error;
+  }
+  return json({ ok: true, id: adjustmentId, kind, amount_paise: amountPaise, txn_date: date, client_ref: clientRef }, 201);
 }
 
 /**
@@ -5507,7 +5766,7 @@ const PARTY_GEOFENCE_POLICY_VERSION = 'party-geofence-v1';
 const PARTY_GEOFENCE_SHIFT_MAX_MS = 12 * 60 * 60 * 1000;
 
 function isPartyGeofenceSalesUser(auth) {
-  return auth?.authType === 'session' && Number(auth.roleId) === 3 && Number.isSafeInteger(auth.userId);
+  return auth?.authType === 'session' && auth.role === 'sales' && Number.isSafeInteger(auth.userId);
 }
 
 function partyGeofencePartyId(value) {
@@ -5582,6 +5841,7 @@ async function savePartyGeofence(rawId, request, env, auth) {
          capture_accuracy_m = excluded.capture_accuracy_m,
          captured_at = excluded.captured_at,
          updated_by = excluded.updated_by,
+         legacy_updated_by = NULL,
          updated_at = excluded.updated_at`
     ).bind(companyId, partyId, latitudeE7, longitudeE7, radiusM, accuracyM, capturedAt, auth.userId, capturedAt),
     env.DB.prepare(
@@ -10332,7 +10592,8 @@ async function listSales(url, env) {
 async function listReturnablePurchases(env) {
   const companyId = companyIdFor(env);
   const { results } = await env.DB.prepare(`
-    SELECT p.id AS purchase_id, p.invoice_date, p.supplier_name, p.supplier_inv_no,
+    SELECT p.id AS purchase_id, p.client_ref AS purchase_client_ref,
+           p.invoice_date, p.supplier_name, p.supplier_inv_no,
            pl.id AS purchase_line_id, pl.product_id, pr.name AS product_name,
            pl.qty AS purchased_qty, pl.returnable_qty
       FROM purchases p
@@ -10348,6 +10609,7 @@ async function listReturnablePurchases(env) {
     if (!purchase) {
       purchase = {
         purchase_id: row.purchase_id,
+        purchase_client_ref: row.purchase_client_ref,
         invoice_date: row.invoice_date,
         supplier_name: row.supplier_name,
         supplier_inv_no: row.supplier_inv_no,
@@ -10364,6 +10626,44 @@ async function listReturnablePurchases(env) {
     });
   }
   return json({ purchases: [...grouped.values()] });
+}
+
+async function listUnmatchedGrnLines(request, env) {
+  const companyId = companyIdFor(env);
+  const partyId = Number(new URL(request.url).searchParams.get('party_id'));
+  if (!Number.isSafeInteger(partyId) || partyId <= 0) return json({ error: 'party_id must be a positive integer' }, 400);
+  const { results } = await env.DB.prepare(`
+    SELECT gl.id AS grn_line_id, gl.line_no AS grn_line_number,
+           gl.product_id, p.name AS product_name, p.unit,
+           gl.quantity_milli, gl.unit_cost_paise,
+           COALESCE(SUM(m.matched_quantity_milli), 0) AS matched_quantity_milli,
+           g.business_date, g.client_ref AS grn_client_ref,
+           g.supplier_name, g.party_id, g.actor_id AS grn_receiver_user_id
+      FROM goods_receipt_lines gl
+      JOIN goods_receipts g ON g.id = gl.goods_receipt_id AND g.company_id = gl.company_id
+      JOIN products p ON p.id = gl.product_id AND p.company_id = gl.company_id
+      LEFT JOIN grn_invoice_matches m ON m.company_id = gl.company_id AND m.grn_line_id = gl.id
+     WHERE gl.company_id = ? AND g.party_id = ? AND gl.cost_status != 'cost_pending'
+     GROUP BY gl.id
+    HAVING gl.quantity_milli > COALESCE(SUM(m.matched_quantity_milli), 0)
+     ORDER BY g.business_date, g.created_at, g.id, gl.line_no
+     LIMIT 500
+  `).bind(companyId, partyId).all();
+  return json({ lines: results.map(row => ({
+    grn_line_id: row.grn_line_id,
+    grn_line_number: row.grn_line_number,
+    product_id: row.product_id,
+    product_name: row.product_name,
+    unit: row.unit,
+    quantity_milli: row.quantity_milli,
+    matched_quantity_milli: row.matched_quantity_milli,
+    available_quantity_milli: row.quantity_milli - row.matched_quantity_milli,
+    business_date: row.business_date,
+    grn_client_ref: row.grn_client_ref,
+    supplier_name: row.supplier_name,
+    party_id: row.party_id,
+    grn_receiver_user_id: row.grn_receiver_user_id,
+  })) }, 200);
 }
 
 async function recordGoodsReceipt(request, env, auth) {
@@ -10477,10 +10777,30 @@ async function recordGoodsReceipt(request, env, auth) {
     SELECT id, company_id, request_fingerprint, total_cost_paise
       FROM goods_receipts WHERE client_ref = ?
   `).bind(client_ref).first();
+  const remoteLots = async goodsReceiptId => {
+    const { results } = await env.DB.prepare(`
+      SELECT gl.line_no, gl.product_id, gl.unit_cost_paise, gl.cost_paise,
+             gl.cost_source, gl.cost_status, sl.id AS stock_lot_id
+        FROM goods_receipt_lines gl
+        JOIN stock_lots sl ON sl.company_id = gl.company_id AND sl.grn_line_id = gl.id
+       WHERE gl.company_id = ? AND gl.goods_receipt_id = ?
+       ORDER BY gl.line_no
+    `).bind(companyId, goodsReceiptId).all();
+    return results.map(row => ({
+      line_no: row.line_no,
+      product_id: row.product_id,
+      unit_cost_paise: row.unit_cost_paise,
+      cost_paise: row.cost_paise,
+      cost_source: row.cost_source,
+      cost_pending: row.cost_status === 'cost_pending',
+      stock_lot_id: row.stock_lot_id,
+    }));
+  };
   if (prior) {
     if (prior.company_id !== companyId) return json({ error: 'client_ref belongs to another company' }, 409);
     if (prior.request_fingerprint !== requestFingerprint) return json({ error: 'client_ref was already used for a different GRN' }, 409);
-    return json({ ok: true, duplicate: true, grn_id: prior.id, total_cost_paise: prior.total_cost_paise }, 200);
+    return json({ ok: true, duplicate: true, grn_id: prior.id,
+      total_cost_paise: prior.total_cost_paise, lots: await remoteLots(prior.id) }, 200);
   }
 
   const ids = [...new Set(normalizedLines.map(line => line.productId))];
@@ -10673,7 +10993,8 @@ async function recordGoodsReceipt(request, env, auth) {
         SELECT id, company_id, request_fingerprint, total_cost_paise FROM goods_receipts WHERE client_ref = ?
       `).bind(client_ref).first();
       if (concurrent?.company_id === companyId && concurrent.request_fingerprint === requestFingerprint) {
-        return json({ ok: true, duplicate: true, grn_id: concurrent.id, total_cost_paise: concurrent.total_cost_paise }, 200);
+        return json({ ok: true, duplicate: true, grn_id: concurrent.id,
+          total_cost_paise: concurrent.total_cost_paise, lots: await remoteLots(concurrent.id) }, 200);
       }
       return json({ error: 'GRN idempotency conflict; retry with the original request' }, 409);
     }
@@ -10682,7 +11003,8 @@ async function recordGoodsReceipt(request, env, auth) {
   const saved = await env.DB.prepare(`
     SELECT id, total_cost_paise FROM goods_receipts WHERE company_id = ? AND client_ref = ?
   `).bind(companyId, client_ref).first();
-  return json({ ok: true, grn_id: saved.id, business_date, total_cost_paise: saved.total_cost_paise }, 201);
+  return json({ ok: true, grn_id: saved.id, business_date, total_cost_paise: saved.total_cost_paise,
+    lots: await remoteLots(saved.id) }, 201);
 }
 
 async function recordPurchase(request, env, auth = null) {
@@ -10732,8 +11054,7 @@ async function recordPurchase(request, env, auth = null) {
   if (prior) {
     if (prior.company_id !== companyId) return json({ error: 'client_ref belongs to another company' }, 409);
     if (prior.request_fingerprint !== requestFingerprint) return json({ error: 'client_ref was already used for a different purchase' }, 409);
-    return json({ ok: true, duplicate: true, purchase_id: prior.id,
-      taxable_paise: prior.taxable_paise, total_paise: prior.total_paise }, 200);
+    return json({ ...await purchaseOutcome(env, companyId, prior.id), duplicate: true }, 200);
   }
   const cheque = mode === 'cheque' ? validateChequeDetails(body?.cheque) : null;
   if (mode === 'cheque' && !cheque) return json({ error: 'valid cheque details are required for cheque payment' }, 400);
@@ -11100,11 +11421,10 @@ async function recordPurchase(request, env, auth = null) {
       return json({ error: 'GRN quantity or on-hand stock changed while the supplier invoice was being approved; refresh and retry' }, 409);
     }
     const concurrent = await env.DB.prepare(
-      'SELECT id, company_id, request_fingerprint, taxable_paise, total_paise FROM purchases WHERE client_ref = ?'
+      'SELECT id, company_id, request_fingerprint FROM purchases WHERE client_ref = ?'
     ).bind(client_ref).first();
     if (concurrent?.company_id === companyId && concurrent.request_fingerprint === requestFingerprint) {
-      return json({ ok: true, duplicate: true, purchase_id: concurrent.id,
-        taxable_paise: concurrent.taxable_paise, total_paise: concurrent.total_paise }, 200);
+      return json({ ...await purchaseOutcome(env, companyId, concurrent.id), duplicate: true }, 200);
     }
     if (concurrent) return json({ error: 'purchase idempotency conflict; retry' }, 409);
     throw error;
@@ -11112,8 +11432,87 @@ async function recordPurchase(request, env, auth = null) {
   const created = client_ref == null ? null : await env.DB.prepare(
     'SELECT id FROM purchases WHERE company_id = ? AND client_ref = ?'
   ).bind(companyId, client_ref).first();
-  return json({ ok: true, purchase_id: created?.id ?? null,
-    taxable_paise: taxable, total_paise: total, lots: lots.length }, 201);
+  if (created) return json(await purchaseOutcome(env, companyId, created.id), 201);
+  return json({ ok: true, purchase_id: null, taxable_paise: taxable, total_paise: total, lots: lots.length }, 201);
+}
+
+async function purchaseOutcome(env, companyId, purchaseId) {
+  const purchase = await env.DB.prepare(`
+    SELECT id, supplier_name, supplier_inv_no, business_date, invoice_date, party_id,
+           taxable_paise, cgst_paise, sgst_paise, igst_paise, total_paise, payment_mode
+      FROM purchases WHERE company_id = ? AND id = ?
+  `).bind(companyId, purchaseId).first();
+  if (!purchase) throw new Error('saved purchase is unavailable for response reconciliation');
+  const { results: lines } = await env.DB.prepare(`
+    SELECT id, product_id, qty, stock_cost_paise FROM purchase_lines
+     WHERE purchase_id = ? ORDER BY id
+  `).bind(purchaseId).all();
+  const { results: matches } = await env.DB.prepare(`
+    SELECT m.purchase_line_id, m.grn_line_id, gr.client_ref AS grn_client_ref, gl.line_no AS grn_line_number,
+           gl.product_id, pl.taxable_paise AS invoice_taxable_paise,
+           pl.cgst_paise AS invoice_cgst_paise, pl.sgst_paise AS invoice_sgst_paise,
+           pl.igst_paise AS invoice_igst_paise,
+           m.matched_quantity_milli, m.matched_on_hand_qty_milli,
+           m.provisional_cost_paise, m.invoice_cost_paise,
+           m.inventory_variance_paise, m.cogs_variance_paise
+      FROM grn_invoice_matches m
+      JOIN goods_receipt_lines gl ON gl.company_id = m.company_id AND gl.id = m.grn_line_id
+      JOIN goods_receipts gr ON gr.company_id = gl.company_id AND gr.id = gl.goods_receipt_id
+      JOIN purchase_lines pl ON pl.id = m.purchase_line_id AND pl.purchase_id = m.purchase_id
+     WHERE m.company_id = ? AND m.purchase_id = ?
+     ORDER BY m.purchase_line_id
+  `).bind(companyId, purchaseId).all();
+  const voucher = matches.length > 0
+    ? grnInvoiceApprovalVoucherLines({
+      grnAccrualPaise: matches.reduce((sum, match) => safeAdd(sum, match.provisional_cost_paise, 'GRN accrual response overflow'), 0),
+      inventoryVariancePaise: matches.reduce((sum, match) => safeAdd(sum, match.inventory_variance_paise, 'inventory variance response overflow'), 0),
+      cogsVariancePaise: matches.reduce((sum, match) => safeAdd(sum, match.cogs_variance_paise, 'COGS variance response overflow'), 0),
+      inputCgstPaise: purchase.cgst_paise,
+      inputSgstPaise: purchase.sgst_paise,
+      inputIgstPaise: purchase.igst_paise,
+      invoicePayablePaise: purchase.total_paise,
+      paymentMode: purchase.payment_mode,
+    })
+    : purchaseVoucherLines({
+      taxable: lines.reduce((sum, line) => safeAdd(sum, line.stock_cost_paise, 'purchase stock response overflow'), 0),
+      cgst: purchase.cgst_paise,
+      sgst: purchase.sgst_paise,
+      igst: purchase.igst_paise,
+      total: purchase.total_paise,
+      paymentMode: purchase.payment_mode,
+    });
+  return {
+    ok: true,
+    purchase_id: purchase.id,
+    supplier_name: purchase.supplier_name,
+    supplier_inv_no: purchase.supplier_inv_no,
+    business_date: purchase.business_date ?? purchase.invoice_date,
+    party_id: purchase.party_id,
+    taxable_paise: purchase.taxable_paise,
+    total_paise: purchase.total_paise,
+    grn_matches: matches.map(match => ({
+      purchase_line_id: match.purchase_line_id,
+      grn_line_id: match.grn_line_id,
+      grn_client_ref: match.grn_client_ref,
+      grn_line_number: match.grn_line_number,
+      product_id: match.product_id,
+      invoice_taxable_paise: match.invoice_taxable_paise,
+      invoice_cgst_paise: match.invoice_cgst_paise,
+      invoice_sgst_paise: match.invoice_sgst_paise,
+      invoice_igst_paise: match.invoice_igst_paise,
+      matched_quantity_milli: match.matched_quantity_milli,
+      matched_on_hand_qty_milli: match.matched_on_hand_qty_milli,
+      provisional_cost_paise: match.provisional_cost_paise,
+      invoice_cost_paise: match.invoice_cost_paise,
+      inventory_variance_paise: match.inventory_variance_paise,
+      cogs_variance_paise: match.cogs_variance_paise,
+    })),
+    voucher_lines: voucher.lines.map(line => ({
+      account_code: line.account,
+      debit_paise: line.debit,
+      credit_paise: line.credit,
+    })),
+  };
 }
 
 const DEBIT_NOTE_REASONS = new Set([
@@ -11239,7 +11638,7 @@ async function recordDebitNoteAtomic(request, env) {
       return json({ error: 'client_ref belongs to another company' }, 409);
     if (existingNote.request_fingerprint !== requestFingerprint)
       return json({ error: 'client_ref was already used for a different debit note' }, 409);
-    return json({ ok: true, duplicate: true, debit_note_no: existingNote.note_no }, 200);
+    return json({ ...await purchaseDebitNoteOutcome(env, companyId, client_ref), duplicate: true }, 200);
   }
 
   const settings = await getSettingsForTransaction(env, companyIdFor(env));
@@ -11426,7 +11825,7 @@ async function recordDebitNoteAtomic(request, env) {
         'SELECT note_no, company_id, request_fingerprint FROM purchase_debit_notes WHERE client_ref = ?'
       ).bind(client_ref).first();
       if (existing?.company_id === companyId && existing.request_fingerprint === requestFingerprint) {
-        return json({ ok: true, duplicate: true, debit_note_no: existing.note_no }, 200);
+        return json({ ...await purchaseDebitNoteOutcome(env, companyId, client_ref), duplicate: true }, 200);
       }
       if (existing) return json({ error: 'client_ref was already used for a different debit note' }, 409);
       return json({ error: 'debit note numbering conflict; retry' }, 409);
@@ -11440,7 +11839,87 @@ async function recordDebitNoteAtomic(request, env) {
   const created = await env.DB.prepare(
     'SELECT note_no FROM purchase_debit_notes WHERE client_ref = ?'
   ).bind(client_ref).first();
-  return json({ ok: true, debit_note_no: created.note_no }, 201);
+  if (!created) throw new Error('posted supplier debit note is unavailable for response reconciliation');
+  return json(await purchaseDebitNoteOutcome(env, companyId, client_ref), 201);
+}
+
+async function purchaseDebitNoteOutcome(env, companyId, clientRef) {
+  const note = await env.DB.prepare(`
+    SELECT dn.client_ref, dn.note_no, dn.note_date, dn.business_date, dn.purchase_id,
+           dn.original_supplier_name, dn.reason, dn.taxable_paise, dn.cgst_paise,
+           dn.sgst_paise, dn.igst_paise, dn.stock_cost_paise, dn.total_paise,
+           p.client_ref AS purchase_client_ref
+      FROM purchase_debit_notes dn
+      JOIN purchases p ON p.company_id = dn.company_id AND p.id = dn.purchase_id
+     WHERE dn.company_id = ? AND dn.client_ref = ?
+  `).bind(companyId, clientRef).first();
+  if (!note) throw new Error('saved supplier debit note is unavailable for response reconciliation');
+  const { results } = await env.DB.prepare(`
+    SELECT dnl.id AS debit_note_line_id, dnl.purchase_line_id, dnl.product_id,
+           dnl.name, dnl.qty, dnl.taxable_paise, dnl.cgst_paise, dnl.sgst_paise,
+           dnl.igst_paise, dnl.stock_cost_paise,
+           pra.lot_id, pra.qty AS allocation_qty, pra.cost_paise AS allocation_cost_paise
+      FROM purchase_debit_note_lines dnl
+      LEFT JOIN purchase_return_allocations pra ON pra.debit_note_line_id = dnl.id
+      JOIN purchase_debit_notes dn ON dn.client_ref = dnl.note_ref
+     WHERE dn.company_id = ? AND dn.client_ref = ?
+     ORDER BY dnl.id, pra.id
+  `).bind(companyId, clientRef).all();
+  const lines = new Map();
+  for (const row of results) {
+    let line = lines.get(row.debit_note_line_id);
+    if (!line) {
+      line = {
+        debit_note_line_id: row.debit_note_line_id,
+        purchase_line_id: row.purchase_line_id,
+        product_id: row.product_id,
+        name: row.name,
+        quantity: row.qty,
+        taxable_paise: row.taxable_paise,
+        cgst_paise: row.cgst_paise,
+        sgst_paise: row.sgst_paise,
+        igst_paise: row.igst_paise,
+        stock_cost_paise: row.stock_cost_paise,
+        allocations: [],
+      };
+      lines.set(row.debit_note_line_id, line);
+    }
+    if (row.lot_id != null) {
+      line.allocations.push({
+        remote_lot_id: row.lot_id,
+        quantity: row.allocation_qty,
+        cost_paise: row.allocation_cost_paise,
+      });
+    }
+  }
+  const voucher = purchaseDebitNoteVoucherLines({
+    stockCost: note.stock_cost_paise,
+    cgst: note.cgst_paise,
+    sgst: note.sgst_paise,
+    igst: note.igst_paise,
+    total: note.total_paise,
+  });
+  return {
+    ok: true,
+    client_ref: note.client_ref,
+    debit_note_no: note.note_no,
+    purchase_id: note.purchase_id,
+    purchase_client_ref: note.purchase_client_ref,
+    business_date: note.business_date ?? note.note_date,
+    reason: note.reason,
+    taxable_paise: note.taxable_paise,
+    cgst_paise: note.cgst_paise,
+    sgst_paise: note.sgst_paise,
+    igst_paise: note.igst_paise,
+    stock_cost_paise: note.stock_cost_paise,
+    total_paise: note.total_paise,
+    lines: [...lines.values()],
+    voucher_lines: voucher.lines.map(line => ({
+      account_code: line.account,
+      debit_paise: line.debit,
+      credit_paise: line.credit,
+    })),
+  };
 }
 
 // ===========================================================================

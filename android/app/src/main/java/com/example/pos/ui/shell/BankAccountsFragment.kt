@@ -2,12 +2,16 @@ package com.example.pos.ui.shell
 
 import android.os.Bundle
 import android.view.View
+import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.text.InputType
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
+import com.example.pos.data.LocalCashBankOperationEntity
+import com.example.pos.data.PosDb
 import com.example.pos.net.PosApi
+import com.example.pos.sync.SyncWorker
 import com.example.pos.ui.displayName
 import com.example.pos.ui.titleCaseOnBlur
 import com.example.pos.ui.IndianNumberPolicy
@@ -73,6 +77,17 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                 } else {
                     upiBankAccountId = links?.upiAccountId
                     cardBankAccountId = links?.cardAccountId
+                    val activeAccounts = accounts.filter { it.active }
+                    b.pageBody.addView(MaterialButton(requireContext()).apply {
+                        setText(R.string.bank_accounts_cash_transfer)
+                        isEnabled = activeAccounts.isNotEmpty()
+                        setOnClickListener { showCashBankTransferDialog(activeAccounts) }
+                    }, buttonLayout())
+                    b.pageBody.addView(MaterialButton(requireContext()).apply {
+                        setText(R.string.cash_count_adjustment)
+                        isEnabled = PosApi.isAdmin
+                        setOnClickListener { showCashCountDialog() }
+                    }, buttonLayout())
                     b.pageBody.addView(MaterialButton(requireContext()).apply {
                         setText(R.string.bank_accounts_add)
                         setOnClickListener { showCreateAccountDialog() }
@@ -287,6 +302,13 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         val sessionId = PosApi.customerLookupSessionId
         var loading = false
 
+        if (account.active && PosApi.isAdmin) {
+            content.addView(MaterialButton(context).apply {
+                setText(R.string.bank_accounts_reconcile_adjustment)
+                setOnClickListener { showBankAdjustmentDialog(account) }
+            }, buttonLayout())
+        }
+
         fun loadTransactions() {
             if (loading) return
             loading = true
@@ -349,6 +371,382 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         loadTransactions()
     }
 
+    private fun showBankAdjustmentDialog(account: PosApi.BankAccount) {
+        if (!PosApi.signedIn || !PosApi.isAdmin || !account.active) return
+        val context = requireContext()
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val form = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val kinds = listOf("bank_charge", "interest_received", "unidentified_receipt", "unidentified_debit")
+        val kindLabels = listOf(
+            getString(R.string.bank_adjustment_charge),
+            getString(R.string.bank_adjustment_interest),
+            getString(R.string.bank_adjustment_unidentified_receipt),
+            getString(R.string.bank_adjustment_unidentified_debit),
+        )
+        val kindPicker = com.google.android.material.textfield.MaterialAutoCompleteTextView(context).apply {
+            setAdapter(android.widget.ArrayAdapter(context, android.R.layout.simple_list_item_1, kindLabels))
+            setText(kindLabels.first(), false)
+        }
+        val kindLayout = TextInputLayout(context).apply {
+            hint = getString(R.string.bank_adjustment_type)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            addView(kindPicker)
+        }
+        form.addView(kindLayout)
+        val accountPicker = com.google.android.material.textfield.MaterialAutoCompleteTextView(context)
+        val contraLayout = TextInputLayout(context).apply {
+            hint = getString(R.string.bank_adjustment_ledger)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            addView(accountPicker)
+        }
+        form.addView(contraLayout)
+        val amount = input(form, getString(R.string.bank_accounts_transfer_amount), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val date = input(form, getString(R.string.bank_accounts_transfer_date), InputType.TYPE_CLASS_DATETIME)
+            .apply { setText(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()) }
+        val reason = input(form, getString(R.string.bank_adjustment_reason), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        val status = TextView(context).apply { visibility = View.GONE }
+        form.addView(status)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.bank_accounts_reconcile_adjustment)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.bank_accounts_transfer_save, null)
+            .create()
+        var accounts: List<PosApi.JournalAccount> = emptyList()
+        viewLifecycleOwner.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { PosApi.fetchJournalAccounts().orEmpty() }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            accounts = loaded.filter { !it.isGroup && it.code != "1010" }
+            accountPicker.setAdapter(android.widget.ArrayAdapter(context, android.R.layout.simple_list_item_1, accounts.map { displayName(it.name) }))
+            accounts.firstOrNull()?.let { accountPicker.setText(displayName(it.name), false) }
+            if (accounts.isEmpty()) {
+                status.setText(R.string.bank_adjustment_no_ledgers)
+                status.visibility = View.VISIBLE
+            }
+        }
+        var fingerprint: String? = null
+        var retryRef: String? = null
+        dialog.setOnShowListener {
+            val save = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            save.setOnClickListener {
+                val index = accounts.indexOfFirst { displayName(it.name) == accountPicker.text?.toString() }
+                val ledger = accounts.getOrNull(index)
+                val amountPaise = com.example.pos.party.PartyTransactionPolicy.amountToPaise(amount.text?.toString().orEmpty())
+                val dateValue = date.text?.toString()?.trim().orEmpty()
+                val reasonValue = reason.text?.toString()?.trim().orEmpty()
+                val kindIndex = kindLabels.indexOf(kindPicker.text?.toString())
+                if (ledger == null || amountPaise == null || amountPaise <= 0L ||
+                    runCatching { java.time.LocalDate.parse(dateValue) }.isFailure || reasonValue.isBlank() || kindIndex < 0
+                ) {
+                    status.setText(R.string.bank_adjustment_invalid)
+                    status.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                val selectedKind = kinds[kindIndex]
+                val nextFingerprint = listOf(selectedKind, ledger.code, amountPaise, dateValue, reasonValue).joinToString("\u0000")
+                if (fingerprint != nextFingerprint || retryRef == null) {
+                    fingerprint = nextFingerprint
+                    retryRef = "bank-adj-${java.util.UUID.randomUUID()}"
+                }
+                save.isEnabled = false
+                status.setText(R.string.bank_adjustment_saving)
+                status.visibility = View.VISIBLE
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val clientRef = checkNotNull(retryRef)
+                    val result = postCashBankOperation(LocalCashBankOperationEntity(
+                        scope = companyId.orEmpty(),
+                        clientRef = clientRef,
+                        operationType = "bank_adjustment",
+                        bankAccountId = account.id,
+                        kind = selectedKind,
+                        amountPaise = amountPaise,
+                        txnDate = dateValue,
+                        reason = reasonValue,
+                        contraAccountCode = ledger.code,
+                        createdAtMillis = System.currentTimeMillis(),
+                    )) {
+                        PosApi.recordBankReconciliationAdjustment(
+                            account.id, selectedKind, amountPaise, dateValue, ledger.code,
+                            reasonValue, clientRef,
+                        )
+                    }
+                    if (!isAdded || !dialog.isShowing || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.bank_adjustment_saved))
+                            loadAccounts()
+                        }
+                        PosApi.WriteResult.NotSignedIn, PosApi.WriteResult.NetworkError -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.cash_bank_saved_pending_sync))
+                            loadAccounts()
+                        }
+                        is PosApi.WriteResult.Rejected -> { status.text = result.message; save.isEnabled = true }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showCashCountDialog() {
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val context = requireContext()
+        val company = PosApi.currentCompanyId
+        val session = PosApi.customerLookupSessionId
+        val form = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val group = android.widget.RadioGroup(context).apply { orientation = android.widget.RadioGroup.VERTICAL }
+        val shortageId = View.generateViewId()
+        group.addView(com.google.android.material.radiobutton.MaterialRadioButton(context).apply {
+            id = shortageId; setText(R.string.cash_count_shortage); isChecked = true
+        })
+        val excessId = View.generateViewId()
+        group.addView(com.google.android.material.radiobutton.MaterialRadioButton(context).apply {
+            id = excessId; setText(R.string.cash_count_excess)
+        })
+        form.addView(group)
+        val amount = input(form, getString(R.string.bank_accounts_transfer_amount), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
+        val date = input(form, getString(R.string.bank_accounts_transfer_date), InputType.TYPE_CLASS_DATETIME)
+            .apply { setText(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()) }
+        val reason = input(form, getString(R.string.cash_count_reason), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        val preview = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setText(R.string.cash_count_preview_shortage)
+        }
+        form.addView(preview)
+        group.setOnCheckedChangeListener { _, checked -> preview.setText(
+            if (checked == shortageId) R.string.cash_count_preview_shortage else R.string.cash_count_preview_excess,
+        ) }
+        val status = TextView(context).apply { visibility = View.GONE }
+        form.addView(status)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.cash_count_adjustment)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.bank_accounts_transfer_save, null)
+            .create()
+        var fingerprint: String? = null
+        var retryRef: String? = null
+        dialog.setOnShowListener {
+            val save = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            save.setOnClickListener {
+                val paise = com.example.pos.party.PartyTransactionPolicy.amountToPaise(amount.text?.toString().orEmpty())
+                val dateValue = date.text?.toString()?.trim().orEmpty()
+                val reasonValue = reason.text?.toString()?.trim().orEmpty()
+                if (paise == null || paise <= 0 || runCatching { java.time.LocalDate.parse(dateValue) }.isFailure || reasonValue.isBlank()) {
+                    status.setText(R.string.cash_count_invalid); status.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                val kind = if (group.checkedRadioButtonId == shortageId) "shortage" else "excess"
+                val currentFingerprint = listOf(kind, paise, dateValue, reasonValue).joinToString("\u0000")
+                if (fingerprint != currentFingerprint || retryRef == null) {
+                    fingerprint = currentFingerprint; retryRef = "cash-count-${java.util.UUID.randomUUID()}"
+                }
+                save.isEnabled = false
+                status.setText(R.string.cash_count_saving); status.visibility = View.VISIBLE
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val clientRef = checkNotNull(retryRef)
+                    val result = postCashBankOperation(LocalCashBankOperationEntity(
+                        scope = company.orEmpty(),
+                        clientRef = clientRef,
+                        operationType = "cash_count",
+                        kind = kind,
+                        amountPaise = paise,
+                        txnDate = dateValue,
+                        reason = reasonValue,
+                        createdAtMillis = System.currentTimeMillis(),
+                    )) {
+                        PosApi.recordCashCountAdjustment(kind, paise, dateValue, reasonValue, clientRef)
+                    }
+                    if (!isAdded || !dialog.isShowing || company != PosApi.currentCompanyId || session != PosApi.customerLookupSessionId) return@launch
+                    when (result) {
+                        PosApi.WriteResult.Ok -> { dialog.dismiss(); Sections.success(b.pageBody, getString(R.string.cash_count_saved)); loadAccounts() }
+                        PosApi.WriteResult.NotSignedIn, PosApi.WriteResult.NetworkError -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.cash_bank_saved_pending_sync))
+                            loadAccounts()
+                        }
+                        is PosApi.WriteResult.Rejected -> { status.text = result.message; save.isEnabled = true }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showCashBankTransferDialog(accounts: List<PosApi.BankAccount>) {
+        if (!PosApi.signedIn || !PosApi.isAdmin || accounts.isEmpty()) return
+        val context = requireContext()
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val form = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val labels = accounts.map { account ->
+            listOfNotNull(
+                displayName(account.accountName),
+                account.bankName?.let(::displayName)?.takeIf(String::isNotBlank),
+                BankAccountDisplayPolicy.maskAccountNumber(account.accountNumber),
+            ).joinToString(" · ")
+        }
+        val accountLayout = TextInputLayout(context).apply {
+            hint = getString(R.string.bank_accounts_transfer_account)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            endIconMode = TextInputLayout.END_ICON_DROPDOWN_MENU
+        }
+        val accountPicker = com.google.android.material.textfield.MaterialAutoCompleteTextView(context).apply {
+            setAdapter(android.widget.ArrayAdapter(context, android.R.layout.simple_list_item_1, labels))
+            setText(labels.first(), false)
+            isFocusable = false
+            setOnClickListener { showDropDown() }
+        }
+        accountLayout.addView(accountPicker)
+        form.addView(accountLayout, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        ).apply { bottomMargin = dp(10) })
+
+        val direction = android.widget.RadioGroup(context).apply {
+            orientation = android.widget.RadioGroup.VERTICAL
+        }
+        val cashToBankId = View.generateViewId()
+        direction.addView(com.google.android.material.radiobutton.MaterialRadioButton(context).apply {
+            id = cashToBankId
+            setText(R.string.bank_accounts_cash_to_bank)
+            isChecked = true
+            minHeight = dp(48)
+        })
+        val bankToCashId = View.generateViewId()
+        direction.addView(com.google.android.material.radiobutton.MaterialRadioButton(context).apply {
+            id = bankToCashId
+            setText(R.string.bank_accounts_bank_to_cash)
+            minHeight = dp(48)
+        })
+        form.addView(direction)
+        val amount = input(
+            form,
+            getString(R.string.bank_accounts_transfer_amount),
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+        )
+        val date = input(form, getString(R.string.bank_accounts_transfer_date), InputType.TYPE_CLASS_DATETIME)
+            .apply { setText(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()) }
+        val narration = input(
+            form,
+            getString(R.string.bank_accounts_transfer_narration),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES,
+        )
+        val status = TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setTextColor(com.google.android.material.color.MaterialColors.getColor(
+                context, com.google.android.material.R.attr.colorError, "colorError",
+            ))
+            visibility = View.GONE
+        }
+        form.addView(status)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.bank_accounts_cash_transfer)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.bank_accounts_transfer_save, null)
+            .create()
+        var retryFingerprint: String? = null
+        var retryClientRef: String? = null
+        dialog.setOnShowListener {
+            val save = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            save.setOnClickListener {
+                val accountIndex = labels.indexOf(accountPicker.text?.toString())
+                val account = accounts.getOrNull(accountIndex)
+                val amountPaise = com.example.pos.party.PartyTransactionPolicy.amountToPaise(
+                    amount.text?.toString().orEmpty(),
+                )
+                val dateValue = date.text?.toString()?.trim().orEmpty()
+                val narrationValue = narration.text?.toString().orEmpty().trim()
+                val validDate = runCatching { java.time.LocalDate.parse(dateValue) }.isSuccess
+                if (account == null || amountPaise == null || amountPaise <= 0L || !validDate || narrationValue.length > 500) {
+                    status.setText(R.string.bank_accounts_transfer_invalid)
+                    status.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                    dialog.dismiss()
+                    loadAccounts()
+                    return@setOnClickListener
+                }
+                save.isEnabled = false
+                status.setText(R.string.bank_accounts_transfer_saving)
+                status.setTextColor(com.google.android.material.color.MaterialColors.getColor(
+                    context, com.google.android.material.R.attr.colorOnSurfaceVariant, "colorOnSurfaceVariant",
+                ))
+                status.visibility = View.VISIBLE
+                val kind = if (direction.checkedRadioButtonId == cashToBankId) "deposit" else "withdrawal"
+                val fingerprint = listOf(account.id, kind, amountPaise.toString(), dateValue, narrationValue).joinToString("\u0000")
+                if (fingerprint != retryFingerprint || retryClientRef == null) {
+                    retryFingerprint = fingerprint
+                    retryClientRef = "cash-bank-${java.util.UUID.randomUUID()}"
+                }
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val clientRef = checkNotNull(retryClientRef)
+                    val result = postCashBankOperation(LocalCashBankOperationEntity(
+                        scope = companyId.orEmpty(),
+                        clientRef = clientRef,
+                        operationType = "cash_bank_transfer",
+                        bankAccountId = account.id,
+                        kind = kind,
+                        amountPaise = amountPaise,
+                        txnDate = dateValue,
+                        reason = narrationValue.ifBlank { getString(R.string.bank_accounts_cash_transfer) },
+                        narration = narrationValue,
+                        createdAtMillis = System.currentTimeMillis(),
+                    )) {
+                        PosApi.recordBankCashTransfer(
+                            bankAccountId = account.id,
+                            kind = kind,
+                            amountPaise = amountPaise,
+                            date = dateValue,
+                            narration = narrationValue,
+                            clientRef = clientRef,
+                        )
+                    }
+                    if (!isAdded || !dialog.isShowing) return@launch
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                        dialog.dismiss()
+                        loadAccounts()
+                        return@launch
+                    }
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            retryFingerprint = null
+                            retryClientRef = null
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.bank_accounts_transfer_saved))
+                            loadAccounts()
+                        }
+                        PosApi.WriteResult.NotSignedIn, PosApi.WriteResult.NetworkError -> {
+                            retryFingerprint = null
+                            retryClientRef = null
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.cash_bank_saved_pending_sync))
+                            loadAccounts()
+                        }
+                        is PosApi.WriteResult.Rejected -> {
+                            status.text = result.message
+                            save.isEnabled = true
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun input(parent: LinearLayout, hint: String, type: Int): TextInputEditText {
         val layout = TextInputLayout(requireContext()).apply {
             this.hint = hint
@@ -360,6 +758,45 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             bottomMargin = dp(8)
         })
         return edit
+    }
+
+    private suspend fun postCashBankOperation(
+        operation: LocalCashBankOperationEntity,
+        post: () -> PosApi.WriteResult,
+    ): PosApi.WriteResult {
+        val appContext = requireContext().applicationContext
+        return withContext(Dispatchers.IO) {
+            val dao = PosDb.get(appContext).dao()
+            dao.enqueueLocalCashBankOperation(operation)
+            val saved = dao.localCashBankOperation(operation.scope, operation.clientRef)
+                ?: return@withContext PosApi.WriteResult.Rejected(500, "Cash/bank operation could not be saved locally")
+            val samePayload = saved.operationType == operation.operationType &&
+                saved.bankAccountId == operation.bankAccountId && saved.kind == operation.kind &&
+                saved.amountPaise == operation.amountPaise && saved.txnDate == operation.txnDate &&
+                saved.reason == operation.reason && saved.contraAccountCode == operation.contraAccountCode &&
+                saved.narration == operation.narration
+            if (!samePayload) return@withContext PosApi.WriteResult.Rejected(409, "This retry reference belongs to a different operation")
+            if (saved.state == "synced") return@withContext PosApi.WriteResult.Ok
+            if (saved.state == "rejected") return@withContext PosApi.WriteResult.Rejected(409, saved.lastError ?: "This operation was rejected")
+            dao.startLocalCashBankOperationAttempt(operation.scope, operation.clientRef)
+            when (val result = post()) {
+                PosApi.WriteResult.Ok -> dao.markLocalCashBankOperationSynced(
+                    operation.scope, operation.clientRef, System.currentTimeMillis(),
+                )
+                PosApi.WriteResult.NetworkError -> {
+                    dao.recordLocalCashBankOperationError(operation.scope, operation.clientRef, "Worker network error")
+                    SyncWorker.enqueueNow(appContext)
+                }
+                PosApi.WriteResult.NotSignedIn -> {
+                    dao.recordLocalCashBankOperationError(operation.scope, operation.clientRef, "Admin session unavailable")
+                    SyncWorker.enqueueNow(appContext)
+                }
+                is PosApi.WriteResult.Rejected -> dao.rejectLocalCashBankOperation(
+                    operation.scope, operation.clientRef, "Worker ${result.code}: ${result.message}".take(500),
+                )
+            }
+            result
+        }
     }
 
     private fun showWriteError(message: String) {

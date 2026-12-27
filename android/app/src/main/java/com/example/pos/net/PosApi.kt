@@ -5,6 +5,8 @@ import com.example.pos.BuildConfig
 import com.example.pos.auth.SessionRefreshPolicy
 import com.example.pos.data.ProductEntity
 import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.data.LocalGrnEntity
+import com.example.pos.data.LocalGrnLineEntity
 import com.example.pos.data.LocalProductGstRateEntity
 import com.example.pos.data.LocalShopSnapshotEntity
 import com.example.pos.data.OfflineBillSettings
@@ -731,6 +733,10 @@ object PosApi {
                     taxCode = o.optString("tax_code", ""),
                     gstRateBps = o.optInt("gst_rate_bps", 0),
                     unit = o.optString("unit", "PCS"),
+                    primaryUnitLabel = o.optString("primary_unit_label", o.optString("unit", "PCS")),
+                    secondaryUnitLabel = o.optString("secondary_unit_label", ""),
+                    secondaryUnitUqc = o.optString("secondary_unit_uqc", ""),
+                    secondaryToPrimaryMilli = if (o.isNull("secondary_to_primary_milli")) null else o.optLong("secondary_to_primary_milli"),
                     priceMode = o.optStringOrNull("price_mode"),
                     code = o.optStringOrNull("code"),
                     barcode = o.optStringOrNull("barcode"),
@@ -1674,6 +1680,32 @@ object PosApi {
         val subtotalPaise: Long,
     )
 
+    data class PurchaseOrderSourceLine(
+        val orderId: String,
+        val lineNumber: Int,
+        val productId: String,
+        val productName: String,
+        val unit: String,
+        val quantityMilli: Long,
+        val unitPricePaise: Long,
+    )
+
+    data class RemoteGrnLot(
+        val lineNumber: Int,
+        val productId: String,
+        val unitCostPaise: Long,
+        val totalCostPaise: Long,
+        val costSource: String,
+        val costPending: Boolean,
+        val remoteLotId: Long,
+    )
+
+    data class RecordedGoodsReceipt(
+        val remoteGrnId: Long,
+        val totalCostPaise: Long,
+        val lots: List<RemoteGrnLot>,
+    )
+
     data class BusinessOrderItemRecord(
         val orderId: String,
         val orderType: String,
@@ -1750,9 +1782,114 @@ object PosApi {
         val productId: String,
         val quantity: Int,
         val taxablePaise: Long,
+        val grnLineId: Long,
+        val grnClientRef: String,
+        val grnLineNumber: Int,
+        val invoicePriceApproved: Boolean = false,
+        val invoicePriceApprovalReason: String? = null,
+    )
+
+    data class PurchaseGrnMatch(
+        val remotePurchaseLineId: Long,
+        val remoteGrnLineId: Long,
+        val grnClientRef: String,
+        val grnLineNumber: Int,
+        val productId: String,
+        val invoiceTaxablePaise: Long,
+        val invoiceCgstPaise: Long,
+        val invoiceSgstPaise: Long,
+        val invoiceIgstPaise: Long,
+        val quantityMilli: Long,
+        val matchedOnHandQuantityMilli: Long,
+        val provisionalCostPaise: Long,
+        val invoiceCostPaise: Long,
+        val inventoryVariancePaise: Long,
+        val cogsVariancePaise: Long,
+    )
+
+    data class PurchaseJournalLine(
+        val accountCode: String,
+        val debitPaise: Long,
+        val creditPaise: Long,
+    )
+
+    data class PurchasePostedReceipt(
+        val purchaseId: Long,
+        val supplierId: Int,
+        val supplierName: String,
+        val businessDate: String,
+        val supplierInvoiceNo: String?,
+        val taxablePaise: Long,
+        val totalPaise: Long,
+        val grnMatches: List<PurchaseGrnMatch>,
+        val voucherLines: List<PurchaseJournalLine>,
+    )
+
+    sealed class PurchaseWriteResult {
+        data class Posted(val receipt: PurchasePostedReceipt) : PurchaseWriteResult()
+        object NotSignedIn : PurchaseWriteResult()
+        data class Rejected(val code: Int, val message: String) : PurchaseWriteResult()
+        object NetworkError : PurchaseWriteResult()
+    }
+
+    data class GrnInvoiceSourceLine(
+        val grnLineId: Long,
+        val productId: String,
+        val productName: String,
+        val unit: String,
+        val receivedQuantityMilli: Long,
+        val matchedQuantityMilli: Long,
+        val availableQuantityMilli: Long,
+        val businessDate: String,
+        val grnClientRef: String,
+        val provisionalUnitCostPaise: Long,
+        val grnReceiverUserId: Int?,
     )
 
     data class PurchaseReturnLineInput(val purchaseLineId: Int, val quantity: Int)
+
+    data class PurchaseReturnAllocation(
+        val remoteLotId: Long,
+        val quantity: Int,
+        val costPaise: Long,
+    )
+
+    data class PurchaseDebitNoteLine(
+        val remoteLineId: Long,
+        val purchaseLineId: Int,
+        val productId: String,
+        val quantity: Int,
+        val taxablePaise: Long,
+        val cgstPaise: Long,
+        val sgstPaise: Long,
+        val igstPaise: Long,
+        val stockCostPaise: Long,
+        val allocations: List<PurchaseReturnAllocation>,
+    )
+
+    data class PurchaseDebitNoteReceipt(
+        val clientRef: String,
+        val debitNoteNumber: String,
+        val purchaseId: Int,
+        val purchaseClientRef: String?,
+        val businessDate: String,
+        val reason: String,
+        val taxablePaise: Long,
+        val cgstPaise: Long,
+        val sgstPaise: Long,
+        val igstPaise: Long,
+        val stockCostPaise: Long,
+        val totalPaise: Long,
+        val lines: List<PurchaseDebitNoteLine>,
+        val voucherLines: List<PurchaseJournalLine>,
+    )
+
+    sealed class PurchaseReturnWriteResult {
+        data class Posted(val receipt: PurchaseDebitNoteReceipt) : PurchaseReturnWriteResult()
+        object NotSignedIn : PurchaseReturnWriteResult()
+        data class Rejected(val code: Int, val message: String, val retryable: Boolean = false) : PurchaseReturnWriteResult()
+        object NetworkError : PurchaseReturnWriteResult()
+    }
 
     fun fetchBusinessOrders(limit: Int = 100): List<BusinessOrderRecord>? {
         val body = fetchReport("/reports/order-transactions?limit=${limit.coerceIn(1, 500)}&offset=0") ?: return null
@@ -2026,6 +2163,66 @@ object PosApi {
         offset: Int = 0,
     ): String? = fetchReport(orderReportPath("/reports/order-items", orderType, status, from, to, offset))
 
+    /** Returns all purchase-order source headers and lines, or null for an incomplete refresh. */
+    fun fetchPurchaseOrderSources(): Pair<List<BusinessOrderRecord>, List<PurchaseOrderSourceLine>>? {
+        val orders = mutableListOf<BusinessOrderRecord>()
+        var offset = 0
+        while (true) {
+            val body = fetchBusinessOrderReport(orderType = "purchase", offset = offset) ?: return null
+            val page = runCatching {
+                val json = JSONObject(body)
+                val rows = json.getJSONArray("orders")
+                List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    BusinessOrderRecord(
+                        id = row.get("id").toString(),
+                        orderType = row.getString("order_type"),
+                        documentKind = row.getString("document_kind"),
+                        documentNumber = row.optString("document_no").takeIf { it.isNotBlank() && it != "null" },
+                        orderDate = row.getString("order_date"),
+                        deliveryDate = if (row.isNull("delivery_date")) null else row.optString("delivery_date"),
+                        status = row.getString("status"),
+                        partyId = row.getInt("party_id"),
+                        partyName = row.getString("party_name"),
+                        clientRef = row.getString("client_ref"),
+                        subtotalPaise = row.getLong("subtotal_paise"),
+                    )
+                } to json.optBoolean("has_more")
+            }.getOrNull() ?: return null
+            orders += page.first
+            if (!page.second) break
+            if (orders.size > 100_000) return null
+            offset = orders.size
+        }
+
+        val lines = mutableListOf<PurchaseOrderSourceLine>()
+        offset = 0
+        while (true) {
+            val body = fetchBusinessOrderItemReport(orderType = "purchase", offset = offset) ?: return null
+            val page = runCatching {
+                val json = JSONObject(body)
+                val rows = json.getJSONArray("items")
+                List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    PurchaseOrderSourceLine(
+                        orderId = row.get("order_id").toString(),
+                        lineNumber = row.getInt("line_no"),
+                        productId = row.getString("product_id"),
+                        productName = row.getString("product_name"),
+                        unit = row.getString("unit"),
+                        quantityMilli = row.getLong("quantity_milli"),
+                        unitPricePaise = row.getLong("unit_price_paise"),
+                    )
+                } to json.optBoolean("has_more")
+            }.getOrNull() ?: return null
+            lines += page.first
+            if (!page.second) break
+            if (lines.size > 500_000) return null
+            offset = lines.size
+        }
+        return orders to lines
+    }
+
     private fun orderReportPath(
         path: String,
         orderType: String?,
@@ -2081,17 +2278,26 @@ object PosApi {
         paymentMode: String,
         lines: List<PurchaseLineInput>,
         clientRef: String,
-    ): WriteResult {
-        if (!signedIn) return WriteResult.NotSignedIn
-        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+    ): PurchaseWriteResult {
+        if (!signedIn) return PurchaseWriteResult.NotSignedIn
+        if (!isAdmin) return PurchaseWriteResult.Rejected(403, "Admin access is required")
         if (partyId <= 0 || lines.isEmpty() || lines.size > 200 || clientRef.isBlank() || clientRef.length > 255) {
-            return WriteResult.Rejected(400, "Purchase details are invalid")
+            return PurchaseWriteResult.Rejected(400, "Purchase details are invalid")
         }
         if (paymentMode !in setOf("cash", "bank", "upi", "card", "credit")) {
-            return WriteResult.Rejected(400, "Purchase payment mode is invalid")
+            return PurchaseWriteResult.Rejected(400, "Purchase payment mode is invalid")
         }
-        if (lines.any { it.productId.isBlank() || it.quantity <= 0 || it.taxablePaise <= 0L }) {
-            return WriteResult.Rejected(400, "Purchase item details are invalid")
+        if (lines.any {
+                it.productId.isBlank() || it.quantity <= 0 || it.taxablePaise <= 0L || it.grnLineId <= 0L ||
+                    it.grnClientRef.isBlank() || it.grnLineNumber <= 0 ||
+                    (it.invoicePriceApproved && it.invoicePriceApprovalReason.isNullOrBlank()) ||
+                    (!it.invoicePriceApproved && it.invoicePriceApprovalReason != null)
+            }
+        ) {
+            return PurchaseWriteResult.Rejected(400, "Purchase item details are invalid")
+        }
+        if (lines.map { it.grnLineId }.toSet().size != lines.size) {
+            return PurchaseWriteResult.Rejected(400, "A received goods line may appear only once per purchase invoice")
         }
         val body = JSONObject()
             .put("client_ref", clientRef)
@@ -2107,10 +2313,149 @@ object PosApi {
                     put(JSONObject()
                         .put("product_id", line.productId)
                         .put("qty", line.quantity)
-                        .put("taxable_paise", line.taxablePaise))
+                        .put("taxable_paise", line.taxablePaise)
+                        .put("grn_line_id", line.grnLineId)
+                        .apply {
+                            if (line.invoicePriceApproved) {
+                                put("invoice_price_approved", true)
+                                put("invoice_price_approval_reason", line.invoicePriceApprovalReason)
+                            }
+                        })
                 }
             })
-        return sessionPost("/purchases", body.toString())
+        return when (val response = sessionPostWithBody("/purchases", body.toString())) {
+            SessionPostBody.NotSignedIn -> PurchaseWriteResult.NotSignedIn
+            is SessionPostBody.Rejected -> PurchaseWriteResult.Rejected(response.code, response.message)
+            SessionPostBody.NetworkError -> PurchaseWriteResult.NetworkError
+            is SessionPostBody.Success -> parsePurchasePostedReceipt(
+                response.body,
+                partyId,
+                businessDate,
+                supplierInvoiceNo,
+                lines,
+            )
+        }
+    }
+
+    fun fetchAvailablePurchaseGrnLines(partyId: Int): List<GrnInvoiceSourceLine>? {
+        if (partyId <= 0) return null
+        val body = fetchReport("/purchases/received-lines?party_id=$partyId") ?: return null
+        return runCatching {
+            val rows = JSONObject(body).getJSONArray("lines")
+            List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                val line = GrnInvoiceSourceLine(
+                    grnLineId = row.getLong("grn_line_id"),
+                    productId = row.getString("product_id"),
+                    productName = row.getString("product_name"),
+                    unit = row.getString("unit"),
+                    receivedQuantityMilli = row.getLong("quantity_milli"),
+                    matchedQuantityMilli = row.getLong("matched_quantity_milli"),
+                    availableQuantityMilli = row.getLong("available_quantity_milli"),
+                    businessDate = row.getString("business_date"),
+                    grnClientRef = row.getString("grn_client_ref"),
+                    grnLineNumber = row.getInt("grn_line_number"),
+                    provisionalUnitCostPaise = row.getLong("unit_cost_paise"),
+                    grnReceiverUserId = if (row.isNull("grn_receiver_user_id")) null else row.getInt("grn_receiver_user_id"),
+                )
+                require(line.grnLineId in 1..9_007_199_254_740_991L)
+                require(line.productId.isNotBlank() && line.productName.isNotBlank() && line.unit.isNotBlank())
+                require(line.receivedQuantityMilli > 0L && line.matchedQuantityMilli in 0..line.receivedQuantityMilli)
+                require(line.availableQuantityMilli == line.receivedQuantityMilli - line.matchedQuantityMilli)
+                require(line.availableQuantityMilli > 0L && line.provisionalUnitCostPaise >= 0L)
+                require(line.grnClientRef.isNotBlank() && line.grnLineNumber > 0 && line.businessDate.isNotBlank())
+                line
+            }
+        }.getOrNull()
+    }
+
+    private fun parsePurchasePostedReceipt(
+        body: String,
+        expectedPartyId: Int,
+        expectedBusinessDate: String,
+        expectedInvoiceNo: String?,
+        requestLines: List<PurchaseLineInput>,
+    ): PurchaseWriteResult = runCatching {
+        val json = JSONObject(body)
+        require(json.optBoolean("ok"))
+        val purchaseId = json.getLong("purchase_id")
+        val partyId = json.getInt("party_id")
+        val supplierName = json.getString("supplier_name")
+        val businessDate = json.getString("business_date")
+        val invoiceNo = if (json.isNull("supplier_inv_no")) null else json.getString("supplier_inv_no")
+        val taxablePaise = json.getLong("taxable_paise")
+        val totalPaise = json.getLong("total_paise")
+        require(purchaseId in 1..9_007_199_254_740_991L && partyId == expectedPartyId && supplierName.isNotBlank())
+        require(businessDate == expectedBusinessDate && invoiceNo == expectedInvoiceNo)
+        require(taxablePaise == requestLines.fold(0L) { sum, line -> Math.addExact(sum, line.taxablePaise) })
+        require(taxablePaise > 0L && totalPaise >= taxablePaise)
+
+        val localLines = requestLines.associateBy { it.grnLineId }
+        val matchRows = json.getJSONArray("grn_matches")
+        require(matchRows.length() == requestLines.size)
+        val grnMatches = List(matchRows.length()) { index ->
+            val row = matchRows.getJSONObject(index)
+            val remoteLineId = row.getLong("grn_line_id")
+            val match = PurchaseGrnMatch(
+                remotePurchaseLineId = row.getLong("purchase_line_id"),
+                remoteGrnLineId = remoteLineId,
+                grnClientRef = row.getString("grn_client_ref"),
+                grnLineNumber = row.getInt("grn_line_number"),
+                productId = row.getString("product_id"),
+                invoiceTaxablePaise = row.getLong("invoice_taxable_paise"),
+                invoiceCgstPaise = row.getLong("invoice_cgst_paise"),
+                invoiceSgstPaise = row.getLong("invoice_sgst_paise"),
+                invoiceIgstPaise = row.getLong("invoice_igst_paise"),
+                quantityMilli = row.getLong("matched_quantity_milli"),
+                matchedOnHandQuantityMilli = row.getLong("matched_on_hand_qty_milli"),
+                provisionalCostPaise = row.getLong("provisional_cost_paise"),
+                invoiceCostPaise = row.getLong("invoice_cost_paise"),
+                inventoryVariancePaise = row.getLong("inventory_variance_paise"),
+                cogsVariancePaise = row.getLong("cogs_variance_paise"),
+            )
+            require(remoteLineId in 1..9_007_199_254_740_991L && match.remotePurchaseLineId in 1..9_007_199_254_740_991L)
+            val request = localLines[remoteLineId] ?: error("Worker returned an unknown matched GRN line")
+            require(match.grnClientRef == request.grnClientRef && match.grnLineNumber == request.grnLineNumber && match.productId == request.productId)
+            require(match.quantityMilli == Math.multiplyExact(request.quantity.toLong(), 1_000L))
+            require(match.matchedOnHandQuantityMilli in 0..match.quantityMilli)
+            require(match.provisionalCostPaise >= 0L && match.invoiceCostPaise >= 0L)
+            require(listOf(
+                match.invoiceTaxablePaise, match.invoiceCgstPaise,
+                match.invoiceSgstPaise, match.invoiceIgstPaise,
+            ).all { it >= 0L })
+            match
+        }
+        require(matchRows.length() == grnMatches.map { it.grnClientRef to it.grnLineNumber }.toSet().size)
+        require(matchRows.length() == grnMatches.map { it.remotePurchaseLineId }.toSet().size)
+
+        val voucherRows = json.getJSONArray("voucher_lines")
+        require(voucherRows.length() in 2..50)
+        val voucherLines = List(voucherRows.length()) { index ->
+            val row = voucherRows.getJSONObject(index)
+            PurchaseJournalLine(
+                accountCode = row.getString("account_code"),
+                debitPaise = row.getLong("debit_paise"),
+                creditPaise = row.getLong("credit_paise"),
+            ).also { require(it.debitPaise >= 0L && it.creditPaise >= 0L && (it.debitPaise == 0L || it.creditPaise == 0L)) }
+        }
+        val debits = voucherLines.fold(0L) { sum, line -> Math.addExact(sum, line.debitPaise) }
+        val credits = voucherLines.fold(0L) { sum, line -> Math.addExact(sum, line.creditPaise) }
+        require(debits > 0L && debits == credits)
+        PurchaseWriteResult.Posted(
+            PurchasePostedReceipt(
+                purchaseId = purchaseId,
+                supplierId = partyId,
+                supplierName = supplierName,
+                businessDate = businessDate,
+                supplierInvoiceNo = invoiceNo,
+                taxablePaise = taxablePaise,
+                totalPaise = totalPaise,
+                grnMatches = grnMatches,
+                voucherLines = voucherLines,
+            ),
+        )
+    }.getOrElse {
+        PurchaseWriteResult.Rejected(502, "Worker purchase response did not match the submitted GRN lines")
     }
 
     fun fetchReturnablePurchases(): String? = fetchReport("/purchases/returnable")
@@ -2122,14 +2467,17 @@ object PosApi {
         reason: String,
         noteDate: String,
         clientRef: String,
-    ): WriteResult {
-        if (!signedIn) return WriteResult.NotSignedIn
-        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+    ): PurchaseReturnWriteResult {
+        if (!signedIn) return PurchaseReturnWriteResult.NotSignedIn
+        if (!isAdmin) return PurchaseReturnWriteResult.Rejected(403, "Admin access is required")
         if (purchaseId <= 0 || lines.isEmpty() || lines.size > 200 ||
             lines.any { it.purchaseLineId <= 0 || it.quantity <= 0 } ||
             reason !in setOf("wrong_item", "quality_issue", "excess_supply", "damaged_in_transit") ||
             clientRef.isBlank() || clientRef.length > 255
-        ) return WriteResult.Rejected(400, "Purchase return details are invalid")
+        ) return PurchaseReturnWriteResult.Rejected(400, "Purchase return details are invalid")
+        if (lines.map { it.purchaseLineId }.toSet().size != lines.size) {
+            return PurchaseReturnWriteResult.Rejected(400, "A purchase line may appear only once per debit note")
+        }
         val body = JSONObject()
             .put("client_ref", clientRef)
             .put("original_purchase_id", purchaseId)
@@ -2142,7 +2490,108 @@ object PosApi {
             .put("note_date", noteDate)
             .put("business_date", noteDate)
             .put("source", "android")
-        return sessionPost("/debit-notes", body.toString())
+        return when (val response = sessionPostWithBody("/debit-notes", body.toString())) {
+            SessionPostBody.NotSignedIn -> PurchaseReturnWriteResult.NotSignedIn
+            is SessionPostBody.Rejected -> PurchaseReturnWriteResult.Rejected(response.code, response.message, response.retryable)
+            SessionPostBody.NetworkError -> PurchaseReturnWriteResult.NetworkError
+            is SessionPostBody.Success -> parsePurchaseDebitNoteReceipt(
+                response.body, clientRef, purchaseId, reason, noteDate, lines,
+            )
+        }
+    }
+
+    private fun parsePurchaseDebitNoteReceipt(
+        body: String,
+        expectedClientRef: String,
+        expectedPurchaseId: Int,
+        expectedReason: String,
+        expectedDate: String,
+        requestedLines: List<PurchaseReturnLineInput>,
+    ): PurchaseReturnWriteResult = runCatching {
+        val json = JSONObject(body)
+        require(json.optBoolean("ok"))
+        val resultClientRef = json.getString("client_ref")
+        val purchaseId = json.getInt("purchase_id")
+        val purchaseClientRef = if (json.isNull("purchase_client_ref")) null else json.getString("purchase_client_ref")
+        val date = json.getString("business_date")
+        val reason = json.getString("reason")
+        val taxablePaise = json.getLong("taxable_paise")
+        val cgstPaise = json.getLong("cgst_paise")
+        val sgstPaise = json.getLong("sgst_paise")
+        val igstPaise = json.getLong("igst_paise")
+        val stockCostPaise = json.getLong("stock_cost_paise")
+        val totalPaise = json.getLong("total_paise")
+        require(resultClientRef == expectedClientRef && purchaseId == expectedPurchaseId && reason == expectedReason && date == expectedDate)
+        val requestByLine = requestedLines.associateBy { it.purchaseLineId }
+        val lineRows = json.getJSONArray("lines")
+        require(lineRows.length() == requestedLines.size)
+        val receiptLines = List(lineRows.length()) { lineIndex ->
+            val row = lineRows.getJSONObject(lineIndex)
+            val purchaseLineId = row.getInt("purchase_line_id")
+            val request = requestByLine[purchaseLineId] ?: error("Worker returned an unknown purchase return line")
+            val allocationRows = row.getJSONArray("allocations")
+            val allocations = List(allocationRows.length()) { allocationIndex ->
+                val allocation = allocationRows.getJSONObject(allocationIndex)
+                PurchaseReturnAllocation(
+                    remoteLotId = allocation.getLong("remote_lot_id").also { require(it in 1..9_007_199_254_740_991L) },
+                    quantity = allocation.getInt("quantity").also { require(it > 0) },
+                    costPaise = allocation.getLong("cost_paise").also { require(it >= 0L) },
+                )
+            }
+            require(allocations.isNotEmpty() && allocations.sumOf { it.quantity } == request.quantity)
+            require(allocations.map { it.remoteLotId }.toSet().size == allocations.size)
+            PurchaseDebitNoteLine(
+                remoteLineId = row.getLong("debit_note_line_id").also { require(it in 1..9_007_199_254_740_991L) },
+                purchaseLineId = purchaseLineId,
+                productId = row.getString("product_id"),
+                quantity = row.getInt("quantity").also { require(it == request.quantity) },
+                taxablePaise = row.getLong("taxable_paise"),
+                cgstPaise = row.getLong("cgst_paise"),
+                sgstPaise = row.getLong("sgst_paise"),
+                igstPaise = row.getLong("igst_paise"),
+                stockCostPaise = row.getLong("stock_cost_paise"),
+                allocations = allocations,
+            ).also { line ->
+                require(line.productId.isNotBlank() && listOf(
+                    line.taxablePaise, line.cgstPaise, line.sgstPaise,
+                    line.igstPaise, line.stockCostPaise,
+                ).all { it >= 0L })
+                require(allocations.sumOf { it.costPaise } == line.stockCostPaise)
+            }
+        }
+        require(receiptLines.map { it.purchaseLineId }.toSet().size == requestedLines.size)
+        require(taxablePaise == receiptLines.sumOf { it.taxablePaise })
+        require(cgstPaise == receiptLines.sumOf { it.cgstPaise })
+        require(sgstPaise == receiptLines.sumOf { it.sgstPaise })
+        require(igstPaise == receiptLines.sumOf { it.igstPaise })
+        require(stockCostPaise == receiptLines.sumOf { it.stockCostPaise })
+        require(totalPaise == taxablePaise + cgstPaise + sgstPaise + igstPaise)
+        val voucherRows = json.getJSONArray("voucher_lines")
+        val voucherLines = List(voucherRows.length()) { index ->
+            val row = voucherRows.getJSONObject(index)
+            PurchaseJournalLine(row.getString("account_code"), row.getLong("debit_paise"), row.getLong("credit_paise"))
+        }
+        require(voucherLines.isNotEmpty() && voucherLines.sumOf { it.debitPaise } == voucherLines.sumOf { it.creditPaise })
+        PurchaseReturnWriteResult.Posted(
+            PurchaseDebitNoteReceipt(
+                clientRef = resultClientRef,
+                debitNoteNumber = json.getString("debit_note_no"),
+                purchaseId = purchaseId,
+                purchaseClientRef = purchaseClientRef,
+                businessDate = date,
+                reason = reason,
+                taxablePaise = taxablePaise,
+                cgstPaise = cgstPaise,
+                sgstPaise = sgstPaise,
+                igstPaise = igstPaise,
+                stockCostPaise = stockCostPaise,
+                totalPaise = totalPaise,
+                lines = receiptLines,
+                voucherLines = voucherLines,
+            ),
+        )
+    }.getOrElse {
+        PurchaseReturnWriteResult.Rejected(502, "Worker debit-note response did not match the submitted purchase lines")
     }
 
     /** Read the company-scoped Other Income register; posting remains server-side. */
@@ -3058,6 +3507,88 @@ object PosApi {
         }
     }
 
+    /** Verifies a durable local GRN and returns the Worker-assigned FIFO lot identities. */
+    fun pushGoodsReceipt(
+        grn: LocalGrnEntity,
+        lines: List<LocalGrnLineEntity>,
+        cachedSupplierName: String?,
+    ): RecordedGoodsReceipt? {
+        if (!configured) return null
+        val source = runCatching { JSONObject(grn.sourceJson) }.getOrElse {
+            throw PermanentRejection(400, "Saved GRN supplier source is invalid")
+        }
+        val supplierName = source.optString("supplier_name").trim().ifBlank { cachedSupplierName?.trim().orEmpty() }
+        if (supplierName.isBlank() || source.optInt("supplier_id", -1) != grn.supplierId ||
+            source.optString("source_type") != "approved_purchase_order"
+        ) throw PermanentRejection(400, "Saved GRN supplier source is invalid")
+        if (lines.isEmpty() || lines.size > 200) throw PermanentRejection(400, "Saved GRN line count is invalid")
+        val payloadLines = JSONArray()
+        lines.forEach { line ->
+            if (line.scope != grn.scope || line.grnClientRef != grn.clientRef || line.costSource != "approved_po" ||
+                line.costPending || line.purchaseOrderId.isNullOrBlank() || line.purchaseOrderLineNumber == null
+            ) throw PermanentRejection(400, "Saved GRN has an unsupported cost source")
+            payloadLines.put(
+                JSONObject()
+                    .put("product_id", line.productId)
+                    .put("qty_milli", line.quantityMilli)
+                    .put("purchase_order_id", line.purchaseOrderId)
+                    .put("purchase_order_line_no", line.purchaseOrderLineNumber),
+            )
+        }
+        val payload = JSONObject()
+            .put("client_ref", grn.clientRef)
+            .put("business_date", grn.businessDate)
+            .put("supplier_name", supplierName)
+            .put("party_id", grn.supplierId)
+            .put("lines", payloadLines)
+            .toString()
+        val request = Request.Builder()
+            .url("$BASE/grns")
+            .auth()
+            .header("Content-Type", "application/json")
+            .post(payload.toRequestBody(JSON))
+            .build()
+        return http.newCall(request).execute().use { response ->
+            if (response.code in 400..499) throw PermanentRejection(response.code, response.body?.string().orEmpty())
+            if (!response.isSuccessful) return@use null
+            runCatching {
+                val body = JSONObject(response.body?.string().orEmpty())
+                require(body.optBoolean("ok"))
+                val remoteGrnId = body.getLong("grn_id")
+                val totalCostPaise = body.getLong("total_cost_paise")
+                val rows = body.getJSONArray("lots")
+                require(remoteGrnId > 0L && totalCostPaise == grn.totalCostPaise && rows.length() == lines.size)
+                val localByLine = lines.associateBy { it.lineNumber }
+                val lots = List(rows.length()) { index ->
+                    val row = rows.getJSONObject(index)
+                    val lineNumber = row.getInt("line_no")
+                    val productId = row.getString("product_id")
+                    val local = localByLine[lineNumber] ?: error("Worker returned an unknown GRN line")
+                    val unitCostPaise = row.getLong("unit_cost_paise")
+                    val lineCostPaise = row.getLong("cost_paise")
+                    val costSource = row.getString("cost_source")
+                    val costPending = row.getBoolean("cost_pending")
+                    require(
+                        local.productId == productId && local.unitCostPaise == unitCostPaise &&
+                            local.totalCostPaise == lineCostPaise && local.costSource == costSource &&
+                            local.costPending == costPending,
+                    )
+                    RemoteGrnLot(
+                        lineNumber,
+                        productId,
+                        unitCostPaise,
+                        lineCostPaise,
+                        costSource,
+                        costPending,
+                        row.getLong("stock_lot_id").also { require(it in 1..9_007_199_254_740_991L) },
+                    )
+                }
+                require(lots.map { it.lineNumber }.toSet().size == lines.size)
+                RecordedGoodsReceipt(remoteGrnId, totalCostPaise, lots)
+            }.getOrElse { throw PermanentRejection(response.code, "Worker GRN response did not match the saved receipt") }
+        }
+    }
+
     class PermanentRejection(val code: Int, rawBody: String) : Exception(
         runCatching { JSONObject(rawBody).optString("error", "") }
             .getOrDefault("")
@@ -3106,6 +3637,38 @@ object PosApi {
         /** Server refused (e.g. 409 duplicate/compliance, 400 bad input, 403). */
         data class Rejected(val code: Int, val message: String) : WriteResult()
         object NetworkError : WriteResult()
+    }
+
+    private sealed class SessionPostBody {
+        data class Success(val body: String) : SessionPostBody()
+        object NotSignedIn : SessionPostBody()
+        data class Rejected(val code: Int, val message: String, val retryable: Boolean) : SessionPostBody()
+        object NetworkError : SessionPostBody()
+    }
+
+    private fun sessionPostWithBody(path: String, body: String): SessionPostBody {
+        val t = sessionToken ?: return SessionPostBody.NotSignedIn
+        val req = Request.Builder()
+            .url("$BASE$path")
+            .header("Authorization", "Bearer $t")
+            .header("Content-Type", "application/json")
+            .post(body.toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { res ->
+                val responseBody = res.body?.string().orEmpty()
+                if (res.isSuccessful) SessionPostBody.Success(responseBody)
+                else {
+                    val payload = runCatching { JSONObject(responseBody) }.getOrNull()
+                    val message = payload?.optString("error", "").orEmpty()
+                    SessionPostBody.Rejected(
+                        res.code,
+                        message.ifBlank { "server error ${res.code}" },
+                        payload?.optBoolean("retryable", false) == true,
+                    )
+                }
+            }
+        }.getOrDefault(SessionPostBody.NetworkError)
     }
 
     private fun sessionPost(path: String, body: String): WriteResult {
@@ -3231,6 +3794,10 @@ object PosApi {
         saleDiscount: String = "",
         priceMode: String = "",
         category: String = "general",
+        primaryUnitLabel: String = unit,
+        secondaryUnitLabel: String = "",
+        secondaryUnitUqc: String = "",
+        secondaryToPrimaryMilli: Long? = null,
     ): WriteResult {
         if (sessionToken == null) return WriteResult.NotSignedIn
         val body = JSONObject()
@@ -3240,6 +3807,7 @@ object PosApi {
             .put("price", pricePaise)
             .put("gst_rate_bps", gstRateBps)
             .put("unit", unit)
+            .put("primary_unit_label", primaryUnitLabel.trim())
             .put("tax_code", taxCode.trim())
             .put("category", com.example.pos.item.ItemCategoryPolicy.normalize(category))
             .apply {
@@ -3252,9 +3820,38 @@ object PosApi {
                 if (discountType.trim().isNotEmpty()) put("discount_type", discountType.trim())
                 if (saleDiscount.trim().isNotEmpty()) put("sale_discount", saleDiscount.trim())
                 if (priceMode.isNotEmpty()) put("price_mode", priceMode)
+                if (secondaryUnitLabel.trim().isNotEmpty()) {
+                    put("secondary_unit_label", secondaryUnitLabel.trim())
+                    put("secondary_unit_uqc", secondaryUnitUqc)
+                    put("secondary_to_primary_milli", secondaryToPrimaryMilli)
+                }
             }
             .toString()
         return sessionPost("/items", body)
+    }
+
+    data class CompanyUnit(val id: String, val name: String, val uqc: String)
+
+    fun fetchCompanyUnits(): List<CompanyUnit>? {
+        if (!signedIn || !canWriteInventory) return null
+        val body = fetchReport("/unit-library") ?: return null
+        return runCatching {
+            val root = JSONObject(body)
+            val rows = root.optJSONArray("custom") ?: JSONArray()
+            List(rows.length()) { index ->
+                val row = rows.getJSONObject(index)
+                CompanyUnit(row.getString("id"), row.getString("name"), row.getString("uqc"))
+            }
+        }.getOrNull()
+    }
+
+    fun createCompanyUnit(name: String, uqc: String): WriteResult {
+        if (!signedIn || !canWriteInventory) return WriteResult.Rejected(403, "Inventory access is required")
+        val cleanName = name.trim()
+        if (cleanName.isBlank() || cleanName.length > 40 || uqc.isBlank()) {
+            return WriteResult.Rejected(400, "Enter a unit name and a valid GST unit code")
+        }
+        return sessionPost("/unit-library", JSONObject().put("name", cleanName).put("uqc", uqc).toString())
     }
 
     sealed class ItemImportResult {
@@ -3851,6 +4448,80 @@ object PosApi {
                 }.takeIf { list -> list.all { it.amountPaise > 0 && it.id.isNotBlank() } }
             }
         }.getOrNull()
+    }
+
+    /** Post a cash-to-bank deposit or bank-to-cash withdrawal through the existing contra voucher route. */
+    fun recordBankCashTransfer(
+        bankAccountId: String,
+        kind: String,
+        amountPaise: Long,
+        date: String,
+        narration: String,
+        clientRef: String,
+    ): WriteResult {
+        if (!signedIn || !isAdmin) return WriteResult.Rejected(403, "Administrator access required")
+        if (bankAccountId.isBlank() || kind !in setOf("deposit", "withdrawal") ||
+            amountPaise <= 0L || amountPaise > 9_007_199_254_740_991L ||
+            !runCatching { java.time.LocalDate.parse(date) }.isSuccess || clientRef.isBlank() || clientRef.length > 128
+        ) return WriteResult.Rejected(400, "Choose an account and enter a valid date and positive amount")
+        val body = JSONObject()
+            .put("kind", kind)
+            .put("counterparty", "cash")
+            .put("amount_paise", amountPaise)
+            .put("txn_date", date)
+            .put("narration", narration.trim())
+            .put("client_ref", clientRef)
+            .toString()
+        return sessionPost(
+            "/bank-accounts/${android.net.Uri.encode(bankAccountId)}/transactions",
+            body,
+        )
+    }
+
+    /** Post a confirmed bank reconciliation item against its selected ledger. */
+    fun recordBankReconciliationAdjustment(
+        bankAccountId: String,
+        kind: String,
+        amountPaise: Long,
+        date: String,
+        contraAccountCode: String,
+        reason: String,
+        clientRef: String,
+    ): WriteResult {
+        if (!signedIn || !isAdmin) return WriteResult.Rejected(403, "Administrator access required")
+        if (bankAccountId.isBlank() || kind !in setOf("bank_charge", "interest_received", "unidentified_receipt", "unidentified_debit") ||
+            amountPaise <= 0L || amountPaise > 9_007_199_254_740_991L ||
+            !runCatching { java.time.LocalDate.parse(date) }.isSuccess ||
+            !contraAccountCode.matches(Regex("\\d{4}")) || reason.trim().isBlank() ||
+            reason.length > 500 || clientRef.isBlank() || clientRef.length > 128
+        ) return WriteResult.Rejected(400, "Adjustment details are invalid")
+        val body = JSONObject()
+            .put("kind", kind)
+            .put("amount_paise", amountPaise)
+            .put("txn_date", date)
+            .put("contra_account_code", contraAccountCode)
+            .put("reason", reason.trim())
+            .put("client_ref", clientRef)
+            .toString()
+        return sessionPost(
+            "/bank-accounts/${android.net.Uri.encode(bankAccountId)}/reconciliation-adjustments",
+            body,
+        )
+    }
+
+    fun recordCashCountAdjustment(
+        kind: String, amountPaise: Long, date: String, reason: String, clientRef: String,
+    ): WriteResult {
+        if (!signedIn || !isAdmin) return WriteResult.Rejected(403, "Administrator access required")
+        if (kind !in setOf("shortage", "excess") || amountPaise <= 0L ||
+            amountPaise > 9_007_199_254_740_991L || !runCatching { java.time.LocalDate.parse(date) }.isSuccess ||
+            reason.trim().isBlank() || reason.length > 500 || clientRef.isBlank() || clientRef.length > 128
+        ) return WriteResult.Rejected(400, "Count details are invalid")
+        return sessionPost(
+            "/cash-count-adjustments",
+            JSONObject().put("kind", kind).put("amount_paise", amountPaise)
+                .put("txn_date", date).put("reason", reason.trim()).put("client_ref", clientRef).toString(),
+        )
     }
 
     fun createLoanAccount(

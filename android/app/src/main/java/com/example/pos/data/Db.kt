@@ -40,6 +40,13 @@ data class ProductEntity(
     val gstRateBps: Int = 0,
     /** Unit Quantity Code. "NA" for services. */
     val unit: String = "PCS",
+    /** Primary unit's company-visible label; `unit` remains the GST UQC. */
+    @ColumnInfo(name = "primary_unit_label", defaultValue = "''") val primaryUnitLabel: String = "",
+    /** Optional secondary display unit, used with its primary-unit conversion factor. */
+    @ColumnInfo(name = "secondary_unit_label", defaultValue = "''") val secondaryUnitLabel: String = "",
+    @ColumnInfo(name = "secondary_unit_uqc", defaultValue = "''") val secondaryUnitUqc: String = "",
+    /** Milli-primary-units per one secondary unit; integer only, no floating-point conversion. */
+    @ColumnInfo(name = "secondary_to_primary_milli") val secondaryToPrimaryMilli: Long? = null,
     /** Null means follow the shop-wide setting. */
     val priceMode: String? = null,
     /** Short number typed at the counter. */
@@ -132,6 +139,51 @@ data class CachedPartyEntity(
     @ColumnInfo(name = "opening_balance_paise", defaultValue = "0") val openingBalancePaise: Long = 0L,
     @ColumnInfo(name = "opening_balance_dir", defaultValue = "'none'") val openingBalanceDir: String = "none",
     @ColumnInfo(name = "opening_balance_as_on") val openingBalanceAsOn: String? = null,
+)
+
+/** Durable non-financial outbox for company-scoped customer geofence pin sync. */
+@Entity(
+    tableName = "local_party_geofence_sync_outbox",
+    primaryKeys = ["scope", "party_id"],
+    indices = [Index(value = ["scope", "state", "party_id"], name = "index_local_party_geofence_outbox_scope_state")],
+)
+data class LocalPartyGeofenceSyncOutboxEntity(
+    val scope: String,
+    @ColumnInfo(name = "party_id") val partyId: Int,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+    @ColumnInfo(name = "latitude_e7") val latitudeE7: Long,
+    @ColumnInfo(name = "longitude_e7") val longitudeE7: Long,
+    @ColumnInfo(name = "radius_m") val radiusM: Int,
+    @ColumnInfo(name = "capture_accuracy_m") val captureAccuracyM: Int,
+    @ColumnInfo(defaultValue = "'pending'") val state: String = "pending",
+    @ColumnInfo(name = "attempt_count", defaultValue = "0") val attemptCount: Int = 0,
+    @ColumnInfo(name = "last_attempt_at_millis") val lastAttemptAtMillis: Long? = null,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+    @ColumnInfo(name = "synced_at_millis") val syncedAtMillis: Long? = null,
+)
+
+/** Durable Worker retry source for cash counts, bank adjustments, and cash/bank transfers. */
+@Entity(
+    tableName = "local_cash_bank_operations",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [Index(value = ["scope", "state", "created_at_millis"], name = "index_local_cash_bank_operations_scope_state_created")],
+)
+data class LocalCashBankOperationEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "operation_type") val operationType: String,
+    @ColumnInfo(name = "bank_account_id") val bankAccountId: String? = null,
+    val kind: String,
+    @ColumnInfo(name = "amount_paise") val amountPaise: Long,
+    @ColumnInfo(name = "txn_date") val txnDate: String,
+    val reason: String,
+    @ColumnInfo(name = "contra_account_code") val contraAccountCode: String? = null,
+    val narration: String = "",
+    @ColumnInfo(defaultValue = "'pending'") val state: String = "pending",
+    @ColumnInfo(name = "attempt_count", defaultValue = "0") val attemptCount: Int = 0,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+    @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
+    @ColumnInfo(name = "synced_at_millis") val syncedAtMillis: Long? = null,
 )
 
 /** Company-scoped, read-only response snapshot for dashboard and report screens. */
@@ -318,6 +370,209 @@ data class LocalGrnLineEntity(
     @ColumnInfo(name = "over_receipt_approved", defaultValue = "0") val overReceiptApproved: Boolean = false,
     @ColumnInfo(name = "over_receipt_approver_user_id") val overReceiptApproverUserId: Int? = null,
     @ColumnInfo(name = "allow_pending_sale", defaultValue = "0") val allowPendingSale: Boolean = false,
+)
+
+@Entity(
+    tableName = "local_grn_sync_outbox",
+    primaryKeys = ["scope", "grn_client_ref"],
+    indices = [Index(value = ["scope", "state", "grn_client_ref"], name = "index_local_grn_sync_outbox_scope_state")],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalGrnEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "grn_client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalGrnSyncOutboxEntity(
+    val scope: String,
+    @ColumnInfo(name = "grn_client_ref") val grnClientRef: String,
+    @ColumnInfo(defaultValue = "'pending'") val state: String = "pending",
+    @ColumnInfo(name = "attempt_count", defaultValue = "0") val attemptCount: Int = 0,
+    @ColumnInfo(name = "last_attempt_at_millis") val lastAttemptAtMillis: Long? = null,
+    @ColumnInfo(name = "last_error") val lastError: String? = null,
+    @ColumnInfo(name = "remote_grn_id") val remoteGrnId: Long? = null,
+    @ColumnInfo(name = "synced_at_millis") val syncedAtMillis: Long? = null,
+)
+
+@Entity(
+    tableName = "local_grn_remote_lot_mappings",
+    primaryKeys = ["scope", "grn_client_ref", "line_number"],
+    indices = [
+        Index(value = ["scope", "local_lot_id"], unique = true, name = "index_local_grn_remote_mapping_scope_local_lot"),
+        Index(value = ["scope", "remote_lot_id"], unique = true, name = "index_local_grn_remote_mapping_scope_remote_lot"),
+    ],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalGrnLineEntity::class,
+            parentColumns = ["scope", "grn_client_ref", "line_number"],
+            childColumns = ["scope", "grn_client_ref", "line_number"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+        androidx.room.ForeignKey(
+            entity = LocalFifoLotEntity::class,
+            parentColumns = ["scope", "lot_id"],
+            childColumns = ["scope", "local_lot_id"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalGrnRemoteLotMappingEntity(
+    val scope: String,
+    @ColumnInfo(name = "grn_client_ref") val grnClientRef: String,
+    @ColumnInfo(name = "line_number") val lineNumber: Int,
+    @ColumnInfo(name = "local_lot_id") val localLotId: Long,
+    @ColumnInfo(name = "remote_lot_id") val remoteLotId: Long,
+    @ColumnInfo(name = "product_id") val productId: String,
+)
+
+@Entity(
+    tableName = "local_purchase_invoices",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [Index(value = ["scope", "remote_purchase_id"], unique = true, name = "index_local_purchase_invoice_remote_id")],
+)
+data class LocalPurchaseInvoiceEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "remote_purchase_id") val remotePurchaseId: Long? = null,
+    @ColumnInfo(defaultValue = "'pending'") val state: String = "pending",
+    @ColumnInfo(name = "supplier_id") val supplierId: Int,
+    @ColumnInfo(name = "business_date") val businessDate: String,
+    @ColumnInfo(name = "supplier_invoice_no") val supplierInvoiceNo: String?,
+    @ColumnInfo(name = "taxable_paise") val taxablePaise: Long,
+    @ColumnInfo(name = "total_paise") val totalPaise: Long? = null,
+    @ColumnInfo(name = "source_json") val sourceJson: String,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+    @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
+)
+
+@Entity(
+    tableName = "local_purchase_grn_matches",
+    primaryKeys = ["scope", "purchase_client_ref", "line_number"],
+    indices = [
+        Index(value = ["scope", "grn_client_ref", "grn_line_number"], name = "index_local_purchase_grn_matches_source"),
+        Index(value = ["scope", "remote_purchase_line_id"], unique = true, name = "index_local_purchase_grn_matches_remote_line"),
+    ],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalPurchaseInvoiceEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "purchase_client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+        androidx.room.ForeignKey(
+            entity = LocalGrnLineEntity::class,
+            parentColumns = ["scope", "grn_client_ref", "line_number"],
+            childColumns = ["scope", "grn_client_ref", "grn_line_number"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalPurchaseGrnMatchEntity(
+    val scope: String,
+    @ColumnInfo(name = "purchase_client_ref") val purchaseClientRef: String,
+    @ColumnInfo(name = "line_number") val lineNumber: Int,
+    @ColumnInfo(name = "remote_purchase_line_id") val remotePurchaseLineId: Long,
+    @ColumnInfo(name = "grn_client_ref") val grnClientRef: String,
+    @ColumnInfo(name = "grn_line_number") val grnLineNumber: Int,
+    @ColumnInfo(name = "product_id") val productId: String,
+    @ColumnInfo(name = "invoice_taxable_paise", defaultValue = "0") val invoiceTaxablePaise: Long = 0L,
+    @ColumnInfo(name = "invoice_cgst_paise", defaultValue = "0") val invoiceCgstPaise: Long = 0L,
+    @ColumnInfo(name = "invoice_sgst_paise", defaultValue = "0") val invoiceSgstPaise: Long = 0L,
+    @ColumnInfo(name = "invoice_igst_paise", defaultValue = "0") val invoiceIgstPaise: Long = 0L,
+    @ColumnInfo(name = "matched_quantity_milli") val matchedQuantityMilli: Long,
+    @ColumnInfo(name = "matched_on_hand_quantity_milli") val matchedOnHandQuantityMilli: Long,
+    @ColumnInfo(name = "provisional_cost_paise") val provisionalCostPaise: Long,
+    @ColumnInfo(name = "invoice_cost_paise") val invoiceCostPaise: Long,
+    @ColumnInfo(name = "inventory_variance_paise") val inventoryVariancePaise: Long,
+    @ColumnInfo(name = "cogs_variance_paise") val cogsVariancePaise: Long,
+)
+
+@Entity(
+    tableName = "local_purchase_debit_notes",
+    primaryKeys = ["scope", "client_ref"],
+    indices = [
+        Index(value = ["scope", "remote_debit_note_no"], unique = true, name = "index_local_purchase_debit_note_remote_number"),
+        Index(value = ["scope", "purchase_client_ref", "created_at_millis"], name = "index_local_purchase_debit_note_purchase"),
+    ],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalPurchaseInvoiceEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "purchase_client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalPurchaseDebitNoteEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "state", defaultValue = "'pending'") val state: String = "pending",
+    @ColumnInfo(name = "remote_debit_note_no") val remoteDebitNoteNumber: String? = null,
+    @ColumnInfo(name = "remote_purchase_id") val remotePurchaseId: Long,
+    @ColumnInfo(name = "purchase_client_ref") val purchaseClientRef: String,
+    @ColumnInfo(name = "business_date") val businessDate: String,
+    val reason: String,
+    @ColumnInfo(name = "taxable_paise") val taxablePaise: Long? = null,
+    @ColumnInfo(name = "cgst_paise") val cgstPaise: Long? = null,
+    @ColumnInfo(name = "sgst_paise") val sgstPaise: Long? = null,
+    @ColumnInfo(name = "igst_paise") val igstPaise: Long? = null,
+    @ColumnInfo(name = "stock_cost_paise") val stockCostPaise: Long? = null,
+    @ColumnInfo(name = "total_paise") val totalPaise: Long? = null,
+    @ColumnInfo(name = "source_json") val sourceJson: String,
+    @ColumnInfo(name = "actor_user_id") val actorUserId: Int,
+    @ColumnInfo(name = "created_at_millis") val createdAtMillis: Long,
+)
+
+@Entity(
+    tableName = "local_purchase_debit_note_lines",
+    primaryKeys = ["scope", "client_ref", "line_number"],
+    indices = [
+        Index(value = ["scope", "purchase_client_ref", "purchase_match_line_number"], name = "index_local_purchase_debit_note_line_source"),
+        Index(value = ["scope", "remote_debit_note_line_id"], unique = true, name = "index_local_purchase_debit_note_line_remote_id"),
+    ],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalPurchaseDebitNoteEntity::class,
+            parentColumns = ["scope", "client_ref"],
+            childColumns = ["scope", "client_ref"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+        androidx.room.ForeignKey(
+            entity = LocalPurchaseGrnMatchEntity::class,
+            parentColumns = ["scope", "purchase_client_ref", "line_number"],
+            childColumns = ["scope", "purchase_client_ref", "purchase_match_line_number"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalPurchaseDebitNoteLineEntity(
+    val scope: String,
+    @ColumnInfo(name = "client_ref") val clientRef: String,
+    @ColumnInfo(name = "line_number") val lineNumber: Int,
+    @ColumnInfo(name = "remote_debit_note_line_id") val remoteDebitNoteLineId: Long,
+    @ColumnInfo(name = "purchase_client_ref") val purchaseClientRef: String,
+    @ColumnInfo(name = "purchase_match_line_number") val purchaseMatchLineNumber: Int,
+    @ColumnInfo(name = "remote_purchase_line_id") val remotePurchaseLineId: Long,
+    @ColumnInfo(name = "grn_client_ref") val grnClientRef: String,
+    @ColumnInfo(name = "grn_line_number") val grnLineNumber: Int,
+    @ColumnInfo(name = "product_id") val productId: String,
+    @ColumnInfo(name = "quantity_milli") val quantityMilli: Long,
+    @ColumnInfo(name = "taxable_paise") val taxablePaise: Long,
+    @ColumnInfo(name = "cgst_paise") val cgstPaise: Long,
+    @ColumnInfo(name = "sgst_paise") val sgstPaise: Long,
+    @ColumnInfo(name = "igst_paise") val igstPaise: Long,
+    @ColumnInfo(name = "stock_cost_paise") val stockCostPaise: Long,
+    @ColumnInfo(name = "allocation_json") val allocationJson: String,
 )
 
 /** Cached company-scoped source for an approved, non-posting supplier order. */
@@ -789,6 +1044,138 @@ interface PosDao {
     @Query("SELECT * FROM local_grn_lines WHERE scope = :scope AND grn_client_ref = :clientRef ORDER BY line_number")
     suspend fun localGrnLines(scope: String, clientRef: String): List<LocalGrnLineEntity>
 
+    @Query("SELECT lot_id FROM local_grn_lines WHERE scope = :scope AND cost_pending = 1 AND allow_pending_sale = 1 AND owner_approved = 1")
+    suspend fun localGrnPendingSaleOverrideLotIds(scope: String): List<Long>
+
+    @Query("SELECT COUNT(*) FROM local_grns WHERE scope = :scope")
+    suspend fun localGrnCount(scope: String): Int
+
+    @Query("SELECT COUNT(*) FROM local_grns")
+    suspend fun localGrnCountForAllCompanies(): Int
+
+    @Query("SELECT o.* FROM local_grn_sync_outbox o JOIN local_grns g ON g.scope = o.scope AND g.client_ref = o.grn_client_ref WHERE o.scope = :scope AND o.state = 'pending' ORDER BY g.business_date, g.created_at_millis, g.client_ref")
+    suspend fun pendingLocalGrnSyncOutbox(scope: String): List<LocalGrnSyncOutboxEntity>
+
+    @Query("SELECT * FROM local_grn_sync_outbox WHERE scope = :scope AND grn_client_ref = :clientRef LIMIT 1")
+    suspend fun localGrnSyncOutbox(scope: String, clientRef: String): LocalGrnSyncOutboxEntity?
+
+    @Query("SELECT COUNT(*) FROM local_grn_sync_outbox WHERE scope = :scope AND state != 'verified'")
+    suspend fun unverifiedLocalGrnSyncCount(scope: String): Int
+
+    @Query("UPDATE local_grn_sync_outbox SET attempt_count = attempt_count + 1, last_attempt_at_millis = :atMillis WHERE scope = :scope AND grn_client_ref = :clientRef AND state = 'pending'")
+    suspend fun recordLocalGrnSyncAttempt(scope: String, clientRef: String, atMillis: Long): Int
+
+    @Query("UPDATE local_grn_sync_outbox SET state = 'failed', last_error = :error WHERE scope = :scope AND grn_client_ref = :clientRef AND state = 'pending'")
+    suspend fun failLocalGrnSync(scope: String, clientRef: String, error: String): Int
+
+    @Query("UPDATE local_grn_sync_outbox SET state = 'verified', remote_grn_id = :remoteGrnId, synced_at_millis = :atMillis, last_error = NULL WHERE scope = :scope AND grn_client_ref = :clientRef AND state = 'pending'")
+    suspend fun verifyLocalGrnSync(scope: String, clientRef: String, remoteGrnId: Long, atMillis: Long): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLocalGrnSyncOutbox(row: LocalGrnSyncOutboxEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLocalGrnRemoteLotMappings(rows: List<LocalGrnRemoteLotMappingEntity>)
+
+    @Query("SELECT * FROM local_grn_remote_lot_mappings WHERE scope = :scope")
+    suspend fun localGrnRemoteLotMappings(scope: String): List<LocalGrnRemoteLotMappingEntity>
+
+    @Query("SELECT lot_id FROM local_grn_lines WHERE scope = :scope")
+    suspend fun localGrnLotIds(scope: String): List<Long>
+
+    @Query("SELECT * FROM local_purchase_invoices WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localPurchaseInvoice(scope: String, clientRef: String): LocalPurchaseInvoiceEntity?
+
+    @Query("SELECT * FROM local_purchase_invoices WHERE scope = :scope AND state = 'pending' ORDER BY created_at_millis, client_ref")
+    suspend fun pendingLocalPurchaseInvoices(scope: String): List<LocalPurchaseInvoiceEntity>
+
+    @Query("SELECT COUNT(*) FROM local_purchase_invoices WHERE scope = :scope AND state = 'pending'")
+    suspend fun pendingLocalPurchaseInvoiceMirrorCount(scope: String): Int
+
+    @Query("UPDATE local_purchase_invoices SET state = 'verified', remote_purchase_id = :remotePurchaseId, total_paise = :totalPaise WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun verifyLocalPurchaseInvoice(scope: String, clientRef: String, remotePurchaseId: Long, totalPaise: Long): Int
+
+    @Query("UPDATE local_purchase_invoices SET state = 'rejected' WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun rejectLocalPurchaseInvoice(scope: String, clientRef: String): Int
+
+    @Query("SELECT * FROM local_purchase_grn_matches WHERE scope = :scope AND purchase_client_ref = :clientRef ORDER BY line_number")
+    suspend fun localPurchaseGrnMatches(scope: String, clientRef: String): List<LocalPurchaseGrnMatchEntity>
+
+    @Query("SELECT COALESCE(SUM(matched_quantity_milli), 0) FROM local_purchase_grn_matches WHERE scope = :scope AND grn_client_ref = :grnClientRef AND grn_line_number = :lineNumber")
+    suspend fun localGrnInvoicedQuantity(scope: String, grnClientRef: String, lineNumber: Int): Long
+
+    @Query("SELECT * FROM local_purchase_grn_matches WHERE scope = :scope AND grn_client_ref = :grnClientRef AND grn_line_number = :lineNumber ORDER BY purchase_client_ref, line_number")
+    suspend fun localGrnInvoiceMatches(scope: String, grnClientRef: String, lineNumber: Int): List<LocalPurchaseGrnMatchEntity>
+
+    @Query("SELECT * FROM local_grn_lines WHERE scope = :scope AND grn_client_ref = :grnClientRef AND line_number = :lineNumber LIMIT 1")
+    suspend fun localGrnLine(scope: String, grnClientRef: String, lineNumber: Int): LocalGrnLineEntity?
+
+    @Query("SELECT * FROM local_grn_remote_lot_mappings WHERE scope = :scope AND grn_client_ref = :grnClientRef AND line_number = :lineNumber LIMIT 1")
+    suspend fun localGrnRemoteLotMapping(scope: String, grnClientRef: String, lineNumber: Int): LocalGrnRemoteLotMappingEntity?
+
+    @Query("SELECT * FROM local_fifo_lots WHERE scope = :scope AND lot_id = :lotId LIMIT 1")
+    suspend fun localFifoLot(scope: String, lotId: Long): LocalFifoLotEntity?
+
+    @Query("SELECT COALESCE(SUM(quantity_milli), 0) FROM local_sale_fifo_allocations WHERE scope = :scope AND lot_id = :lotId")
+    suspend fun localFifoLotSoldQuantity(scope: String, lotId: Long): Long
+
+    @Query("SELECT COALESCE(SUM(cost_paise), 0) FROM local_sale_fifo_allocations WHERE scope = :scope AND lot_id = :lotId")
+    suspend fun localFifoLotSoldCost(scope: String, lotId: Long): Long
+
+    @Query("SELECT COUNT(*) FROM local_sale_documents d JOIN sales s ON s.clientRef = d.client_ref WHERE d.scope = :scope AND s.synced = 0")
+    suspend fun unsyncedLocalSaleCount(scope: String): Int
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLocalPurchaseInvoice(row: LocalPurchaseInvoiceEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLocalPurchaseGrnMatches(rows: List<LocalPurchaseGrnMatchEntity>)
+
+    @Query("UPDATE local_fifo_lots SET cost_remaining_paise = cost_remaining_paise + :deltaPaise WHERE scope = :scope AND lot_id = :lotId AND cost_remaining_paise + :deltaPaise BETWEEN 0 AND 9007199254740991")
+    suspend fun applyLocalFifoCostVariance(scope: String, lotId: Long, deltaPaise: Long): Int
+
+    @Query("SELECT * FROM local_purchase_debit_notes WHERE scope = :scope AND state = 'pending' ORDER BY created_at_millis, client_ref")
+    suspend fun pendingLocalPurchaseDebitNotes(scope: String): List<LocalPurchaseDebitNoteEntity>
+
+    @Query("SELECT COUNT(*) FROM local_purchase_debit_notes WHERE scope = :scope AND state = 'pending'")
+    suspend fun pendingLocalPurchaseDebitNoteCount(scope: String): Int
+
+    @Query("SELECT * FROM local_purchase_debit_notes WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localPurchaseDebitNote(scope: String, clientRef: String): LocalPurchaseDebitNoteEntity?
+
+    @Query("SELECT * FROM local_purchase_debit_notes WHERE scope = :scope AND purchase_client_ref = :purchaseClientRef AND state = 'verified' ORDER BY created_at_millis, client_ref")
+    suspend fun localPurchaseDebitNotes(scope: String, purchaseClientRef: String): List<LocalPurchaseDebitNoteEntity>
+
+    @Query("SELECT * FROM local_purchase_debit_note_lines WHERE scope = :scope AND client_ref = :clientRef ORDER BY line_number")
+    suspend fun localPurchaseDebitNoteLines(scope: String, clientRef: String): List<LocalPurchaseDebitNoteLineEntity>
+
+    @Query("SELECT COALESCE(SUM(quantity_milli), 0) FROM local_purchase_debit_note_lines WHERE scope = :scope AND remote_purchase_line_id = :remotePurchaseLineId")
+    suspend fun localPurchaseReturnedQuantity(scope: String, remotePurchaseLineId: Long): Long
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLocalPurchaseDebitNote(row: LocalPurchaseDebitNoteEntity)
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLocalPurchaseDebitNoteLines(rows: List<LocalPurchaseDebitNoteLineEntity>)
+
+    @Query("UPDATE local_purchase_debit_notes SET state = 'verified', remote_debit_note_no = :remoteNumber, taxable_paise = :taxablePaise, cgst_paise = :cgstPaise, sgst_paise = :sgstPaise, igst_paise = :igstPaise, stock_cost_paise = :stockCostPaise, total_paise = :totalPaise WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun verifyLocalPurchaseDebitNote(scope: String, clientRef: String, remoteNumber: String, taxablePaise: Long, cgstPaise: Long, sgstPaise: Long, igstPaise: Long, stockCostPaise: Long, totalPaise: Long): Int
+
+    @Query("UPDATE local_purchase_debit_notes SET state = 'rejected' WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun rejectLocalPurchaseDebitNote(scope: String, clientRef: String): Int
+
+    @Query("UPDATE local_fifo_lots SET qty_remaining_milli = qty_remaining_milli - :quantityMilli, cost_remaining_paise = cost_remaining_paise - :costPaise WHERE scope = :scope AND lot_id = :lotId AND qty_remaining_milli = :expectedQuantityMilli AND cost_remaining_paise = :expectedCostPaise AND qty_remaining_milli >= :quantityMilli AND cost_remaining_paise >= :costPaise")
+    suspend fun applyLocalPurchaseReturnToLot(scope: String, lotId: Long, expectedQuantityMilli: Long, expectedCostPaise: Long, quantityMilli: Long, costPaise: Long): Int
+
+    @Query("SELECT COALESCE(SUM(quantity_milli), 0) FROM local_grn_lines WHERE scope = :scope AND purchase_order_id = :orderId AND purchase_order_line_no = :lineNumber")
+    suspend fun localGrnReceivedQuantity(scope: String, orderId: String, lineNumber: Int): Long
+
+    @Query("SELECT COUNT(*) FROM local_grns WHERE scope = :scope AND substr(document_number, 1, length(:prefix)) = :prefix")
+    suspend fun localGrnCountForNumberPrefix(scope: String, prefix: String): Long
+
+    @Query("SELECT COALESCE(MAX(lot_id), 0) + 1 FROM local_fifo_lots WHERE scope = :scope")
+    suspend fun nextLocalFifoLotId(scope: String): Long
+
     @Query("SELECT * FROM local_grns WHERE scope = :scope AND business_date >= :fromDate AND business_date <= :toDate ORDER BY business_date DESC, document_number DESC LIMIT :limit")
     suspend fun localGrns(scope: String, fromDate: String, toDate: String, limit: Int): List<LocalGrnEntity>
 
@@ -1001,7 +1388,7 @@ interface PosDao {
         lots: List<LocalFifoLotEntity>,
     ): Boolean {
         val snapshot = com.example.pos.ledger.LocalFifoLotSnapshotPolicy.validate(scope, lots)
-        if (pendingCount() > 0 || pendingLocalStockAdjustmentCount(scope) > 0 || localLedgerVoucherCount(scope) > 0) return false
+        if (pendingCount() > 0 || pendingLocalStockAdjustmentCount(scope) > 0 || localLedgerVoucherCount(scope) > 0 || localGrnCount(scope) > 0) return false
         clearLocalFifoLots(scope)
         upsertLocalFifoLots(snapshot)
         return true
@@ -1014,7 +1401,7 @@ interface PosDao {
         accounts: List<LocalLedgerAccountEntity>,
     ): Boolean {
         val snapshot = LocalLedgerAccountSnapshotPolicy.validate(scope, accounts)
-        if (pendingCount() > 0 || pendingLocalStockAdjustmentCount(scope) > 0 || localLedgerVoucherCount(scope) > 0) return false
+        if (pendingCount() > 0 || pendingLocalStockAdjustmentCount(scope) > 0 || localLedgerVoucherCount(scope) > 0 || localGrnCount(scope) > 0) return false
         clearLocalLedgerAccounts(scope)
         insertLocalLedgerAccounts(snapshot)
         return true
@@ -1238,6 +1625,91 @@ interface PosDao {
     @Query("SELECT * FROM company_parties WHERE scope = :scope AND id = :partyId LIMIT 1")
     suspend fun companyParty(scope: String, partyId: Int): CachedPartyEntity?
 
+    @Query("""
+        UPDATE company_parties
+           SET latitude_e7 = :latitudeE7,
+               longitude_e7 = :longitudeE7,
+               radius_m = :radiusM,
+               capture_accuracy_m = :captureAccuracyM
+         WHERE scope = :scope AND id = :partyId AND party_type = 'customer'
+    """)
+    suspend fun updateCachedPartyGeofencePin(
+        scope: String,
+        partyId: Int,
+        latitudeE7: Long,
+        longitudeE7: Long,
+        radiusM: Int,
+        captureAccuracyM: Int,
+    ): Int
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
+    suspend fun upsertLocalPartyGeofenceSyncOutbox(row: LocalPartyGeofenceSyncOutboxEntity)
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun enqueueLocalCashBankOperation(row: LocalCashBankOperationEntity): Long
+
+    @Query("SELECT * FROM local_cash_bank_operations WHERE scope = :scope AND state = 'pending' ORDER BY created_at_millis, client_ref")
+    suspend fun pendingLocalCashBankOperations(scope: String): List<LocalCashBankOperationEntity>
+
+    @Query("SELECT * FROM local_cash_bank_operations WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
+    suspend fun localCashBankOperation(scope: String, clientRef: String): LocalCashBankOperationEntity?
+
+    @Query("UPDATE local_cash_bank_operations SET attempt_count = attempt_count + 1, last_error = NULL WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun startLocalCashBankOperationAttempt(scope: String, clientRef: String): Int
+
+    @Query("UPDATE local_cash_bank_operations SET state = 'synced', last_error = NULL, synced_at_millis = :syncedAtMillis WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun markLocalCashBankOperationSynced(scope: String, clientRef: String, syncedAtMillis: Long): Int
+
+    @Query("UPDATE local_cash_bank_operations SET state = 'rejected', last_error = :error WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun rejectLocalCashBankOperation(scope: String, clientRef: String, error: String): Int
+
+    @Query("UPDATE local_cash_bank_operations SET last_error = :error WHERE scope = :scope AND client_ref = :clientRef AND state = 'pending'")
+    suspend fun recordLocalCashBankOperationError(scope: String, clientRef: String, error: String): Int
+
+    @androidx.room.Transaction
+    suspend fun savePartyGeofencePin(
+        scope: String,
+        partyId: Int,
+        latitudeE7: Long,
+        longitudeE7: Long,
+        radiusM: Int,
+        captureAccuracyM: Int,
+        actorUserId: Int,
+    ): Int {
+        val updated = updateCachedPartyGeofencePin(
+            scope, partyId, latitudeE7, longitudeE7, radiusM, captureAccuracyM,
+        )
+        if (updated == 1) {
+            upsertLocalPartyGeofenceSyncOutbox(
+                LocalPartyGeofenceSyncOutboxEntity(
+                    scope, partyId, actorUserId, latitudeE7, longitudeE7, radiusM, captureAccuracyM,
+                ),
+            )
+        }
+        return updated
+    }
+
+    @Query("SELECT * FROM local_party_geofence_sync_outbox WHERE scope = :scope AND state = 'pending' ORDER BY party_id")
+    suspend fun pendingLocalPartyGeofenceSyncOutbox(scope: String): List<LocalPartyGeofenceSyncOutboxEntity>
+
+    @Query("UPDATE local_party_geofence_sync_outbox SET attempt_count = attempt_count + 1, last_attempt_at_millis = :atMillis, last_error = NULL WHERE scope = :scope AND party_id = :partyId AND state = 'pending'")
+    suspend fun recordLocalPartyGeofenceSyncAttempt(scope: String, partyId: Int, atMillis: Long): Int
+
+    @Query("UPDATE local_party_geofence_sync_outbox SET last_error = :error WHERE scope = :scope AND party_id = :partyId AND state = 'pending'")
+    suspend fun recordLocalPartyGeofenceSyncError(scope: String, partyId: Int, error: String): Int
+
+    @Query("UPDATE local_party_geofence_sync_outbox SET state = 'synced', synced_at_millis = :atMillis, last_error = NULL WHERE scope = :scope AND party_id = :partyId AND actor_user_id = :actorUserId AND latitude_e7 = :latitudeE7 AND longitude_e7 = :longitudeE7 AND radius_m = :radiusM AND capture_accuracy_m = :captureAccuracyM AND state = 'pending'")
+    suspend fun verifyLocalPartyGeofenceSync(
+        scope: String,
+        partyId: Int,
+        actorUserId: Int,
+        latitudeE7: Long,
+        longitudeE7: Long,
+        radiusM: Int,
+        captureAccuracyM: Int,
+        atMillis: Long,
+    ): Int
+
     @Insert(onConflict = androidx.room.OnConflictStrategy.REPLACE)
     suspend fun upsertCompanyParties(parties: List<CachedPartyEntity>)
 
@@ -1273,10 +1745,10 @@ interface PosDao {
             parties.map { party ->
                 val old = existing[party.id]
                 party.copy(
-                    latitudeE7 = party.latitudeE7 ?: old?.latitudeE7,
-                    longitudeE7 = party.longitudeE7 ?: old?.longitudeE7,
-                    radiusM = party.radiusM ?: old?.radiusM,
-                    captureAccuracyM = party.captureAccuracyM ?: old?.captureAccuracyM,
+                    latitudeE7 = old?.latitudeE7 ?: party.latitudeE7,
+                    longitudeE7 = old?.longitudeE7 ?: party.longitudeE7,
+                    radiusM = old?.radiusM ?: party.radiusM,
+                    captureAccuracyM = old?.captureAccuracyM ?: party.captureAccuracyM,
                 )
             }
         } else parties
@@ -1340,7 +1812,8 @@ interface PosDao {
         } else {
             pendingLocalStockAdjustmentCount(scope)
         }
-        if (!CatalogScopePolicy.canReplaceCatalogSnapshot(pendingCount(), localVoucherCount) || pendingAdjustmentCount > 0) return false
+        val grnCount = if (scope.isNullOrBlank()) localGrnCountForAllCompanies() else localGrnCount(scope)
+        if (!CatalogScopePolicy.canReplaceCatalogSnapshot(pendingCount(), localVoucherCount) || pendingAdjustmentCount > 0 || grnCount > 0) return false
         replaceCatalog(products)
         if (!scope.isNullOrBlank()) clearReportSnapshots(scope)
         return true
@@ -2246,7 +2719,324 @@ val MIGRATION_31_32 = object : Migration(31, 32) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 32)
+val MIGRATION_32_33 = object : Migration(32, 33) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_grn_sync_outbox (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            grn_client_ref TEXT NOT NULL CHECK(length(trim(grn_client_ref)) > 0),
+            state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'verified', 'failed')),
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+            last_attempt_at_millis INTEGER,
+            last_error TEXT CHECK(last_error IS NULL OR length(last_error) <= 500),
+            remote_grn_id INTEGER CHECK(remote_grn_id IS NULL OR remote_grn_id > 0),
+            synced_at_millis INTEGER,
+            PRIMARY KEY(scope, grn_client_ref),
+            CHECK((state = 'verified') = (remote_grn_id IS NOT NULL AND synced_at_millis IS NOT NULL)),
+            FOREIGN KEY(scope, grn_client_ref) REFERENCES local_grns(scope, client_ref)
+                ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_grn_sync_outbox_scope_state ON local_grn_sync_outbox(scope, state, grn_client_ref)")
+        db.execSQL("INSERT INTO local_grn_sync_outbox(scope, grn_client_ref) SELECT scope, client_ref FROM local_grns")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_grn_remote_lot_mappings (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            grn_client_ref TEXT NOT NULL CHECK(length(trim(grn_client_ref)) > 0),
+            line_number INTEGER NOT NULL CHECK(line_number > 0),
+            local_lot_id INTEGER NOT NULL CHECK(local_lot_id > 0),
+            remote_lot_id INTEGER NOT NULL CHECK(remote_lot_id > 0),
+            product_id TEXT NOT NULL CHECK(length(trim(product_id)) > 0),
+            PRIMARY KEY(scope, grn_client_ref, line_number),
+            FOREIGN KEY(scope, grn_client_ref, line_number)
+                REFERENCES local_grn_lines(scope, grn_client_ref, line_number)
+                ON UPDATE RESTRICT ON DELETE RESTRICT,
+            FOREIGN KEY(scope, local_lot_id) REFERENCES local_fifo_lots(scope, lot_id)
+                ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_grn_remote_mapping_scope_local_lot ON local_grn_remote_lot_mappings(scope, local_lot_id)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_grn_remote_mapping_scope_remote_lot ON local_grn_remote_lot_mappings(scope, remote_lot_id)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_remote_mapping_matches_line
+            BEFORE INSERT ON local_grn_remote_lot_mappings
+            WHEN NOT EXISTS (SELECT 1 FROM local_grn_lines l WHERE l.scope = NEW.scope
+                AND l.grn_client_ref = NEW.grn_client_ref AND l.line_number = NEW.line_number
+                AND l.lot_id = NEW.local_lot_id AND l.product_id = NEW.product_id)
+              OR NOT EXISTS (SELECT 1 FROM local_grn_sync_outbox o WHERE o.scope = NEW.scope
+                AND o.grn_client_ref = NEW.grn_client_ref AND o.state = 'pending')
+            BEGIN SELECT RAISE(ABORT, 'GRN remote lot mapping does not match its local receipt line'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_sync_verified_requires_mappings
+            BEFORE UPDATE OF state ON local_grn_sync_outbox
+            WHEN NEW.state = 'verified' AND (SELECT COUNT(*) FROM local_grn_remote_lot_mappings m
+                WHERE m.scope = NEW.scope AND m.grn_client_ref = NEW.grn_client_ref) !=
+              (SELECT COUNT(*) FROM local_grn_lines l WHERE l.scope = NEW.scope
+                AND l.grn_client_ref = NEW.grn_client_ref)
+            BEGIN SELECT RAISE(ABORT, 'GRN verification requires a remote mapping for every receipt line'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_sync_terminal_state
+            BEFORE UPDATE ON local_grn_sync_outbox
+            WHEN OLD.state != 'pending'
+            BEGIN SELECT RAISE(ABORT, 'terminal GRN sync state is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_sync_no_delete
+            BEFORE DELETE ON local_grn_sync_outbox
+            BEGIN SELECT RAISE(ABORT, 'GRN sync evidence is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_remote_mapping_no_update
+            BEFORE UPDATE ON local_grn_remote_lot_mappings
+            BEGIN SELECT RAISE(ABORT, 'GRN remote lot mapping is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_remote_mapping_no_delete
+            BEFORE DELETE ON local_grn_remote_lot_mappings
+            BEGIN SELECT RAISE(ABORT, 'GRN remote lot mapping is immutable'); END""")
+    }
+}
+
+val MIGRATION_33_34 = object : Migration(33, 34) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_purchase_invoices (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) > 0),
+            remote_purchase_id INTEGER CHECK(remote_purchase_id IS NULL OR remote_purchase_id > 0),
+            state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'verified', 'rejected')),
+            supplier_id INTEGER NOT NULL CHECK(supplier_id > 0),
+            business_date TEXT NOT NULL,
+            supplier_invoice_no TEXT,
+            taxable_paise INTEGER NOT NULL CHECK(taxable_paise > 0 AND taxable_paise <= 9007199254740991),
+            total_paise INTEGER CHECK(total_paise IS NULL OR (total_paise >= taxable_paise AND total_paise <= 9007199254740991)),
+            source_json TEXT NOT NULL CHECK(length(source_json) BETWEEN 2 AND 1000000),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id > 0),
+            created_at_millis INTEGER NOT NULL CHECK(created_at_millis > 0),
+            PRIMARY KEY(scope, client_ref),
+            CHECK((state = 'verified') = (remote_purchase_id IS NOT NULL AND total_paise IS NOT NULL)),
+            CHECK(state != 'pending' OR (remote_purchase_id IS NULL AND total_paise IS NULL))
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_purchase_invoice_remote_id ON local_purchase_invoices(scope, remote_purchase_id)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_purchase_grn_matches (
+            scope TEXT NOT NULL,
+            purchase_client_ref TEXT NOT NULL,
+            line_number INTEGER NOT NULL CHECK(line_number > 0),
+            remote_purchase_line_id INTEGER NOT NULL CHECK(remote_purchase_line_id > 0),
+            grn_client_ref TEXT NOT NULL,
+            grn_line_number INTEGER NOT NULL CHECK(grn_line_number > 0),
+            product_id TEXT NOT NULL CHECK(length(trim(product_id)) > 0),
+            matched_quantity_milli INTEGER NOT NULL CHECK(matched_quantity_milli > 0),
+            matched_on_hand_quantity_milli INTEGER NOT NULL CHECK(matched_on_hand_quantity_milli BETWEEN 0 AND matched_quantity_milli),
+            provisional_cost_paise INTEGER NOT NULL CHECK(provisional_cost_paise >= 0),
+            invoice_cost_paise INTEGER NOT NULL CHECK(invoice_cost_paise >= 0),
+            inventory_variance_paise INTEGER NOT NULL,
+            cogs_variance_paise INTEGER NOT NULL,
+            PRIMARY KEY(scope, purchase_client_ref, line_number),
+            FOREIGN KEY(scope, purchase_client_ref) REFERENCES local_purchase_invoices(scope, client_ref)
+                ON UPDATE RESTRICT ON DELETE RESTRICT,
+            FOREIGN KEY(scope, grn_client_ref, grn_line_number)
+                REFERENCES local_grn_lines(scope, grn_client_ref, line_number)
+                ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_purchase_grn_matches_source ON local_purchase_grn_matches(scope, grn_client_ref, grn_line_number)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_purchase_grn_matches_remote_line ON local_purchase_grn_matches(scope, remote_purchase_line_id)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_grn_match_product_guard
+            BEFORE INSERT ON local_purchase_grn_matches
+            WHEN NOT EXISTS (SELECT 1 FROM local_grn_lines g WHERE g.scope = NEW.scope
+                AND g.grn_client_ref = NEW.grn_client_ref AND g.line_number = NEW.grn_line_number
+                AND g.product_id = NEW.product_id)
+            BEGIN SELECT RAISE(ABORT, 'purchase invoice match does not match its local GRN line'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_grn_match_requires_pending
+            BEFORE INSERT ON local_purchase_grn_matches
+            WHEN NOT EXISTS (SELECT 1 FROM local_purchase_invoices p WHERE p.scope = NEW.scope
+                AND p.client_ref = NEW.purchase_client_ref AND p.state = 'pending')
+            BEGIN SELECT RAISE(ABORT, 'purchase invoice match requires a pending mirror source'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_invoice_identity_immutable
+            BEFORE UPDATE ON local_purchase_invoices
+            WHEN OLD.scope != NEW.scope OR OLD.client_ref != NEW.client_ref OR OLD.supplier_id != NEW.supplier_id
+                OR OLD.business_date != NEW.business_date OR OLD.supplier_invoice_no IS NOT NEW.supplier_invoice_no
+                OR OLD.taxable_paise != NEW.taxable_paise OR OLD.source_json != NEW.source_json
+                OR OLD.actor_user_id != NEW.actor_user_id OR OLD.created_at_millis != NEW.created_at_millis
+            BEGIN SELECT RAISE(ABORT, 'local purchase invoice identity is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_invoice_terminal_state
+            BEFORE UPDATE ON local_purchase_invoices
+            WHEN OLD.state != 'pending' OR NEW.state NOT IN ('verified', 'rejected')
+            BEGIN SELECT RAISE(ABORT, 'purchase invoice mirror state transition is invalid'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_invoice_no_delete
+            BEFORE DELETE ON local_purchase_invoices
+            BEGIN SELECT RAISE(ABORT, 'local purchase invoice source is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_grn_match_no_update
+            BEFORE UPDATE ON local_purchase_grn_matches
+            BEGIN SELECT RAISE(ABORT, 'local purchase GRN match is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_grn_match_no_delete
+            BEFORE DELETE ON local_purchase_grn_matches
+            BEGIN SELECT RAISE(ABORT, 'local purchase GRN match is immutable'); END""")
+    }
+}
+
+val MIGRATION_34_35 = object : Migration(34, 35) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_party_geofence_sync_outbox (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            party_id INTEGER NOT NULL CHECK(party_id > 0),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id > 0),
+            latitude_e7 INTEGER NOT NULL CHECK(latitude_e7 BETWEEN -900000000 AND 900000000),
+            longitude_e7 INTEGER NOT NULL CHECK(longitude_e7 BETWEEN -1800000000 AND 1800000000),
+            radius_m INTEGER NOT NULL CHECK(radius_m BETWEEN 30 AND 500),
+            capture_accuracy_m INTEGER NOT NULL CHECK(capture_accuracy_m BETWEEN 0 AND 1000),
+            state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'synced')),
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+            last_attempt_at_millis INTEGER,
+            last_error TEXT,
+            synced_at_millis INTEGER,
+            PRIMARY KEY(scope, party_id),
+            CHECK((state = 'synced') = (synced_at_millis IS NOT NULL))
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_party_geofence_outbox_scope_state ON local_party_geofence_sync_outbox(scope, state, party_id)")
+    }
+}
+
+val MIGRATION_35_36 = object : Migration(35, 36) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE products ADD COLUMN primary_unit_label TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE products ADD COLUMN secondary_unit_label TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE products ADD COLUMN secondary_unit_uqc TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE products ADD COLUMN secondary_to_primary_milli INTEGER")
+        db.execSQL("UPDATE products SET primary_unit_label = unit WHERE primary_unit_label = ''")
+    }
+}
+
+val MIGRATION_36_37 = object : Migration(36, 37) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_purchase_grn_matches ADD COLUMN invoice_taxable_paise INTEGER NOT NULL DEFAULT 0 CHECK(invoice_taxable_paise >= 0)")
+        db.execSQL("ALTER TABLE local_purchase_grn_matches ADD COLUMN invoice_cgst_paise INTEGER NOT NULL DEFAULT 0 CHECK(invoice_cgst_paise >= 0)")
+        db.execSQL("ALTER TABLE local_purchase_grn_matches ADD COLUMN invoice_sgst_paise INTEGER NOT NULL DEFAULT 0 CHECK(invoice_sgst_paise >= 0)")
+        db.execSQL("ALTER TABLE local_purchase_grn_matches ADD COLUMN invoice_igst_paise INTEGER NOT NULL DEFAULT 0 CHECK(invoice_igst_paise >= 0)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_purchase_debit_notes (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) BETWEEN 1 AND 255),
+            state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'verified', 'rejected')),
+            remote_debit_note_no TEXT,
+            remote_purchase_id INTEGER NOT NULL CHECK(remote_purchase_id > 0),
+            purchase_client_ref TEXT NOT NULL,
+            business_date TEXT NOT NULL,
+            reason TEXT NOT NULL CHECK(reason IN ('wrong_item', 'quality_issue', 'excess_supply', 'damaged_in_transit')),
+            taxable_paise INTEGER,
+            cgst_paise INTEGER,
+            sgst_paise INTEGER,
+            igst_paise INTEGER,
+            stock_cost_paise INTEGER,
+            total_paise INTEGER,
+            source_json TEXT NOT NULL CHECK(length(source_json) BETWEEN 2 AND 1000000),
+            actor_user_id INTEGER NOT NULL CHECK(actor_user_id > 0),
+            created_at_millis INTEGER NOT NULL CHECK(created_at_millis > 0),
+            PRIMARY KEY(scope, client_ref),
+            CHECK(state != 'verified' OR (remote_debit_note_no IS NOT NULL AND taxable_paise >= 0
+                AND cgst_paise >= 0 AND sgst_paise >= 0 AND igst_paise >= 0
+                AND stock_cost_paise >= 0 AND total_paise >= 0)),
+            CHECK(state = 'verified' OR (remote_debit_note_no IS NULL AND taxable_paise IS NULL
+                AND cgst_paise IS NULL AND sgst_paise IS NULL AND igst_paise IS NULL
+                AND stock_cost_paise IS NULL AND total_paise IS NULL)),
+            FOREIGN KEY(scope, purchase_client_ref) REFERENCES local_purchase_invoices(scope, client_ref)
+                ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_purchase_debit_note_remote_number ON local_purchase_debit_notes(scope, remote_debit_note_no)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_purchase_debit_note_purchase ON local_purchase_debit_notes(scope, purchase_client_ref, created_at_millis)")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_purchase_debit_note_lines (
+            scope TEXT NOT NULL,
+            client_ref TEXT NOT NULL,
+            line_number INTEGER NOT NULL CHECK(line_number > 0),
+            remote_debit_note_line_id INTEGER NOT NULL CHECK(remote_debit_note_line_id > 0),
+            purchase_client_ref TEXT NOT NULL,
+            purchase_match_line_number INTEGER NOT NULL CHECK(purchase_match_line_number > 0),
+            remote_purchase_line_id INTEGER NOT NULL CHECK(remote_purchase_line_id > 0),
+            grn_client_ref TEXT NOT NULL,
+            grn_line_number INTEGER NOT NULL CHECK(grn_line_number > 0),
+            product_id TEXT NOT NULL CHECK(length(trim(product_id)) > 0),
+            quantity_milli INTEGER NOT NULL CHECK(quantity_milli > 0),
+            taxable_paise INTEGER NOT NULL CHECK(taxable_paise >= 0),
+            cgst_paise INTEGER NOT NULL CHECK(cgst_paise >= 0),
+            sgst_paise INTEGER NOT NULL CHECK(sgst_paise >= 0),
+            igst_paise INTEGER NOT NULL CHECK(igst_paise >= 0),
+            stock_cost_paise INTEGER NOT NULL CHECK(stock_cost_paise >= 0),
+            allocation_json TEXT NOT NULL CHECK(length(allocation_json) BETWEEN 2 AND 1000000),
+            PRIMARY KEY(scope, client_ref, line_number),
+            FOREIGN KEY(scope, client_ref) REFERENCES local_purchase_debit_notes(scope, client_ref)
+                ON UPDATE RESTRICT ON DELETE RESTRICT,
+            FOREIGN KEY(scope, purchase_client_ref, purchase_match_line_number)
+                REFERENCES local_purchase_grn_matches(scope, purchase_client_ref, line_number)
+                ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_purchase_debit_note_line_source ON local_purchase_debit_note_lines(scope, purchase_client_ref, purchase_match_line_number)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_local_purchase_debit_note_line_remote_id ON local_purchase_debit_note_lines(scope, remote_debit_note_line_id)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_debit_note_insert_guard
+            BEFORE INSERT ON local_purchase_debit_notes
+            WHEN NOT EXISTS (SELECT 1 FROM local_purchase_invoices p WHERE p.scope = NEW.scope
+                AND p.client_ref = NEW.purchase_client_ref AND p.state = 'verified'
+                AND p.remote_purchase_id = NEW.remote_purchase_id)
+            BEGIN SELECT RAISE(ABORT, 'purchase debit note requires its verified local invoice'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_debit_note_line_insert_guard
+            BEFORE INSERT ON local_purchase_debit_note_lines
+            WHEN NOT EXISTS (SELECT 1 FROM local_purchase_debit_notes n WHERE n.scope = NEW.scope
+                AND n.client_ref = NEW.client_ref AND n.state = 'pending')
+              OR NOT EXISTS (SELECT 1 FROM local_purchase_grn_matches m WHERE m.scope = NEW.scope
+                AND m.purchase_client_ref = NEW.purchase_client_ref AND m.line_number = NEW.purchase_match_line_number
+                AND m.remote_purchase_line_id = NEW.remote_purchase_line_id AND m.grn_client_ref = NEW.grn_client_ref
+                AND m.grn_line_number = NEW.grn_line_number AND m.product_id = NEW.product_id)
+            BEGIN SELECT RAISE(ABORT, 'purchase debit note line does not match its verified invoice source'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_debit_note_verify_requires_lines
+            BEFORE UPDATE OF state ON local_purchase_debit_notes
+            WHEN NEW.state = 'verified' AND NOT EXISTS (SELECT 1 FROM local_purchase_debit_note_lines l
+                WHERE l.scope = NEW.scope AND l.client_ref = NEW.client_ref)
+            BEGIN SELECT RAISE(ABORT, 'verified purchase debit note requires immutable source lines'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_debit_note_terminal_state
+            BEFORE UPDATE ON local_purchase_debit_notes
+            WHEN OLD.state != 'pending' OR NEW.state NOT IN ('verified', 'rejected')
+              OR OLD.scope != NEW.scope OR OLD.client_ref != NEW.client_ref
+              OR OLD.remote_purchase_id != NEW.remote_purchase_id OR OLD.purchase_client_ref != NEW.purchase_client_ref
+              OR OLD.business_date != NEW.business_date OR OLD.reason != NEW.reason
+              OR OLD.source_json != NEW.source_json OR OLD.actor_user_id != NEW.actor_user_id
+              OR OLD.created_at_millis != NEW.created_at_millis
+            BEGIN SELECT RAISE(ABORT, 'purchase debit note identity or terminal state is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_debit_note_no_delete
+            BEFORE DELETE ON local_purchase_debit_notes
+            BEGIN SELECT RAISE(ABORT, 'purchase debit note evidence is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_debit_note_line_no_update
+            BEFORE UPDATE ON local_purchase_debit_note_lines
+            BEGIN SELECT RAISE(ABORT, 'purchase debit note line is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_purchase_debit_note_line_no_delete
+            BEFORE DELETE ON local_purchase_debit_note_lines
+            BEGIN SELECT RAISE(ABORT, 'purchase debit note line is immutable'); END""")
+    }
+}
+
+val MIGRATION_37_38 = object : Migration(37, 38) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_cash_bank_operations (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            client_ref TEXT NOT NULL CHECK(length(trim(client_ref)) BETWEEN 1 AND 128),
+            operation_type TEXT NOT NULL CHECK(operation_type IN ('cash_count', 'bank_adjustment', 'cash_bank_transfer')),
+            bank_account_id TEXT,
+            kind TEXT NOT NULL CHECK(length(trim(kind)) BETWEEN 1 AND 40),
+            amount_paise INTEGER NOT NULL CHECK(amount_paise > 0),
+            txn_date TEXT NOT NULL CHECK(length(txn_date) = 10),
+            reason TEXT NOT NULL CHECK(length(trim(reason)) BETWEEN 1 AND 500),
+            contra_account_code TEXT,
+            narration TEXT NOT NULL DEFAULT '',
+            state TEXT NOT NULL DEFAULT 'pending' CHECK(state IN ('pending', 'synced', 'rejected')),
+            attempt_count INTEGER NOT NULL DEFAULT 0 CHECK(attempt_count >= 0),
+            last_error TEXT,
+            created_at_millis INTEGER NOT NULL CHECK(created_at_millis > 0),
+            synced_at_millis INTEGER,
+            PRIMARY KEY(scope, client_ref),
+            CHECK((operation_type = 'cash_count' AND bank_account_id IS NULL AND contra_account_code IS NULL) OR
+                  (operation_type = 'bank_adjustment' AND bank_account_id IS NOT NULL AND contra_account_code IS NOT NULL) OR
+                  (operation_type = 'cash_bank_transfer' AND bank_account_id IS NOT NULL AND contra_account_code IS NULL)),
+            CHECK((state = 'synced') = (synced_at_millis IS NOT NULL))
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_cash_bank_operations_scope_state_created ON local_cash_bank_operations(scope, state, created_at_millis)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_cash_bank_operation_source_immutable
+            BEFORE UPDATE ON local_cash_bank_operations
+            WHEN OLD.scope != NEW.scope OR OLD.client_ref != NEW.client_ref
+              OR OLD.operation_type != NEW.operation_type OR OLD.bank_account_id IS NOT NEW.bank_account_id
+              OR OLD.kind != NEW.kind OR OLD.amount_paise != NEW.amount_paise OR OLD.txn_date != NEW.txn_date
+              OR OLD.reason != NEW.reason OR OLD.contra_account_code IS NOT NEW.contra_account_code
+              OR OLD.narration != NEW.narration OR OLD.created_at_millis != NEW.created_at_millis
+            BEGIN SELECT RAISE(ABORT, 'cash/bank operation source is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_cash_bank_operation_no_delete
+            BEFORE DELETE ON local_cash_bank_operations
+            BEGIN SELECT RAISE(ABORT, 'cash/bank operation source cannot be deleted'); END""")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, LocalPartyGeofenceSyncOutboxEntity::class, LocalCashBankOperationEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class, LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class, LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 38)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -2264,7 +3054,7 @@ abstract class PosDb : RoomDatabase() {
 
         internal fun open(context: Context, name: String): PosDb =
             Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38)
                 .addCallback(LocalBookIntegrity)
                 .build()
 

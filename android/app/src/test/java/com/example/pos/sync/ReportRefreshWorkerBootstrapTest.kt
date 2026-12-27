@@ -59,9 +59,11 @@ class ReportRefreshWorkerBootstrapTest {
                  path == "/offline/opening-vouchers" -> openingVouchers(companyId)
                 path == "/offline/stock-lots" -> fifoLots()
                 path == "/offline/invoice-counter" -> invoiceCounter(companyId, requestPath.substringAfter('?', ""))
-                path == "/parties" -> parties()
-                path == "/expense-categories" -> "[{\"id\":7,\"name\":\"Rent\",\"account_code\":\"5100\",\"is_active\":1}]"
-                path == "/auth/logout" -> "{}"
+                 path == "/parties" -> parties()
+                 path == "/expense-categories" -> "[{\"id\":7,\"name\":\"Rent\",\"account_code\":\"5100\",\"is_active\":1}]"
+                 path == "/reports/order-transactions" -> purchaseOrders()
+                 path == "/reports/order-items" -> purchaseOrderLines()
+                 path == "/auth/logout" -> "{}"
                 else -> "{}"
                     }.toByteArray(Charsets.UTF_8)
                     val output = client.getOutputStream()
@@ -88,6 +90,13 @@ class ReportRefreshWorkerBootstrapTest {
             assertEquals(1800, dao.localProductGstRates(companyId).single().gstRateBps)
             assertEquals(14, dao.localLedgerAccounts(companyId).size)
             assertEquals(1, dao.allLocalFifoLots(companyId).size)
+            assertEquals("10", dao.openLocalPurchaseOrders(companyId).single().orderId)
+            assertEquals(
+                listOf("tea" to (2_500L to 8_100L)),
+                dao.localPurchaseOrderLines(companyId, "10").map {
+                    it.productId to (it.quantityMilli to it.unitPricePaise)
+                },
+            )
             assertEquals(5_000L, dao.companyParties(companyId).single().openingBalancePaise)
             assertNotNull(dao.reportSnapshot(companyId, "local_party_tax_states"))
             assertEquals(
@@ -127,8 +136,8 @@ class ReportRefreshWorkerBootstrapTest {
              )
             assertTrue(
                 synchronized(requests) {
-                     listOf("/shop", "/items", "/offline/gst-rates", "/journal-accounts", "/offline/opening-vouchers", "/offline/stock-lots", "/offline/invoice-counter", "/parties", "/expense-categories")
-                        .all { required -> requests.any { it.startsWith(required) } }
+                      listOf("/shop", "/items", "/offline/gst-rates", "/journal-accounts", "/offline/opening-vouchers", "/offline/stock-lots", "/offline/invoice-counter", "/parties", "/expense-categories", "/reports/order-transactions?type=purchase", "/reports/order-items?type=purchase")
+                         .all { required -> requests.any { it.startsWith(required) } }
                 },
             )
         } finally {
@@ -328,4 +337,37 @@ class ReportRefreshWorkerBootstrapTest {
             .put("opening_balance_as_on", "2026-04-01")
             .put("state_code", "19"),
     ).toString()
+
+    private fun purchaseOrders() = JSONObject()
+        .put("orders", JSONArray().put(
+            JSONObject()
+                .put("id", 10)
+                .put("order_type", "purchase")
+                .put("document_kind", "order")
+                .put("document_no", "PO/26-27/1")
+                .put("order_date", "2026-12-26")
+                .put("delivery_date", JSONObject.NULL)
+                .put("status", "open")
+                .put("party_id", 4)
+                .put("party_name", "Supplier")
+                .put("client_ref", "po-ref-1")
+                .put("subtotal_paise", 20_250),
+        ))
+        .put("has_more", false)
+        .toString()
+
+    private fun purchaseOrderLines() = JSONObject()
+        .put("items", JSONArray().put(
+            JSONObject()
+                .put("order_id", 10)
+                .put("line_no", 1)
+                .put("product_id", "tea")
+                .put("product_name", "Tea")
+                .put("unit", "KG")
+                .put("quantity_milli", 2_500)
+                .put("unit_price_paise", 8_100)
+                .put("line_subtotal_paise", 20_250),
+        ))
+        .put("has_more", false)
+        .toString()
 }

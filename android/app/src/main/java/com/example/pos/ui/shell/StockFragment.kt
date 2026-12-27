@@ -6,6 +6,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.text.InputType
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.GridLayout
@@ -51,6 +52,8 @@ import com.example.pos.ui.titleCaseOnBlur
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -1104,6 +1107,20 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         val gstLabels = listOf("0%", "0.25%", "3%", "5%", "12%", "18%", "28%")
         val taxInclusiveOptions = listOf("", "No", "Yes")
         val units = listOf("PCS", "KGS", "GMS", "LTR", "MLT", "MTR", "BOX", "PAC", "BAG", "DOZ", "BTL", "TUB", "SET", "PRS", "NOS", "NA")
+        var selectedPrimaryUqc = units.first()
+        var unitLibrary = units.map { PosApi.CompanyUnit(it, it, it) }
+        val primaryAdapter = ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, units)
+        val secondaryAdapter = ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, emptyList<String>())
+        content.itemPrimaryUnitLabel.setAdapter(primaryAdapter)
+        content.itemSecondaryUnitLabel.setAdapter(secondaryAdapter)
+        content.itemSecondaryUnitLabel.doAfterTextChanged { text ->
+            val hasSecondary = !text.isNullOrBlank()
+            content.itemSecondaryUnitFactorLayout.visibility = if (hasSecondary) View.VISIBLE else View.GONE
+            if (!hasSecondary) {
+                content.itemSecondaryUnitFactor.setText("")
+                content.itemSecondaryUnitFactor.error = null
+            }
+        }
         content.itemKind.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, kinds))
         content.itemGstRate.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, gstLabels))
         content.itemUnit.setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, units))
@@ -1111,7 +1128,30 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
         content.itemKind.setText(kinds.first(), false)
         content.itemGstRate.setText(gstLabels.first(), false)
         content.itemUnit.setText(units.first(), false)
+        content.itemPrimaryUnitLabel.setText(units.first(), false)
         content.itemTaxInclusive.setText("", false)
+        content.itemUnit.setOnItemClickListener { _, _, position, _ ->
+            val current = content.itemPrimaryUnitLabel.text?.toString().orEmpty()
+            if (current.isBlank() || current.equals(selectedPrimaryUqc, ignoreCase = true)) {
+                selectedPrimaryUqc = units.getOrNull(position).orEmpty()
+                content.itemPrimaryUnitLabel.setText(selectedPrimaryUqc, false)
+            } else {
+                selectedPrimaryUqc = units.getOrNull(position).orEmpty()
+            }
+        }
+        fun refreshUnitLibrary() {
+            viewLifecycleOwner.lifecycleScope.launch {
+                val fetched = withContext(Dispatchers.IO) { PosApi.fetchCompanyUnits() }
+                if (!isAdded || !isCurrentStockScope(expectedCompany, expectedSession)) return@launch
+                if (fetched != null) {
+                    unitLibrary = units.map { PosApi.CompanyUnit(it, it, it) } + fetched
+                    primaryAdapter.clear(); primaryAdapter.addAll(unitLibrary.map { it.name }.distinct()); primaryAdapter.notifyDataSetChanged()
+                    secondaryAdapter.clear(); secondaryAdapter.addAll(fetched.map { it.name }); secondaryAdapter.notifyDataSetChanged()
+                }
+            }
+        }
+        refreshUnitLibrary()
+        content.itemUnitLibraryAdd.setOnClickListener { showCreateUnitDialog { refreshUnitLibrary() } }
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.item_create)
@@ -1129,6 +1169,11 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 val gstIndex = gstLabels.indexOf(content.itemGstRate.text?.toString().orEmpty())
                 val gstRateBps = gstRates.getOrNull(gstIndex)
                 val unit = content.itemUnit.text?.toString().orEmpty()
+                val primaryUnitLabel = content.itemPrimaryUnitLabel.text?.toString()?.trim().orEmpty().ifBlank { unit }
+                val secondaryUnitLabel = content.itemSecondaryUnitLabel.text?.toString()?.trim().orEmpty()
+                val secondaryUnit = unitLibrary.firstOrNull { it.name.equals(secondaryUnitLabel, ignoreCase = true) }
+                val secondaryFactorMilli = content.itemSecondaryUnitFactor.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.let { runCatching { StockQuantityPolicy.parseMilli(it) }.getOrNull() }
                 val taxCode = content.itemTaxCode.text?.toString().orEmpty().trim()
                 val purchasePricePaise = content.itemPurchasePrice.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(::rupeesToPaise)
                 val openingQty = content.itemOpeningStockQty.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.toIntOrNull() ?: 0
@@ -1142,11 +1187,18 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                 if (!Regex("^[a-z0-9][a-z0-9_-]{0,62}$").matches(id) || name.isBlank() ||
                     pricePaise == null || pricePaise < 0 || kind !in kinds ||
                     gstRateBps == null || unit !in units || openingQty < 0 ||
+                    unitLibrary.none { it.name.equals(primaryUnitLabel, ignoreCase = true) && it.uqc == unit } ||
+                    (secondaryUnitLabel.isNotEmpty() && secondaryUnit == null) ||
+                    (secondaryUnitLabel.isNotEmpty() && (secondaryFactorMilli == null || secondaryFactorMilli <= 0L)) ||
+                    (secondaryUnitLabel.isEmpty() && content.itemSecondaryUnitFactor.text?.isNotBlank() == true) ||
                     (content.itemOpeningStockQty.text?.isNotBlank() == true && openingQty == 0) ||
                     (content.itemPurchasePrice.text?.isNotBlank() == true && (purchasePricePaise == null || purchasePricePaise < 0)) ||
                     (minimumQtyText.isNotBlank() && (minimumQty == null || minimumQty < 0)) ||
                     (openingQty > 0 && (purchasePricePaise == null || purchasePricePaise <= 0))
                 ) {
+                    if (secondaryUnitLabel.isNotEmpty() && (secondaryFactorMilli == null || secondaryFactorMilli <= 0L)) {
+                        content.itemSecondaryUnitFactor.error = getString(R.string.item_secondary_unit_factor_invalid)
+                    }
                     content.itemStatus.visibility = View.VISIBLE
                     content.itemStatus.setText(R.string.item_create_invalid)
                     return@setOnClickListener
@@ -1168,6 +1220,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
                             pricePaise = pricePaise,
                             gstRateBps = gstRateBps,
                             unit = unit,
+                            primaryUnitLabel = primaryUnitLabel,
+                            secondaryUnitLabel = secondaryUnitLabel,
+                            secondaryUnitUqc = secondaryUnit?.uqc.orEmpty(),
+                            secondaryToPrimaryMilli = secondaryFactorMilli,
                             taxCode = taxCode,
                             code = content.itemCode.text?.toString().orEmpty(),
                             barcode = content.itemBarcode.text?.toString().orEmpty(),
@@ -1212,6 +1268,76 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
             }
         }
         dialog.setOnDismissListener { createItemPhotoStatus = null }
+        dialog.show()
+    }
+
+    private fun showCreateUnitDialog(onCreated: () -> Unit) {
+        val context = requireContext()
+        val form = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val name = TextInputEditText(context).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS }
+        val nameLayout = TextInputLayout(context).apply {
+            hint = getString(R.string.item_unit_name)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            addView(name)
+        }
+        form.addView(nameLayout)
+        val codes = listOf("PCS", "KGS", "GMS", "LTR", "MLT", "MTR", "BOX", "PAC", "BAG", "DOZ", "BTL", "TUB", "SET", "PRS", "NOS", "NA")
+        val uqc = com.google.android.material.textfield.MaterialAutoCompleteTextView(context).apply {
+            setAdapter(ArrayAdapter(context, android.R.layout.simple_list_item_1, codes))
+            setText(codes.first(), false)
+        }
+        val uqcLayout = TextInputLayout(context).apply {
+            hint = getString(R.string.item_unit_gst_code)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            addView(uqc)
+        }
+        form.addView(uqcLayout)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(R.string.item_unit_library_add)
+            .setMessage(R.string.item_unit_library_help)
+            .setView(form)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.item_unit_library_save, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val cleanName = name.text?.toString()?.trim().orEmpty()
+                val code = uqc.text?.toString().orEmpty()
+                if (cleanName.isBlank() || cleanName.length > 40 || code !in codes) {
+                    nameLayout.error = getString(R.string.item_unit_invalid)
+                    return@setOnClickListener
+                }
+                nameLayout.error = null
+                val company = PosApi.currentCompanyId
+                val session = PosApi.customerLookupSessionId
+                dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) { PosApi.createCompanyUnit(cleanName, code) }
+                    if (!isAdded || company != PosApi.currentCompanyId || session != PosApi.customerLookupSessionId) {
+                        dialog.dismiss()
+                        return@launch
+                    }
+                    when (result) {
+                        PosApi.WriteResult.Ok -> { dialog.dismiss(); onCreated() }
+                        PosApi.WriteResult.NotSignedIn -> {
+                            nameLayout.error = getString(R.string.finance_session_required)
+                            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        }
+                        PosApi.WriteResult.NetworkError -> {
+                            nameLayout.error = getString(R.string.stock_refresh_failed)
+                            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        }
+                        is PosApi.WriteResult.Rejected -> {
+                            nameLayout.error = result.message
+                            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                        }
+                    }
+                }
+            }
+        }
         dialog.show()
     }
 

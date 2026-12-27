@@ -80,6 +80,7 @@ import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.sync.catalogRefreshFailure
 import com.example.pos.sync.failedSalesAction
 import com.example.pos.stock.StockQuantityPolicy
+import com.example.pos.stock.ItemUnitConversionPolicy
 import com.example.pos.ui.CountDisplayPolicy
 import com.example.pos.ui.SaleDiscountPolicy
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -536,14 +537,14 @@ class MainActivity : AppCompatActivity() {
                         phone = old?.phone,
                         groupId = old?.groupId,
                         lastTransactionDate = old?.lastTransactionDate,
-                        latitudeE7 = pin?.latitudeE7,
-                        longitudeE7 = pin?.longitudeE7,
-                        radiusM = pin?.radiusM,
-                        captureAccuracyM = pin?.captureAccuracyM,
+                        latitudeE7 = old?.latitudeE7 ?: pin?.latitudeE7,
+                        longitudeE7 = old?.longitudeE7 ?: pin?.longitudeE7,
+                        radiusM = old?.radiusM ?: pin?.radiusM,
+                        captureAccuracyM = old?.captureAccuracyM ?: pin?.captureAccuracyM,
                     )
                 }
-                dao.replaceCompanyParties(scope, rows, preserveGeofencePins = false)
-                PartyGeofenceManager.refreshRegistration(this@MainActivity, scope, latest)
+                dao.replaceCompanyParties(scope, rows, preserveGeofencePins = true)
+                PartyGeofenceManager.refreshFromCache(this@MainActivity, scope)
             }
         }
     }
@@ -842,19 +843,32 @@ class MainActivity : AppCompatActivity() {
                         val index = (d as AlertDialog).listView.checkedItemPosition.coerceIn(radii.indices)
                         val radius = radii[index]
                         lifecycleScope.launch(Dispatchers.IO) {
-                            val result = PosApi.savePartyGeofence(party.id, location.latitude, location.longitude, radius, location.accuracy.toInt())
-                            when (result) {
-                                PosApi.WriteResult.Ok -> {
-                                    val scope = PosApi.customerCacheScope ?: return@launch
-                                    val fresh = PosApi.fetchPartyGeofences().orEmpty()
-                                    val rows = fresh.map { e -> CachedPartyEntity(scope, e.id, e.code, e.name, "customer", null, null, null, null, e.latitudeE7, e.longitudeE7, e.radiusM, e.captureAccuracyM) }
-                                    dao.replaceCompanyParties(scope, rows, preserveGeofencePins = false)
-                                    PartyGeofenceManager.refreshRegistration(this@MainActivity, scope, fresh)
-                                    withContext(Dispatchers.Main) { toast("Party location saved") }
-                                }
-                                is PosApi.WriteResult.Rejected -> withContext(Dispatchers.Main) { toast(result.message) }
-                                else -> withContext(Dispatchers.Main) { toast("Could not save party location. Check your connection and try again.") }
+                            val scope = PosApi.customerCacheScope
+                            if (scope == null || scope != PartyGeofenceManager.currentCacheScope()) {
+                                withContext(Dispatchers.Main) { toast("Company changed. Reopen the customer list and try again.") }
+                                return@launch
                             }
+                            val actorUserId = PosApi.currentSessionUserId
+                            if (actorUserId == null || actorUserId <= 0) {
+                                withContext(Dispatchers.Main) { toast("Sign in again before saving this pin.") }
+                                return@launch
+                            }
+                            val localRows = dao.savePartyGeofencePin(
+                                scope = scope,
+                                partyId = party.id,
+                                latitudeE7 = Math.round(location.latitude * 10_000_000.0),
+                                longitudeE7 = Math.round(location.longitude * 10_000_000.0),
+                                radiusM = radius,
+                                captureAccuracyM = location.accuracy.toInt(),
+                                actorUserId = actorUserId,
+                            )
+                            if (localRows != 1) {
+                                withContext(Dispatchers.Main) { toast("Customer is no longer in this company cache. Refresh and try again.") }
+                                return@launch
+                            }
+                            PartyGeofenceManager.refreshFromCache(this@MainActivity, scope)
+                            SyncWorker.enqueueNow(this@MainActivity)
+                            withContext(Dispatchers.Main) { toast("Party pin saved on this device. Worker sync is queued.") }
                         }
                     }
                     .show()
@@ -1190,6 +1204,84 @@ class MainActivity : AppCompatActivity() {
     // -----------------------------------------------------------------------
 
     private fun addToCart(p: ProductEntity, qty: Int = 1) {
+        val factor = p.secondaryToPrimaryMilli
+        if (p.secondaryUnitLabel.isNotBlank() && factor != null && factor > 0L) {
+            showSaleUnitQuantityDialog(p, qty, factor)
+            return
+        }
+        addToCartPrimaryUnits(p, qty)
+    }
+
+    private fun showSaleUnitQuantityDialog(p: ProductEntity, suggestedQuantity: Int, factorMilli: Long) {
+        val primary = p.primaryUnitLabel.ifBlank { p.unit }
+        val unitLabels = listOf(primary, p.secondaryUnitLabel)
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 4)
+        }
+        var selected = 0
+        val picker = com.google.android.material.textfield.MaterialAutoCompleteTextView(this).apply {
+            inputType = InputType.TYPE_NULL
+            setAdapter(ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, unitLabels))
+            setText(unitLabels.first(), false)
+            setOnItemClickListener { _, _, index, _ -> selected = index }
+        }
+        form.addView(com.google.android.material.textfield.TextInputLayout(this).apply {
+            hint = getString(R.string.item_create_unit_hint)
+            boxBackgroundMode = com.google.android.material.textfield.TextInputLayout.BOX_BACKGROUND_OUTLINE
+            addView(picker)
+        })
+        val quantity = EditText(this).apply {
+            hint = getString(R.string.pos_quantity_hint)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setText(suggestedQuantity.toString())
+        }
+        form.addView(quantity)
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(masterRecordName(p.name))
+            .setMessage(R.string.sale_unit_conversion_help)
+            .setView(form)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.pos_add_quantity, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val entered = quantity.text?.toString()?.toLongOrNull()
+                if (entered == null || entered <= 0L || entered > Int.MAX_VALUE) {
+                    quantity.error = getString(R.string.pos_quantity_invalid)
+                    return@setOnClickListener
+                }
+                val baseMilli = runCatching {
+                    if (selected == 0) Math.multiplyExact(entered, StockQuantityPolicy.SCALE)
+                    else ItemUnitConversionPolicy.toPrimaryMilli(
+                        Math.multiplyExact(entered, StockQuantityPolicy.SCALE), factorMilli,
+                    )
+                }.getOrNull()
+                if (baseMilli == null || baseMilli <= 0L || baseMilli % StockQuantityPolicy.SCALE != 0L ||
+                    baseMilli / StockQuantityPolicy.SCALE > Int.MAX_VALUE
+                ) {
+                    quantity.error = getString(R.string.sale_unit_conversion_not_representable)
+                    return@setOnClickListener
+                }
+                val primaryCount = (baseMilli / StockQuantityPolicy.SCALE).toInt()
+                val maxAvailable = availableOf(p)
+                if (primaryCount > maxAvailable) {
+                    showSaleFeedback(getString(R.string.pos_stock_limit, maxAvailable.toString(), masterRecordName(p.name)), isError = true)
+                    return@setOnClickListener
+                }
+                dialog.dismiss()
+                addToCartPrimaryUnits(p, primaryCount)
+                if (selected == 1) toast(getString(
+                    R.string.sale_unit_conversion_added,
+                    entered.toString(), p.secondaryUnitLabel, primaryCount.toString(), primary,
+                ))
+            }
+        }
+        dialog.show()
+    }
+
+    private fun addToCartPrimaryUnits(p: ProductEntity, qty: Int) {
         if (cart.isNotEmpty() && !cartScopeIsCurrent()) {
             showSaleFeedback(getString(R.string.pos_cart_scope_changed), isError = true)
             return

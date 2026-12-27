@@ -14,6 +14,8 @@ import androidx.work.WorkerParameters
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.data.LocalPurchaseOrderEntity
+import com.example.pos.data.LocalPurchaseOrderLineEntity
 import com.example.pos.data.LocalProductGstRateEntity
 import com.example.pos.data.LocalBootstrapStateEntity
 import com.example.pos.data.LocalShopSnapshotEntity
@@ -38,6 +40,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 
 /** Refreshes the local catalogue, party list and reports without writing financial records. */
 class ReportRefreshWorker(context: Context, params: WorkerParameters) :
@@ -102,6 +105,85 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
             }
         } else if (PosApi.isAdmin) {
             failed = true
+        }
+
+        if (PosApi.isAdmin && scope == PosApi.customerCacheScope) {
+            val purchaseSources = try {
+                withContext(Dispatchers.IO) { PosApi.fetchPurchaseOrderSources() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            if (purchaseSources == null) {
+                failed = true
+            } else {
+                val (headers, sourceLines) = purchaseSources
+                val headerIds = headers.mapTo(HashSet()) { it.id }
+                val lineCounts = sourceLines.groupingBy { it.orderId }.eachCount()
+                val valid = headers.all {
+                    it.orderType == "purchase" && it.documentKind == "order" &&
+                        it.status in setOf("open", "cancelled") && it.id.isNotBlank() &&
+                        it.id.length <= 128 && it.clientRef.isNotBlank() && it.clientRef.length <= 128 &&
+                        it.partyId > 0 && it.partyName.isNotBlank() &&
+                        runCatching { LocalDate.parse(it.orderDate) }.isSuccess &&
+                        it.subtotalPaise in 0..9_007_199_254_740_991L
+                } && headers.map { it.id }.toSet().size == headers.size &&
+                    sourceLines.all { line ->
+                        line.orderId in headerIds && line.lineNumber > 0 &&
+                            line.productId.isNotBlank() && line.productId.length <= 128 &&
+                            line.productName.isNotBlank() && line.productName.length <= 200 &&
+                            line.unit.isNotBlank() && line.unit.length <= 50 &&
+                            line.quantityMilli in 1..100_000_000_000L &&
+                            line.unitPricePaise in 0..9_007_199_254_740_991L
+                    } && sourceLines.map { it.orderId to it.lineNumber }.toSet().size == sourceLines.size &&
+                    headers.all { header -> (lineCounts[header.id] ?: 0) > 0 }
+                if (!valid) {
+                    failed = true
+                } else if (scope == PosApi.customerCacheScope) {
+                    val now = System.currentTimeMillis()
+                    val orderRows = headers.map { order ->
+                        LocalPurchaseOrderEntity(
+                            scope = scope,
+                            orderId = order.id,
+                            clientRef = order.clientRef,
+                            supplierId = order.partyId,
+                            orderDate = order.orderDate,
+                            documentKind = order.documentKind,
+                            documentNumber = order.documentNumber,
+                            status = order.status,
+                            sourceJson = JSONObject()
+                                .put("party_name", order.partyName)
+                                .put("delivery_date", order.deliveryDate ?: JSONObject.NULL)
+                                .put("subtotal_paise", order.subtotalPaise)
+                                .toString(),
+                            fetchedAtMillis = now,
+                        )
+                    }
+                    val lineRows = sourceLines.map { line ->
+                        LocalPurchaseOrderLineEntity(
+                            scope = scope,
+                            orderId = line.orderId,
+                            lineNumber = line.lineNumber,
+                            productId = line.productId,
+                            productName = line.productName,
+                            unit = line.unit,
+                            quantityMilli = line.quantityMilli,
+                            unitPricePaise = line.unitPricePaise,
+                        )
+                    }
+                    // Keep the source snapshot unchanged once any GRN has captured PO evidence.
+                    withContext(Dispatchers.IO) {
+                        db.withTransaction {
+                            if (dao.localGrnCount(scope) == 0) {
+                                dao.clearLocalPurchaseOrders(scope)
+                                orderRows.forEach { dao.insertLocalPurchaseOrder(it) }
+                                if (lineRows.isNotEmpty()) dao.insertLocalPurchaseOrderLines(lineRows)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         var gstRateSnapshotInstalled = false
@@ -342,7 +424,7 @@ class ReportRefreshWorker(context: Context, params: WorkerParameters) :
         if (parties != null && scope == PosApi.customerCacheScope) {
             withContext(Dispatchers.IO) {
                 db.withTransaction {
-                    dao.replaceCompanyParties(scope, parties, preserveGeofencePins = geofenceParties == null)
+                    dao.replaceCompanyParties(scope, parties, preserveGeofencePins = true)
                     if (adminParties != null) {
                         dao.deleteReportSnapshot(scope, "local_party_tax_states")
                         if (partyTaxStateSnapshot != null) {

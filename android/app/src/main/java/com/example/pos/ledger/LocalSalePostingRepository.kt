@@ -82,9 +82,16 @@ class LocalSalePostingRepository(private val db: PosDb) {
         check(dao.localBootstrapState(draft.scope)?.ready == true) {
             "Complete company bootstrap is required before local posting"
         }
+        check(dao.pendingLocalPurchaseInvoiceMirrorCount(draft.scope) == 0) {
+            "A supplier invoice is waiting for its local ledger/FIFO mirror"
+        }
+        check(dao.pendingLocalPurchaseDebitNoteCount(draft.scope) == 0) {
+            "A supplier return is waiting for its local stock/ledger mirror"
+        }
         require(DEVICE_ID.matches(draft.deviceId)) { "An enrolled device identity is required for local posting" }
 
         val allLots = dao.allLocalFifoLots(draft.scope)
+        val allowedPendingSaleLotIds = dao.localGrnPendingSaleOverrideLotIds(draft.scope).toSet()
         val fifoPlans = draft.lines.mapIndexed { lineNumber, line ->
             val product = dao.product(line.productId)
                 ?: throw IllegalStateException("Sale item is missing from the local company catalogue")
@@ -96,6 +103,7 @@ class LocalSalePostingRepository(private val db: PosDb) {
                 requestedMilli = line.quantityMilli,
                 lots = allLots,
                 locationId = line.locationId,
+                allowedPendingSaleLotIds = allowedPendingSaleLotIds,
             )
         }
         val cogsPaise = fifoPlans.fold(0L) { total, (_, plan) -> Math.addExact(total, plan.cogsPaise) }

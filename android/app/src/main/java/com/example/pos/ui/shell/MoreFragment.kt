@@ -1,4 +1,4 @@
-package com.example.pos.ui.shell
+﻿package com.example.pos.ui.shell
 
 import android.os.Bundle
 import android.net.Uri
@@ -42,6 +42,7 @@ import com.example.pos.databinding.ViewDashboardSnapshotBinding
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
 import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalPurchaseOrderEntity
 import com.example.pos.data.CompanyBackupPdf
 import com.example.pos.data.CompanyExportBlockReason
 import com.example.pos.data.companyExportBlockReason
@@ -50,6 +51,7 @@ import com.example.pos.loan.LoanPaymentEntryPolicy
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.sync.SyncWorker
 import com.example.pos.sync.OfflineDeviceKeyStore
+import com.example.pos.sync.SyncWorker
 import com.example.pos.ledger.LocalJournalLine
 import com.example.pos.ledger.LocalJournalVoucherDraft
 import com.example.pos.ledger.LocalManualJournalPolicy
@@ -61,6 +63,20 @@ import com.example.pos.ledger.LocalCreditNoteLineRequest
 import com.example.pos.ledger.LocalCreditNotePolicy
 import com.example.pos.ledger.LocalCreditNotePostingDraft
 import com.example.pos.ledger.LocalCreditNotePostingRepository
+import com.example.pos.ledger.LocalGrnLineDraft
+import com.example.pos.ledger.LocalGrnPostingDraft
+import com.example.pos.ledger.LocalGrnPostingRepository
+import com.example.pos.ledger.LocalPurchaseInvoiceDraft
+import com.example.pos.ledger.LocalPurchaseInvoiceLineDraft
+import com.example.pos.ledger.LocalPurchaseInvoiceMatchDraft
+import com.example.pos.ledger.LocalPurchaseInvoicePostingRepository
+import com.example.pos.ledger.LocalPurchaseInvoiceReceipt
+import com.example.pos.ledger.LocalPurchaseDebitNoteAllocation
+import com.example.pos.ledger.LocalPurchaseDebitNoteDraft
+import com.example.pos.ledger.LocalPurchaseDebitNoteLineDraft
+import com.example.pos.ledger.LocalPurchaseDebitNotePostingRepository
+import com.example.pos.ledger.LocalPurchaseDebitNoteReceipt
+import com.example.pos.ledger.LocalPurchaseDebitNoteReturnedLine
 import com.example.pos.ui.ThemeDialog
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
@@ -79,6 +95,9 @@ import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -99,10 +118,20 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val itemName: String,
         val quantity: Int,
         val taxablePaise: Long,
+        val grnLineId: Long,
+        val grnClientRef: String,
+        val grnLineNumber: Int,
+        val invoicePriceApprovalReason: String?,
+    )
+
+    private data class PurchaseInvoiceSaveOutcome(
+        val write: PosApi.PurchaseWriteResult,
+        val mirror: com.example.pos.ledger.LocalPurchaseInvoicePostResult?,
     )
     private data class PurchaseReturnableLine(val id: Int, val name: String, val returnableQty: Int)
     private data class PurchaseReturnableRecord(
         val id: Int,
+        val clientRef: String?,
         val invoiceDate: String,
         val supplierName: String,
         val supplierInvoiceNo: String?,
@@ -181,7 +210,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             companyProfile?.legalName?.takeIf { it.isNotBlank() }?.let(::displayName)
                 ?: getString(R.string.company_title),
             companyProfile?.let {
-                it.companyCode?.let { code -> "Company code · $code" }
+                it.companyCode?.let { code -> "Company code Â· $code" }
                     ?: getString(R.string.company_loading)
             } ?: if (PosApi.signedIn) getString(R.string.company_loading)
             else getString(R.string.company_signed_out),
@@ -213,6 +242,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 getString(R.string.order_register_title),
                 getString(R.string.order_register_subtitle),
             ) { showBusinessOrderRegister() }
+            Sections.row(
+                business,
+                R.drawable.ic_nav_books,
+                getString(R.string.grn_register_title),
+                getString(R.string.grn_register_subtitle),
+            ) { showLocalGrnRegister() }
             Sections.row(
                 business,
                 R.drawable.ic_nav_books,
@@ -1830,8 +1865,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         dialog.setMessage(getString(
                             R.string.company_details,
                             displayName(profile.legalName.ifBlank { "Unnamed company" }),
-                            profile.companyCode ?: "—",
-                            PosApi.currentUsername?.let(::displayName) ?: "—",
+                            profile.companyCode ?: "â€”",
+                            PosApi.currentUsername?.let(::displayName) ?: "â€”",
                         ))
                     }
                 }
@@ -2605,7 +2640,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         val title = displayName(companyUser.displayName.ifBlank { companyUser.username })
                         val role = displayName(companyUser.role)
                         val state = getString(if (companyUser.active) R.string.company_users_active else R.string.company_users_inactive)
-                        val subtitle = "${companyUser.username} · $role · $state"
+                        val subtitle = "${companyUser.username} Â· $role Â· $state"
                         Sections.row(content, R.drawable.ic_people, title, subtitle)
                     }
                 } catch (e: CancellationException) {
@@ -3283,7 +3318,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 getString(R.string.business_loan_terms, rate, loan.tenureMonths),
                 loan.startedOn.takeIf(String::isNotBlank)?.let { IndianDatePolicy.display(it) },
                 getString(if (loan.active) R.string.company_users_active else R.string.company_users_inactive),
-            ).joinToString(" · ")
+            ).joinToString(" Â· ")
             Sections.row(
                 parent,
                 R.drawable.ic_nav_books,
@@ -3423,7 +3458,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 return@launch
             }
             val labels = active.map { asset ->
-                "${displayName(asset.assetName)} · ${getString(R.string.business_asset_disposal_book_value, IndianNumberPolicy.currencyFromPaise((asset.costPaise - asset.accumulatedDepreciationPaise).coerceAtLeast(0)))}"
+                "${displayName(asset.assetName)} Â· ${getString(R.string.business_asset_disposal_book_value, IndianNumberPolicy.currencyFromPaise((asset.costPaise - asset.accumulatedDepreciationPaise).coerceAtLeast(0)))}"
             }.toTypedArray()
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.business_asset_disposal_choose_asset)
@@ -3586,7 +3621,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     IndianNumberPolicy.currencyFromPaise(asset.accumulatedDepreciationPaise),
                 ),
                 getString(if (asset.active) R.string.company_users_active else R.string.company_users_inactive),
-            ).joinToString(" · ")
+            ).joinToString(" Â· ")
             Sections.row(
                 parent,
                 R.drawable.ic_nav_books,
@@ -3893,7 +3928,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 }
                 val number = order.documentNumber?.let { "${getString(R.string.order_document_number)}: ${displayName(it)}" }
                     ?: displayName(order.clientRef)
-                "$number · ${masterRecordName(order.partyName)} · $kindLabel · ${IndianNumberPolicy.currencyFromPaise(order.subtotalPaise)} · ${displayName(order.status)}"
+                "$number Â· ${masterRecordName(order.partyName)} Â· $kindLabel Â· ${IndianNumberPolicy.currencyFromPaise(order.subtotalPaise)} Â· ${displayName(order.status)}"
             }.toTypedArray()
             val builder = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.order_register_title)
@@ -3902,6 +3937,241 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             if (orders.isEmpty()) builder.setMessage(R.string.order_register_empty)
             else builder.setItems(labels) { _, index -> showBusinessOrderDetails(orders[index], companyId, sessionId) }
             builder.show()
+        }
+    }
+
+    private fun showLocalGrnRegister() {
+        val companyId = PosApi.currentCompanyId?.takeIf(String::isNotBlank) ?: return
+        val sessionId = PosApi.customerLookupSessionId
+        if (!PosApi.signedIn || !PosApi.isAdmin) return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                val dao = PosDb.get(appContext).dao()
+                val receipts = dao.localGrns(companyId, "0000-01-01", "9999-12-31", 100)
+                val orders = dao.openLocalPurchaseOrders(companyId).filter { order ->
+                    dao.localPurchaseOrderLines(companyId, order.orderId).any { line ->
+                        dao.localGrnReceivedQuantity(companyId, order.orderId, line.lineNumber) < line.quantityMilli
+                    }
+                }
+                val history = receipts.map { receipt ->
+                    val supplierName = dao.companyParty(companyId, receipt.supplierId)?.name ?: "Supplier ${receipt.supplierId}"
+                    val outbox = dao.localGrnSyncOutbox(companyId, receipt.clientRef)
+                    val syncLabel = when (outbox?.state) {
+                        "verified" -> "Worker verified"
+                        "failed" -> "Needs sync attention: ${outbox?.lastError.orEmpty().take(120)}"
+                        "pending" -> "Sync pending"
+                        else -> "Sync state unavailable"
+                    }
+                    "${receipt.documentNumber} Â· ${receipt.businessDate} Â· ${supplierName} Â· ${IndianNumberPolicy.currencyFromPaise(receipt.totalCostPaise)} Â· $syncLabel"
+                }
+                orders to history
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                !PosApi.signedIn || !PosApi.isAdmin
+            ) return@launch
+            val orders = snapshot.first
+            val history = snapshot.second
+            val canReceive = PosApi.currentSessionUserId?.let { userId ->
+                OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)
+            } == true
+            val message = when {
+                history.isEmpty() -> getString(R.string.grn_history_empty)
+                else -> history.joinToString("\n")
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.grn_register_title)
+                .setMessage(message)
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.grn_receive) { _, _ ->
+                    if (!canReceive) {
+                        Toast.makeText(requireContext(), R.string.grn_primary_writer_required, Toast.LENGTH_SHORT).show()
+                    } else if (orders.isEmpty()) {
+                        Toast.makeText(requireContext(), R.string.grn_no_open_orders, Toast.LENGTH_SHORT).show()
+                    } else {
+                        chooseLocalGrnPurchaseOrder(orders, companyId, sessionId)
+                    }
+                }
+                .show()
+        }
+    }
+
+    private fun chooseLocalGrnPurchaseOrder(
+        orders: List<LocalPurchaseOrderEntity>,
+        companyId: String,
+        sessionId: String?,
+    ) {
+        if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+            !PosApi.signedIn || !PosApi.isAdmin
+        ) return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val labels = withContext(Dispatchers.IO) {
+                val dao = PosDb.get(appContext).dao()
+                orders.map { order ->
+                    val supplierName = dao.companyParty(companyId, order.supplierId)?.name ?: "Supplier ${order.supplierId}"
+                    val number = order.documentNumber ?: order.orderId
+                    "$number Â· $supplierName"
+                }
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.grn_choose_order)
+                .setItems(labels.toTypedArray()) { _, index ->
+                    showLocalGrnQuantityDialog(orders[index], companyId, sessionId)
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun showLocalGrnQuantityDialog(order: LocalPurchaseOrderEntity, companyId: String, sessionId: String?) {
+        if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+            !PosApi.signedIn || !PosApi.isAdmin
+        ) return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val sourceLines = withContext(Dispatchers.IO) {
+                val dao = PosDb.get(appContext).dao()
+                dao.localPurchaseOrderLines(companyId, order.orderId).mapNotNull { line ->
+                    val received = dao.localGrnReceivedQuantity(companyId, order.orderId, line.lineNumber)
+                    val remaining = line.quantityMilli - received
+                    val product = dao.product(line.productId)
+                    if (remaining <= 0L || product == null) null else Triple(line, remaining, product)
+                }
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            if (sourceLines.isEmpty()) {
+                Toast.makeText(requireContext(), R.string.grn_no_open_orders, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            val root = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(24, 8, 24, 4)
+            }
+            val fields = mutableMapOf<Int, Pair<EditText, com.google.android.material.textfield.MaterialAutoCompleteTextView>>()
+            sourceLines.forEach { (line, remaining, product) ->
+                val primaryLabel = product.primaryUnitLabel.ifBlank { product.unit }
+                val availableUnits = buildList {
+                    add(primaryLabel)
+                    if (product.secondaryUnitLabel.isNotBlank() && (product.secondaryToPrimaryMilli ?: 0L) > 0L) {
+                        add(product.secondaryUnitLabel)
+                    }
+                }
+                root.addView(TextView(requireContext()).apply {
+                    text = getString(
+                        R.string.grn_line_available,
+                        product.name,
+                        BigDecimal.valueOf(line.quantityMilli, 3).stripTrailingZeros().toPlainString(),
+                        BigDecimal.valueOf(remaining, 3).stripTrailingZeros().toPlainString(),
+                        IndianNumberPolicy.currencyFromPaise(line.unitPricePaise),
+                    )
+                })
+                val unitPicker = com.google.android.material.textfield.MaterialAutoCompleteTextView(requireContext()).apply {
+                    inputType = InputType.TYPE_NULL
+                    setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, availableUnits))
+                    setText(primaryLabel, false)
+                }
+                root.addView(TextInputLayout(requireContext()).apply {
+                    hint = getString(R.string.item_create_unit_hint)
+                    boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                    addView(unitPicker)
+                })
+                val input = EditText(requireContext()).apply {
+                    hint = getString(R.string.grn_receive_quantity_in_unit, unitPicker.text.toString())
+                    inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                    filters = arrayOf(InputFilter.LengthFilter(18))
+                }
+                unitPicker.setOnItemClickListener { _, _, position, _ ->
+                    input.hint = getString(R.string.grn_receive_quantity_in_unit, availableUnits.getOrNull(position).orEmpty())
+                }
+                fields[line.lineNumber] = input to unitPicker
+                root.addView(input)
+            }
+            val scroll = android.widget.ScrollView(requireContext()).apply { addView(root) }
+            val dialog = MaterialAlertDialogBuilder(requireContext())
+                .setTitle(order.documentNumber ?: order.orderId)
+                .setView(scroll)
+                .setNegativeButton(R.string.close, null)
+                .setPositiveButton(R.string.grn_post_receipt, null)
+                .create()
+            dialog.setOnShowListener {
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                    val receiveLines = mutableListOf<LocalGrnLineDraft>()
+                    sourceLines.forEach { (line, remaining, product) ->
+                        val entry = fields[line.lineNumber]
+                        val raw = entry?.first?.text?.toString()?.trim().orEmpty()
+                        if (raw.isBlank()) return@forEach
+                        val enteredQuantity = OrderDraftPolicy.quantityMilli(raw)
+                        val selectedUnit = entry?.second?.text?.toString().orEmpty()
+                        val primaryLabel = product.primaryUnitLabel.ifBlank { product.unit }
+                        val factor = if (selectedUnit.equals(primaryLabel, ignoreCase = true)) null
+                            else product.secondaryToPrimaryMilli?.takeIf {
+                                product.secondaryUnitLabel.equals(selectedUnit, ignoreCase = true)
+                            }
+                        val quantity = enteredQuantity?.let {
+                            runCatching { com.example.pos.stock.ItemUnitConversionPolicy.toPrimaryMilli(it, factor) }.getOrNull()
+                        }
+                        if (quantity == null || quantity > remaining) {
+                            Toast.makeText(requireContext(), R.string.grn_invalid_quantity, Toast.LENGTH_SHORT).show()
+                            return@setOnClickListener
+                        }
+                        receiveLines += LocalGrnLineDraft(order.orderId, line.lineNumber, quantity)
+                    }
+                    if (receiveLines.isEmpty()) {
+                        Toast.makeText(requireContext(), R.string.grn_invalid_quantity, Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val userId = PosApi.currentSessionUserId
+                    if (userId == null || !OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)) {
+                        Toast.makeText(requireContext(), R.string.grn_primary_writer_required, Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val date = LocalDate.now(ZoneId.of("Asia/Kolkata")).toString()
+                    val draft = LocalGrnPostingDraft(
+                        scope = companyId,
+                        clientRef = java.util.UUID.randomUUID().toString(),
+                        supplierId = order.supplierId,
+                        businessDate = date,
+                        createdAtMillis = System.currentTimeMillis(),
+                        actorUserId = userId,
+                        lines = receiveLines,
+                    )
+                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        try {
+                            val result = withContext(Dispatchers.IO) {
+                                if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                                    !PosApi.signedIn || !PosApi.isAdmin ||
+                                    !OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)
+                                ) throw SecurityException("This device is no longer the approved primary writer")
+                                LocalGrnPostingRepository(PosDb.get(appContext)).post(draft)
+                            }
+                            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+                            dialog.dismiss()
+                            Toast.makeText(
+                                requireContext(),
+                                if (result == com.example.pos.ledger.LocalGrnPostResult.POSTED) R.string.grn_posted else R.string.grn_already_posted,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            SyncWorker.enqueueNow(appContext)
+                            showLocalGrnRegister()
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            if (!isAdded) return@launch
+                            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            Toast.makeText(
+                                requireContext(),
+                                error.message ?: getString(R.string.grn_post_failed),
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        }
+                    }
+                }
+            }
+            dialog.show()
         }
     }
 
@@ -3934,7 +4204,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             append(getString(R.string.report_order_non_posting_notice))
         }
         val builder = MaterialAlertDialogBuilder(requireContext())
-            .setTitle("${displayName(order.clientRef)} · ${displayName(order.orderType)} · ${masterRecordName(order.partyName)}")
+            .setTitle("${displayName(order.clientRef)} Â· ${displayName(order.orderType)} Â· ${masterRecordName(order.partyName)}")
             .setMessage(details)
             .setPositiveButton(R.string.close, null)
         if (order.status == "open") {
@@ -4048,7 +4318,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             var filtered = parties.filter { it.partyType == "customer" }
             fun updatePartyOptions(partyType: String) {
                 filtered = parties.filter { it.partyType == partyType }
-                val labels = filtered.map { "${masterRecordName(it.name)} · ${it.code}" }
+                val labels = filtered.map { "${masterRecordName(it.name)} Â· ${it.code}" }
                 val fromOld = from.selectedItemPosition
                 val toOld = to.selectedItemPosition
                 listOf(from, to).forEach { spinner ->
@@ -4944,7 +5214,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val party = android.widget.Spinner(requireContext()).apply {
                 adapter = android.widget.ArrayAdapter(
                     requireContext(), android.R.layout.simple_spinner_item,
-                    parties.map { "${masterRecordName(it.name)} · ${it.code}" },
+                    parties.map { "${masterRecordName(it.name)} Â· ${it.code}" },
                 ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                 minimumHeight = dp(52)
             }
@@ -4973,7 +5243,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val linesContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             form.addView(linesContainer)
             val rowUis = mutableListOf<DeliveryChallanRowUi>()
-            val itemLabels = products.map { "${masterRecordName(it.name)} · ${it.unit}" }
+            val itemLabels = products.map { "${masterRecordName(it.name)} Â· ${it.unit}" }
             val locationLabels = locations.map { masterRecordName(it.name) }
             fun addLine() {
                 if (rowUis.size >= 100) return
@@ -5167,7 +5437,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 return@launch
             }
             val labels = eligible.map { sale ->
-                "${displayName(sale.invoiceNo.orEmpty())} · ${sale.soldAt.take(10)} · ${IndianNumberPolicy.currencyFromPaise(sale.totalPaise)}"
+                "${displayName(sale.invoiceNo.orEmpty())} Â· ${sale.soldAt.take(10)} Â· ${IndianNumberPolicy.currencyFromPaise(sale.totalPaise)}"
             }.toTypedArray()
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.sale_return_choose_invoice)
@@ -5204,7 +5474,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .show()
                 return@launch
             }
-            val labels = sales.map { "${displayName(it.documentNumber)} · ${it.businessDate} · ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)}" }
+            val labels = sales.map { "${displayName(it.documentNumber)} Â· ${it.businessDate} Â· ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)}" }
             MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_choose_invoice)
                 .setItems(labels.toTypedArray()) { _, index ->
                     val sale = sales.getOrNull(index) ?: return@setItems
@@ -5258,7 +5528,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val selections = returnable.map { line ->
             val check = CheckBox(requireContext()).apply {
                 val itemName = line.name.takeIf(String::isNotBlank) ?: line.productId
-                text = "${displayName(itemName)} · ${getString(R.string.sale_return_remaining)} ${formatMilli(line.remainingMilli)} ${line.unit}"
+                text = "${displayName(itemName)} Â· ${getString(R.string.sale_return_remaining)} ${formatMilli(line.remainingMilli)} ${line.unit}"
             }
             val input = financeInput(form, getString(R.string.sale_return_quantity), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
                 .apply { isEnabled = false }
@@ -5271,7 +5541,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         form.addView(taxAdjusted)
         val error = financeError(form)
-        val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle("${getString(R.string.sale_return_title)} · ${displayName(sale.documentNumber)}")
+        val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle("${getString(R.string.sale_return_title)} Â· ${displayName(sale.documentNumber)}")
             .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
             .setNegativeButton(R.string.close, null).setPositiveButton(R.string.order_choose_item, null).create()
         dialog.setOnShowListener {
@@ -5632,7 +5902,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 return@launch
             }
             val labels = notes.asReversed().map {
-                "${it.documentNumber} · ${it.businessDate} · ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)} · ${if (it.taxAdjusted) "GST adjusted" else "Commercial only"}"
+                "${it.documentNumber} Â· ${it.businessDate} Â· ${IndianNumberPolicy.currencyFromPaise(it.totalPaise)} Â· ${if (it.taxAdjusted) "GST adjusted" else "Commercial only"}"
             }
             MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.sale_return_local_history)
                 .setItems(labels.toTypedArray(), null).setPositiveButton(R.string.close, null).show()
@@ -5679,7 +5949,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             })
             val selections = returnable.map { line ->
                 val check = android.widget.CheckBox(requireContext()).apply {
-                    text = "${displayName(line.name)} · ${getString(R.string.sale_return_quantity)} ${line.quantityReturnable} ${line.unit}"
+                    text = "${displayName(line.name)} Â· ${getString(R.string.sale_return_quantity)} ${line.quantityReturnable} ${line.unit}"
                 }
                 val quantity = financeInput(
                     form,
@@ -5697,7 +5967,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val error = financeError(form)
             val invoiceLabel = sale.invoiceNo ?: sale.clientRef
             val dialog = MaterialAlertDialogBuilder(requireContext())
-                .setTitle("${getString(R.string.sale_return_title)} · ${displayName(invoiceLabel)}")
+                .setTitle("${getString(R.string.sale_return_title)} Â· ${displayName(invoiceLabel)}")
                 .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
                 .setNegativeButton(R.string.close, null)
                 .setPositiveButton(R.string.order_choose_item, null)
@@ -5935,7 +6205,70 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         if (!PosApi.signedIn || !PosApi.isAdmin) return
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
+        val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
+            val pendingInvoices = companyId?.let { scope ->
+                withContext(Dispatchers.IO) {
+                    LocalPurchaseInvoicePostingRepository(PosDb.get(appContext)).pendingDrafts(scope)
+                }
+            }.orEmpty()
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            if (pendingInvoices.isNotEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.purchase_pending_mirror_title)
+                    .setMessage(R.string.purchase_pending_mirror_body)
+                    .setItems(pendingInvoices.map { draft ->
+                        "${draft.supplierName} Â· ${draft.supplierInvoiceNo ?: draft.businessDate}"
+                    }.toTypedArray()) { _, index ->
+                        val draft = pendingInvoices.getOrNull(index) ?: return@setItems
+                        if (draft.actorUserId != PosApi.currentSessionUserId) {
+                            Toast.makeText(requireContext(), R.string.purchase_pending_mirror_actor_required, Toast.LENGTH_LONG).show()
+                            return@setItems
+                        }
+                        val supplier = PosApi.Party(
+                            id = draft.supplierId,
+                            code = "SUP-${draft.supplierId}",
+                            name = draft.supplierName,
+                            partyType = "supplier",
+                            gstin = draft.supplierGstin,
+                            phone = null,
+                            stateCode = draft.supplierState,
+                        )
+                        val lines = runCatching {
+                            draft.lines.map { line ->
+                                require(line.quantityMilli % 1_000L == 0L)
+                                PurchaseInvoiceLineDraft(
+                                    productId = line.productId,
+                                    itemName = line.productId,
+                                    quantity = Math.toIntExact(line.quantityMilli / 1_000L),
+                                    taxablePaise = line.taxablePaise,
+                                    grnLineId = line.remoteGrnLineId,
+                                    grnClientRef = line.grnClientRef,
+                                    grnLineNumber = line.grnLineNumber,
+                                    invoicePriceApprovalReason = line.invoicePriceApprovalReason,
+                                )
+                            }
+                        }.getOrNull()
+                        if (lines == null) {
+                            Toast.makeText(requireContext(), R.string.purchase_pending_mirror_invalid, Toast.LENGTH_LONG).show()
+                        } else {
+                            savePurchaseInvoice(
+                                supplier,
+                                invoiceNo = draft.supplierInvoiceNo,
+                                date = draft.businessDate,
+                                supplierState = draft.supplierState,
+                                mode = draft.paymentMode,
+                                lines = lines,
+                                clientRef = draft.clientRef,
+                                companyId = companyId,
+                                sessionId = sessionId,
+                            )
+                        }
+                    }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
             val catalogue = withContext(Dispatchers.IO) {
                 OrderCatalogLoadPolicy.load {
                     val parties = PosApi.fetchParties(activeOnly = true) ?: return@load null
@@ -5995,7 +6328,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             setPadding(dp(12), dp(4), dp(12), dp(4))
         })
         val states = listOf(getString(R.string.purchase_choose_supplier_state)) +
-            gstStateOptions.map { "${it.first} · ${it.second}" }
+            gstStateOptions.map { "${it.first} Â· ${it.second}" }
         val state = Spinner(requireContext()).apply {
             adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, states).also {
                 it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
@@ -6022,7 +6355,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         form.addView(paymentMode, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
         val error = financeError(form)
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.home_add_transaction_purchase) + " · " + masterRecordName(supplier.name))
+            .setTitle(getString(R.string.home_add_transaction_purchase) + " Â· " + masterRecordName(supplier.name))
             .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
             .setNegativeButton(R.string.close, null)
             .setPositiveButton(R.string.order_choose_item, null)
@@ -6039,7 +6372,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         }
                         if (issue != null) { error.text = issue; return@setOnClickListener }
                         dialog.dismiss()
-                        choosePurchaseProduct(
+                        choosePurchaseGrnLine(
                             supplier, products, invoiceNo.text?.toString()?.trim().orEmpty().ifEmpty { null },
                             date.text.toString(), selectedState!!, modes[paymentMode.selectedItemPosition],
                             mutableListOf(), companyId, sessionId,
@@ -6050,7 +6383,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
     }
 
-    private fun choosePurchaseProduct(
+    private fun choosePurchaseGrnLine(
         supplier: PosApi.Party,
         products: List<com.example.pos.data.ProductEntity>,
         invoiceNo: String?,
@@ -6066,21 +6399,62 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             reviewPurchaseInvoice(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
             return
         }
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.order_choose_item)
-            .setItems(products.map { masterRecordName(it.name) }.toTypedArray()) { _, index ->
-                products.getOrNull(index)?.let { product ->
-                    showPurchaseInvoiceLine(supplier, products, product, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
-                }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val received = withContext(Dispatchers.IO) { PosApi.fetchAvailablePurchaseGrnLines(supplier.id) }
+            if (!isAdded || !purchaseScopeIsCurrent(companyId, sessionId)) return@launch
+            if (received == null) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.purchase_choose_grn)
+                    .setMessage(R.string.purchase_grn_load_failed)
+                    .setPositiveButton(R.string.company_users_retry) { _, _ ->
+                        choosePurchaseGrnLine(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
+                    }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                return@launch
             }
-            .setNegativeButton(R.string.close, null)
-            .show()
+            val available = received.filter { source ->
+                source.grnLineId !in lines.map { it.grnLineId } && source.availableQuantityMilli >= 1_000L
+            }
+            if (available.isEmpty()) {
+                if (lines.isEmpty()) {
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.purchase_choose_grn)
+                        .setMessage(R.string.purchase_no_unbilled_grn_lines)
+                        .setPositiveButton(R.string.close, null)
+                        .show()
+                } else {
+                    reviewPurchaseInvoice(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
+                }
+                return@launch
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.purchase_choose_grn)
+                .setItems(available.map { source ->
+                    val maxUnits = source.availableQuantityMilli / 1_000L
+                    "${masterRecordName(source.productName)} Â· ${source.businessDate} Â· ${maxUnits} ${source.unit} remaining Â· ${IndianNumberPolicy.currencyFromPaise(source.provisionalUnitCostPaise)}/unit"
+                }.toTypedArray()) { _, index ->
+                    val source = available.getOrNull(index) ?: return@setItems
+                    val product = products.firstOrNull { it.id == source.productId }
+                    if (product == null) {
+                        Toast.makeText(requireContext(), R.string.purchase_grn_item_missing, Toast.LENGTH_LONG).show()
+                    } else {
+                        showPurchaseInvoiceLine(
+                            supplier, products, product, source,
+                            invoiceNo, date, supplierState, mode, lines, companyId, sessionId,
+                        )
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
     }
 
     private fun showPurchaseInvoiceLine(
         supplier: PosApi.Party,
         products: List<com.example.pos.data.ProductEntity>,
         product: com.example.pos.data.ProductEntity,
+        source: PosApi.GrnInvoiceSourceLine,
         invoiceNo: String?,
         date: String,
         supplierState: String,
@@ -6090,12 +6464,15 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         sessionId: String?,
     ) {
         val form = financeForm()
-        val quantity = financeInput(form, getString(R.string.order_quantity), InputType.TYPE_CLASS_NUMBER).apply { setText("1") }
+        val maxWholeQuantity = (source.availableQuantityMilli / 1_000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val quantity = financeInput(form, getString(R.string.order_quantity), InputType.TYPE_CLASS_NUMBER)
+            .apply { hint = getString(R.string.purchase_max_receivable_quantity, maxWholeQuantity); setText("1") }
         val defaultPrice = product.purchasePricePaise?.let {
             java.math.BigDecimal.valueOf(it, 2).stripTrailingZeros().toPlainString()
         }.orEmpty()
         val unitPrice = financeInput(form, getString(R.string.purchase_unit_taxable_price), InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL)
             .apply { if (defaultPrice.isNotEmpty()) setText(defaultPrice) }
+        val priceApprovalReason = financeInput(form, getString(R.string.purchase_invoice_price_approval_hint), InputType.TYPE_CLASS_TEXT)
         val error = financeError(form)
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(masterRecordName(product.name))
@@ -6110,11 +6487,34 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val taxable = if (qty != null && pricePaise != null) runCatching {
                     Math.multiplyExact(qty.toLong(), pricePaise)
                 }.getOrNull() else null
-                if (!purchaseScopeIsCurrent(companyId, sessionId) || qty == null || qty <= 0 || taxable == null || taxable <= 0L) {
+                if (!purchaseScopeIsCurrent(companyId, sessionId) || qty == null || qty !in 1..maxWholeQuantity || taxable == null || taxable <= 0L) {
                     error.text = getString(R.string.purchase_invalid_line)
                     return@setOnClickListener
                 }
-                lines += PurchaseInvoiceLineDraft(product.id, product.name, qty, taxable)
+                val provisionalCost = runCatching { Math.multiplyExact(source.provisionalUnitCostPaise, qty.toLong()) }.getOrNull()
+                if (provisionalCost == null) {
+                    error.text = getString(R.string.purchase_total_too_large)
+                    return@setOnClickListener
+                }
+                val requiresOwnerApproval = taxable > provisionalCost
+                val approvalReason = priceApprovalReason.text?.toString()?.trim().orEmpty()
+                val currentUserId = PosApi.currentSessionUserId
+                if (requiresOwnerApproval && (source.grnReceiverUserId == null || source.grnReceiverUserId == currentUserId ||
+                        currentUserId == null || approvalReason.isBlank() || approvalReason.length > 500)
+                ) {
+                    error.text = getString(R.string.purchase_invoice_owner_approval_required)
+                    return@setOnClickListener
+                }
+                lines += PurchaseInvoiceLineDraft(
+                    product.id,
+                    product.name,
+                    qty,
+                    taxable,
+                    source.grnLineId,
+                    source.grnClientRef,
+                    source.grnLineNumber,
+                    approvalReason.takeIf { requiresOwnerApproval },
+                )
                 val totalFits = runCatching {
                     lines.fold(0L) { total, line -> Math.addExact(total, line.taxablePaise) }
                 }.isSuccess
@@ -6145,24 +6545,27 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val summary = buildString {
             append(getString(R.string.purchase_tax_notice))
             lines.forEachIndexed { index, line ->
-                append("\n\n${index + 1}. ${masterRecordName(line.itemName)} · ${line.quantity} · ₹")
+                append("\n\n${index + 1}. ${masterRecordName(line.itemName)} Â· ${line.quantity} Â· â‚¹")
                 append(java.math.BigDecimal.valueOf(line.taxablePaise, 2).toPlainString())
             }
-            append("\n\n${getString(R.string.purchase_taxable_total)}: ₹")
+            append("\n\n${getString(R.string.purchase_taxable_total)}: â‚¹")
             append(java.math.BigDecimal.valueOf(amount, 2).toPlainString())
         }
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.home_add_transaction_purchase) + " · " + masterRecordName(supplier.name))
+            .setTitle(getString(R.string.home_add_transaction_purchase) + " Â· " + masterRecordName(supplier.name))
             .setMessage(summary)
             .setNegativeButton(R.string.close, null)
             .setNeutralButton(R.string.order_add_another) { _, _ ->
-                choosePurchaseProduct(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
+                choosePurchaseGrnLine(supplier, products, invoiceNo, date, supplierState, mode, lines, companyId, sessionId)
             }
             .setPositiveButton(R.string.purchase_record_bill) { _, _ ->
                 if (purchaseScopeIsCurrent(companyId, sessionId)) {
+                    val draft = localPurchaseInvoiceDraft(
+                        supplier, invoiceNo, date, supplierState, mode, lines.toList(), companyId,
+                    ) ?: return@setPositiveButton
                     savePurchaseInvoice(
                         supplier, invoiceNo, date, supplierState, mode, lines.toList(),
-                        java.util.UUID.randomUUID().toString(), companyId, sessionId,
+                        LocalPurchaseInvoicePostingRepository.clientRefFor(draft), companyId, sessionId,
                     )
                 }
             }
@@ -6180,6 +6583,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         companyId: String?,
         sessionId: String?,
     ) {
+        val appContext = requireContext().applicationContext
+        val purchaseDraft = localPurchaseInvoiceDraft(
+            supplier, invoiceNo, date, supplierState, mode, lines, companyId, clientRef,
+        ) ?: return
         val error = TextView(requireContext()).apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.purchase_record_bill)
@@ -6195,29 +6602,138 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 button.isEnabled = false
                 dialog.setMessage(getString(R.string.report_loading_body))
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        PosApi.recordPurchase(
-                            supplier.id, supplier.name, supplier.gstin, invoiceNo, supplierState, date, mode,
-                            lines.map { PosApi.PurchaseLineInput(it.productId, it.quantity, it.taxablePaise) },
-                            clientRef,
-                        )
+                    val outcome = try {
+                        withContext(Dispatchers.IO) {
+                            val repository = LocalPurchaseInvoicePostingRepository(PosDb.get(appContext))
+                            repository.prepare(purchaseDraft)
+                            val write = PosApi.recordPurchase(
+                                supplier.id, supplier.name, supplier.gstin, invoiceNo, supplierState, date, mode,
+                                lines.map {
+                                    PosApi.PurchaseLineInput(
+                                        it.productId,
+                                        it.quantity,
+                                        it.taxablePaise,
+                                        it.grnLineId,
+                                        it.grnClientRef,
+                                        it.grnLineNumber,
+                                        invoicePriceApproved = it.invoicePriceApprovalReason != null,
+                                        invoicePriceApprovalReason = it.invoicePriceApprovalReason,
+                                    )
+                                },
+                                clientRef,
+                            )
+                            when (write) {
+                                is PosApi.PurchaseWriteResult.Posted -> {
+                                    val receipt = write.receipt
+                                    val result = repository.complete(
+                                        purchaseDraft,
+                                        LocalPurchaseInvoiceReceipt(
+                                            remotePurchaseId = receipt.purchaseId,
+                                            supplierId = receipt.supplierId,
+                                            supplierName = receipt.supplierName,
+                                            businessDate = receipt.businessDate,
+                                            supplierInvoiceNo = receipt.supplierInvoiceNo,
+                                            taxablePaise = receipt.taxablePaise,
+                                            totalPaise = receipt.totalPaise,
+                                            matches = receipt.grnMatches.map { match ->
+                                                LocalPurchaseInvoiceMatchDraft(
+                                                    remotePurchaseLineId = match.remotePurchaseLineId,
+                                                    remoteGrnLineId = match.remoteGrnLineId,
+                                                    grnClientRef = match.grnClientRef,
+                                                    grnLineNumber = match.grnLineNumber,
+                                                    productId = match.productId,
+                                                    quantityMilli = match.quantityMilli,
+                                                    matchedOnHandQuantityMilli = match.matchedOnHandQuantityMilli,
+                                                    provisionalCostPaise = match.provisionalCostPaise,
+                                                    invoiceCostPaise = match.invoiceCostPaise,
+                                                    inventoryVariancePaise = match.inventoryVariancePaise,
+                                                    cogsVariancePaise = match.cogsVariancePaise,
+                                                )
+                                            },
+                                            voucherLines = receipt.voucherLines.map { line ->
+                                                LocalJournalLine(line.accountCode, line.debitPaise, line.creditPaise)
+                                            },
+                                        ),
+                                    )
+                                    PurchaseInvoiceSaveOutcome(write, result)
+                                }
+                                is PosApi.PurchaseWriteResult.Rejected -> {
+                                    if (write.code in 400..499) repository.reject(purchaseDraft)
+                                    PurchaseInvoiceSaveOutcome(write, null)
+                                }
+                                PosApi.PurchaseWriteResult.NotSignedIn,
+                                PosApi.PurchaseWriteResult.NetworkError -> PurchaseInvoiceSaveOutcome(write, null)
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        if (!isAdded || !dialog.isShowing) return@launch
+                        button.isEnabled = true
+                        error.text = failure.message ?: getString(R.string.purchase_local_mirror_failed)
+                        return@launch
                     }
                     if (!isAdded || !dialog.isShowing) return@launch
                     if (!purchaseScopeIsCurrent(companyId, sessionId)) { dialog.dismiss(); return@launch }
                     button.isEnabled = true
-                    when (result) {
-                        PosApi.WriteResult.Ok -> {
+                    when (val result = outcome.write) {
+                        is PosApi.PurchaseWriteResult.Posted -> {
+                            if (outcome.mirror == null) {
+                                error.text = getString(R.string.purchase_local_mirror_failed)
+                                return@launch
+                            }
                             dialog.dismiss()
                             Sections.success(b.pageBody, getString(R.string.purchase_recorded))
                         }
-                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
-                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.order_save_failed)
-                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                        PosApi.PurchaseWriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.PurchaseWriteResult.NetworkError -> error.text = getString(R.string.order_save_failed)
+                        is PosApi.PurchaseWriteResult.Rejected -> error.text = result.message
                     }
                 }
             }
         }
         dialog.show()
+    }
+
+    private fun localPurchaseInvoiceDraft(
+        supplier: PosApi.Party,
+        invoiceNo: String?,
+        date: String,
+        supplierState: String,
+        mode: String,
+        lines: List<PurchaseInvoiceLineDraft>,
+        companyId: String?,
+        clientRef: String = "purchase-draft",
+    ): LocalPurchaseInvoiceDraft? {
+        val scope = companyId?.takeIf(String::isNotBlank) ?: return null
+        val actorUserId = PosApi.currentSessionUserId ?: return null
+        val taxablePaise = lines.fold(0L) { total, line -> Math.addExact(total, line.taxablePaise) }
+        return LocalPurchaseInvoiceDraft(
+            scope = scope,
+            clientRef = clientRef,
+            supplierId = supplier.id,
+            supplierName = supplier.name,
+            supplierGstin = supplier.gstin,
+            businessDate = date,
+            supplierInvoiceNo = invoiceNo,
+            supplierState = supplierState,
+            paymentMode = mode,
+            taxablePaise = taxablePaise,
+            actorUserId = actorUserId,
+            createdAtMillis = System.currentTimeMillis(),
+            lines = lines.map { line ->
+                LocalPurchaseInvoiceLineDraft(
+                    productId = line.productId,
+                    quantityMilli = Math.multiplyExact(line.quantity.toLong(), 1_000L),
+                    taxablePaise = line.taxablePaise,
+                    remoteGrnLineId = line.grnLineId,
+                    grnClientRef = line.grnClientRef,
+                    grnLineNumber = line.grnLineNumber,
+                    invoicePriceApproved = line.invoicePriceApprovalReason != null,
+                    invoicePriceApprovalReason = line.invoicePriceApprovalReason,
+                )
+            },
+        )
     }
 
     private fun purchaseScopeIsCurrent(companyId: String?, sessionId: String?) =
@@ -6228,7 +6744,23 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         if (!PosApi.signedIn || !PosApi.isAdmin) return
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
+        val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
+            val pending = companyId?.let { scope ->
+                withContext(Dispatchers.IO) { LocalPurchaseDebitNotePostingRepository(PosDb.get(appContext)).pendingDrafts(scope) }
+            }.orEmpty()
+            if (!isAdded || !purchaseScopeIsCurrent(companyId, sessionId)) return@launch
+            if (pending.isNotEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.purchase_return_pending_title)
+                    .setMessage(R.string.purchase_return_pending_body)
+                    .setItems(pending.map { "${it.businessDate} Â· ${it.reason} Â· ${it.lines.size} item(s)" }.toTypedArray()) { _, index ->
+                        pending.getOrNull(index)?.let { retryPurchaseReturn(it, companyId, sessionId) }
+                    }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
             val raw = withContext(Dispatchers.IO) { PosApi.fetchReturnablePurchases() }
             if (!isAdded || !purchaseScopeIsCurrent(companyId, sessionId)) return@launch
             val purchases = raw?.let(::parseReturnablePurchases)
@@ -6241,23 +6773,31 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .show()
                 return@launch
             }
-            if (purchases.isEmpty()) {
+            val locallyMirrored = withContext(Dispatchers.IO) {
+                val dao = PosDb.get(appContext).dao()
+                purchases.filter { purchase ->
+                    val clientRef = purchase.clientRef ?: return@filter false
+                    dao.localPurchaseInvoice(companyId.orEmpty(), clientRef)?.let { it.state == "verified" && it.remotePurchaseId == purchase.id.toLong() } == true
+                }
+            }
+            if (!isAdded || !purchaseScopeIsCurrent(companyId, sessionId)) return@launch
+            if (locallyMirrored.isEmpty()) {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.home_add_transaction_purchase_return)
-                    .setMessage(R.string.purchase_return_no_items)
+                    .setMessage(if (purchases.isEmpty()) R.string.purchase_return_no_items else R.string.purchase_return_local_invoice_required)
                     .setPositiveButton(R.string.close, null)
                     .show()
                 return@launch
             }
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.purchase_return_choose_bill)
-                .setItems(purchases.map { purchase ->
+                .setItems(locallyMirrored.map { purchase ->
                     val reference = purchase.supplierInvoiceNo?.takeIf(String::isNotBlank)
                         ?: "#${purchase.id}"
-                    "${masterRecordName(purchase.supplierName)} · $reference · ${purchase.invoiceDate.take(10)}"
+                    "${masterRecordName(purchase.supplierName)} Â· $reference Â· ${purchase.invoiceDate.take(10)}"
                 }.toTypedArray()) { _, index ->
                     if (purchaseScopeIsCurrent(companyId, sessionId)) {
-                        purchases.getOrNull(index)?.let { purchase ->
+                        locallyMirrored.getOrNull(index)?.let { purchase ->
                             choosePurchaseReturnLine(purchase, companyId, sessionId)
                         }
                     }
@@ -6274,6 +6814,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val lineRows = row.getJSONArray("lines")
             PurchaseReturnableRecord(
                 id = row.getInt("purchase_id"),
+                clientRef = if (row.isNull("purchase_client_ref")) null else row.getString("purchase_client_ref"),
                 invoiceDate = row.optString("invoice_date"),
                 supplierName = row.optString("supplier_name"),
                 supplierInvoiceNo = if (row.isNull("supplier_inv_no")) null else row.optString("supplier_inv_no"),
@@ -6297,7 +6838,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         if (!purchaseScopeIsCurrent(companyId, sessionId)) return
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.purchase_return_choose_item)
-            .setItems(purchase.lines.map { "${masterRecordName(it.name)} · ${it.returnableQty} available" }.toTypedArray()) { _, index ->
+            .setItems(purchase.lines.map { "${masterRecordName(it.name)} Â· ${it.returnableQty} available" }.toTypedArray()) { _, index ->
                 purchase.lines.getOrNull(index)?.let { line ->
                     showPurchaseReturnForm(purchase, line, companyId, sessionId)
                 }
@@ -6352,25 +6893,47 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     return@setOnClickListener
                 }
                 dialog.dismiss()
-                savePurchaseReturn(
-                    purchase.id, line, qty, selectedReason, currentIsoDate(),
-                    java.util.UUID.randomUUID().toString(), companyId, sessionId,
+                val scope = companyId?.takeIf(String::isNotBlank)
+                val actorUserId = PosApi.currentSessionUserId
+                val purchaseClientRef = purchase.clientRef
+                if (scope == null || actorUserId == null || purchaseClientRef.isNullOrBlank()) {
+                    Toast.makeText(requireContext(), R.string.purchase_return_local_invoice_required, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                val draft = LocalPurchaseDebitNoteDraft(
+                    scope = scope,
+                    clientRef = "purchase-return-draft",
+                    remotePurchaseId = purchase.id.toLong(),
+                    purchaseClientRef = purchaseClientRef,
+                    businessDate = currentIsoDate(),
+                    reason = selectedReason,
+                    actorUserId = actorUserId,
+                    createdAtMillis = System.currentTimeMillis(),
+                    lines = listOf(LocalPurchaseDebitNoteLineDraft(line.id.toLong(), qty)),
+                )
+                retryPurchaseReturn(
+                    draft.copy(clientRef = LocalPurchaseDebitNotePostingRepository.clientRefFor(draft)),
+                    companyId,
+                    sessionId,
                 )
             }
         }
         dialog.show()
     }
 
-    private fun savePurchaseReturn(
-        purchaseId: Int,
-        line: PurchaseReturnableLine,
-        quantity: Int,
-        reason: String,
-        date: String,
-        clientRef: String,
+    private fun retryPurchaseReturn(
+        draft: LocalPurchaseDebitNoteDraft,
         companyId: String?,
         sessionId: String?,
     ) {
+        val appContext = requireContext().applicationContext
+        val writerId = PosApi.currentSessionUserId
+        if (companyId == null || writerId != draft.actorUserId ||
+            !OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, draft.actorUserId)
+        ) {
+            Toast.makeText(requireContext(), R.string.grn_primary_writer_required, Toast.LENGTH_LONG).show()
+            return
+        }
         val error = TextView(requireContext()).apply { setPadding(dp(20), dp(12), dp(20), dp(4)) }
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.purchase_return_record)
@@ -6386,28 +6949,116 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 button.isEnabled = false
                 dialog.setMessage(getString(R.string.report_loading_body))
                 viewLifecycleOwner.lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        PosApi.recordPurchaseReturn(
-                            purchaseId, listOf(PosApi.PurchaseReturnLineInput(line.id, quantity)), reason, date, clientRef,
-                        )
+                    val outcome = try {
+                        withContext(Dispatchers.IO) {
+                            val db = PosDb.get(appContext)
+                            val dao = db.dao()
+                            val repository = LocalPurchaseDebitNotePostingRepository(db)
+                            repository.prepare(draft)
+                            if (!PosApi.signedIn || !PosApi.isAdmin || PosApi.currentSessionUserId != draft.actorUserId ||
+                                !OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(draft.scope, draft.actorUserId)
+                            ) throw SecurityException("This device is no longer the approved primary writer")
+                            val write = PosApi.recordPurchaseReturn(
+                                Math.toIntExact(draft.remotePurchaseId),
+                                draft.lines.map { PosApi.PurchaseReturnLineInput(Math.toIntExact(it.remotePurchaseLineId), it.quantity) },
+                                draft.reason,
+                                draft.businessDate,
+                                draft.clientRef,
+                            )
+                            when (write) {
+                                is PosApi.PurchaseReturnWriteResult.Posted -> {
+                                    val remote = write.receipt
+                                    val localLines = remote.lines.map { returned ->
+                                        val match = dao.localPurchaseGrnMatches(draft.scope, draft.purchaseClientRef)
+                                            .singleOrNull { it.remotePurchaseLineId == returned.purchaseLineId }
+                                            ?: throw IllegalStateException("Supplier return did not match the verified local invoice")
+                                        val lotMapping = dao.localGrnRemoteLotMapping(draft.scope, match.grnClientRef, match.grnLineNumber)
+                                            ?: throw IllegalStateException("Supplier return source lot is not mapped locally")
+                                        val allocations = returned.allocations.map { allocation ->
+                                            require(allocation.remoteLotId == lotMapping.remoteLotId)
+                                            LocalPurchaseDebitNoteAllocation(
+                                                localLotId = lotMapping.localLotId,
+                                                remoteLotId = allocation.remoteLotId,
+                                                quantityMilli = Math.multiplyExact(allocation.quantity.toLong(), 1_000L),
+                                                costPaise = allocation.costPaise,
+                                            )
+                                        }
+                                        LocalPurchaseDebitNoteReturnedLine(
+                                            remoteLineId = returned.remoteLineId,
+                                            remotePurchaseLineId = returned.purchaseLineId.toLong(),
+                                            purchaseMatch = match,
+                                            quantityMilli = Math.multiplyExact(returned.quantity.toLong(), 1_000L),
+                                            taxablePaise = returned.taxablePaise,
+                                            cgstPaise = returned.cgstPaise,
+                                            sgstPaise = returned.sgstPaise,
+                                            igstPaise = returned.igstPaise,
+                                            stockCostPaise = returned.stockCostPaise,
+                                            allocations = allocations,
+                                        )
+                                    }
+                                    val result = repository.complete(
+                                        draft,
+                                        LocalPurchaseDebitNoteReceipt(
+                                            clientRef = remote.clientRef,
+                                            debitNoteNumber = remote.debitNoteNumber,
+                                            remotePurchaseId = remote.purchaseId.toLong(),
+                                            purchaseClientRef = remote.purchaseClientRef,
+                                            businessDate = remote.businessDate,
+                                            reason = remote.reason,
+                                            taxablePaise = remote.taxablePaise,
+                                            cgstPaise = remote.cgstPaise,
+                                            sgstPaise = remote.sgstPaise,
+                                            igstPaise = remote.igstPaise,
+                                            stockCostPaise = remote.stockCostPaise,
+                                            totalPaise = remote.totalPaise,
+                                            lines = localLines,
+                                            voucherLines = remote.voucherLines.map { LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise) },
+                                        ),
+                                    )
+                                    PurchaseReturnSaveOutcome(write, result)
+                                }
+                                is PosApi.PurchaseReturnWriteResult.Rejected -> {
+                                    if (write.code in 400..499 && !write.retryable) repository.reject(draft)
+                                    PurchaseReturnSaveOutcome(write, null)
+                                }
+                                PosApi.PurchaseReturnWriteResult.NetworkError,
+                                PosApi.PurchaseReturnWriteResult.NotSignedIn -> PurchaseReturnSaveOutcome(write, null)
+                            }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        if (!isAdded || !dialog.isShowing) return@launch
+                        button.isEnabled = true
+                        error.text = failure.message ?: getString(R.string.purchase_local_mirror_failed)
+                        return@launch
                     }
                     if (!isAdded || !dialog.isShowing) return@launch
                     if (!purchaseScopeIsCurrent(companyId, sessionId)) { dialog.dismiss(); return@launch }
                     button.isEnabled = true
-                    when (result) {
-                        PosApi.WriteResult.Ok -> {
+                    when (val result = outcome.write) {
+                        is PosApi.PurchaseReturnWriteResult.Posted -> {
+                            if (outcome.mirror == null) {
+                                error.text = getString(R.string.purchase_local_mirror_failed)
+                                return@launch
+                            }
                             dialog.dismiss()
                             Sections.success(b.pageBody, getString(R.string.purchase_return_recorded))
                         }
-                        PosApi.WriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
-                        PosApi.WriteResult.NetworkError -> error.text = getString(R.string.order_save_failed)
-                        is PosApi.WriteResult.Rejected -> error.text = result.message
+                        PosApi.PurchaseReturnWriteResult.NotSignedIn -> error.text = getString(R.string.finance_session_required)
+                        PosApi.PurchaseReturnWriteResult.NetworkError -> error.text = getString(R.string.order_save_failed)
+                        is PosApi.PurchaseReturnWriteResult.Rejected -> error.text = result.message
                     }
                 }
             }
         }
         dialog.show()
     }
+
+    private data class PurchaseReturnSaveOutcome(
+        val write: PosApi.PurchaseReturnWriteResult,
+        val mirror: com.example.pos.ledger.LocalPurchaseDebitNotePostResult?,
+    )
 
     private fun showOrderCreation(forcedType: String? = null) {
         if (!PosApi.signedIn || !PosApi.isAdmin) return
@@ -6608,14 +7259,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             lines.forEachIndexed { index, line ->
                 append("\n\n${index + 1}. ")
                 append(names[line.productId]?.name?.let(::displayName) ?: line.productId)
-                append(" · ")
+                append(" Â· ")
                 append(java.math.BigDecimal.valueOf(line.quantityMilli, 3).stripTrailingZeros().toPlainString())
-                append(" · ₹")
+                append(" Â· â‚¹")
                 append(java.math.BigDecimal.valueOf(line.unitPricePaise, 2).toPlainString())
             }
         }
         MaterialAlertDialogBuilder(requireContext())
-            .setTitle("${getString(orderDocumentTitle(type))} · ${masterRecordName(party.name)}")
+            .setTitle("${getString(orderDocumentTitle(type))} Â· ${masterRecordName(party.name)}")
             .setMessage(summary)
             .setNegativeButton(R.string.close, null)
             .setNeutralButton(R.string.order_add_another) {
@@ -6791,7 +7442,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         fun renderTransactions() {
             rows.removeAllViews()
             val selectedRange = if (selectedFrom != null && selectedTo != null) {
-                "${IndianDatePolicy.display(selectedFrom!!)} – ${IndianDatePolicy.display(selectedTo!!)}"
+                "${IndianDatePolicy.display(selectedFrom!!)} â€“ ${IndianDatePolicy.display(selectedTo!!)}"
             } else {
                 getString(R.string.business_other_income_all_dates)
             }
@@ -6874,7 +7525,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     Sections.row(
                         rows,
                         R.drawable.ic_nav_books,
-                        "${IndianDatePolicy.display(transaction.date)} · ${displayName(transaction.mode)}",
+                        "${IndianDatePolicy.display(transaction.date)} Â· ${displayName(transaction.mode)}",
                         subtitle,
                         IndianNumberPolicy.currencyFromPaise(transaction.amountPaise),
                     )
@@ -7255,7 +7906,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         ) { parent, category ->
             val details = getString(
                 if (category.active) R.string.expense_category_active else R.string.expense_category_inactive,
-            ) + " · ${category.accountCode}"
+            ) + " Â· ${category.accountCode}"
             Sections.row(parent, R.drawable.ic_nav_books, displayName(category.name), details) {
                 showExpenseCategoryActions(category)
             }
@@ -7306,11 +7957,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val subtitle = listOfNotNull(
                 transaction.narration.ifBlank { transaction.clientRef },
                 transaction.itemName?.let { getString(R.string.expense_transaction_item_value, it) },
-            ).joinToString(" · ")
+            ).joinToString(" Â· ")
             Sections.row(
                 transactionRows,
                 R.drawable.ic_nav_books,
-                "${IndianDatePolicy.display(transaction.date)} · ${displayName(transaction.mode)}",
+                "${IndianDatePolicy.display(transaction.date)} Â· ${displayName(transaction.mode)}",
                 subtitle,
                 IndianNumberPolicy.currencyFromPaise(transaction.amountPaise),
             )
@@ -7670,14 +8321,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val companyLabel = company.companyName?.takeIf(String::isNotBlank)?.let(::displayName)
                     ?: company.companyCode ?: company.companyId
                 val title = if (company.current) {
-                    "$companyLabel · ${getString(R.string.firm_switch_current)}"
+                    "$companyLabel Â· ${getString(R.string.firm_switch_current)}"
                 } else {
                     companyLabel
                 }
                 val subtitle = listOfNotNull(
                     company.companyCode?.takeIf(String::isNotBlank),
                     company.username.takeIf(String::isNotBlank),
-                ).joinToString(" · ")
+                ).joinToString(" Â· ")
                 Sections.row(
                     rows,
                     R.drawable.ic_people,
@@ -7822,7 +8473,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val header = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         val close = ImageView(requireContext()).apply {
             setImageResource(R.drawable.ic_arrow_back)
@@ -7834,21 +8485,21 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         header.addView(close, LinearLayout.LayoutParams(dp(44), dp(48)))
         header.addView(TextView(requireContext()).apply {
-            text = "Transaction Settings"
+            text = "Transaction settings"
             setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
             setPadding(dp(8), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
 
         val status = TextView(requireContext()).apply {
-            text = "Loading company settings…"
+            text = "Loading company settingsâ€¦"
             setTextAppearance(R.style.TextAppearance_Hisab_Label)
             setPadding(dp(20), dp(4), dp(20), dp(8))
         }
         root.addView(status)
         val body = LinearLayout(requireContext()).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), 0, dp(16), dp(24))
+            setPadding(dp(16), dp(4), dp(16), dp(16))
         }
         val scroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
             isFillViewport = true
@@ -7856,46 +8507,205 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        val footer = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            setBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+        }
+        footer.addView(TextView(requireContext()).apply {
+            text = "Changes save immediately"
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        footer.addView(com.google.android.material.button.MaterialButton(requireContext()).apply {
+            text = "Close settings"
+            setOnClickListener { dialog.dismiss() }
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)))
+        root.addView(footer)
+
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
         var shop: PosApi.Shop? = null
         val valueViews = mutableMapOf<String, TextView>()
         val rows = mutableMapOf<String, View>()
+        val switches = mutableMapOf<TransactionSettingsCatalog.Behavior, MutableList<com.google.android.material.switchmaterial.SwitchMaterial>>()
+
+        fun settingValue(behavior: TransactionSettingsCatalog.Behavior, current: PosApi.Shop?): Boolean? = when (behavior) {
+            TransactionSettingsCatalog.Behavior.ROUND_OFF -> current?.roundOff
+            TransactionSettingsCatalog.Behavior.PURCHASE_PRICE -> current?.displayPurchasePrice
+            TransactionSettingsCatalog.Behavior.BARCODE_SCANNING -> current?.barcodeScanningEnabled
+            TransactionSettingsCatalog.Behavior.PRINT_TIME -> current?.printTimeOnInvoices
+            TransactionSettingsCatalog.Behavior.BILL_FOOTER_ENABLED -> current?.billFooterEnabled
+            TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT -> current?.cashSaleDefault
+            TransactionSettingsCatalog.Behavior.INVOICE_PREVIEW -> current?.invoicePreviewEnabled
+            TransactionSettingsCatalog.Behavior.BILLING_NAME -> current?.printPartyNameOnInvoices
+            TransactionSettingsCatalog.Behavior.ADD_TIME -> current?.addTimeOnTransactions
+            TransactionSettingsCatalog.Behavior.LAST_FIVE_PRICES -> current?.showLastFiveSalePrices
+            TransactionSettingsCatalog.Behavior.PAYMENT_TERMS -> current?.paymentTermsEnabled
+            TransactionSettingsCatalog.Behavior.CUSTOMER_PO_DETAILS -> current?.customerPoDetailsEnabled
+            TransactionSettingsCatalog.Behavior.ADDITIONAL_DETAILS -> current?.additionalDetailsEnabled
+            TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS -> current?.transportationDetailsEnabled
+            TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY -> current?.printPlaceOfSupplyEnabled
+            TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER -> current?.ewayBillNumberEnabled
+            TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT -> current?.transactionDiscountEnabled
+            TransactionSettingsCatalog.Behavior.SHOW_PROFIT -> current?.showProfitWhileSelling
+            TransactionSettingsCatalog.Behavior.DISCOUNT_DURING_PAYMENT -> current?.discountDuringPaymentEnabled
+            TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES -> current?.linkPaymentsToInvoicesEnabled
+            else -> null
+        }
+
+        val booleanBehaviors = setOf(
+            TransactionSettingsCatalog.Behavior.ROUND_OFF,
+            TransactionSettingsCatalog.Behavior.PURCHASE_PRICE,
+            TransactionSettingsCatalog.Behavior.BARCODE_SCANNING,
+            TransactionSettingsCatalog.Behavior.PRINT_TIME,
+            TransactionSettingsCatalog.Behavior.BILL_FOOTER_ENABLED,
+            TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT,
+            TransactionSettingsCatalog.Behavior.INVOICE_PREVIEW,
+            TransactionSettingsCatalog.Behavior.BILLING_NAME,
+            TransactionSettingsCatalog.Behavior.ADD_TIME,
+            TransactionSettingsCatalog.Behavior.LAST_FIVE_PRICES,
+            TransactionSettingsCatalog.Behavior.PAYMENT_TERMS,
+            TransactionSettingsCatalog.Behavior.CUSTOMER_PO_DETAILS,
+            TransactionSettingsCatalog.Behavior.ADDITIONAL_DETAILS,
+            TransactionSettingsCatalog.Behavior.TRANSPORTATION_DETAILS,
+            TransactionSettingsCatalog.Behavior.STATE_OF_SUPPLY,
+            TransactionSettingsCatalog.Behavior.EWAY_BILL_NUMBER,
+            TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT,
+            TransactionSettingsCatalog.Behavior.SHOW_PROFIT,
+            TransactionSettingsCatalog.Behavior.DISCOUNT_DURING_PAYMENT,
+            TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES,
+        )
+
+        fun addSwitch(parent: LinearLayout, behavior: TransactionSettingsCatalog.Behavior, label: String) {
+            val control = com.google.android.material.switchmaterial.SwitchMaterial(requireContext()).apply {
+                contentDescription = label
+                isChecked = settingValue(behavior, shop) ?: false
+                isEnabled = shop != null
+                setUseMaterialThemeColors(true)
+                minWidth = dp(48)
+                minHeight = dp(48)
+                setOnClickListener {
+                    isChecked = settingValue(behavior, shop) ?: false
+                    rows.values.firstOrNull { (it.tag as? TransactionSettingsCatalog.Option)?.behavior == behavior }
+                        ?.performClick()
+                }
+            }
+            switches.getOrPut(behavior) { mutableListOf() }.add(control)
+            parent.addView(control, LinearLayout.LayoutParams(dp(52), dp(48)))
+        }
+
+        val overview = MaterialCardView(requireContext()).apply {
+            radius = dp(16).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+            setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+        }
+        val overviewBody = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+        }
+        overviewBody.addView(TextView(requireContext()).apply {
+            text = "Transaction controls"
+            setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
+        })
+        overviewBody.addView(TextView(requireContext()).apply {
+            text = "Adjust company defaults and invoice details. Changes apply to new transactions."
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+            setPadding(0, dp(4), 0, 0)
+        })
+        overview.addView(overviewBody)
+        body.addView(overview)
+
+        body.addView(TextView(requireContext()).apply {
+            text = "Quick controls"
+            setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
+            setPadding(dp(2), dp(18), dp(2), dp(8))
+        })
+        val quickCard = MaterialCardView(requireContext()).apply {
+            radius = dp(16).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            setStrokeColor(ContextCompat.getColor(context, R.color.color_border))
+            setCardBackgroundColor(ContextCompat.getColor(context, R.color.color_surface_container))
+        }
+        val quickRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+        listOf(
+            Triple(TransactionSettingsCatalog.Behavior.CASH_SALE_DEFAULT, "Cash sale by default", "Start new sales with cash selected"),
+            Triple(TransactionSettingsCatalog.Behavior.TRANSACTION_DISCOUNT, "Transaction-wise discount", "Enable pre-supply invoice discounts"),
+            Triple(TransactionSettingsCatalog.Behavior.LINK_PAYMENTS_TO_INVOICES, "Link payments to invoices", "Suggest editable FIFO invoice links"),
+        ).forEachIndexed { index, (behavior, title, description) ->
+            val quickRow = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(6), dp(10), dp(6))
+                minimumHeight = dp(64)
+            }
+            quickRow.addView(LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(requireContext()).apply {
+                    text = title
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                })
+                addView(TextView(requireContext()).apply {
+                    text = description
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    setTextColor(ContextCompat.getColor(context, R.color.color_text_secondary))
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addSwitch(quickRow, behavior, title)
+            quickRows.addView(quickRow)
+            if (index < 2) quickRows.addView(View(requireContext()).apply {
+                setBackgroundColor(ContextCompat.getColor(context, R.color.color_border))
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)))
+        }
+        quickCard.addView(quickRows)
+        body.addView(quickCard)
+
+        body.addView(TextView(requireContext()).apply {
+            text = "All settings"
+            setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
+            setPadding(dp(2), dp(18), dp(2), dp(4))
+        })
 
         fun updateDisplayedValues() {
             val current = shop
             valueViews["price_mode"]?.text = when (current?.priceMode) {
                 "inclusive" -> "Inclusive"
                 "exclusive" -> "Exclusive"
-                else -> "—"
+                else -> "â€”"
             }
             valueViews["round_off"]?.text = when (current?.roundOff) {
                 true -> "On"
                 false -> "Off"
-                null -> "—"
+                null -> "â€”"
             }
-            valueViews["purchase_price"]?.text = current?.displayPurchasePrice?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["barcode_scan"]?.text = current?.barcodeScanningEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["print_time"]?.text = current?.printTimeOnInvoices?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["footer_enabled"]?.text = current?.billFooterEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["purchase_price"]?.text = current?.displayPurchasePrice?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["barcode_scan"]?.text = current?.barcodeScanningEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["print_time"]?.text = current?.printTimeOnInvoices?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["footer_enabled"]?.text = current?.billFooterEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
             valueViews["footer_text"]?.text = current?.billFooter?.takeIf { it.isNotBlank() }?.let { "Set" } ?: "Empty"
-            valueViews["cash_default"]?.text = current?.cashSaleDefault?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["invoice_preview"]?.text = current?.invoicePreviewEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["billing_name"]?.text = current?.printPartyNameOnInvoices?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["transaction_time"]?.text = current?.addTimeOnTransactions?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["last_prices"]?.text = current?.showLastFiveSalePrices?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["count_label"]?.text = current?.countLabel ?: "—"
-            valueViews["transaction_discount"]?.text = current?.transactionDiscountEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["discount_during_payment"]?.text = current?.discountDuringPaymentEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["link_payments"]?.text = current?.linkPaymentsToInvoicesEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["show_profit"]?.text = current?.showProfitWhileSelling?.let { if (it) "On · Admin only" else "Off" } ?: "—"
-            valueViews["share_format"]?.text = when (current?.shareTransactionAs) { "text" -> "Text"; "html" -> "HTML"; else -> "—" }
-            valueViews["customer_po"]?.text = current?.customerPoDetailsEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["payment_terms"]?.text = current?.paymentTermsEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["additional_details"]?.text = current?.additionalDetailsEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["transportation"]?.text = current?.transportationDetailsEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["state_of_supply"]?.text = current?.printPlaceOfSupplyEnabled?.let { if (it) "On" else "Off" } ?: "—"
-            valueViews["eway_bill_number"]?.text = current?.ewayBillNumberEnabled?.let { if (it) "On" else "Off" } ?: "—"
+            valueViews["cash_default"]?.text = current?.cashSaleDefault?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["invoice_preview"]?.text = current?.invoicePreviewEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["billing_name"]?.text = current?.printPartyNameOnInvoices?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["transaction_time"]?.text = current?.addTimeOnTransactions?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["last_prices"]?.text = current?.showLastFiveSalePrices?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["count_label"]?.text = current?.countLabel ?: "â€”"
+            valueViews["transaction_discount"]?.text = current?.transactionDiscountEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["discount_during_payment"]?.text = current?.discountDuringPaymentEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["link_payments"]?.text = current?.linkPaymentsToInvoicesEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["show_profit"]?.text = current?.showProfitWhileSelling?.let { if (it) "On Â· Admin only" else "Off" } ?: "â€”"
+            valueViews["share_format"]?.text = when (current?.shareTransactionAs) { "text" -> "Text"; "html" -> "HTML"; else -> "â€”" }
+            valueViews["customer_po"]?.text = current?.customerPoDetailsEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["payment_terms"]?.text = current?.paymentTermsEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["additional_details"]?.text = current?.additionalDetailsEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["transportation"]?.text = current?.transportationDetailsEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["state_of_supply"]?.text = current?.printPlaceOfSupplyEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
+            valueViews["eway_bill_number"]?.text = current?.ewayBillNumberEnabled?.let { if (it) "On" else "Off" } ?: "â€”"
             rows.values.forEach { row ->
                 val option = row.tag as? TransactionSettingsCatalog.Option
                 val behavior = option?.behavior
@@ -7936,6 +8746,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 }
                 row.isEnabled = available
                 row.alpha = if (available) 1f else 0.58f
+                behavior?.let { switches[it]?.forEach { control -> control.isEnabled = available } }
+            }
+            switches.forEach { (behavior, controls) ->
+                val checked = settingValue(behavior, current) ?: false
+                controls.forEach { it.isChecked = checked }
             }
             status.visibility = if (shop == null) View.VISIBLE else View.GONE
             if (shop == null) status.text = "Could not load settings. Close and retry."
@@ -7943,9 +8758,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
         TransactionSettingsCatalog.Category.entries.forEach { category ->
             body.addView(TextView(requireContext()).apply {
-                text = category.title
+                text = "%02d Â· %s".format(category.ordinal + 1, category.title)
                 setTextAppearance(R.style.TextAppearance_Hisab_SectionTitle)
-                setPadding(dp(4), dp(16), dp(4), dp(8))
+                setPadding(dp(2), dp(14), dp(2), dp(8))
             })
             val card = MaterialCardView(requireContext()).apply {
                 radius = dp(16).toFloat()
@@ -8051,7 +8866,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     gravity = android.view.Gravity.CENTER_VERTICAL
                     setPadding(dp(8), 0, 0, 0)
                 }
-                row.addView(value)
+                if (option.behavior in booleanBehaviors) {
+                    value.visibility = View.GONE
+                    addSwitch(row, option.behavior, option.title)
+                } else {
+                    row.addView(value)
+                }
                 val key = when (option.behavior) {
                     TransactionSettingsCatalog.Behavior.PRICE_MODE -> "price_mode"
                     TransactionSettingsCatalog.Behavior.ROUND_OFF -> "round_off"
@@ -8301,11 +9121,19 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         }
 
         dialog.setContentView(root)
-        dialog.window?.apply {
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setWindowAnimations(R.style.TransactionWindowAnimation)
-        }
+        dialog.window?.setWindowAnimations(R.style.TransactionWindowAnimation)
         dialog.show()
+        dialog.window?.let { window ->
+            androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+                val bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+            androidx.core.view.ViewCompat.requestApplyInsets(root)
+        }
         viewLifecycleOwner.lifecycleScope.launch {
             val current = withContext(Dispatchers.IO) { runCatching { PosApi.fetchShop() }.getOrNull() }
             if (!isAdded || !dialog.isShowing) return@launch
@@ -8353,7 +9181,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         if (!PosApi.signedIn || !PosApi.isAdmin || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return
         val context = requireContext()
         status.visibility = View.VISIBLE
-        status.text = "Saving company settings…"
+        status.text = "Saving company settingsâ€¦"
         viewLifecycleOwner.lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 PosApi.updateTransactionCalculationSettings(
@@ -8932,7 +9760,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     MaterialAlertDialogBuilder(context)
                         .setTitle(R.string.offline_sync_assign_user)
                         .setItems(eligible.map { user ->
-                            "${displayName(user.displayName.ifBlank { user.username })} · ${displayName(user.role)}"
+                            "${displayName(user.displayName.ifBlank { user.username })} Â· ${displayName(user.role)}"
                         }.toTypedArray()) { _, index ->
                             val user = eligible[index]
                             updateOfflineDevice(device, user.id, user.role, device.status, false, ::scopeIsCurrent, load)
@@ -8975,7 +9803,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             val owner = user?.displayName?.takeIf(String::isNotBlank) ?: user?.username ?: "#${device.userId}"
                             val status = if (device.status == "active") getString(R.string.offline_sync_active) else displayName(device.status)
                             val writer = if (device.primaryWriter) getString(R.string.offline_sync_primary_writer) else getString(R.string.offline_sync_secondary_device)
-                            val subtitle = "$owner · ${displayName(device.role)} · $status · $writer"
+                            val subtitle = "$owner Â· ${displayName(device.role)} Â· $status Â· $writer"
                             Sections.row(content, R.drawable.ic_cloud, displayName(device.displayName.ifBlank { device.deviceId.take(12) }), subtitle) {
                                 showDeviceActions(device, users)
                             }

@@ -85,4 +85,27 @@ class LocalFifoConsumePolicyTest {
         assertEquals(listOf(2L), plan.allocations.map { it.lotId })
         assertEquals(2, plan.remainingLots.size)
     }
+
+    @Test fun pendingCostBlocksOnlyWhenConsumedUnlessThatLotHasOwnerOverride() {
+        val pending = lot(2, 1_000, 0, "2026-02").copy(costPending = true)
+        assertThrows(IllegalStateException::class.java) {
+            LocalFifoConsumePolicy.plan(
+                "company-a", "item-1", "good", 1_001,
+                listOf(lot(1, 1_000, 100, "2026-01"), pending),
+            )
+        }
+
+        val pricedLotOnly = LocalFifoConsumePolicy.plan(
+            "company-a", "item-1", "good", 1_000,
+            listOf(lot(1, 1_000, 100, "2026-01"), pending),
+        )
+        assertEquals(listOf(1L), pricedLotOnly.allocations.map { it.lotId })
+
+        val approvedOverride = LocalFifoConsumePolicy.plan(
+            "company-a", "item-1", "good", 1_001,
+            lots = listOf(lot(1, 1_000, 100, "2026-01"), pending),
+            allowedPendingSaleLotIds = setOf(2L),
+        )
+        assertEquals(listOf(1L, 2L), approvedOverride.allocations.map { it.lotId })
+    }
 }

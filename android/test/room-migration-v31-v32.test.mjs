@@ -8,10 +8,10 @@ const source = readFileSync(fileURLToPath(new URL('../app/src/main/java/com/exam
 
 test('Room 31 to 32 stores company-scoped purchase order source snapshots and lines', () => {
   const start = source.indexOf('val MIGRATION_31_32');
-  const end = source.indexOf('@Database', start);
+  const end = source.indexOf('val MIGRATION_32_33', start);
   assert.ok(start >= 0 && end > start, 'Room 31→32 migration must be registered before the database declaration');
-  assert.match(source, /LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class[\s\S]*version = 32/);
-  assert.match(source, /MIGRATION_30_31, MIGRATION_31_32/);
+  assert.match(source, /LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class[\s\S]*version = 38/);
+  assert.match(source, /MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.ok(statements.length >= 3, 'migration should create the source header, lines, and lookup index');

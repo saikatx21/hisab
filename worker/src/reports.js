@@ -1716,6 +1716,16 @@ export async function reportBankRegister(db, options = {}) {
          FROM bank_transactions
         WHERE bank_account_id = ? AND txn_date >= ? AND txn_date < ?${company}`
     ).bind(...movementBinds).first();
+    const adjustmentBinds = options.companyId == null
+      ? [account.id, period.from_utc, period.to_exclusive_utc]
+      : [account.id, period.from_utc, period.to_exclusive_utc, options.companyId];
+    const adjustments = await db.prepare(
+      `SELECT
+          COALESCE(SUM(CASE WHEN kind IN ('interest_received', 'unidentified_receipt') THEN amount_paise ELSE -amount_paise END), 0) AS net_paise,
+          COUNT(*) AS txn_count
+         FROM bank_reconciliation_adjustments
+        WHERE bank_account_id = ? AND txn_date >= ? AND txn_date < ?${company}`
+    ).bind(...adjustmentBinds).first();
     const saleMovementBinds = options.companyId == null
       ? [account.id, period.from_utc, period.to_exclusive_utc]
       : [account.id, period.from_utc, period.to_exclusive_utc, options.companyId];
@@ -1737,8 +1747,8 @@ export async function reportBankRegister(db, options = {}) {
     rows.push({
       bank_account_id: account.id, account_name: account.account_name,
       bank_name: account.bank_name, is_active: account.is_active === 1,
-      net_movement_paise: money((movement?.net_paise ?? 0) + (saleMovement?.net_paise ?? 0) + (chequeMovement?.net_paise ?? 0)),
-      transaction_count: (movement?.txn_count ?? 0) + (saleMovement?.txn_count ?? 0) + (chequeMovement?.txn_count ?? 0),
+      net_movement_paise: money((movement?.net_paise ?? 0) + (adjustments?.net_paise ?? 0) + (saleMovement?.net_paise ?? 0) + (chequeMovement?.net_paise ?? 0)),
+      transaction_count: (movement?.txn_count ?? 0) + (adjustments?.txn_count ?? 0) + (saleMovement?.txn_count ?? 0) + (chequeMovement?.txn_count ?? 0),
     });
   }
   return { ...reportMeta(period), accounts: rows,

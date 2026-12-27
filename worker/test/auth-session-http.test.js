@@ -42,11 +42,13 @@ const migrations = [
   '0024_companies.sql',
   '0025_core_catalog_company_scope.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
-  '0039_new_ledger_accounts.sql', '0040_locations.sql', '0049_import_template_fields.sql',
+  '0039_new_ledger_accounts.sql', '0040_locations.sql', '0041_bank_accounts.sql', '0049_import_template_fields.sql',
   '0037_remove_global_username_unique.sql',
   '0053_company_purge_immutable_guard.sql',
   '0069_auth_session_refresh_tokens.sql',
   '0086_offline_sync_devices.sql',
+  '0109_company_unit_library.sql',
+  '0110_bank_reconciliation_adjustments.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t, { companyId = 'default' } = {}) {

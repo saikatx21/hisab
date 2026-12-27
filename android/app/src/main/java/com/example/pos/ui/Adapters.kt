@@ -183,7 +183,8 @@ class CartAdapter(
         val name = masterRecordName(l.product.name)
 
         b.name.text = name
-        b.qty.text = if (l.freeQty > 0) "${l.qty} + ${l.freeQty} free" else l.qty.toString()
+        val primaryUnit = l.product.primaryUnitLabel.ifBlank { l.product.unit }
+        b.qty.text = if (l.freeQty > 0) "${l.qty} $primaryUnit + ${l.freeQty} free" else "${l.qty} $primaryUnit"
         b.amount.text = formatMoney(l.product.pricePaise * l.qty)
         b.count.text = l.displayCount?.let { "$it ${l.countLabel.orEmpty()}" } ?: "Count"
         b.discount.visibility = if (discountEnabled) View.VISIBLE else View.GONE

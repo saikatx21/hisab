@@ -1,0 +1,144 @@
+package com.example.pos.ledger
+
+import com.example.pos.data.CachedPartyEntity
+import com.example.pos.data.LocalBootstrapStateEntity
+import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalPurchaseOrderEntity
+import com.example.pos.data.LocalPurchaseOrderLineEntity
+import com.example.pos.data.LocalShopSnapshotEntity
+import com.example.pos.data.LocalVoucherCounterEntity
+import com.example.pos.data.PosDb
+import com.example.pos.data.ProductEntity
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+
+@RunWith(RobolectricTestRunner::class)
+class LocalGrnPostingRepositoryTest {
+    @Test fun approvedPoReceiptPostsStockFifoBalancedAccrualAndSequentialNumberAtomically() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-grn-approved-po.db")
+        val scope = "company-grn-po"
+        val draft = LocalGrnPostingDraft(
+            scope = scope,
+            clientRef = "grn-po-1",
+            supplierId = 4,
+            businessDate = "2026-12-18",
+            createdAtMillis = 2_000L,
+            actorUserId = 9,
+            lines = listOf(LocalGrnLineDraft("po-1", 1, 2_500L)),
+        )
+        try {
+            seed(db, scope, quantityMilli = 5_000L, unitPricePaise = 8_100L)
+            val dao = db.dao()
+            val repository = LocalGrnPostingRepository(db)
+
+            assertEquals(LocalGrnPostResult.POSTED, repository.post(draft))
+            assertEquals(LocalGrnPostResult.ALREADY_POSTED, repository.post(draft))
+            assertThrows(LocalGrnIdentityConflict::class.java) {
+                runBlocking { repository.post(draft.copy(lines = listOf(LocalGrnLineDraft("po-1", 1, 2_000L)))) }
+            }
+
+            val grn = requireNotNull(dao.localGrn(scope, draft.clientRef))
+            assertEquals("GRN/26-27/0001", grn.documentNumber)
+            assertEquals(20_250L, grn.totalCostPaise)
+            assertEquals("pending", dao.localGrnSyncOutbox(scope, draft.clientRef)?.state)
+            assertEquals(1, dao.unverifiedLocalGrnSyncCount(scope))
+            assertEquals(2_500L, dao.product("tea")?.stockMilli)
+            val lot = dao.allLocalFifoLots(scope).single()
+            assertEquals(2_500L, lot.qtyRemainingMilli)
+            assertEquals(20_250L, lot.costRemainingPaise)
+            assertEquals(false, lot.costPending)
+            val grnLine = dao.localGrnLines(scope, draft.clientRef).single()
+            assertEquals("approved_po", grnLine.costSource)
+            assertEquals("po-1", grnLine.purchaseOrderId)
+            assertEquals(1, grnLine.purchaseOrderLineNumber)
+            val voucher = requireNotNull(dao.localLedgerVoucher(scope, draft.clientRef))
+            assertEquals("grn_accrual", voucher.type)
+            assertEquals(20_250L, voucher.totalPaise)
+            assertEquals(
+                listOf(
+                    LocalJournalLine("1200", 20_250L, 0L),
+                    LocalJournalLine("2000", 0L, 20_250L),
+                ),
+                dao.localLedgerLines(scope, draft.clientRef).map {
+                    LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise)
+                },
+            )
+            assertEquals(2L, dao.localVoucherCounter(scope, "26-27", "GRN")?.nextNumber)
+            assertEquals(false, dao.replaceFifoLotSnapshotWhenPostingHasNotStarted(scope, emptyList()))
+            assertEquals(false, dao.replaceCatalogWhenLocalSalesAreClear(scope, emptyList()))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun refusesOverReceiptBeforeChangingStockNumberOrLedger() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-grn-over-receipt.db")
+        val scope = "company-grn-over"
+        try {
+            seed(db, scope, quantityMilli = 2_000L, unitPricePaise = 8_100L)
+            val repository = LocalGrnPostingRepository(db)
+            val first = LocalGrnPostingDraft(
+                scope, "grn-first", 4, "2026-12-18", 2_000L, 9,
+                listOf(LocalGrnLineDraft("po-1", 1, 1_500L)),
+            )
+            assertEquals(LocalGrnPostResult.POSTED, repository.post(first))
+
+            val over = first.copy(clientRef = "grn-over", lines = listOf(LocalGrnLineDraft("po-1", 1, 1_000L)))
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.post(over) } }
+            val dao = db.dao()
+            assertEquals(null, dao.localGrn(scope, over.clientRef))
+            assertEquals(null, dao.localLedgerVoucher(scope, over.clientRef))
+            assertEquals(1_500L, dao.product("tea")?.stockMilli)
+            assertEquals(1_500L, dao.allLocalFifoLots(scope).sumOf { it.qtyRemainingMilli })
+            assertEquals(2L, dao.localVoucherCounter(scope, "26-27", "GRN")?.nextNumber)
+        } finally {
+            db.close()
+        }
+    }
+
+    private suspend fun seed(db: PosDb, scope: String, quantityMilli: Long, unitPricePaise: Long) {
+        val dao = db.dao()
+        dao.upsertLocalBootstrapState(LocalBootstrapStateEntity(scope, true, 1_000L))
+        dao.replaceCatalogWhenLocalSalesAreClear(scope, listOf(ProductEntity("tea", "Tea", 12_000, 0L, "good", unit = "KG")))
+        dao.upsertLocalShopSnapshot(
+            LocalShopSnapshotEntity(
+                scope = scope,
+                companyId = scope,
+                settingsJson = "{\"financial_year_start\":\"04-01\",\"offline_invoice_series\":\"INV\"}",
+                capturedAtMillis = 1_000L,
+            ),
+        )
+        dao.upsertCompanyParties(
+            listOf(CachedPartyEntity(scope, 4, "SUP-4", "Supplier", "supplier", null, null, null, null)),
+        )
+        dao.insertLocalLedgerAccounts(
+            listOf(
+                LocalLedgerAccountEntity(scope, "1200", "Inventory", "asset"),
+                LocalLedgerAccountEntity(scope, "2000", "Sundry Creditors", "liability"),
+            ),
+        )
+        dao.insertLocalPurchaseOrder(
+            LocalPurchaseOrderEntity(
+                scope = scope,
+                orderId = "po-1",
+                clientRef = "po-ref-1",
+                supplierId = 4,
+                orderDate = "2026-12-01",
+                documentKind = "order",
+                documentNumber = "PO/26-27/0001",
+                status = "open",
+                sourceJson = "{}",
+                fetchedAtMillis = 1_000L,
+            ),
+        )
+        dao.insertLocalPurchaseOrderLines(
+            listOf(LocalPurchaseOrderLineEntity(scope, "po-1", 1, "tea", "Tea", "KG", quantityMilli, unitPricePaise)),
+        )
+        dao.insertLocalVoucherCounter(LocalVoucherCounterEntity(scope, "26-27", "INV", 1L))
+    }
+}

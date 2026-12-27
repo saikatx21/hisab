@@ -84,6 +84,7 @@ test('permissionsForRole maps owner/admin to admin.all and limits others', () =>
   assert.deepEqual(permissionsForRole('admin'), ['admin.all']);
   assert.deepEqual(permissionsForRole('sales'), [
     'inventory.read', 'sales.create', 'sales.print', 'customers.read', 'company.contact.read',
+    'party.geofence.read', 'party.geofence.write',
   ]);
   assert.ok(!permissionsForRole('accountant').includes('admin.all'));
   assert.ok(!permissionsForRole('sales').includes('settings.write'));
