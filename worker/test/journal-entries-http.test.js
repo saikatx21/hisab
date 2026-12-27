@@ -174,7 +174,8 @@ test('manual journal register and accounts stay company-scoped', async t => {
   assert.deepEqual(await (await otherTenant('/journal-entries')).json(), []);
   const accounts = await (await f.call('/journal-accounts')).json();
   assert.ok(accounts.some(account => account.code === '5200'));
-  assert.ok(!accounts.some(account => account.code === '1010' || account.code === '1100'));
+  assert.ok(accounts.some(account => account.code === '1010'));
+  assert.ok(accounts.some(account => account.code === '1100'));
 });
 
 test('offline journal counter is company-scoped and advances with posted journals', async t => {

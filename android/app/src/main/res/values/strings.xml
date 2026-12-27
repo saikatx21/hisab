@@ -1213,6 +1213,9 @@
     <string name="signup_state_hint">GST State Code, E.G. 19 (Optional)</string>
     <string name="signup_address_hint">Business Address (Optional)</string>
     <string name="signup_failed">Could Not Complete Signup. Check The Details And Try Again.</string>
+    <string name="auth_create_eyebrow">Start with your business</string>
+    <string name="auth_create_lead">Create the account that will keep your company books together.</string>
+    <string name="auth_create_verify_eyebrow">Email verification</string>
 
     <string name="two_factor_title">Two-Factor Authentication</string>
     <string name="two_factor_subtitle">Require An Authenticator Code Or Emailed Code When Signing In.</string>

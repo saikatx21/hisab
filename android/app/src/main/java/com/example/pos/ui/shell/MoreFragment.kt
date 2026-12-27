@@ -916,8 +916,21 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val codeField = TextInputEditText(context).apply {
             hint = getString(R.string.second_factor_totp_hint)
             inputType = InputType.TYPE_CLASS_NUMBER
-            filters = arrayOf(InputFilter.LengthFilter(6))
+            filters = arrayOf(InputFilter { source, start, end, dest, dstart, dend ->
+                if (start == end) return@InputFilter null
+                val digits = buildString {
+                    for (index in start until end) {
+                        val character = source[index]
+                        if (character in '0'..'9') append(character)
+                    }
+                }
+                val retained = dest.length - (dend - dstart)
+                digits.take((6 - retained).coerceAtLeast(0))
+            })
             isSingleLine = true
+            isCursorVisible = false
+            gravity = android.view.Gravity.CENTER
+            setAutofillHints(View.AUTOFILL_HINT_SMS_OTP)
             minHeight = context.dp(52)
             contentDescription = getString(R.string.second_factor_hint)
         }
@@ -1360,110 +1373,168 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         (value * resources.displayMetrics.density).toInt()
 
     private fun showSignupChoice() {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.signup_choice_title)
-            .setItems(
-                arrayOf(
-                    getString(R.string.signup_choice_email),
-                    getString(R.string.signup_choice_direct),
-                ),
-            ) { _, which ->
-                if (which == 0) showEmailSignup() else showCreateCompany()
-            }
-            .setNegativeButton(R.string.close, null)
-            .show()
+        val context = requireContext()
+        val (page, content) = authStepPage(
+            getString(R.string.auth_create_eyebrow),
+            getString(R.string.signup_choice_title),
+            getString(R.string.auth_create_lead),
+        )
+        val dialog = android.app.Dialog(context).apply { setContentView(page) }
+        content.addView(authPrimaryButton(context, R.string.signup_choice_email).apply {
+            setOnClickListener { dialog.dismiss(); showEmailSignup() }
+        }, authButtonParams())
+        content.addView(authSecondaryButton(context, R.string.signup_choice_direct).apply {
+            setOnClickListener { dialog.dismiss(); showCreateCompany() }
+        }, authButtonParams(top = 8))
+        content.addView(authSecondaryButton(context, R.string.auth_back_to_sign_in).apply {
+            setOnClickListener { dialog.dismiss(); showLogin() }
+        }, authButtonParams(top = 8))
+        showAuthScreen(dialog)
+    }
+
+    private fun authStepPage(
+        eyebrow: CharSequence,
+        title: CharSequence,
+        lead: CharSequence,
+    ): Pair<androidx.core.widget.NestedScrollView, LinearLayout> {
+        val context = requireContext()
+        val page = authPage(context, eyebrow.toString(), title.toString(), lead.toString())
+            as androidx.core.widget.NestedScrollView
+        val content = page.getChildAt(0) as LinearLayout
+        return page to content
+    }
+
+    private fun authSpacingParams(top: Int) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+    ).apply { topMargin = dp(top) }
+
+    private fun authButtonParams(top: Int = 0) = LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT, dp(54),
+    ).apply { topMargin = dp(top) }
+
+    private fun authPrimaryButton(context: android.content.Context, label: Int) =
+        com.google.android.material.button.MaterialButton(context).apply {
+            setText(label)
+            isAllCaps = false
+            textSize = 16f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            cornerRadius = dp(14)
+        }
+
+    private fun authSecondaryButton(context: android.content.Context, label: Int) = authLink(context, label)
+
+    private fun authStatusView(context: android.content.Context) = TextView(context).apply {
+        setTextAppearance(R.style.TextAppearance_Hisab_Label)
+        setTextColor(com.google.android.material.color.MaterialColors.getColor(
+            context, com.google.android.material.R.attr.colorError, "colorError",
+        ))
+        visibility = View.GONE
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
 
     /** Step 1 of the Vyapar-style onboarding: prove the email first. */
     private fun showEmailSignup() {
         val context = requireContext()
-        val input = TextInputLayout(context).apply { hint = getString(R.string.signup_email_hint) }
+        val input = TextInputLayout(context).apply {
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            hint = getString(R.string.signup_email_hint)
+        }
         val email = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setSingleLine(true)
         }
         input.addView(email)
-        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(TextView(context).apply { setText(R.string.signup_email_prompt) })
-            addView(input)
-            addView(status)
-        }
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.signup_choice_title)
-            .setView(body)
-            .setPositiveButton(R.string.login_action, null)
-            .setNegativeButton(R.string.close, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val address = email.text?.toString()?.trim().orEmpty()
-                if (!address.contains('@') || address.length < 5) {
+        val status = authStatusView(context)
+        val (page, content) = authStepPage(
+            getString(R.string.auth_create_eyebrow),
+            getString(R.string.signup_choice_title),
+            getString(R.string.signup_email_prompt),
+        )
+        content.addView(input, authSpacingParams(24))
+        content.addView(status, authSpacingParams(8))
+        val submit = authPrimaryButton(context, R.string.login_action)
+        content.addView(submit, authButtonParams(18))
+        val dialog = android.app.Dialog(context).apply { setContentView(page) }
+        content.addView(authSecondaryButton(context, R.string.close).apply {
+            setOnClickListener { dialog.dismiss() }
+        }, authButtonParams(8))
+        submit.setOnClickListener signupSubmit@{
+            val address = email.text?.toString()?.trim().orEmpty()
+            if (!address.contains('@') || address.length < 5) {
+                status.visibility = View.VISIBLE
+                status.setText(R.string.signup_failed)
+                return@signupSubmit
+            }
+            status.visibility = View.VISIBLE
+            status.setText(R.string.login_in_progress)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val challenge = withContext(Dispatchers.IO) { PosApi.signupStart(address) }
+                if (challenge == null) {
                     status.setText(R.string.signup_failed)
-                    return@setOnClickListener
-                }
-                status.setText(R.string.login_in_progress)
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val challenge = withContext(Dispatchers.IO) { PosApi.signupStart(address) }
-                    if (challenge == null) {
-                        status.setText(R.string.signup_failed)
-                    } else {
-                        dialog.dismiss()
-                        showSignupVerify(address, challenge)
-                    }
+                } else {
+                    dialog.dismiss()
+                    showSignupVerify(address, challenge)
                 }
             }
         }
-        dialog.show()
+        showAuthScreen(dialog)
     }
 
     /** Step 2: the emailed 6-digit code. */
     private fun showSignupVerify(emailAddress: String, challengeId: String) {
         val context = requireContext()
-        val input = TextInputLayout(context).apply { hint = getString(R.string.second_factor_email_hint) }
+        val input = TextInputLayout(context).apply {
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            hint = getString(R.string.second_factor_email_hint)
+        }
         val codeField = TextInputEditText(context).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            filters = arrayOf(InputFilter.LengthFilter(6))
+            filters = arrayOf(InputFilter { source, start, end, dest, dstart, dend ->
+                if (start == end) return@InputFilter null
+                val digits = buildString {
+                    for (index in start until end) if (source[index] in '0'..'9') append(source[index])
+                }
+                digits.take((6 - (dest.length - (dend - dstart))).coerceAtLeast(0))
+            })
+            setSingleLine(true)
+            setAutofillHints(View.AUTOFILL_HINT_SMS_OTP)
         }
         input.addView(codeField)
-        val status = TextView(context).apply {
-            setPadding(0, 16, 0, 0)
+        val status = authStatusView(context).apply {
+            visibility = View.VISIBLE
             setText(R.string.signup_email_sent)
         }
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(TextView(context).apply { text = getString(R.string.signup_otp_prompt, emailAddress) })
-            addView(input)
-            addView(status)
-        }
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.signup_choice_title)
-            .setView(body)
-            .setPositiveButton(R.string.login_action, null)
-            .setNegativeButton(R.string.close, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val code = SessionAuthPolicy.verificationCode(codeField.text?.toString().orEmpty())
-                if (code == null) {
-                    status.setText(R.string.second_factor_email_invalid)
-                    return@setOnClickListener
-                }
-                status.setText(R.string.login_in_progress)
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val token = withContext(Dispatchers.IO) { PosApi.signupVerify(challengeId, code) }
-                    if (token == null) {
-                        status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.second_factor_email_invalid))
-                    } else {
-                        dialog.dismiss()
-                        showSignupIdentity(token)
-                    }
+        val (page, pageContent) = authStepPage(
+            getString(R.string.auth_create_verify_eyebrow),
+            getString(R.string.auth_verify_title),
+            getString(R.string.signup_otp_prompt, emailAddress),
+        )
+        pageContent.addView(input, authSpacingParams(24))
+        pageContent.addView(status, authSpacingParams(8))
+        val submit = authPrimaryButton(context, R.string.login_action)
+        pageContent.addView(submit, authButtonParams(18))
+        val dialog = android.app.Dialog(context).apply { setContentView(page) }
+        pageContent.addView(authSecondaryButton(context, R.string.close).apply {
+            setOnClickListener { dialog.dismiss() }
+        }, authButtonParams(8))
+        submit.setOnClickListener signupVerify@{
+            val code = SessionAuthPolicy.verificationCode(codeField.text?.toString().orEmpty())
+            if (code == null) {
+                status.setText(R.string.second_factor_email_invalid)
+                return@signupVerify
+            }
+            status.setText(R.string.login_in_progress)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val token = withContext(Dispatchers.IO) { PosApi.signupVerify(challengeId, code) }
+                if (token == null) {
+                    status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.second_factor_email_invalid))
+                } else {
+                    dialog.dismiss()
+                    showSignupIdentity(token)
                 }
             }
         }
-        dialog.show()
+        showAuthScreen(dialog)
     }
 
     /** Step 3: global username/password and the first company profile. */
@@ -1473,8 +1544,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             hint: String,
             kind: Int = InputType.TYPE_CLASS_TEXT,
         ): Pair<TextInputLayout, TextInputEditText> {
-            val layout = TextInputLayout(context).apply { this.hint = hint }
-            val edit = TextInputEditText(context).apply { inputType = kind }
+            val layout = TextInputLayout(context).apply {
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                this.hint = hint
+            }
+            val edit = TextInputEditText(context).apply {
+                inputType = kind
+                setSingleLine(true)
+            }
             layout.addView(edit)
             return layout to edit
         }
@@ -1483,7 +1560,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val passwordField = field(
             getString(R.string.login_password_hint),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
-        )
+        ).also { it.first.endIconMode = TextInputLayout.END_ICON_PASSWORD_TOGGLE }
         val password = passwordField.second
         val companyCodeField = field(getString(R.string.login_company_code_hint))
         val companyCode = companyCodeField.second
@@ -1499,109 +1576,107 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val stateCode = stateCodeField.second
         val addressField = field(getString(R.string.signup_address_hint))
         val address = addressField.second
-        val status = TextView(context).apply { setPadding(0, 16, 0, 0) }
-        val body = LinearLayout(context).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 24, 48, 0)
-            addView(TextView(context).apply { setText(R.string.signup_identity_prompt) })
-            listOf(
-                usernameField,
-                passwordField,
-                companyCodeField,
-                legalNameField,
-                gstinField,
-                stateCodeField,
-                addressField,
-            ).forEach { (layout, _) ->
-                addView(layout)
+        val status = authStatusView(context)
+        val (page, pageContent) = authStepPage(
+            getString(R.string.auth_create_eyebrow),
+            getString(R.string.signup_choice_title),
+            getString(R.string.signup_identity_prompt),
+        )
+        listOf(usernameField, passwordField, companyCodeField, legalNameField, gstinField, stateCodeField, addressField)
+            .forEach { (layout, _) -> pageContent.addView(layout, authSpacingParams(12)) }
+        pageContent.addView(status, authSpacingParams(8))
+        val submit = authPrimaryButton(context, R.string.login_action)
+        pageContent.addView(submit, authButtonParams(18))
+        val dialog = android.app.Dialog(context).apply { setContentView(page) }
+        pageContent.addView(authSecondaryButton(context, R.string.close).apply {
+            setOnClickListener { dialog.dismiss() }
+        }, authButtonParams(8))
+        submit.setOnClickListener signupComplete@{
+            val code = companyCode.text?.toString()?.trim().orEmpty()
+            val name = displayName(legalName.text?.toString().orEmpty()).trim()
+            val user = username.text?.toString()?.trim().orEmpty()
+            val pass = password.text?.toString().orEmpty()
+            val gstinValue = gstin.text?.toString().orEmpty()
+            val stateCodeValue = stateCode.text?.toString().orEmpty()
+            val addressValue = address.text?.toString().orEmpty()
+            val problem = SessionAuthPolicy.validateCompanyCode(code)
+                ?: SessionAuthPolicy.validateCompanyName(name)
+                ?: SessionAuthPolicy.validate(user, pass)
+            if (problem != null) {
+                status.visibility = View.VISIBLE
+                status.text = problem
+                return@signupComplete
             }
-            addView(status)
-        }
-        val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle(R.string.signup_choice_title)
-            .setView(body)
-            .setPositiveButton(R.string.login_action, null)
-            .setNegativeButton(R.string.close, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val code = companyCode.text?.toString()?.trim().orEmpty()
-                val name = displayName(legalName.text?.toString().orEmpty()).trim()
-                val user = username.text?.toString()?.trim().orEmpty()
-                val pass = password.text?.toString().orEmpty()
-                val gstinValue = gstin.text?.toString().orEmpty()
-                val stateCodeValue = stateCode.text?.toString().orEmpty()
-                val addressValue = address.text?.toString().orEmpty()
-                val problem = SessionAuthPolicy.validateCompanyCode(code)
-                    ?: SessionAuthPolicy.validateCompanyName(name)
-                    ?: SessionAuthPolicy.validate(user, pass)
-                if (problem != null) {
-                    status.text = problem
-                    return@setOnClickListener
+            status.visibility = View.VISIBLE
+            status.setText(R.string.login_in_progress)
+            viewLifecycleOwner.lifecycleScope.launch {
+                val session = withContext(Dispatchers.IO) {
+                    PosApi.signupComplete(
+                        signupToken, user, pass, code, name,
+                        gstin = gstinValue,
+                        stateCode = stateCodeValue,
+                        address = addressValue,
+                    )
                 }
-                status.setText(R.string.login_in_progress)
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val session = withContext(Dispatchers.IO) {
-                        PosApi.signupComplete(
-                            signupToken, user, pass, code, name,
-                            gstin = gstinValue,
-                            stateCode = stateCodeValue,
-                            address = addressValue,
-                        )
-                    }
-                    if (session == null) {
-                        status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.signup_failed))
-                    } else {
-                        Sections.success(b.root, getString(R.string.login_success, session.username))
-                        dialog.dismiss()
-                        onCompanyChanged(session.companyId)
-                    }
+                if (session == null) {
+                    status.setText(PosApi.lastLoginError?.let(::serverErrorDisplayName) ?: getString(R.string.signup_failed))
+                } else {
+                    Sections.success(b.root, getString(R.string.login_success, session.username))
+                    dialog.dismiss()
+                    onCompanyChanged(session.companyId)
                 }
             }
         }
-        dialog.show()
+        showAuthScreen(dialog)
     }
 
     private fun showCreateCompany() {
         val content = DialogCompanyCreateBinding.inflate(layoutInflater)
         content.companyLegalName.titleCaseOnBlur()
-        val dialog = MaterialAlertDialogBuilder(requireContext())
-            .setTitle(R.string.company_create_title)
-            .setView(content.root)
-            .setPositiveButton(R.string.company_create_action, null)
-            .setNegativeButton(R.string.close, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val code = content.companyCode.text?.toString()?.trim().orEmpty()
-                val legalName = displayName(content.companyLegalName.text?.toString().orEmpty()).trim()
-                val username = content.companyUsername.text?.toString()?.trim().orEmpty()
-                val password = content.companyPassword.text?.toString().orEmpty()
-                val problem = SessionAuthPolicy.validateCompanyCode(code)
-                    ?: SessionAuthPolicy.validateCompanyName(legalName)
-                    ?: SessionAuthPolicy.validate(username, password)
-                if (problem != null) {
-                    content.companyStatus.visibility = View.VISIBLE
-                    content.companyStatus.text = problem
-                    return@setOnClickListener
-                }
+        val context = requireContext()
+        val (page, pageContent) = authStepPage(
+            getString(R.string.auth_create_eyebrow),
+            getString(R.string.company_create_title),
+            getString(R.string.auth_create_lead),
+        )
+        pageContent.addView(content.root, authSpacingParams(20))
+        val submit = authPrimaryButton(context, R.string.company_create_action)
+        pageContent.addView(submit, authButtonParams(18))
+        val dialog = android.app.Dialog(context).apply { setContentView(page) }
+        pageContent.addView(authSecondaryButton(context, R.string.close).apply {
+            setOnClickListener { dialog.dismiss() }
+        }, authButtonParams(8))
+        submit.setOnClickListener createCompany@{
+            val code = content.companyCode.text?.toString()?.trim().orEmpty()
+            val legalName = displayName(content.companyLegalName.text?.toString().orEmpty()).trim()
+            val username = content.companyUsername.text?.toString()?.trim().orEmpty()
+            val password = content.companyPassword.text?.toString().orEmpty()
+            val problem = SessionAuthPolicy.validateCompanyCode(code)
+                ?: SessionAuthPolicy.validateCompanyName(legalName)
+                ?: SessionAuthPolicy.validate(username, password)
+            if (problem != null) {
                 content.companyStatus.visibility = View.VISIBLE
-                content.companyStatus.setText(R.string.company_create_in_progress)
-                viewLifecycleOwner.lifecycleScope.launch {
-                    val session = withContext(Dispatchers.IO) {
-                        PosApi.createCompany(code, legalName, username, password)
-                    }
-                    if (session != null) {
-                        Sections.success(b.root, getString(R.string.login_success, session.username))
-                        dialog.dismiss()
-                        onCompanyChanged(session.companyId)
-                    } else {
-                        content.companyStatus.setText(R.string.login_register_failed)
-                    }
+                content.companyStatus.text = problem
+                return@createCompany
+            }
+            content.companyStatus.visibility = View.VISIBLE
+            content.companyStatus.setText(R.string.company_create_in_progress)
+            submit.isEnabled = false
+            viewLifecycleOwner.lifecycleScope.launch {
+                val session = withContext(Dispatchers.IO) {
+                    PosApi.createCompany(code, legalName, username, password)
+                }
+                if (session != null) {
+                    Sections.success(b.root, getString(R.string.login_success, session.username))
+                    dialog.dismiss()
+                    onCompanyChanged(session.companyId)
+                } else {
+                    content.companyStatus.setText(R.string.login_register_failed)
+                    submit.isEnabled = true
                 }
             }
         }
-        dialog.show()
+        showAuthScreen(dialog)
     }
 
     private fun confirmSignOut() {
@@ -4105,15 +4180,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val db = PosDb.get(appContext)
                 val cached = db.dao().localLedgerAccounts(companyId.orEmpty())
                 val cachedLoaded = cached
-                    .filterNot { LocalManualJournalPolicy.isControlAccount(it.accountCode) }
                     .map { PosApi.JournalAccount(it.accountCode, it.name, it.type) }
-                val loaded = if (cachedLoaded.isNotEmpty()) {
-                    cachedLoaded
-                } else {
-                    PosApi.fetchJournalAccounts()
-                        ?.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
-                        ?: emptyList()
-                }
+                val fetched = if (PosApi.configured) PosApi.fetchJournalAccounts() else null
+                val loaded = fetched ?: cachedLoaded
                 if (loaded.isNotEmpty() && !companyId.isNullOrBlank()) {
                     db.dao().mergeLocalLedgerAccounts(
                         companyId,
@@ -4158,6 +4227,15 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .show()
                 return@launch
             }
+            val postableAccounts = accounts.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }.toMutableList()
+            if (postableAccounts.isEmpty()) {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.journal_entry_title)
+                    .setMessage(R.string.journal_entry_accounts_unavailable)
+                    .setPositiveButton(R.string.close, null)
+                    .show()
+                return@launch
+            }
 
             val form = financeForm()
             val chartAccounts = accounts.toMutableList()
@@ -4184,19 +4262,22 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setOnClickListener {
                     showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
                         if (chartAccounts.none { it.code == created.code }) chartAccounts += created
-                        val labels = chartAccounts.map { "${displayName(it.name)} · ${it.code}" }
+                        if (postableAccounts.none { it.code == created.code } &&
+                            !LocalManualJournalPolicy.isControlAccount(created.code)
+                        ) postableAccounts += created
+                        val labels = postableAccounts.map { displayName(it.name) }
                         rowUis.forEach { row ->
-                            val selectedCode = chartAccounts.getOrNull(row.account.selectedItemPosition)?.code
+                            val selectedCode = postableAccounts.getOrNull(row.account.selectedItemPosition)?.code
                             row.account.adapter = android.widget.ArrayAdapter(
                                 requireContext(), android.R.layout.simple_spinner_item, labels,
                             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-                            row.account.setSelection(chartAccounts.indexOfFirst { it.code == selectedCode }.coerceAtLeast(0))
+                            row.account.setSelection(postableAccounts.indexOfFirst { it.code == selectedCode }.coerceAtLeast(0))
                         }
                     }
                 }
             })
             form.addView(rowsContainer)
-            fun accountLabels() = chartAccounts.map { "${displayName(it.name)} · ${it.code}" }
+            fun accountLabels() = postableAccounts.map { displayName(it.name) }
             val sides = arrayOf(getString(R.string.journal_entry_debit), getString(R.string.journal_entry_credit))
             val totals = TextView(requireContext()).apply {
                 setTextAppearance(R.style.TextAppearance_Hisab_Title)
@@ -4248,7 +4329,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         requireContext(), android.R.layout.simple_spinner_item, accountLabels(),
                     ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                     minimumHeight = dp(48)
-                    setSelection(defaultAccount.coerceIn(0, chartAccounts.lastIndex))
+                    setSelection(defaultAccount.coerceIn(0, postableAccounts.lastIndex))
                 }
                 val side = android.widget.Spinner(requireContext()).apply {
                     adapter = android.widget.ArrayAdapter(
@@ -4308,7 +4389,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val dateText = date.text?.toString()?.trim().orEmpty()
                     val narrationText = narration.text?.toString()?.trim().orEmpty()
                     val inputs = rowUis.mapNotNull { row ->
-                        val account = chartAccounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
+                        val account = postableAccounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
                         val raw = row.amount.text?.toString()?.trim().orEmpty()
                         val amountPaise = runCatching {
                             java.math.BigDecimal(raw).movePointRight(2)
@@ -4387,7 +4468,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val head = android.widget.Spinner(requireContext()).apply {
             adapter = android.widget.ArrayAdapter(
                 requireContext(), android.R.layout.simple_spinner_item,
-                heads.map { "${displayName(it.name)} · ${it.code}" },
+                heads.map { displayName(it.name) },
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             minimumHeight = dp(52)
         }

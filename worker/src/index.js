@@ -6752,7 +6752,7 @@ async function listJournalAccounts(env) {
   const { results } = await env.DB.prepare(
     'SELECT code, name, type, parent_code, company_id FROM accounts WHERE company_id IS NULL OR company_id = ? ORDER BY code'
   ).bind(companyId).all();
-  return json(results.filter(account => !MANUAL_JOURNAL_CONTROL_ACCOUNTS.has(account.code)));
+  return json(results);
 }
 
 async function createJournalAccount(request, env, auth) {
