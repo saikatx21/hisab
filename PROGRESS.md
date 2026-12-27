@@ -3,7 +3,7 @@
 ### Tally journal voucher presentation (2026-12-27)
 
 - Corrected the journal editor to keep explicit debit rows above credit rows, display side-specific amount columns and aligned totals, and accept `DD-MMM-YYYY` dates while posting ISO dates. Local journal history opens a voucher view with the saved number, date, Dr/Cr ledger lines, totals, and narration. `LocalJournalHistoryRobolectricTest` covers the editor and saved voucher view.
-- Android hosted verification and OTA publication are pending for this correction. Worker posting and schema are unchanged.
+- Android hosted verification [52093373836](https://github.com/saikatx21/hisab/actions/runs/52093373836) passed unit tests, signed APK assembly, API check, and APK validation. Tagged release [v1.1.66](https://github.com/saikatx21/hisab/releases/tag/v1.1.66) passed its separate test/build/sign checks and published to the OTA endpoint and GitHub Releases in [52094208416](https://github.com/saikatx21/hisab/actions/runs/52094208416). Worker posting and schema are unchanged.
 
 ### Tally journal groups and chart account creation (2026-12-27)
 
