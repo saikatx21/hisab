@@ -4291,11 +4291,6 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                 }
             })
-            form.addView(android.widget.Button(requireContext()).apply {
-                setText(R.string.journal_entry_history)
-                minHeight = dp(48)
-                setOnClickListener { showLocalJournalHistory(companyId, sessionId) }
-            })
             val debitRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             val creditRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             val rowUis = mutableListOf<JournalRowUi>()
@@ -4502,6 +4497,21 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             addDebitLine = { if (rowUis.size < 100) addLine() }
             addCreditLine = { if (rowUis.size < 100) addLine(side = 1) }
             val narration = financeInput(form, getString(R.string.journal_entry_narration), InputType.TYPE_CLASS_TEXT)
+            val footerActions = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, dp(12), 0, dp(12))
+            }
+            footerActions.addView(android.widget.Button(requireContext()).apply {
+                setText(R.string.journal_entry_add)
+                minHeight = dp(52)
+            }, LinearLayout.LayoutParams(0, dp(52), 1f))
+            footerActions.addView(android.widget.Button(requireContext()).apply {
+                setText(R.string.journal_entry_history)
+                minHeight = dp(52)
+                setOnClickListener { showLocalJournalHistory(companyId, sessionId) }
+            }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { leftMargin = dp(8) })
+            form.addView(footerActions)
             val error = financeError(form)
             val journalScroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
                 isFillViewport = true
@@ -4512,7 +4522,6 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 .setTitle(R.string.journal_entry_title)
                 .setView(journalScroll)
                 .setNegativeButton(R.string.close, null)
-                .setPositiveButton(R.string.order_save, null)
                 .create()
             dialog.window?.setWindowAnimations(R.style.TransactionWindowAnimation)
             dialog.setOnShowListener {
@@ -4520,7 +4529,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                     setBackgroundDrawableResource(android.R.color.transparent)
                 }
-                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val saveJournal: () -> Unit = save@{
                     val dateText = date.text?.toString()?.trim().orEmpty()
                     val entryDate = runCatching {
                         java.time.LocalDate.parse(
@@ -4552,13 +4561,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     val repeatedLedger = inputs.groupingBy { it.accountCode }.eachCount().values.any { it > 1 }
                     if (repeatedLedger) {
                         error.setText(R.string.journal_entry_duplicate_account)
-                        return@setOnClickListener
+                        return@save
                     }
                     if (entryDate == null || narrationText.isBlank() || inputs.size != rowUis.size ||
                         inputs.size < 2 || debit <= 0L || debit != credit
                     ) {
                         error.setText(R.string.journal_entry_balance_error)
-                        return@setOnClickListener
+                        return@save
                     }
                     dialog.dismiss()
                     submitJournalEntry(
@@ -4566,6 +4575,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         inputs.sortedBy { if (it.debitPaise > 0L) 0 else 1 }, companyId, sessionId,
                     )
                 }
+                footerActions.getChildAt(0).setOnClickListener { saveJournal() }
             }
             dialog.show()
         }

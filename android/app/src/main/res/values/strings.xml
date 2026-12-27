@@ -300,6 +300,7 @@
     <string name="journal_entry_narration_display">Narration: %1$s</string>
     <string name="journal_entry_existing_groups">Existing account groups</string>
     <string name="journal_entry_add_chart_account">Add chart account</string>
+    <string name="journal_entry_add">Add journal</string>
     <string name="journal_entry_debit_lines">Debit entries</string>
     <string name="journal_entry_credit_lines">Credit entries</string>
     <string name="journal_entry_debit">Debit</string>
