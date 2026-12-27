@@ -4267,11 +4267,6 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             form.addView(voucherHeader, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { bottomMargin = dp(12) })
-            form.addView(TextView(requireContext()).apply {
-                text = getString(R.string.journal_entry_control_account_note)
-                setTextAppearance(R.style.TextAppearance_Hisab_Label)
-                setPadding(dp(4), dp(4), dp(4), dp(8))
-            })
             val date = financeInput(
                 form, getString(R.string.journal_entry_date),
                 InputType.TYPE_CLASS_TEXT,
