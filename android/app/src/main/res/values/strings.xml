@@ -298,6 +298,8 @@
     <string name="journal_entry_add_credit">Add credit line</string>
     <string name="journal_entry_total">Total</string>
     <string name="journal_entry_narration_display">Narration: %1$s</string>
+    <string name="journal_entry_existing_groups">Existing account groups</string>
+    <string name="journal_entry_add_chart_account">Add chart account</string>
     <string name="journal_entry_debit">Debit</string>
     <string name="journal_entry_credit">Credit</string>
     <string name="journal_entry_amount">Amount (₹)</string>

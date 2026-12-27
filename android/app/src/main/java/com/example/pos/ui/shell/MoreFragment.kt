@@ -4228,9 +4228,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .show()
                 return@launch
             }
+            val chartAccounts = accounts.toMutableList()
             val postableAccounts = accounts.filterNot {
                 it.isGroup || LocalManualJournalPolicy.isControlAccount(it.code)
             }.toMutableList()
+            val selectableAccounts = accounts.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
+                .sortedWith(compareBy<PosApi.JournalAccount> { it.parentCode != null }.thenBy { it.code })
+                .toMutableList()
             if (postableAccounts.isEmpty()) {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.journal_entry_title)
@@ -4241,7 +4245,6 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
 
             val form = financeForm()
-            val chartAccounts = accounts.toMutableList()
             form.addView(TextView(requireContext()).apply {
                 setText(R.string.journal_entry_new_voucher)
                 setTextAppearance(R.style.TextAppearance_Hisab_Title)
@@ -4265,22 +4268,35 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val debitRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             val creditRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             val rowUis = mutableListOf<JournalRowUi>()
+            val accountPickers = mutableListOf<android.widget.Spinner>()
+            fun accountLabel(account: PosApi.JournalAccount): String {
+                val name = displayName(account.name)
+                val parentName = account.parentCode?.let { parent ->
+                    chartAccounts.firstOrNull { it.code == parent }?.let { displayName(it.name) }
+                }
+                return parentName?.let { "$it · $name" } ?: name
+            }
+            fun refreshAccountPickers() {
+                val labels = selectableAccounts.map { (if (it.isGroup) "Group · " else "Ledger · ") + accountLabel(it) }
+                accountPickers.forEach { picker ->
+                    val selectedCode = selectableAccounts.getOrNull(picker.selectedItemPosition)?.code
+                    picker.adapter = android.widget.ArrayAdapter(
+                        requireContext(), android.R.layout.simple_spinner_item, labels,
+                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                    picker.setSelection(selectableAccounts.indexOfFirst { it.code == selectedCode }.takeIf { it >= 0 }
+                        ?: selectableAccounts.indexOfFirst { !it.isGroup })
+                }
+            }
             form.addView(android.widget.Button(requireContext()).apply {
-                text = "Add account to company chart"
+                setText(R.string.journal_entry_add_chart_account)
                 setOnClickListener {
                     showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
                         if (chartAccounts.none { it.code == created.code }) chartAccounts += created
                         if (postableAccounts.none { it.code == created.code } &&
                             !LocalManualJournalPolicy.isControlAccount(created.code)
                         ) postableAccounts += created
-                        val labels = postableAccounts.map { displayName(it.name) }
-                        rowUis.forEach { row ->
-                            val selectedCode = postableAccounts.getOrNull(row.account.selectedItemPosition)?.code
-                            row.account.adapter = android.widget.ArrayAdapter(
-                                requireContext(), android.R.layout.simple_spinner_item, labels,
-                            ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-                            row.account.setSelection(postableAccounts.indexOfFirst { it.code == selectedCode }.coerceAtLeast(0))
-                        }
+                        if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
+                        refreshAccountPickers()
                     }
                 }
             })
@@ -4300,7 +4316,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             form.addView(columns)
             form.addView(debitRows)
             form.addView(creditRows)
-            fun accountLabels() = postableAccounts.map { displayName(it.name) }
+            fun accountLabels() = selectableAccounts.map { account ->
+                (if (account.isGroup) "Group · " else "Ledger · ") + accountLabel(account)
+            }
             val totals = LinearLayout(requireContext()).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setBackgroundResource(R.drawable.panel_background)
@@ -4363,7 +4381,34 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         requireContext(), android.R.layout.simple_spinner_item, accountLabels(),
                     ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                     minimumHeight = dp(48)
-                    setSelection(defaultAccount.coerceIn(0, postableAccounts.lastIndex))
+                    setSelection(selectableAccounts.indexOfFirst { it.code == postableAccounts.getOrNull(defaultAccount)?.code }
+                        .takeIf { it >= 0 } ?: selectableAccounts.indexOfFirst { !it.isGroup })
+                }
+                accountPickers += account
+                account.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+                    override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        val selected = selectableAccounts.getOrNull(position) ?: return
+                        if (!selected.isGroup) return
+                        val ledger = postableAccounts.firstOrNull { it.parentCode == selected.code }
+                        if (ledger != null) {
+                            account.setSelection(selectableAccounts.indexOfFirst { it.code == ledger.code })
+                        } else {
+                            MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(accountLabel(selected))
+                                .setMessage("This account group has no selectable ledger yet.")
+                                .setNegativeButton(R.string.close, null)
+                                .setPositiveButton(R.string.journal_entry_add_chart_account) { _, _ ->
+                                    showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
+                                        if (chartAccounts.none { it.code == created.code }) chartAccounts += created
+                                        if (postableAccounts.none { it.code == created.code } && !LocalManualJournalPolicy.isControlAccount(created.code)) postableAccounts += created
+                                        if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
+                                        refreshAccountPickers()
+                                        account.setSelection(selectableAccounts.indexOfFirst { it.code == created.code })
+                                    }
+                                }.show()
+                        }
+                    }
                 }
                 val amount = EditText(requireContext()).apply {
                     hint = getString(R.string.journal_entry_amount)
@@ -4439,7 +4484,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }.getOrNull()
                     val narrationText = narration.text?.toString()?.trim().orEmpty()
                     val inputs = rowUis.mapNotNull { row ->
-                        val account = postableAccounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
+                        val chosen = selectableAccounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
+                        val account = postableAccounts.firstOrNull { it.code == chosen.code } ?: return@mapNotNull null
                         val raw = row.amount.text?.toString()?.trim().orEmpty()
                         val amountPaise = runCatching {
                             java.math.BigDecimal(raw).movePointRight(2)
@@ -4575,7 +4621,11 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             compareBy<PosApi.JournalAccount> { it.parentCode != null }.thenBy { it.code },
         )
         if (heads.isEmpty()) {
-            Snackbar.make(b.root, "Account heads are unavailable. Refresh the chart while online.", Snackbar.LENGTH_LONG).show()
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.journal_entry_add_chart_account)
+                .setMessage("Account groups are unavailable. Refresh the company chart while online, then try again.")
+                .setPositiveButton(R.string.close, null)
+                .show()
             return
         }
         val form = financeForm()
@@ -4619,7 +4669,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     return@setOnClickListener
                 }
                 val scope = companyId?.takeIf(String::isNotBlank)
-                    ?: return@setOnClickListener
+                if (scope == null) {
+                    Snackbar.make(b.root, "Select a company before adding an account.", Snackbar.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
@@ -4648,6 +4701,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
                         val message = (write as? PosApi.WriteResult.Rejected)?.message
                             ?: "Account could not be created. Check the connection and retry."
+                        name.error = message
                         Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
                     }
                 }
