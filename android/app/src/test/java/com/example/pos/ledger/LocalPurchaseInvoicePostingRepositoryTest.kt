@@ -62,7 +62,7 @@ class LocalPurchaseInvoicePostingRepositoryTest {
                 ),
                 dao.localLedgerLines(scope, draft.clientRef).map { LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise) },
             )
-            assertEquals(1_000L, dao.localGrnInvoicedQuantity(scope, "grn-1", 1))
+            assertEquals("the verified invoice matches the full 2,000 milli-unit GRN line", 2_000L, dao.localGrnInvoicedQuantity(scope, "grn-1", 1))
         } finally {
             db.close()
         }
