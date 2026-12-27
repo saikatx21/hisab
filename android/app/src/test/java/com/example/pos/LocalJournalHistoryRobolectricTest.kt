@@ -18,7 +18,6 @@ import com.example.pos.ui.shell.AddTransactionMenuPolicy
 import com.example.pos.ui.shell.ShellActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -81,17 +80,17 @@ class LocalJournalHistoryRobolectricTest {
             activity.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.JOURNAL)
             activity.supportFragmentManager.executePendingTransactions()
             val editor = waitForDialogContaining("Local Journal History")
-            assertTrue(findTextView(editor, "Add debit line") != null)
-            assertTrue(findTextView(editor, "Add credit line") != null)
+            check(findTextView(editor, "Add debit line") != null) { "Editor has no debit-line action" }
+            check(findTextView(editor, "Add credit line") != null) { "Editor has no credit-line action" }
             requireNotNull(findTextView(editor, "Local Journal History")).performClick()
             val history = waitForDialogContaining("Offline history entry")
-            assertTrue(findTextView(history, "20-Dec-2026") != null)
+            check(findTextView(history, "20-Dec-2026") != null) { "History has no formatted voucher date" }
             val list = (history as AlertDialog).listView
             list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0))
             val voucher = waitForDialogContaining("Narration: Offline history entry")
-            assertTrue(findTextView(voucher, "Dr  Cash") != null)
-            assertTrue(findTextView(voucher, "Cr  Sales") != null)
-            assertTrue(findTextView(voucher, "10.00") != null)
+            check(findTextView(voucher, "Dr  Cash") != null) { "Voucher has no debit particular" }
+            check(findTextView(voucher, "Cr  Sales") != null) { "Voucher has no credit particular" }
+            check(findTextView(voucher, "10.00") != null) { "Voucher has no amount" }
             assertTrue(findTextView(history, "2026-12-20 · Offline history entry") != null)
         } finally {
             controller.pause().stop().destroy()
