@@ -298,7 +298,7 @@ class LocalPurchaseDebitNotePostingRepository(private val db: PosDb) {
                 remotePurchaseLineId = line.remotePurchaseLineId,
                 grnClientRef = match.grnClientRef,
                 grnLineNumber = match.grnLineNumber,
-                productId = line.productId,
+                productId = match.productId,
                 quantityMilli = line.quantityMilli,
                 taxablePaise = line.taxablePaise,
                 cgstPaise = line.cgstPaise,

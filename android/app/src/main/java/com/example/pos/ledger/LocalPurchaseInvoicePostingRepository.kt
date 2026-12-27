@@ -42,6 +42,10 @@ data class LocalPurchaseInvoiceMatchDraft(
     val grnClientRef: String,
     val grnLineNumber: Int,
     val productId: String,
+    val invoiceTaxablePaise: Long,
+    val invoiceCgstPaise: Long,
+    val invoiceSgstPaise: Long,
+    val invoiceIgstPaise: Long,
     val quantityMilli: Long,
     val matchedOnHandQuantityMilli: Long,
     val provisionalCostPaise: Long,
@@ -151,10 +155,12 @@ class LocalPurchaseInvoicePostingRepository(private val db: PosDb) {
             require(outbox?.state == "verified" && mapping != null && mapping.productId == line.productId &&
                 grn.productId == line.productId && !grn.costPending
             ) { "Purchase invoice requires a Worker-verified, locally mapped GRN line" }
+            val grnHeader = dao.localGrn(draft.scope, line.grnClientRef)
+                ?: throw IllegalStateException("Matched local GRN header is missing")
             val provisionalCost = LocalGrnCostPolicy.totalCostPaise(grn.unitCostPaise, line.quantityMilli)
             val abovePoCost = line.taxablePaise > provisionalCost
             require(line.invoicePriceApproved == abovePoCost &&
-                (!abovePoCost || (draft.actorUserId != grn.actorUserId && !line.invoicePriceApprovalReason.isNullOrBlank()))
+                (!abovePoCost || (draft.actorUserId != grnHeader.actorUserId && !line.invoicePriceApprovalReason.isNullOrBlank()))
             ) { "Invoice price above PO cost requires a distinct owner and a saved reason" }
             val alreadyMatched = dao.localGrnInvoicedQuantity(draft.scope, line.grnClientRef, line.grnLineNumber)
             require(Math.addExact(alreadyMatched, line.quantityMilli) <= grn.quantityMilli) {

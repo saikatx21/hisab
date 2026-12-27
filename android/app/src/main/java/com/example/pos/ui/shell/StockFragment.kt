@@ -1273,9 +1273,10 @@ class StockFragment : BindingFragment<FragmentStockBinding>(FragmentStockBinding
 
     private fun showCreateUnitDialog(onCreated: () -> Unit) {
         val context = requireContext()
+        val density = resources.displayMetrics.density
         val form = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(4))
+            setPadding((20 * density).toInt(), (8 * density).toInt(), (20 * density).toInt(), (4 * density).toInt())
         }
         val name = TextInputEditText(context).apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS }
         val nameLayout = TextInputLayout(context).apply {

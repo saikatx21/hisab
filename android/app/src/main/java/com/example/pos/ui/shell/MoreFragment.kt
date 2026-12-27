@@ -49,7 +49,6 @@ import com.example.pos.data.companyExportBlockReason
 import com.example.pos.net.PosApi
 import com.example.pos.loan.LoanPaymentEntryPolicy
 import com.example.pos.party.CustomerLookupPolicy
-import com.example.pos.sync.SyncWorker
 import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.sync.SyncWorker
 import com.example.pos.ledger.LocalJournalLine
@@ -6642,6 +6641,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                                     grnClientRef = match.grnClientRef,
                                                     grnLineNumber = match.grnLineNumber,
                                                     productId = match.productId,
+                                                    invoiceTaxablePaise = match.invoiceTaxablePaise,
+                                                    invoiceCgstPaise = match.invoiceCgstPaise,
+                                                    invoiceSgstPaise = match.invoiceSgstPaise,
+                                                    invoiceIgstPaise = match.invoiceIgstPaise,
                                                     quantityMilli = match.quantityMilli,
                                                     matchedOnHandQuantityMilli = match.matchedOnHandQuantityMilli,
                                                     provisionalCostPaise = match.provisionalCostPaise,
@@ -6970,7 +6973,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                     val remote = write.receipt
                                     val localLines = remote.lines.map { returned ->
                                         val match = dao.localPurchaseGrnMatches(draft.scope, draft.purchaseClientRef)
-                                            .singleOrNull { it.remotePurchaseLineId == returned.purchaseLineId }
+                                            .singleOrNull { it.remotePurchaseLineId == returned.purchaseLineId.toLong() }
                                             ?: throw IllegalStateException("Supplier return did not match the verified local invoice")
                                         val lotMapping = dao.localGrnRemoteLotMapping(draft.scope, match.grnClientRef, match.grnLineNumber)
                                             ?: throw IllegalStateException("Supplier return source lot is not mapped locally")

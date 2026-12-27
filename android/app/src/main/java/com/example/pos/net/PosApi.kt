@@ -1842,6 +1842,7 @@ object PosApi {
         val availableQuantityMilli: Long,
         val businessDate: String,
         val grnClientRef: String,
+        val grnLineNumber: Int,
         val provisionalUnitCostPaise: Long,
         val grnReceiverUserId: Int?,
     )

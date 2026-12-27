@@ -206,7 +206,7 @@ class SyncWorker(context: Context, params: WorkerParameters) :
         }
 
         for (sale in pendingSales) {
-            if (dao.unverifiedLocalGrnSyncCount(sale.scope) > 0) {
+            if (dao.saleHasUnverifiedLocalGrn(sale.clientRef)) {
                 continue
             }
             try {

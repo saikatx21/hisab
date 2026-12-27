@@ -7,6 +7,7 @@ import androidx.room.Database
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
@@ -1116,8 +1117,11 @@ interface PosDao {
     @Query("SELECT * FROM local_fifo_lots WHERE scope = :scope AND lot_id = :lotId LIMIT 1")
     suspend fun localFifoLot(scope: String, lotId: Long): LocalFifoLotEntity?
 
-    @Query("SELECT COALESCE(SUM(quantity_milli), 0) FROM local_sale_fifo_allocations WHERE scope = :scope AND lot_id = :lotId")
+    @Query("SELECT COALESCE(SUM(qty_milli), 0) FROM local_sale_fifo_allocations WHERE scope = :scope AND lot_id = :lotId")
     suspend fun localFifoLotSoldQuantity(scope: String, lotId: Long): Long
+
+    @Query("SELECT EXISTS(SELECT 1 FROM local_grn_sync_outbox g WHERE g.scope = (SELECT d.scope FROM local_sale_documents d WHERE d.client_ref = :clientRef LIMIT 1) AND g.state != 'verified')")
+    suspend fun saleHasUnverifiedLocalGrn(clientRef: String): Boolean
 
     @Query("SELECT COALESCE(SUM(cost_paise), 0) FROM local_sale_fifo_allocations WHERE scope = :scope AND lot_id = :lotId")
     suspend fun localFifoLotSoldCost(scope: String, lotId: Long): Long

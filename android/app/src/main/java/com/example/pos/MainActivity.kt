@@ -68,6 +68,7 @@ import com.example.pos.payment.evaluateSplitPaymentAmounts
 import com.example.pos.payment.paymentDraftSnapshot
 import com.example.pos.payment.restorePaymentDraft
 import com.example.pos.ui.IndianNumberPolicy
+import com.example.pos.ui.entryQuantityForAdd
 import com.example.pos.payment.validSplitPayments
 import com.example.pos.security.InactivityLockController
 import com.example.pos.sync.CatalogLoadFailurePolicy
