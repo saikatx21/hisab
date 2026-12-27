@@ -3,7 +3,7 @@
 ### Purchase entry and journal ledger search (2026-12-27)
 
 - Purchase invoice state now defaults from the selected supplier's saved state code, while the user can still change it. Purchase save continues to use the existing admin-only Worker purchase route and ledger posting transaction.
-- The full-screen journal window now uses app-themed Material buttons and a searchable ledger picker that filters by account name or code. Added a Robolectric regression for filtering and selecting an account. Candidate release version is 1.1.71; hosted Android verification and OTA publishing are pending.
+- The full-screen journal window now uses app-themed Material buttons and a searchable ledger picker that filters by account name or code. Added a Robolectric regression for filtering and selecting an account. Tagged release v1.1.71 passed signed Android release workflow [#58](https://github.com/saikatx21/hisab/actions/runs/52113081333), including Android unit tests, signed APK assembly and APK validation; OTA and GitHub release publication completed. APK SHA-256: `781ff033c712ea4b45b1ad54f64d2b35d820ac7f0a6e7d5962a5300d1e6895d7`.
 
 ### Tally journal voucher presentation (2026-12-27)
 
