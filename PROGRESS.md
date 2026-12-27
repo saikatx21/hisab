@@ -1,5 +1,10 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-24)
 
+### Journal and account sign-in polish (2026-12-27)
+
+- Journal account lookup now includes protected chart heads for custom-account parent selection; manual posting rows still omit protected control accounts, and Worker posting validation still rejects them. Signup screens use the existing full-page sign-in frame. Pasted OTP text is digit-normalized and the stationary caret is hidden.
+- Worker `npm run test:unit` passed **927/927**. Android verification run [#383](https://github.com/saikatx21/hisab/actions/runs/52073175971) on commit `1874b30d` passed Android unit tests, signed release assembly, APK package/signature validation, and artifact upload. Signed APK SHA-256: `86587c1d4f2c737aee37e78ff28505281cdde4d0eca76b95b01455f3ac8d4d99`. Artifact is version 1.1.62; no release or OTA was published.
+
 ### Party, sale-picker and bulk-import fixes (2026-12-27)
 
 - Fixed the hosted Android compile failure in the party search field by calling `EditText.setSingleLine(true)` instead of assigning the unresolved `singleLine` property. This machine has neither a Gradle executable nor an Android Gradle wrapper, so hosted CI is the available verification path.
