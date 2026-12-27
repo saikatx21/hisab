@@ -3982,7 +3982,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             AddTransactionMenuPolicy.Action.PURCHASE_RETURN -> showPurchaseReturn()
             AddTransactionMenuPolicy.Action.PURCHASE_ASSET -> showCreateFixedAssetDialog()
             AddTransactionMenuPolicy.Action.SALE_ASSET -> showSaleAssetDisposal()
-            AddTransactionMenuPolicy.Action.JOURNAL -> showJournalEntry()
+            AddTransactionMenuPolicy.Action.JOURNAL -> startActivity(
+                android.content.Intent(requireContext(), JournalEntryActivity::class.java),
+            )
             AddTransactionMenuPolicy.Action.PARTY_TRANSFER -> showPartyTransfer()
             AddTransactionMenuPolicy.Action.EXPENSE -> showExpenseCategories()
             AddTransactionMenuPolicy.Action.OTHER_INCOME -> showOtherIncomeTransactions()

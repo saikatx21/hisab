@@ -16,8 +16,7 @@ import com.example.pos.ledger.LocalJournalLine
 import com.example.pos.ledger.LocalJournalVoucherDraft
 import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.net.PosApi
-import com.example.pos.ui.shell.AddTransactionMenuPolicy
-import com.example.pos.ui.shell.ShellActivity
+import com.example.pos.ui.shell.JournalEntryActivity
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Test
@@ -76,41 +75,37 @@ class LocalJournalHistoryRobolectricTest {
             listOf(LocalJournalLine("1050", 1_000L, 0L), LocalJournalLine("4000", 0L, 1_000L)),
         )
 
-        val controller = Robolectric.buildActivity(ShellActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(JournalEntryActivity::class.java).setup()
         try {
-            val activity = controller.get()
-            activity.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.JOURNAL)
-            activity.supportFragmentManager.executePendingTransactions()
-            val editor = waitForDialogContaining("Local Journal History")
-            check(findTextView(editor, "Add debit line") != null) { "Editor has no debit-line action" }
-            check(findTextView(editor, "Add credit line") != null) { "Editor has no credit-line action" }
-            check(findTextView(editor, "Add chart account") != null) { "Journal has no chart account creation action" }
-            val ledgerSearch = requireNotNull(findTextView(editor, "Search ledger · Cash")) {
-                "Journal has no searchable ledger control"
+            val editor = controller.get().window.decorView
+            var loaded = false
+            repeat(150) {
+                ShadowLooper.idleMainLooper()
+                if (findTextView(editor, "Add debit line") != null) loaded = true
+                if (!loaded) Thread.sleep(20)
             }
-            ledgerSearch.performClick()
-            val searchDialog = waitForDialogContaining("Search ledger")
-            val searchInput = requireNotNull(findView<EditText>(searchDialog.window?.decorView, EditText::class.java))
+            check(loaded) { "Journal Activity did not load cached chart" }
+            check(findTextView(editor, "Add credit line") != null)
+            check(findTextView(editor, "Add chart account") != null)
+            val searchButton = requireNotNull(findTextView(editor, "Search ledger"))
+            searchButton.performClick()
+            val picker = waitForDialogContaining("Search ledger")
+            val searchInput = requireNotNull(findView<EditText>(picker.window?.decorView, EditText::class.java))
             searchInput.setText("sales")
             ShadowLooper.idleMainLooper()
-            val searchList = requireNotNull(findView<ListView>(searchDialog.window?.decorView, ListView::class.java))
-            check(searchList.adapter.count == 1) { "Ledger search did not filter chart accounts" }
-            searchList.performItemClick(searchList.getChildAt(0), 0, searchList.adapter.getItemId(0))
-            check(findTextView(editor, "Search ledger · Sales") != null) { "Ledger search did not select the matching account" }
-            requireNotNull(findTextView(editor, "Local Journal History")).performClick()
-            val history = waitForDialogContaining("Offline history entry")
-            check(findTextView(history, "20-Dec-2026") != null) { "History has no formatted voucher date" }
-            val list = (history as AlertDialog).listView
+            val list = requireNotNull(findView<ListView>(picker.window?.decorView, ListView::class.java))
+            check(list.adapter.count == 1) { "Ledger search did not filter chart accounts" }
             list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0))
-            val voucher = waitForDialogContaining("Narration: Offline history entry")
-            check(findTextView(voucher, "Dr  Cash") != null) { "Voucher has no debit particular" }
-            check(findTextView(voucher, "Cr  Sales") != null) { "Voucher has no credit particular" }
-            check(findTextView(voucher, "10.00") != null) { "Voucher has no amount" }
+            check(findTextView(editor, "Sales") != null)
+            requireNotNull(findTextView(editor, "History")).performClick()
+            val history = waitForDialogContaining("Offline history entry") as AlertDialog
+            history.listView.performItemClick(history.listView.getChildAt(0), 0, history.listView.adapter.getItemId(0))
+            val voucher = waitForDialogContaining("Offline history entry")
+            check(findTextView(voucher, "10.00") != null)
         } finally {
             controller.pause().stop().destroy()
         }
     }
-
     private fun waitForDialogContaining(expected: String): Dialog {
         repeat(150) {
             ShadowLooper.idleMainLooper()

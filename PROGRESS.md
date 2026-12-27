@@ -1,5 +1,10 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-24)
 
+### Dedicated journal editor and chart creation follow-up (2026-12-27)
+
+- Home Journal now launches `JournalEntryActivity`, a separate screen with ledger search, debit/credit rows, local history, and chart account creation. It retains the primary-writer, bootstrap, FY counter, balanced-posting and immutable local voucher path. The chart creation action fetches group rows when the offline cache contains only ledgers.
+- `LocalJournalHistoryRobolectricTest` now targets the dedicated screen. `npm run test:unit -- --test-concurrency=1` passed 928/928 and `git diff --check` passed. Android compilation and this test require hosted CI because this worktree has no Gradle wrapper or installed Gradle. Remote chart creation still requires reviewed Worker migrations 0106/0107 and the corresponding Worker deployment; this environment has no Cloudflare credentials.
+
 ### Purchase entry and journal ledger search (2026-12-27)
 
 - Purchase invoice state now defaults from the selected supplier's saved state code, while the user can still change it. Purchase save continues to use the existing admin-only Worker purchase route and ledger posting transaction.

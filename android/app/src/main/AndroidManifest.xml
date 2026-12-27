@@ -33,6 +33,10 @@
             android:exported="false"
             android:launchMode="singleTop" />
 
+        <activity
+            android:name=".ui.shell.JournalEntryActivity"
+            android:exported="false" />
+
         <!-- zxing-android-embedded's scan Activity (barcode scanning, F10). -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
