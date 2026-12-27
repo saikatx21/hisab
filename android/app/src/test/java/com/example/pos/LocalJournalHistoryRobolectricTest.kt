@@ -4,6 +4,7 @@ import android.app.Dialog
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.pos.auth.SessionAuthPolicy
@@ -80,8 +81,17 @@ class LocalJournalHistoryRobolectricTest {
             activity.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.JOURNAL)
             activity.supportFragmentManager.executePendingTransactions()
             val editor = waitForDialogContaining("Local Journal History")
+            assertTrue(findTextView(editor, "Add debit line") != null)
+            assertTrue(findTextView(editor, "Add credit line") != null)
             requireNotNull(findTextView(editor, "Local Journal History")).performClick()
             val history = waitForDialogContaining("Offline history entry")
+            assertTrue(findTextView(history, "20-Dec-2026") != null)
+            val list = (history as AlertDialog).listView
+            list.performItemClick(list.getChildAt(0), 0, list.adapter.getItemId(0))
+            val voucher = waitForDialogContaining("Narration: Offline history entry")
+            assertTrue(findTextView(voucher, "Dr  Cash") != null)
+            assertTrue(findTextView(voucher, "Cr  Sales") != null)
+            assertTrue(findTextView(voucher, "10.00") != null)
             assertTrue(findTextView(history, "2026-12-20 · Offline history entry") != null)
         } finally {
             controller.pause().stop().destroy()

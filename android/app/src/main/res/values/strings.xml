@@ -290,9 +290,14 @@
     <string name="journal_entry_title">Journal Entry</string>
     <string name="journal_entry_history">Local Journal History</string>
     <string name="journal_entry_history_empty">No local journal entries have been posted.</string>
-    <string name="journal_entry_date">Entry date (YYYY-MM-DD)</string>
+    <string name="journal_entry_date">Entry date (DD-MMM-YYYY)</string>
     <string name="journal_entry_narration">Reason / narration</string>
-    <string name="journal_entry_add_line">Add another line</string>
+    <string name="journal_entry_new_voucher">Journal · No. assigned on save</string>
+    <string name="journal_entry_particulars">Particulars</string>
+    <string name="journal_entry_add_debit">Add debit line</string>
+    <string name="journal_entry_add_credit">Add credit line</string>
+    <string name="journal_entry_total">Total</string>
+    <string name="journal_entry_narration_display">Narration: %1$s</string>
     <string name="journal_entry_debit">Debit</string>
     <string name="journal_entry_credit">Credit</string>
     <string name="journal_entry_amount">Amount (₹)</string>

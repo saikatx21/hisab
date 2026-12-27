@@ -4157,7 +4157,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
 
     private data class JournalRowUi(
         val account: android.widget.Spinner,
-        val side: android.widget.Spinner,
+        val side: Int,
         val amount: EditText,
     )
 
@@ -4243,22 +4243,27 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val form = financeForm()
             val chartAccounts = accounts.toMutableList()
             form.addView(TextView(requireContext()).apply {
+                setText(R.string.journal_entry_new_voucher)
+                setTextAppearance(R.style.TextAppearance_Hisab_Title)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            })
+            form.addView(TextView(requireContext()).apply {
                 text = getString(R.string.journal_entry_control_account_note)
                 setTextAppearance(R.style.TextAppearance_Hisab_Label)
                 setPadding(dp(12), dp(4), dp(12), dp(12))
             })
             val date = financeInput(
                 form, getString(R.string.journal_entry_date),
-                InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE,
+                InputType.TYPE_CLASS_TEXT,
             ).apply {
-                setText(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date()))
+                setText(journalDisplayDate(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()))
             }
-            val narration = financeInput(form, getString(R.string.journal_entry_narration), InputType.TYPE_CLASS_TEXT)
             form.addView(android.widget.Button(requireContext()).apply {
                 setText(R.string.journal_entry_history)
                 setOnClickListener { showLocalJournalHistory(companyId, sessionId) }
             })
-            val rowsContainer = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+            val debitRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
+            val creditRows = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
             val rowUis = mutableListOf<JournalRowUi>()
             form.addView(android.widget.Button(requireContext()).apply {
                 text = "Add account to company chart"
@@ -4279,13 +4284,40 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                 }
             })
-            form.addView(rowsContainer)
+            val columns = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf(
+                getString(R.string.journal_entry_particulars) to 2f,
+                getString(R.string.journal_entry_debit) to 1f,
+                getString(R.string.journal_entry_credit) to 1f,
+            ).forEachIndexed { index, (label, weight) ->
+                columns.addView(TextView(requireContext()).apply {
+                    text = label
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    gravity = if (index == 0) android.view.Gravity.START else android.view.Gravity.END
+                    setPadding(if (index == 0) dp(12) else dp(2), dp(16), dp(8), dp(4))
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight))
+            }
+            form.addView(columns)
+            form.addView(debitRows)
+            form.addView(creditRows)
             fun accountLabels() = postableAccounts.map { displayName(it.name) }
-            val sides = arrayOf(getString(R.string.journal_entry_debit), getString(R.string.journal_entry_credit))
-            val totals = TextView(requireContext()).apply {
-                setTextAppearance(R.style.TextAppearance_Hisab_Title)
-                setPadding(dp(12), dp(12), dp(12), dp(12))
+            val totals = LinearLayout(requireContext()).apply {
+                orientation = LinearLayout.HORIZONTAL
                 setBackgroundResource(R.drawable.panel_background)
+            }
+            val debitTotal = TextView(requireContext())
+            val creditTotal = TextView(requireContext())
+            listOf(
+                Triple(getString(R.string.journal_entry_total), 2f, null),
+                Triple("", 1f, debitTotal),
+                Triple("", 1f, creditTotal),
+            ).forEachIndexed { index, (label, weight, valueView) ->
+                val cell = valueView ?: TextView(requireContext())
+                cell.text = label
+                cell.setTextAppearance(R.style.TextAppearance_Hisab_Title)
+                cell.gravity = if (index == 0) android.view.Gravity.START else android.view.Gravity.END
+                cell.setPadding(if (index == 0) dp(12) else dp(2), dp(12), dp(8), dp(12))
+                totals.addView(cell, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight))
             }
             form.addView(totals)
             fun rowAmountPaise(row: JournalRowUi): Long = runCatching {
@@ -4298,7 +4330,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 var credit = 0L
                 rowUis.forEach { row ->
                     val amount = rowAmountPaise(row)
-                    if (row.side.selectedItemPosition == 0) {
+                    if (row.side == 0) {
                         debit = runCatching { Math.addExact(debit, amount) }.getOrDefault(Long.MAX_VALUE)
                     } else {
                         credit = runCatching { Math.addExact(credit, amount) }.getOrDefault(Long.MAX_VALUE)
@@ -4308,16 +4340,15 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     minimumFractionDigits = 2
                     maximumFractionDigits = 2
                 }
-                totals.text = getString(
-                    R.string.journal_entry_totals,
-                    currency.format(java.math.BigDecimal.valueOf(debit, 2)),
-                    currency.format(java.math.BigDecimal.valueOf(credit, 2)),
-                )
-                totals.setTextColor(ContextCompat.getColor(
+                debitTotal.text = currency.format(java.math.BigDecimal.valueOf(debit, 2))
+                creditTotal.text = currency.format(java.math.BigDecimal.valueOf(credit, 2))
+                val color = ContextCompat.getColor(
                     requireContext(), if (debit > 0L && debit == credit) R.color.color_success else R.color.color_text_primary,
-                ))
+                )
+                debitTotal.setTextColor(color)
+                creditTotal.setTextColor(color)
             }
-            fun addLine(defaultAccount: Int = 0, defaultSide: Int = 0) {
+            fun addLine(defaultAccount: Int = 0, side: Int = 0) {
                 val lineCard = MaterialCardView(requireContext()).apply {
                     radius = dp(12).toFloat()
                     cardElevation = 0f
@@ -4334,42 +4365,52 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     minimumHeight = dp(48)
                     setSelection(defaultAccount.coerceIn(0, postableAccounts.lastIndex))
                 }
-                val side = android.widget.Spinner(requireContext()).apply {
-                    adapter = android.widget.ArrayAdapter(
-                        requireContext(), android.R.layout.simple_spinner_item, sides,
-                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-                    minimumHeight = dp(48)
-                    setSelection(defaultSide.coerceIn(0, sides.lastIndex))
-                }
                 val amount = EditText(requireContext()).apply {
                     hint = getString(R.string.journal_entry_amount)
                     inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
                     setSingleLine(true)
                     minHeight = dp(52)
                 }
-                lineForm.addView(account)
-                lineForm.addView(side)
-                lineForm.addView(amount)
+                val particulars = LinearLayout(requireContext()).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(if (side == 0) 0 else dp(16), 0, 0, 0)
+                }
+                particulars.addView(TextView(requireContext()).apply {
+                    text = if (side == 0) "Dr" else "Cr"
+                    setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                })
+                particulars.addView(account, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                lineForm.addView(particulars)
+                val amountColumns = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+                val emptyColumn = TextView(requireContext())
+                if (side == 0) {
+                    amountColumns.addView(amount, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    amountColumns.addView(emptyColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                } else {
+                    amountColumns.addView(emptyColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                    amountColumns.addView(amount, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                }
+                lineForm.addView(amountColumns)
                 lineCard.addView(lineForm)
-                rowsContainer.addView(lineCard, LinearLayout.LayoutParams(
+                (if (side == 0) debitRows else creditRows).addView(lineCard, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { setMargins(0, dp(4), 0, dp(8)) })
                 rowUis += JournalRowUi(account, side, amount)
                 amount.doAfterTextChanged { updateTotals() }
-                side.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                    override fun onItemSelected(
-                        parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long,
-                    ) = updateTotals()
-                }
                 updateTotals()
             }
             addLine()
-            addLine(defaultAccount = minOf(1, chartAccounts.lastIndex), defaultSide = 1)
+            addLine(defaultAccount = minOf(1, postableAccounts.lastIndex), side = 1)
             form.addView(android.widget.Button(requireContext()).apply {
-                setText(R.string.journal_entry_add_line)
+                setText(R.string.journal_entry_add_debit)
                 setOnClickListener { if (rowUis.size < 100) addLine() }
             })
+            form.addView(android.widget.Button(requireContext()).apply {
+                setText(R.string.journal_entry_add_credit)
+                setOnClickListener { if (rowUis.size < 100) addLine(side = 1) }
+            })
+            val narration = financeInput(form, getString(R.string.journal_entry_narration), InputType.TYPE_CLASS_TEXT)
             val error = financeError(form)
             val journalScroll = androidx.core.widget.NestedScrollView(requireContext()).apply {
                 isFillViewport = true
@@ -4390,6 +4431,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 }
                 dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val dateText = date.text?.toString()?.trim().orEmpty()
+                    val entryDate = runCatching {
+                        java.time.LocalDate.parse(
+                            dateText,
+                            java.time.format.DateTimeFormatter.ofPattern("dd-MMM-uuuu", java.util.Locale.ENGLISH),
+                        ).toString()
+                    }.getOrNull()
                     val narrationText = narration.text?.toString()?.trim().orEmpty()
                     val inputs = rowUis.mapNotNull { row ->
                         val account = postableAccounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
@@ -4398,7 +4445,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             java.math.BigDecimal(raw).movePointRight(2)
                                 .setScale(0, java.math.RoundingMode.UNNECESSARY).longValueExact()
                         }.getOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
-                        if (row.side.selectedItemPosition == 0) {
+                        if (row.side == 0) {
                             PosApi.JournalLineInput(account.code, amountPaise, 0L)
                         } else {
                             PosApi.JournalLineInput(account.code, 0L, amountPaise)
@@ -4415,7 +4462,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         error.setText(R.string.journal_entry_duplicate_account)
                         return@setOnClickListener
                     }
-                    if (dateText.length != 10 || narrationText.isBlank() || inputs.size != rowUis.size ||
+                    if (entryDate == null || narrationText.isBlank() || inputs.size != rowUis.size ||
                         inputs.size < 2 || debit <= 0L || debit != credit
                     ) {
                         error.setText(R.string.journal_entry_balance_error)
@@ -4423,7 +4470,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                     dialog.dismiss()
                     submitJournalEntry(
-                        java.util.UUID.randomUUID().toString(), dateText, narrationText,
+                        java.util.UUID.randomUUID().toString(), entryDate, narrationText,
                         inputs.sortedBy { if (it.debitPaise > 0L) 0 else 1 }, companyId, sessionId,
                     )
                 }
@@ -4436,12 +4483,18 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val scope = companyId?.takeIf(String::isNotBlank) ?: return
         val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
-            val entries = withContext(Dispatchers.IO) {
-                PosDb.get(appContext).dao().recentLocalLedgerVouchers(scope, "journal", 100)
+            val (entries, accountNames, linesByRef) = withContext(Dispatchers.IO) {
+                val dao = PosDb.get(appContext).dao()
+                val vouchers = dao.recentLocalLedgerVouchers(scope, "journal", 100)
+                Triple(
+                    vouchers,
+                    dao.localLedgerAccounts(scope).associate { it.accountCode to it.name },
+                    vouchers.associate { it.clientRef to dao.localLedgerLines(scope, it.clientRef) },
+                )
             }
             if (!isAdded || scope != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
             val labels = entries.map { entry ->
-                "${entry.date} · ${entry.narration} · ${IndianNumberPolicy.currencyFromPaise(entry.totalPaise)}"
+                "${journalDisplayDate(entry.date)} · ${entry.reference ?: "Journal"} · ${entry.narration} · ${IndianNumberPolicy.currencyFromPaise(entry.totalPaise)}"
             }
             val builder = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.journal_entry_history)
@@ -4449,10 +4502,66 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             if (labels.isEmpty()) {
                 builder.setMessage(R.string.journal_entry_history_empty)
             } else {
-                builder.setItems(labels.toTypedArray(), null)
+                builder.setItems(labels.toTypedArray()) { _, index ->
+                    showLocalJournalVoucher(entries[index], linesByRef[entries[index].clientRef].orEmpty(), accountNames)
+                }
             }
             builder.show()
         }
+    }
+
+    private fun journalDisplayDate(isoDate: String): String = runCatching {
+        java.time.LocalDate.parse(isoDate).format(
+            java.time.format.DateTimeFormatter.ofPattern("dd-MMM-uuuu", java.util.Locale.ENGLISH),
+        )
+    }.getOrDefault(isoDate)
+
+    private fun showLocalJournalVoucher(
+        voucher: com.example.pos.data.LocalLedgerVoucherEntity,
+        lines: List<com.example.pos.data.LocalLedgerLineEntity>,
+        accountNames: Map<String, String>,
+    ) {
+        val content = financeForm()
+        content.addView(TextView(requireContext()).apply {
+            text = "${voucher.reference ?: "Journal"}     Date: ${journalDisplayDate(voucher.date)}"
+            setTextAppearance(R.style.TextAppearance_Hisab_Title)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        })
+        fun addColumns(particulars: String, debit: String, credit: String, isHeader: Boolean = false) {
+            val row = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+            listOf(particulars to 2f, debit to 1f, credit to 1f).forEachIndexed { index, (value, weight) ->
+                row.addView(TextView(requireContext()).apply {
+                    text = value
+                    if (isHeader) setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                    gravity = if (index == 0) android.view.Gravity.START else android.view.Gravity.END
+                    setPadding(if (index == 0) dp(12) else dp(2), dp(8), dp(8), dp(8))
+                }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight))
+            }
+            content.addView(row)
+        }
+        addColumns(getString(R.string.journal_entry_particulars), getString(R.string.journal_entry_debit), getString(R.string.journal_entry_credit), true)
+        val ordered = lines.sortedWith(compareBy<com.example.pos.data.LocalLedgerLineEntity> { it.debitPaise == 0L }.thenBy { it.lineNumber })
+        ordered.forEach { line ->
+            val name = displayName(accountNames[line.accountCode] ?: line.accountCode)
+            if (line.debitPaise > 0L) {
+                addColumns("Dr  $name", IndianNumberPolicy.amountFromPaise(line.debitPaise), "")
+            } else {
+                addColumns("    Cr  $name", "", IndianNumberPolicy.amountFromPaise(line.creditPaise))
+            }
+        }
+        val debit = ordered.fold(0L) { sum, line -> Math.addExact(sum, line.debitPaise) }
+        val credit = ordered.fold(0L) { sum, line -> Math.addExact(sum, line.creditPaise) }
+        addColumns(getString(R.string.journal_entry_total), IndianNumberPolicy.amountFromPaise(debit), IndianNumberPolicy.amountFromPaise(credit), true)
+        content.addView(TextView(requireContext()).apply {
+            text = getString(R.string.journal_entry_narration_display, voucher.narration)
+            setPadding(dp(12), dp(12), dp(12), dp(16))
+        })
+        val scroll = androidx.core.widget.NestedScrollView(requireContext()).apply { addView(content) }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.journal_entry_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
     private fun showJournalAccountCreateDialog(

@@ -1,5 +1,10 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-24)
 
+### Tally journal voucher presentation (2026-12-27)
+
+- Corrected the journal editor to keep explicit debit rows above credit rows, display side-specific amount columns and aligned totals, and accept `DD-MMM-YYYY` dates while posting ISO dates. Local journal history opens a voucher view with the saved number, date, Dr/Cr ledger lines, totals, and narration. `LocalJournalHistoryRobolectricTest` covers the editor and saved voucher view.
+- Android hosted verification and OTA publication are pending for this correction. Worker posting and schema are unchanged.
+
 ### Tally journal groups and chart account creation (2026-12-27)
 
 - Added the 28 Tally groups from `tally_total_groups_list.md` as parent group rows in additive Worker migration `0107_tally_chart_account_groups.sql`. The chart API returns group metadata, creation accepts only real groups as parents, and manual journal posting rejects group rows.
