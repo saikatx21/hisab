@@ -232,15 +232,23 @@ class MainActivity : AppCompatActivity() {
     private var customerLookupLoading = false
     private var selectedSalePartyId: Int? = null
     private var selectedSalePartyName: String? = null
+    private var pendingNearbyPartyIds: Set<Int> = emptySet()
     private var pendingGeoPermissionFlow = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val openSalesQueueOnLaunch = intent.getBooleanExtra(EXTRA_OPEN_SALES_QUEUE, false)
         val openPartyPickerOnLaunch = intent.getBooleanExtra(EXTRA_START_WITH_PARTY_PICKER, false)
         val notificationPartyIds = intent.getIntArrayExtra(EXTRA_NEARBY_PARTY_IDS)?.toSet().orEmpty()
+        val launchPartyId = intent.getIntExtra(EXTRA_SELECTED_PARTY_ID, 0).takeIf { it > 0 }
+        val launchPartyName = intent.getStringExtra(EXTRA_SELECTED_PARTY_NAME).orEmpty()
+        val launchCreditSale = intent.getBooleanExtra(EXTRA_START_CREDIT_SALE, false)
         intent.removeExtra(EXTRA_OPEN_SALES_QUEUE)
         intent.removeExtra(EXTRA_START_WITH_PARTY_PICKER)
         intent.removeExtra(EXTRA_NEARBY_PARTY_IDS)
+        intent.removeExtra(EXTRA_SELECTED_PARTY_ID)
+        intent.removeExtra(EXTRA_SELECTED_PARTY_NAME)
+        intent.removeExtra(EXTRA_START_CREDIT_SALE)
+        pendingNearbyPartyIds = notificationPartyIds
         themeManager = ThemeManager(this)
         themeManager.apply(this)
         super.onCreate(savedInstanceState)
@@ -264,10 +272,20 @@ class MainActivity : AppCompatActivity() {
         b.previewBack.setOnClickListener { showItemSelection() }
         b.reviewSale.setOnClickListener { if (cart.isNotEmpty()) showSalePreview() }
         b.quantityShortcut.setOnClickListener { chooseAddQuantity() }
+        b.partySelector.setOnClickListener { showPartySelection(pendingNearbyPartyIds) }
         inactivityLock = InactivityLockController(this)
         inactivityLock.setUnlockAction { inactivityLock.requestUnlock(unlockLauncher) }
         inactivityLock.install()
         val restoredPaymentMode = restoreState(savedInstanceState)
+        if (savedInstanceState == null && launchPartyId != null) {
+            selectedSalePartyId = launchPartyId
+            selectedSalePartyName = launchPartyName
+            if (launchCreditSale) {
+                selectedCustomerId = launchPartyId
+                selectedCustomerName = launchPartyName
+                selectedCustomerSessionId = PosApi.customerLookupSessionId
+            }
+        }
         selectedCategory = savedInstanceState?.getString(KEY_CATEGORY) ?: ALL_CATEGORIES
 
         // Give catalog tiles enough width for a quick glance and a large tap
@@ -285,7 +303,8 @@ class MainActivity : AppCompatActivity() {
         b.paymode.isSaveEnabled = false
         b.paymode.isSaveFromParentEnabled = false
         b.paymode.adapter = spinner(payModes.map(::displayName))
-        b.paymode.setSelection(payModes.indexOf(restoredPaymentMode).coerceAtLeast(0), false)
+        val initialPaymentMode = if (savedInstanceState == null && launchCreditSale) "credit" else restoredPaymentMode
+        b.paymode.setSelection(payModes.indexOf(initialPaymentMode).coerceAtLeast(0), false)
         b.format.adapter = spinner(listOf("58mm roll", "80mm roll", "A4 invoice"))
         b.paymode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
@@ -322,9 +341,7 @@ class MainActivity : AppCompatActivity() {
             showSalePreview()
         } else {
             showItemSelection()
-            if (savedInstanceState == null && openPartyPickerOnLaunch) {
-                b.root.post { showPartySelection(notificationPartyIds) }
-            }
+            if (openPartyPickerOnLaunch || notificationPartyIds.isNotEmpty()) updatePartySelector()
         }
         PartyGeofenceManager.prepareCurrentSession(this)
         loadCatalog()
@@ -369,18 +386,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun submitEntry() {
-        val (qty, term) = parseEntry(b.entry.text?.toString() ?: "")
-        if (term.isBlank()) return
+        val entry = parseEntry(b.entry.text?.toString() ?: "")
+        if (entry.term.isBlank()) return
 
-        val item = findItem(catalog, term)
+        val item = findItem(catalog, entry.term)
         if (item == null) {
-            val message = getString(R.string.pos_no_item_found, term)
+            val message = getString(R.string.pos_no_item_found, entry.term)
             b.entryLayout.error = message
             showSaleFeedback(message, isError = true)
             return
         }
 
-        addToCart(item, qty)
+        addToCart(item, entryQuantityForAdd(entry, nextAddQuantity))
+        nextAddQuantity = 1
+        renderQuantityShortcut()
         b.entry.setText("")
     }
 
@@ -497,6 +516,7 @@ class MainActivity : AppCompatActivity() {
         b.previewBack.isVisible = false
         b.posTitle.text = selectedSalePartyName ?: getString(R.string.app_name)
         b.entryCard.isVisible = true
+        b.partySelector.isVisible = true
         b.quantityShortcut.isVisible = true
         b.saleHeading.isVisible = false
         b.cartCard.isVisible = false
@@ -506,6 +526,21 @@ class MainActivity : AppCompatActivity() {
         b.reviewSale.isVisible = true
         b.paymentCard.isVisible = false
         b.entry.requestFocus()
+        updatePartySelector()
+    }
+
+    private fun updatePartySelector() {
+        if (!::b.isInitialized) return
+        b.partySelector.text = when {
+            !selectedSalePartyName.isNullOrBlank() -> getString(R.string.pos_party_context_selected, selectedSalePartyName)
+            pendingNearbyPartyIds.isNotEmpty() -> getString(R.string.pos_party_context_nearby)
+            else -> getString(R.string.pos_party_context_select)
+        }
+        b.partySelector.contentDescription = if (cart.isEmpty()) {
+            b.partySelector.text
+        } else {
+            getString(R.string.pos_party_context_locked)
+        }
     }
 
     /** Party choice is the first step after Start Sale; suggestions remain advisory. */
@@ -612,6 +647,10 @@ class MainActivity : AppCompatActivity() {
                 row.setOnClickListener {
                     selectedSalePartyId = party.id
                     selectedSalePartyName = party.name
+                    selectedCustomerId = party.id
+                    selectedCustomerName = masterRecordName(party.name)
+                    selectedCustomerSessionId = PosApi.customerLookupSessionId
+                    updatePaymentControls()
                     pickerDialog.dismiss()
                     showItemSelection()
                 }
@@ -720,16 +759,20 @@ class MainActivity : AppCompatActivity() {
         pickerDialog = MaterialAlertDialogBuilder(this)
             .setView(root)
             .setNegativeButton("Walk-in / skip") { _, _ ->
+                val oldPartyId = selectedSalePartyId
                 selectedSalePartyId = null
                 selectedSalePartyName = null
+                if (selectedCustomerId == oldPartyId) clearCreditCustomer()
+                updatePaymentControls()
+                updatePartySelector()
                 showItemSelection()
             }
             .create()
-        pickerDialog.setOnShowListener {
-            pickerDialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-        }
         pickerDialog.show()
-        pickerDialog.window?.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        val density = resources.displayMetrics.density
+        val width = minOf((520 * density).toInt(), resources.displayMetrics.widthPixels - (32 * density).toInt())
+        val height = minOf((680 * density).toInt(), resources.displayMetrics.heightPixels - (96 * density).toInt())
+        pickerDialog.window?.setLayout(width, height)
         if (PosApi.isSalesUser && stateScope != null && PartyGeofenceStore.isConsented(this, stateScope) &&
             PartyGeofenceManager.hasForegroundLocation(this)
         ) nearbyButton.performClick()
@@ -879,6 +922,7 @@ class MainActivity : AppCompatActivity() {
     private fun showSalePreview() {
         isReviewingSale = true
         b.previewBack.isVisible = true
+        b.partySelector.isVisible = false
         b.posTitle.setText(R.string.pos_review_sale_title)
         b.entryCard.isVisible = false
         b.quantityShortcut.isVisible = false
@@ -1522,6 +1566,9 @@ class MainActivity : AppCompatActivity() {
         cartView.submit(lines)
         b.cartEmpty.isVisible = lines.isEmpty()
         b.cart.isVisible = lines.isNotEmpty()
+        b.partySelector.isEnabled = lines.isEmpty()
+        b.partySelector.alpha = if (lines.isEmpty()) 1f else 0.55f
+        updatePartySelector()
         b.invoiceDiscount.isVisible = lines.isNotEmpty() && (transactionDiscountEnabled || invoiceDiscountPaise > 0)
         b.invoiceDiscount.text = if (invoiceDiscountPaise > 0) {
             "Invoice discount · ${formatMoney(invoiceDiscountPaise)}"
@@ -2032,6 +2079,13 @@ class MainActivity : AppCompatActivity() {
         val selectedMode = payModes.getOrNull(b.paymode.selectedItemPosition) ?: "cash"
         val isSplit = selectedMode == "split"
         val isCredit = CreditSalePolicy.requiresCustomer(selectedMode)
+        if (isCredit && selectedCustomerId == null && selectedSalePartyId != null &&
+            !selectedSalePartyName.isNullOrBlank() && PosApi.customerLookupSessionId != null
+        ) {
+            selectedCustomerId = selectedSalePartyId
+            selectedCustomerName = selectedSalePartyName
+            selectedCustomerSessionId = PosApi.customerLookupSessionId
+        }
         b.customerSelector.isVisible = isCredit
         b.customerSelector.isEnabled = !customerLookupLoading
         if (isCredit) {
@@ -2240,6 +2294,9 @@ class MainActivity : AppCompatActivity() {
                 selectedCustomerId = party.id
                 selectedCustomerName = masterRecordName(party.name)
                 selectedCustomerSessionId = loaded.sessionId
+                selectedSalePartyId = party.id
+                selectedSalePartyName = masterRecordName(party.name)
+                updatePartySelector()
                 updatePaymentControls()
             }
             .setNegativeButton(R.string.close, null)
@@ -2560,9 +2617,10 @@ class MainActivity : AppCompatActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_START_WITH_PARTY_PICKER, false)) {
             val ids = intent.getIntArrayExtra(EXTRA_NEARBY_PARTY_IDS)?.toSet().orEmpty()
+            pendingNearbyPartyIds = ids
             intent.removeExtra(EXTRA_START_WITH_PARTY_PICKER)
             intent.removeExtra(EXTRA_NEARBY_PARTY_IDS)
-            if (cart.isEmpty()) b.root.post { showPartySelection(ids) }
+            if (cart.isEmpty()) b.root.post { updatePartySelector() }
         }
     }
 
@@ -2623,6 +2681,7 @@ class MainActivity : AppCompatActivity() {
         outState.putString(KEY_CUSTOMER_SESSION, selectedCustomerSessionId)
         outState.putInt(KEY_SALE_PARTY_ID, selectedSalePartyId ?: 0)
         outState.putString(KEY_SALE_PARTY_NAME, selectedSalePartyName)
+        outState.putIntArray(KEY_NEARBY_PARTY_IDS, pendingNearbyPartyIds.toIntArray())
         outState.putString(KEY_CART, cartSnapshot())
         outState.putString(KEY_CART_COMPANY, cartCompanyId)
         outState.putString(KEY_CART_SESSION, cartSessionScopeId)
@@ -2641,6 +2700,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreState(state: Bundle?): String {
         if (state == null) return "cash"
+        pendingNearbyPartyIds = state.getIntArray(KEY_NEARBY_PARTY_IDS)?.toSet().orEmpty()
         priceMode = state.getString(KEY_PRICE_MODE, priceMode)
         roundOff = state.getBoolean(KEY_ROUND_OFF, roundOff)
         registration = state.getString(KEY_REGISTRATION, registration)
@@ -2749,6 +2809,9 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_OPEN_SALES_QUEUE = "com.hisab.pos.extra.OPEN_SALES_QUEUE"
         const val EXTRA_START_WITH_PARTY_PICKER = "com.hisab.pos.extra.START_WITH_PARTY_PICKER"
         const val EXTRA_NEARBY_PARTY_IDS = "com.hisab.pos.extra.NEARBY_PARTY_IDS"
+        const val EXTRA_SELECTED_PARTY_ID = "com.hisab.pos.extra.SELECTED_PARTY_ID"
+        const val EXTRA_SELECTED_PARTY_NAME = "com.hisab.pos.extra.SELECTED_PARTY_NAME"
+        const val EXTRA_START_CREDIT_SALE = "com.hisab.pos.extra.START_CREDIT_SALE"
         private const val REQUEST_GEOFENCE_FOREGROUND = 7317
         private const val REQUEST_GEOFENCE_BACKGROUND = 7318
         private const val REQUEST_GEOFENCE_NOTIFICATIONS = 7319
@@ -2763,6 +2826,7 @@ class MainActivity : AppCompatActivity() {
         private const val KEY_CUSTOMER_SESSION = "credit_customer_login_scope"
         private const val KEY_SALE_PARTY_ID = "sale_party_id"
         private const val KEY_SALE_PARTY_NAME = "sale_party_name"
+        private const val KEY_NEARBY_PARTY_IDS = "nearby_party_ids"
         private const val KEY_CART = "cart_snapshot"
         private const val KEY_CART_COMPANY = "cart_company_scope"
         private const val KEY_CART_SESSION = "cart_session_scope"

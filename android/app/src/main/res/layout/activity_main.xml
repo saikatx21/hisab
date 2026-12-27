@@ -172,6 +172,17 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/party_selector"
+        style="?attr/materialButtonOutlinedStyle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:minHeight="44dp"
+        android:text="@string/pos_party_context_select"
+        android:textAllCaps="false"
+        android:gravity="start|center_vertical" />
+
     <TextView
         android:id="@+id/sale_feedback"
         android:layout_width="match_parent"

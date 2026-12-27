@@ -84,6 +84,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private var createOnNextResume = false
     private var importOnNextResume = false
     private var transactionShortcutOnNextResume: String? = null
+    private var partyTransactionShortcutOnNextResume: PosApi.Party? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -119,6 +120,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             importOnNextResume = false
             view?.post { if (isAdded) showImportChooser() }
         } else {
+            partyTransactionShortcutOnNextResume?.let { party ->
+                partyTransactionShortcutOnNextResume = null
+                view?.post { if (isAdded) showTransaction(party) }
+                return
+            }
             transactionShortcutOnNextResume?.let { partyType ->
                 transactionShortcutOnNextResume = null
                 view?.post { if (isAdded) showTransactionPartyPicker(partyType) }
@@ -138,6 +144,12 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         if (partyType != "customer" && partyType != "supplier") return
         if (isVisible && isResumed) showTransactionPartyPicker(partyType)
         else transactionShortcutOnNextResume = partyType
+    }
+
+    fun requestTransactionShortcut(party: PosApi.Party) {
+        if (party.partyType != "customer" && party.partyType != "supplier") return
+        if (isVisible && isResumed) showTransaction(party)
+        else partyTransactionShortcutOnNextResume = party
     }
 
     private fun showTransactionPartyPicker(partyType: String) {

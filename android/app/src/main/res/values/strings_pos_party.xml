@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pos_party_context_select">Choose Party · Walk-in Sale</string>
+    <string name="pos_party_context_selected">Party: %1$s</string>
+    <string name="pos_party_context_nearby">Choose Party · Nearby Matches Available</string>
+    <string name="pos_party_context_locked">Choose the party before adding items. Clear the cart to change the party.</string>
+    <string name="party_details_cash_sale">Cash Sale</string>
+    <string name="party_details_credit_sale">Credit Sale</string>
+    <string name="party_details_quick_actions">Transactions For This Party</string>
+</resources>

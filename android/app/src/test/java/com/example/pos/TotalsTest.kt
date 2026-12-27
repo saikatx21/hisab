@@ -3,6 +3,7 @@ package com.example.pos
 import com.example.pos.data.ProductEntity
 import com.example.pos.ui.CartLine
 import com.example.pos.ui.Entry
+import com.example.pos.ui.entryQuantityForAdd
 import com.example.pos.ui.availableOf
 import com.example.pos.ui.chargesTax
 import com.example.pos.ui.findItem
@@ -262,19 +263,25 @@ class TotalsTest {
     }
 
     @Test fun `the star prefix sets a quantity`() {
-        assertEquals(Entry(3, "12"), parseEntry("3*12"))
-        assertEquals(Entry(3, "rice"), parseEntry("3 * rice"))
-        assertEquals(Entry(12, "7"), parseEntry("12*7"))
+        assertEquals(Entry(3, "12", true), parseEntry("3*12"))
+        assertEquals(Entry(3, "rice", true), parseEntry("3 * rice"))
+        assertEquals(Entry(12, "7", true), parseEntry("12*7"))
+    }
+
+    @Test fun `selected next item quantity is used unless entry has explicit quantity`() {
+        assertEquals(4, entryQuantityForAdd(parseEntry("rice"), 4))
+        assertEquals(3, entryQuantityForAdd(parseEntry("3 * rice"), 4))
+        assertEquals(1, entryQuantityForAdd(parseEntry("rice"), 0))
     }
 
     @Test fun `a zero quantity is treated as one`() {
         // Adding nothing is never what was meant.
-        assertEquals(Entry(1, "12"), parseEntry("0*12"))
+        assertEquals(Entry(1, "12", true), parseEntry("0*12"))
     }
 
     @Test fun `an empty entry yields an empty term`() {
         assertEquals(Entry(1, ""), parseEntry(""))
-        assertEquals(Entry(2, ""), parseEntry("2*"))
+        assertEquals(Entry(2, "", true), parseEntry("2*"))
     }
 
     // --- lookup order ------------------------------------------------------

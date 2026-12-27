@@ -86,6 +86,7 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     getString(R.string.parties_details_title),
                     getString(R.string.parties_details_summary, PartyTransactionPolicy.formatPaise(ledger.outstandingPaise), ledger.asOf),
                 )
+                renderPartyActions(ledger.party)
                 Sections.row(
                     profile,
                     R.drawable.ic_nav_books,
@@ -113,6 +114,48 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                 }
             } finally {
                 if (generation == ledgerLoadGeneration) finishPullToRefresh()
+            }
+        }
+    }
+
+    private fun renderPartyActions(party: PosApi.Party) {
+        val shell = activity as? ShellActivity ?: return
+        val actions = Sections.section(b.pageBody, getString(R.string.party_details_quick_actions))
+        PartyDetailsPolicy.transactionActions(party.partyType).forEach { action ->
+            val label = when (action) {
+                PartyDetailsPolicy.TransactionAction.PAY_IN -> R.string.home_add_transaction_pay_in
+                PartyDetailsPolicy.TransactionAction.PAY_OUT -> R.string.home_add_transaction_payout
+                PartyDetailsPolicy.TransactionAction.CASH_SALE -> R.string.party_details_cash_sale
+                PartyDetailsPolicy.TransactionAction.CREDIT_SALE -> R.string.party_details_credit_sale
+                PartyDetailsPolicy.TransactionAction.PURCHASE -> R.string.home_add_transaction_purchase
+                PartyDetailsPolicy.TransactionAction.PURCHASE_ORDER -> R.string.home_add_transaction_purchase_order
+                PartyDetailsPolicy.TransactionAction.SALE_ORDER -> R.string.home_add_transaction_sale_order
+                PartyDetailsPolicy.TransactionAction.SALE_ASSET -> R.string.home_add_transaction_sale_asset
+                PartyDetailsPolicy.TransactionAction.PURCHASE_ASSET -> R.string.home_add_transaction_purchase_asset
+                PartyDetailsPolicy.TransactionAction.PARTY_TRANSFER -> R.string.home_add_transaction_party_transfer
+                PartyDetailsPolicy.TransactionAction.EXPENSE -> R.string.home_add_transaction_expense
+            }
+            Sections.row(actions, R.drawable.ic_nav_books, getString(label)) {
+                when (action) {
+                    PartyDetailsPolicy.TransactionAction.PAY_IN,
+                    PartyDetailsPolicy.TransactionAction.PAY_OUT -> shell.openPartyTransactionShortcut(party)
+                    PartyDetailsPolicy.TransactionAction.CASH_SALE -> shell.openPartySale(party, credit = false)
+                    PartyDetailsPolicy.TransactionAction.CREDIT_SALE -> shell.openPartySale(party, credit = true)
+                    PartyDetailsPolicy.TransactionAction.PURCHASE ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PURCHASE)
+                    PartyDetailsPolicy.TransactionAction.PURCHASE_ORDER ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PURCHASE_ORDER)
+                    PartyDetailsPolicy.TransactionAction.SALE_ORDER ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.SALE_ORDER)
+                    PartyDetailsPolicy.TransactionAction.SALE_ASSET ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.SALE_ASSET)
+                    PartyDetailsPolicy.TransactionAction.PURCHASE_ASSET ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PURCHASE_ASSET)
+                    PartyDetailsPolicy.TransactionAction.PARTY_TRANSFER ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PARTY_TRANSFER)
+                    PartyDetailsPolicy.TransactionAction.EXPENSE ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.EXPENSE)
+                }
             }
         }
     }
