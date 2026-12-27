@@ -1,5 +1,10 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-24)
 
+### Purchase entry and journal ledger search (2026-12-27)
+
+- Purchase invoice state now defaults from the selected supplier's saved state code, while the user can still change it. Purchase save continues to use the existing admin-only Worker purchase route and ledger posting transaction.
+- The full-screen journal window now uses app-themed Material buttons and a searchable ledger picker that filters by account name or code. Added a Robolectric regression for filtering and selecting an account. Candidate release version is 1.1.71; hosted Android verification and OTA publishing are pending.
+
 ### Tally journal voucher presentation (2026-12-27)
 
 - Corrected the journal editor to keep explicit debit rows above credit rows, display side-specific amount columns and aligned totals, and accept `DD-MMM-YYYY` dates while posting ISO dates. Local journal history opens a voucher view with the saved number, date, Dr/Cr ledger lines, totals, and narration. `LocalJournalHistoryRobolectricTest` covers the editor and saved voucher view.

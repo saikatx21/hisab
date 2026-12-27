@@ -4,6 +4,8 @@ import android.app.Dialog
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import android.widget.EditText
+import android.widget.ListView
 import androidx.appcompat.app.AlertDialog
 import androidx.work.Configuration
 import androidx.work.WorkManager
@@ -83,6 +85,18 @@ class LocalJournalHistoryRobolectricTest {
             check(findTextView(editor, "Add debit line") != null) { "Editor has no debit-line action" }
             check(findTextView(editor, "Add credit line") != null) { "Editor has no credit-line action" }
             check(findTextView(editor, "Add chart account") != null) { "Journal has no chart account creation action" }
+            val ledgerSearch = requireNotNull(findTextView(editor, "Search ledger · Cash")) {
+                "Journal has no searchable ledger control"
+            }
+            ledgerSearch.performClick()
+            val searchDialog = waitForDialogContaining("Search ledger")
+            val searchInput = requireNotNull(findView<EditText>(searchDialog.window?.decorView, EditText::class.java))
+            searchInput.setText("sales")
+            ShadowLooper.idleMainLooper()
+            val searchList = requireNotNull(findView<ListView>(searchDialog.window?.decorView, ListView::class.java))
+            check(searchList.adapter.count == 1) { "Ledger search did not filter chart accounts" }
+            searchList.performItemClick(searchList.getChildAt(0), 0, searchList.adapter.getItemId(0))
+            check(findTextView(editor, "Search ledger · Sales") != null) { "Ledger search did not select the matching account" }
             requireNotNull(findTextView(editor, "Local Journal History")).performClick()
             val history = waitForDialogContaining("Offline history entry")
             check(findTextView(history, "20-Dec-2026") != null) { "History has no formatted voucher date" }
@@ -116,6 +130,15 @@ class LocalJournalHistoryRobolectricTest {
             for (index in 0 until view.childCount) {
                 findTextView(view.getChildAt(index), expected)?.let { return it }
             }
+        }
+        return null
+    }
+
+    private fun <T : View> findView(view: View?, type: Class<T>): T? {
+        if (view == null) return null
+        if (type.isInstance(view)) return type.cast(view)
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) findView(view.getChildAt(index), type)?.let { return it }
         }
         return null
     }

@@ -4156,7 +4156,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     }
 
     private data class JournalRowUi(
-        val account: android.widget.Spinner,
+        val account: MaterialButton,
+        var accountCode: String,
         val side: Int,
         val amount: EditText,
     )
@@ -4274,9 +4275,12 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setText(journalDisplayDate(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()))
             }
             var refreshAccountPickerRows: (() -> Unit)? = null
-            form.addView(android.widget.Button(requireContext()).apply {
+            form.addView(MaterialButton(
+                requireContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            ).apply {
                 setText(R.string.journal_entry_add_chart_account)
                 minHeight = dp(52)
+                setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
                 setOnClickListener {
                     showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
                         if (chartAccounts.none { it.code == created.code }) chartAccounts += created
@@ -4291,7 +4295,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val rowUis = mutableListOf<JournalRowUi>()
             var addDebitLine: (() -> Unit)? = null
             var addCreditLine: (() -> Unit)? = null
-            val accountPickers = mutableListOf<android.widget.Spinner>()
+            val accountPickers = mutableListOf<JournalRowUi>()
             fun accountLabel(account: PosApi.JournalAccount): String {
                 val name = displayName(account.name)
                 val parentName = account.parentCode?.let { parent ->
@@ -4300,14 +4304,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 return parentName?.let { "$it · $name" } ?: name
             }
             refreshAccountPickerRows = {
-                val labels = selectableAccounts.map { (if (it.isGroup) "Group · " else "Ledger · ") + accountLabel(it) }
-                accountPickers.forEach { picker ->
-                    val selectedCode = selectableAccounts.getOrNull(picker.selectedItemPosition)?.code
-                    picker.adapter = android.widget.ArrayAdapter(
-                        requireContext(), android.R.layout.simple_spinner_item, labels,
-                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
-                    picker.setSelection(selectableAccounts.indexOfFirst { it.code == selectedCode }.takeIf { it >= 0 }
-                        ?: selectableAccounts.indexOfFirst { !it.isGroup })
+                accountPickers.forEach { row ->
+                    selectableAccounts.firstOrNull { it.code == row.accountCode }?.let { selected ->
+                        row.account.text = getString(R.string.journal_entry_search_ledger) + " · " + accountLabel(selected)
+                    }
                 }
             }
             val columns = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
@@ -4346,20 +4346,81 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             addSectionHeading(getString(R.string.journal_entry_debit_lines), "Dr")
             form.addView(debitRows)
-            form.addView(android.widget.Button(requireContext()).apply {
+            form.addView(MaterialButton(
+                requireContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            ).apply {
                 setText(R.string.journal_entry_add_debit)
                 minHeight = dp(48)
+                setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
                 setOnClickListener { addDebitLine?.invoke() }
             })
             addSectionHeading(getString(R.string.journal_entry_credit_lines), "Cr")
             form.addView(creditRows)
-            form.addView(android.widget.Button(requireContext()).apply {
+            form.addView(MaterialButton(
+                requireContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            ).apply {
                 setText(R.string.journal_entry_add_credit)
                 minHeight = dp(48)
+                setTextColor(MaterialColors.getColor(this, com.google.android.material.R.attr.colorPrimary))
                 setOnClickListener { addCreditLine?.invoke() }
             })
-            fun accountLabels() = selectableAccounts.map { account ->
-                (if (account.isGroup) "Group · " else "Ledger · ") + accountLabel(account)
+            fun chooseLedger(row: JournalRowUi) {
+                val content = LinearLayout(requireContext()).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(20), dp(8), dp(20), dp(8))
+                }
+                val search = EditText(requireContext()).apply {
+                    hint = getString(R.string.journal_entry_search_ledger)
+                    setSingleLine(true)
+                }
+                val list = android.widget.ListView(requireContext())
+                val matches = selectableAccounts.toMutableList()
+                val adapter = android.widget.ArrayAdapter(
+                    requireContext(), android.R.layout.simple_list_item_1,
+                    matches.map { (if (it.isGroup) "Group · " else "Ledger · ") + accountLabel(it) },
+                )
+                list.adapter = adapter
+                content.addView(search)
+                content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
+                val picker = MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.journal_entry_search_ledger)
+                    .setView(content)
+                    .setNegativeButton(R.string.close, null)
+                    .create()
+                search.doAfterTextChanged { value ->
+                    val query = value?.toString()?.trim().orEmpty()
+                    matches.clear()
+                    matches += selectableAccounts.filter { account ->
+                        accountLabel(account).contains(query, true) || account.code.contains(query, true)
+                    }
+                    adapter.clear()
+                    adapter.addAll(matches.map { (if (it.isGroup) "Group · " else "Ledger · ") + accountLabel(it) })
+                }
+                list.setOnItemClickListener { _, _, position, _ ->
+                    val selected = matches.getOrNull(position) ?: return@setOnItemClickListener
+                    val ledger = if (selected.isGroup) postableAccounts.firstOrNull { it.parentCode == selected.code } else selected
+                    if (ledger != null && !ledger.isGroup) {
+                        row.accountCode = ledger.code
+                        row.account.text = getString(R.string.journal_entry_search_ledger) + " · " + accountLabel(ledger)
+                        picker.dismiss()
+                    } else {
+                        MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(accountLabel(selected))
+                            .setMessage("This account group has no selectable ledger yet.")
+                            .setNegativeButton(R.string.close, null)
+                            .setPositiveButton(R.string.journal_entry_add_chart_account) { _, _ ->
+                                showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
+                                    if (chartAccounts.none { it.code == created.code }) chartAccounts += created
+                                    if (postableAccounts.none { it.code == created.code } && !LocalManualJournalPolicy.isControlAccount(created.code)) postableAccounts += created
+                                    if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
+                                    row.accountCode = created.code
+                                    refreshAccountPickerRows?.invoke()
+                                    picker.dismiss()
+                                }
+                            }.show()
+                    }
+                }
+                picker.show()
             }
             val totals = LinearLayout(requireContext()).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -4418,39 +4479,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     setContentPadding(dp(12), dp(8), dp(12), dp(8))
                 }
                 val lineForm = LinearLayout(requireContext()).apply { orientation = LinearLayout.VERTICAL }
-                val account = android.widget.Spinner(requireContext()).apply {
-                    adapter = android.widget.ArrayAdapter(
-                        requireContext(), android.R.layout.simple_spinner_item, accountLabels(),
-                    ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+                val selectedAccount = postableAccounts.getOrNull(defaultAccount) ?: postableAccounts.first()
+                val account = MaterialButton(
+                    requireContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+                ).apply {
+                    text = getString(R.string.journal_entry_search_ledger) + " · " + accountLabel(selectedAccount)
                     minimumHeight = dp(48)
-                    setSelection(selectableAccounts.indexOfFirst { it.code == postableAccounts.getOrNull(defaultAccount)?.code }
-                        .takeIf { it >= 0 } ?: selectableAccounts.indexOfFirst { !it.isGroup })
-                }
-                accountPickers += account
-                account.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-                    override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                        val selected = selectableAccounts.getOrNull(position) ?: return
-                        if (!selected.isGroup) return
-                        val ledger = postableAccounts.firstOrNull { it.parentCode == selected.code }
-                        if (ledger != null) {
-                            account.setSelection(selectableAccounts.indexOfFirst { it.code == ledger.code })
-                        } else {
-                            MaterialAlertDialogBuilder(requireContext())
-                                .setTitle(accountLabel(selected))
-                                .setMessage("This account group has no selectable ledger yet.")
-                                .setNegativeButton(R.string.close, null)
-                                .setPositiveButton(R.string.journal_entry_add_chart_account) { _, _ ->
-                                    showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
-                                        if (chartAccounts.none { it.code == created.code }) chartAccounts += created
-                                        if (postableAccounts.none { it.code == created.code } && !LocalManualJournalPolicy.isControlAccount(created.code)) postableAccounts += created
-                                        if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
-                                        refreshAccountPickerRows?.invoke()
-                                        account.setSelection(selectableAccounts.indexOfFirst { it.code == created.code })
-                                    }
-                                }.show()
-                        }
-                    }
+                    gravity = android.view.Gravity.START or android.view.Gravity.CENTER_VERTICAL
                 }
                 val amount = EditText(requireContext()).apply {
                     hint = getString(R.string.journal_entry_amount)
@@ -4483,7 +4518,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 (if (side == 0) debitRows else creditRows).addView(lineCard, LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { setMargins(0, dp(4), 0, dp(8)) })
-                rowUis += JournalRowUi(account, side, amount)
+                val rowUi = JournalRowUi(account, selectedAccount.code, side, amount)
+                rowUis += rowUi
+                accountPickers += rowUi
+                account.setOnClickListener { chooseLedger(rowUi) }
                 amount.doAfterTextChanged { updateTotals() }
                 updateTotals()
             }
@@ -4497,11 +4535,13 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setPadding(0, dp(12), 0, dp(12))
             }
-            footerActions.addView(android.widget.Button(requireContext()).apply {
+            footerActions.addView(MaterialButton(requireContext()).apply {
                 setText(R.string.journal_entry_add)
                 minHeight = dp(52)
             }, LinearLayout.LayoutParams(0, dp(52), 1f))
-            footerActions.addView(android.widget.Button(requireContext()).apply {
+            footerActions.addView(MaterialButton(
+                requireContext(), null, com.google.android.material.R.attr.materialButtonOutlinedStyle,
+            ).apply {
                 setText(R.string.journal_entry_history)
                 minHeight = dp(52)
                 setOnClickListener { showLocalJournalHistory(companyId, sessionId) }
@@ -4534,8 +4574,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }.getOrNull()
                     val narrationText = narration.text?.toString()?.trim().orEmpty()
                     val inputs = rowUis.mapNotNull { row ->
-                        val chosen = selectableAccounts.getOrNull(row.account.selectedItemPosition) ?: return@mapNotNull null
-                        val account = postableAccounts.firstOrNull { it.code == chosen.code } ?: return@mapNotNull null
+                        val account = postableAccounts.firstOrNull { it.code == row.accountCode } ?: return@mapNotNull null
                         val raw = row.amount.text?.toString()?.trim().orEmpty()
                         val amountPaise = runCatching {
                             java.math.BigDecimal(raw).movePointRight(2)
@@ -5959,6 +5998,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             adapter = ArrayAdapter(requireContext(), android.R.layout.simple_spinner_item, states).also {
                 it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
             }
+            val supplierStateIndex = gstStateOptions.indexOfFirst { it.first == supplier.stateCode }
+            if (supplierStateIndex >= 0) setSelection(supplierStateIndex + 1)
         }
         form.addView(state, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
         form.addView(TextView(requireContext()).apply {

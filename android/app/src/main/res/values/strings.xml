@@ -289,6 +289,7 @@
     <string name="sale_return_local_history_empty">No local credit notes have been posted for this company.</string>
     <string name="journal_entry_title">Journal Entry</string>
     <string name="journal_entry_history">Local Journal History</string>
+    <string name="journal_entry_search_ledger">Search ledger</string>
     <string name="journal_entry_history_empty">No local journal entries have been posted.</string>
     <string name="journal_entry_date">Entry date (DD-MMM-YYYY)</string>
     <string name="journal_entry_narration">Reason / narration</string>
