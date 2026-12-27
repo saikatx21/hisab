@@ -4278,6 +4278,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             ).apply {
                 setText(journalDisplayDate(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()))
             }
+            var refreshAccountPickerRows: (() -> Unit)? = null
             form.addView(android.widget.Button(requireContext()).apply {
                 setText(R.string.journal_entry_add_chart_account)
                 minHeight = dp(52)
@@ -4286,7 +4287,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         if (chartAccounts.none { it.code == created.code }) chartAccounts += created
                         if (postableAccounts.none { it.code == created.code } && !LocalManualJournalPolicy.isControlAccount(created.code)) postableAccounts += created
                         if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
-                        refreshAccountPickers()
+                        refreshAccountPickerRows?.invoke()
                     }
                 }
             })
@@ -4308,7 +4309,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 }
                 return parentName?.let { "$it · $name" } ?: name
             }
-            fun refreshAccountPickers() {
+            refreshAccountPickerRows = {
                 val labels = selectableAccounts.map { (if (it.isGroup) "Group · " else "Ledger · ") + accountLabel(it) }
                 accountPickers.forEach { picker ->
                     val selectedCode = selectableAccounts.getOrNull(picker.selectedItemPosition)?.code
@@ -4454,7 +4455,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                         if (chartAccounts.none { it.code == created.code }) chartAccounts += created
                                         if (postableAccounts.none { it.code == created.code } && !LocalManualJournalPolicy.isControlAccount(created.code)) postableAccounts += created
                                         if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
-                                        refreshAccountPickers()
+                                        refreshAccountPickerRows?.invoke()
                                         account.setSelection(selectableAccounts.indexOfFirst { it.code == created.code })
                                     }
                                 }.show()
