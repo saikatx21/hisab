@@ -376,7 +376,7 @@
     <string name="purchase_recorded">Purchase Recorded And Stock Updated</string>
     <string name="purchase_return_load_failed">Could Not Load Purchases With Returnable Quantity. Retry.</string>
     <string name="purchase_return_no_items">There Are No Purchase Items With Returnable Quantity.</string>
-    <string name="purchase_return_local_invoice_required">Supplier Returns Can Be Posted Only For Invoices Verified In This Company's Local Books.</string>
+    <string name="purchase_return_local_invoice_required">Supplier Returns Can Be Posted Only For Invoices Verified In This Company\'s Local Books.</string>
     <string name="purchase_return_pending_title">Resume Supplier Return</string>
     <string name="purchase_return_pending_body">A Supplier Return Is Saved Locally And Must Be Retried Before Another Return Or Offline Sale Can Be Posted.</string>
     <string name="purchase_return_choose_bill">Choose Purchase Bill</string>
