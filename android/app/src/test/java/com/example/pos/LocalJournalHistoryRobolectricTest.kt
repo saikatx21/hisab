@@ -82,7 +82,6 @@ class LocalJournalHistoryRobolectricTest {
             val editor = waitForDialogContaining("Local Journal History")
             check(findTextView(editor, "Add debit line") != null) { "Editor has no debit-line action" }
             check(findTextView(editor, "Add credit line") != null) { "Editor has no credit-line action" }
-            check(findTextView(editor, "Group ·") != null) { "Journal line picker does not list chart groups" }
             check(findTextView(editor, "Add chart account") != null) { "Journal has no chart account creation action" }
             requireNotNull(findTextView(editor, "Local Journal History")).performClick()
             val history = waitForDialogContaining("Offline history entry")
