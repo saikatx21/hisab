@@ -4186,7 +4186,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 if (loaded.isNotEmpty() && !companyId.isNullOrBlank()) {
                     db.dao().mergeLocalLedgerAccounts(
                         companyId,
-                        loaded.map { LocalLedgerAccountEntity(companyId, it.code, it.name, it.type) },
+                        loaded.filterNot { it.isGroup }
+                            .map { LocalLedgerAccountEntity(companyId, it.code, it.name, it.type) },
                     )
                 }
                 if (!companyId.isNullOrBlank()) {
@@ -4227,7 +4228,9 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     .show()
                 return@launch
             }
-            val postableAccounts = accounts.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }.toMutableList()
+            val postableAccounts = accounts.filterNot {
+                it.isGroup || LocalManualJournalPolicy.isControlAccount(it.code)
+            }.toMutableList()
             if (postableAccounts.isEmpty()) {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.journal_entry_title)
@@ -4458,7 +4461,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         sessionId: String?,
         onCreated: (PosApi.JournalAccount) -> Unit,
     ) {
-        val heads = accounts.filter { it.parentCode == null }.sortedBy { it.code }
+        val namesByCode = accounts.associate { it.code to displayName(it.name) }
+        val heads = accounts.filter { it.isGroup }.sortedWith(
+            compareBy<PosApi.JournalAccount> { it.parentCode != null }.thenBy { it.code },
+        )
         if (heads.isEmpty()) {
             Snackbar.make(b.root, "Account heads are unavailable. Refresh the chart while online.", Snackbar.LENGTH_LONG).show()
             return
@@ -4468,7 +4474,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
         val head = android.widget.Spinner(requireContext()).apply {
             adapter = android.widget.ArrayAdapter(
                 requireContext(), android.R.layout.simple_spinner_item,
-                heads.map { displayName(it.name) },
+                heads.map { group ->
+                    val name = displayName(group.name)
+                    group.parentCode?.let { parent -> "${namesByCode[parent].orEmpty()}  ›  $name" } ?: name
+                },
             ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
             minimumHeight = dp(52)
         }
@@ -4505,32 +4514,31 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        val write = PosApi.createJournalAccount(cleanName, selectedHead.code)
-                        if (write != PosApi.WriteResult.Ok) return@withContext write to null
-                        val refreshed = PosApi.fetchJournalAccounts().orEmpty()
-                        val created = refreshed.firstOrNull {
-                            it.name.equals(cleanName, ignoreCase = true) && it.parentCode == selectedHead.code
-                        }
-                        if (created != null) {
+                        val created = PosApi.createJournalAccount(cleanName, selectedHead.code)
+                        val createdAccount = created.account
+                        if (created.result == PosApi.WriteResult.Ok && createdAccount != null) {
                             PosDb.get(requireContext().applicationContext).dao().mergeLocalLedgerAccounts(
                                 scope,
-                                listOf(LocalLedgerAccountEntity(scope, created.code, created.name, created.type)),
+                                listOf(LocalLedgerAccountEntity(
+                                    scope, createdAccount.code, createdAccount.name, createdAccount.type,
+                                )),
                             )
                         }
-                        write to created
+                        created
                     }
                     if (!isAdded || scope != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
                         dialog.dismiss()
                         return@launch
                     }
-                    val (write, created) = result
+                    val write = result.result
+                    val created = result.account
                     if (write == PosApi.WriteResult.Ok && created != null) {
                         dialog.dismiss()
                         onCreated(created)
                     } else {
                         dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
                         val message = (write as? PosApi.WriteResult.Rejected)?.message
-                            ?: "Account could not be refreshed. Refresh the chart and retry."
+                            ?: "Account could not be created. Check the connection and retry."
                         Snackbar.make(b.root, message, Snackbar.LENGTH_LONG).show()
                     }
                 }

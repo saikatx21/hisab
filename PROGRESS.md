@@ -1,5 +1,11 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-24)
 
+### Tally journal groups and chart account creation (2026-12-27)
+
+- Added the 28 Tally groups from `tally_total_groups_list.md` as parent group rows in additive Worker migration `0107_tally_chart_account_groups.sql`. The chart API returns group metadata, creation accepts only real groups as parents, and manual journal posting rejects group rows.
+- Android account creation now lists primary and nested groups and consumes the account returned by the create request, so it does not depend on a second chart fetch. Only ledger rows are copied into the offline posting-account cache.
+- Focused and full Worker checks passed: journal HTTP tests **8/8**, Worker unit suite **928/928**. Android hosted verification and remote migration application are pending.
+
 ### Journal and account sign-in polish (2026-12-27)
 
 - Journal account lookup now includes protected chart heads for custom-account parent selection; manual posting rows still omit protected control accounts, and Worker posting validation still rejects them. Signup screens use the existing full-page sign-in frame. Pasted OTP text is digit-normalized and the stationary caret is hidden.

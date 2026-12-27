@@ -6750,7 +6750,7 @@ const MANUAL_JOURNAL_CONTROL_ACCOUNTS = new Set([
 async function listJournalAccounts(env) {
   const companyId = companyIdFor(env);
   const { results } = await env.DB.prepare(
-    'SELECT code, name, type, parent_code, company_id FROM accounts WHERE company_id IS NULL OR company_id = ? ORDER BY code'
+    'SELECT code, name, type, parent_code, company_id, is_group FROM accounts WHERE company_id IS NULL OR company_id = ? ORDER BY code'
   ).bind(companyId).all();
   return json(results);
 }
@@ -6766,13 +6766,13 @@ async function createJournalAccount(request, env, auth) {
 
   const companyId = companyIdFor(env);
   const parent = await env.DB.prepare(
-    'SELECT code, type FROM accounts WHERE code = ? AND (company_id IS NULL OR company_id = ?)'
+    'SELECT code, type FROM accounts WHERE code = ? AND is_group = 1 AND (company_id IS NULL OR company_id = ?)'
   ).bind(parentCode, companyId).first();
   if (!parent || !['asset', 'liability', 'equity', 'income', 'expense'].includes(parent.type)) {
     return json({ error: 'unknown or invalid account head' }, 400);
   }
   const duplicate = await env.DB.prepare(
-    'SELECT code FROM accounts WHERE company_id = ? AND lower(name) = lower(?)'
+    'SELECT code FROM accounts WHERE (company_id IS NULL OR company_id = ?) AND lower(name) = lower(?)'
   ).bind(companyId, name).first();
   if (duplicate) return json({ error: 'an account with that name already exists in this company' }, 409);
 
@@ -6802,7 +6802,7 @@ async function createJournalAccount(request, env, auth) {
     }
     throw error;
   }
-  return json({ code, name, type: parent.type, parent_code: parent.code, company_id: companyId }, 201);
+  return json({ code, name, type: parent.type, parent_code: parent.code, company_id: companyId, is_group: 0 }, 201);
 }
 
 async function listManualJournalEntries(url, env) {
@@ -6861,11 +6861,13 @@ async function recordManualJournalEntry(request, env, auth) {
   const companyId = companyIdFor(env);
   const placeholders = accountCodes.map(() => '?').join(', ');
   const { results: accounts } = await env.DB.prepare(
-    `SELECT code FROM accounts WHERE code IN (${placeholders}) AND (company_id IS NULL OR company_id = ?)`
+    `SELECT code, is_group FROM accounts WHERE code IN (${placeholders}) AND (company_id IS NULL OR company_id = ?)`
   ).bind(...accountCodes, companyId).all();
-  const found = new Set(accounts.map(account => account.code));
+  const found = new Map(accounts.map(account => [account.code, account]));
   for (const code of accountCodes) {
-    if (!found.has(code)) return json({ error: `unknown account code ${code}` }, 400);
+    const account = found.get(code);
+    if (!account) return json({ error: `unknown account code ${code}` }, 400);
+    if (account.is_group === 1) return json({ error: `account group ${code} cannot be posted through a manual journal` }, 400);
     if (MANUAL_JOURNAL_CONTROL_ACCOUNTS.has(code)) return json({ error: `control account ${code} cannot be posted through a manual journal` }, 400);
   }
   const canonicalLines = [...normalizedLines].sort((a, b) =>

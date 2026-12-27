@@ -16,6 +16,7 @@ const migrations = [
   '0064_business_orders.sql', '0074_sales_document_kinds.sql',
   '0075_manual_journal_entries.sql',
   '0106_company_ledger_accounts.sql',
+  '0107_tally_chart_account_groups.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 const localJournalFenceMigration = readFileSync(
   new URL('../migrations/0091_local_primary_writer_journals_fence.sql', import.meta.url), 'utf8',
@@ -120,12 +121,12 @@ test('manual journal rejects control accounts, unbalanced rows, invalid dates an
 test('journal accounts are created under a company head and cannot cross tenants', async t => {
   const f = fixture(t, 'company-a');
   const response = await f.call('/journal-accounts', {
-    method: 'POST', body: { name: 'Local Travel', parent_code: '5400' },
+    method: 'POST', body: { name: 'Local Travel', parent_code: '5510' },
   });
   assert.equal(response.status, 201);
   const created = await response.json();
   assert.equal(created.name, 'Local Travel');
-  assert.equal(created.parent_code, '5400');
+  assert.equal(created.parent_code, '5510');
   assert.equal(created.type, 'expense');
   assert.equal(f.sqlite.prepare('SELECT company_id FROM accounts WHERE code = ?').get(created.code).company_id, 'company-a');
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) count FROM audit_log WHERE action = 'ledger_account.create' AND entity_id = ?").get(created.code).count, 1);
@@ -139,9 +140,13 @@ test('journal accounts are created under a company head and cannot cross tenants
   });
   assert.equal(foreignParent.status, 400);
   const duplicateName = await f.call('/journal-accounts', {
-    method: 'POST', body: { name: 'local travel', parent_code: '5000' },
+    method: 'POST', body: { name: 'local travel', parent_code: '5520' },
   });
   assert.equal(duplicateName.status, 409);
+  const ledgerParent = await f.call('/journal-accounts', {
+    method: 'POST', body: { name: 'Child under a ledger', parent_code: '5400' },
+  });
+  assert.equal(ledgerParent.status, 400);
 
   const crossTenantPost = await f.callAs('company-b')('/journal-entries', {
     method: 'POST', body: { ...entry('cross-company-account'), lines: [
@@ -176,6 +181,42 @@ test('manual journal register and accounts stay company-scoped', async t => {
   assert.ok(accounts.some(account => account.code === '5200'));
   assert.ok(accounts.some(account => account.code === '1010'));
   assert.ok(accounts.some(account => account.code === '1100'));
+});
+
+test('chart exposes all 28 Tally groups and creates a ledger under a subgroup', async t => {
+  const f = fixture(t);
+  const response = await f.call('/journal-accounts');
+  assert.equal(response.status, 200);
+  const accounts = await response.json();
+  const groups = accounts.filter(account => account.is_group === 1);
+  assert.equal(groups.length, 28);
+  const expected = [
+    'Branch / Divisions', 'Capital Account', 'Current Assets', 'Current Liabilities',
+    'Fixed Assets', 'Investments', 'Loans (Liability)', 'Misc. Expenses (ASSET)',
+    'Suspense A/c', 'Direct Expenses', 'Direct Incomes', 'Indirect Expenses',
+    'Indirect Incomes', 'Purchase Accounts', 'Sales Accounts', 'Reserves & Surplus',
+    'Bank OD A/c', 'Secured Loans', 'Unsecured Loans', 'Duties & Taxes', 'Provisions',
+    'Sundry Creditors', 'Bank Accounts', 'Cash-in-Hand', 'Deposits (Asset)',
+    'Loans & Advances (Asset)', 'Stock-in-Hand', 'Sundry Debtors',
+  ];
+  assert.deepEqual(groups.map(group => group.name).sort(), expected.sort());
+  const bankAccounts = groups.find(group => group.name === 'Bank Accounts');
+  assert.equal(bankAccounts.parent_code, groups.find(group => group.name === 'Current Assets').code);
+  const created = await f.call('/journal-accounts', {
+    method: 'POST', body: { name: 'North Branch Current Account', parent_code: bankAccounts.code },
+  });
+  assert.equal(created.status, 201);
+  const account = await created.json();
+  assert.equal(account.is_group, 0);
+  assert.equal(account.parent_code, bankAccounts.code);
+
+  const groupJournal = await f.call('/journal-entries', {
+    method: 'POST', body: { ...entry('group-post'), lines: [
+      { account_code: bankAccounts.code, debit_paise: 100 },
+      { account_code: '5200', credit_paise: 100 },
+    ] },
+  });
+  assert.equal(groupJournal.status, 400);
 });
 
 test('offline journal counter is company-scoped and advances with posted journals', async t => {

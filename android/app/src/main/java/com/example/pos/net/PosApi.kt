@@ -1721,7 +1721,13 @@ object PosApi {
         val annualReturnFiledOn: String? = null,
     )
 
-    data class JournalAccount(val code: String, val name: String, val type: String, val parentCode: String? = null)
+    data class JournalAccount(
+        val code: String,
+        val name: String,
+        val type: String,
+        val parentCode: String? = null,
+        val isGroup: Boolean = false,
+    )
 
     data class JournalLineInput(val accountCode: String, val debitPaise: Long, val creditPaise: Long)
 
@@ -1871,22 +1877,47 @@ object PosApi {
                 JournalAccount(
                     row.getString("code"), row.getString("name"), row.getString("type"),
                     row.optString("parent_code").takeUnless { it.isBlank() || it == "null" },
+                    row.optInt("is_group", 0) == 1,
                 )
             }
         }.getOrNull()
     }
 
-    fun createJournalAccount(name: String, parentCode: String): WriteResult {
-        if (!signedIn) return WriteResult.NotSignedIn
-        if (!isAdmin) return WriteResult.Rejected(403, "Admin access is required")
+    data class JournalAccountCreateResult(val result: WriteResult, val account: JournalAccount? = null)
+
+    fun createJournalAccount(name: String, parentCode: String): JournalAccountCreateResult {
+        if (!signedIn) return JournalAccountCreateResult(WriteResult.NotSignedIn)
+        if (!isAdmin) return JournalAccountCreateResult(WriteResult.Rejected(403, "Admin access is required"))
         val cleanName = name.trim()
         if (cleanName.isBlank() || cleanName.length > 120 || !parentCode.matches(Regex("\\d{4}"))) {
-            return WriteResult.Rejected(400, "Account name or head is invalid")
+            return JournalAccountCreateResult(WriteResult.Rejected(400, "Account name or head is invalid"))
         }
-        return sessionPost(
-            "/journal-accounts",
-            JSONObject().put("name", cleanName).put("parent_code", parentCode).toString(),
-        )
+        val token = sessionToken ?: return JournalAccountCreateResult(WriteResult.NotSignedIn)
+        val req = Request.Builder()
+            .url("$BASE/journal-accounts")
+            .header("Authorization", "Bearer $token")
+            .header("Content-Type", "application/json")
+            .post(JSONObject().put("name", cleanName).put("parent_code", parentCode).toString().toRequestBody(JSON))
+            .build()
+        return runCatching {
+            http.newCall(req).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val message = runCatching {
+                        JSONObject(response.body?.string().orEmpty()).optString("error", "")
+                    }.getOrDefault("").ifBlank { "server error ${response.code}" }
+                    return@use JournalAccountCreateResult(WriteResult.Rejected(response.code, message))
+                }
+                val body = JSONObject(response.body?.string().orEmpty())
+                val created = JournalAccount(
+                    code = body.getString("code"),
+                    name = body.getString("name"),
+                    type = body.getString("type"),
+                    parentCode = body.optString("parent_code").takeUnless { it.isBlank() || it == "null" },
+                    isGroup = body.optInt("is_group", 0) == 1,
+                )
+                JournalAccountCreateResult(WriteResult.Ok, created)
+            }
+        }.getOrElse { JournalAccountCreateResult(WriteResult.NetworkError) }
     }
 
     fun recordJournalEntry(
