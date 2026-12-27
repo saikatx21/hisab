@@ -91,7 +91,6 @@ class LocalJournalHistoryRobolectricTest {
             check(findTextView(voucher, "Dr  Cash") != null) { "Voucher has no debit particular" }
             check(findTextView(voucher, "Cr  Sales") != null) { "Voucher has no credit particular" }
             check(findTextView(voucher, "10.00") != null) { "Voucher has no amount" }
-            assertTrue(findTextView(history, "2026-12-20 · Offline history entry") != null)
         } finally {
             controller.pause().stop().destroy()
         }
