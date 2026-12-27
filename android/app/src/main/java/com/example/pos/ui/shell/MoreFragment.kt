@@ -930,7 +930,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             isSingleLine = true
             isCursorVisible = false
             gravity = android.view.Gravity.CENTER
-            setAutofillHints(View.AUTOFILL_HINT_SMS_OTP)
+            setAutofillHints("smsOTPCode")
             minHeight = context.dp(52)
             contentDescription = getString(R.string.second_factor_hint)
         }
@@ -1497,7 +1497,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 digits.take((6 - (dest.length - (dend - dstart))).coerceAtLeast(0))
             })
             setSingleLine(true)
-            setAutofillHints(View.AUTOFILL_HINT_SMS_OTP)
+            setAutofillHints("smsOTPCode")
         }
         input.addView(codeField)
         val status = authStatusView(context).apply {
