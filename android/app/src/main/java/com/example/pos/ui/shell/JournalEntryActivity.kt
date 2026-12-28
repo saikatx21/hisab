@@ -110,7 +110,7 @@ class JournalEntryActivity : AppCompatActivity() {
             chart.clear()
             chart += loaded
             postable.clear()
-            postable += loaded.filterNot { it.isGroup || LocalManualJournalPolicy.isControlAccount(it.code) }
+            postable += loaded.filterNot { it.isGroup }
             selectable.clear()
             selectable += loaded
                 .sortedWith(compareBy<PosApi.JournalAccount> { it.parentCode != null }.thenBy { it.code })
@@ -375,8 +375,6 @@ class JournalEntryActivity : AppCompatActivity() {
                 currentGroupCode = chosen.code
                 search.setText("")
                 refreshMatches()
-            } else if (LocalManualJournalPolicy.isControlAccount(chosen.code)) {
-                Snackbar.make(root, R.string.journal_entry_control_account, Snackbar.LENGTH_LONG).show()
             } else {
                 row.accountCode = chosen.code
                 button?.text = getString(R.string.journal_entry_selected_ledger, accountLabel(chosen))
@@ -401,7 +399,7 @@ class JournalEntryActivity : AppCompatActivity() {
                 selectable.clear()
                 selectable += refreshed
                 postable.clear()
-                postable += refreshed.filterNot { it.isGroup || LocalManualJournalPolicy.isControlAccount(it.code) }
+                postable += refreshed.filterNot { it.isGroup }
                 createChartAccount(parentCode, onCreated)
             }
             return
@@ -410,7 +408,7 @@ class JournalEntryActivity : AppCompatActivity() {
         val headLabels = heads.map { head ->
             val ownName = displayName(head.name)
             val parentName = head.parentCode?.let { parentNames[it] }
-            "${head.code} · ${parentName?.let { "$it · " }.orEmpty()}$ownName"
+            parentName?.let { "$it · " }.orEmpty() + ownName
         }
         val name = input("Account name", InputType.TYPE_CLASS_TEXT)
         val group = com.google.android.material.textfield.MaterialAutoCompleteTextView(this).apply {
@@ -580,10 +578,10 @@ class JournalEntryActivity : AppCompatActivity() {
         return parent?.let { "$it · ${displayName(account.name)}" } ?: displayName(account.name)
     }
     private fun accountSearchLabel(account: PosApi.JournalAccount): String = when {
-        account.isGroup -> getString(R.string.journal_entry_account_group, accountLabel(account), account.code)
+        account.isGroup -> getString(R.string.journal_entry_account_group, accountLabel(account))
         LocalManualJournalPolicy.isControlAccount(account.code) ->
-            getString(R.string.journal_entry_control_account_label, accountLabel(account), account.code)
-        else -> getString(R.string.journal_entry_account_ledger, accountLabel(account), account.code)
+            getString(R.string.journal_entry_control_account_label, accountLabel(account))
+        else -> getString(R.string.journal_entry_account_ledger, accountLabel(account))
     }
     private fun amountPaise(raw: String) = runCatching { BigDecimal(raw.trim()).movePointRight(2).setScale(0, RoundingMode.UNNECESSARY).longValueExact() }.getOrDefault(0L)
     private fun input(hint: String, type: Int) = TextInputEditText(this).apply { inputType = type }

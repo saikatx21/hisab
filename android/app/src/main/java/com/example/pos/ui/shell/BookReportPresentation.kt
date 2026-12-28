@@ -644,8 +644,7 @@ private fun trialBalance(kind: BookReportKind, payload: Map<String, Any?>): Book
         val credit = account.paise("credit_paise") ?: return null
         val balance = account.paise("balance_paise") ?: return null
         ReportRow(
-            title = textValue(account.text("name")?.let(::displayName) ?: account.text("code").orEmpty()),
-            metadata = listOfNotNull(account.text("code")?.let(ReportValue::Text)),
+            title = textValue(account.text("name")?.let(::displayName) ?: "Account"),
             fields = listOf(
                 ReportField(R.string.report_debit, ReportValue.ofPaise(debit)),
                 ReportField(R.string.report_credit, ReportValue.ofPaise(credit)),
@@ -677,10 +676,7 @@ private fun dayBook(kind: BookReportKind, payload: Map<String, Any?>): BookRepor
     val rows = vouchers.map { voucher ->
         val lines = voucher.rows("lines").orEmpty().map { line ->
             ReportRow(
-                title = textValue(line.text("account_name")?.let(::displayName) ?: line.text("account_code").orEmpty()),
-                metadata = listOfNotNull(
-                    line.text("account_code")?.let(ReportValue::Text),
-                ),
+                title = textValue(line.text("account_name")?.let(::displayName) ?: "Account"),
                 fields = listOf(
                     ReportField(R.string.report_debit, ReportValue.ofPaise(line.paise("debit_paise") ?: 0)),
                     ReportField(R.string.report_credit, ReportValue.ofPaise(line.paise("credit_paise") ?: 0)),
@@ -1220,8 +1216,7 @@ private fun balanceSheet(kind: BookReportKind, payload: Map<String, Any?>): Book
         for (account in accounts) {
             val closing = account.paise("closing_paise") ?: return null
             rows += ReportRow(
-                title = textValue(account.text("name")?.let(::displayName) ?: account.text("code").orEmpty()),
-                metadata = listOfNotNull(account.text("code")?.let(ReportValue::Text)),
+                title = textValue(account.text("name")?.let(::displayName) ?: "Account"),
                 fields = listOf(ReportField(R.string.report_amount, ReportValue.ofPaise(closing))),
             )
         }

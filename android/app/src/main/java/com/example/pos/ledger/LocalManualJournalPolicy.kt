@@ -2,7 +2,7 @@ package com.example.pos.ledger
 
 import java.time.LocalDate
 
-/** Mirrors the Worker manual-journal validation and protected control-account set. */
+/** Mirrors the Worker manual-journal validation and identifies system ledger labels. */
 object LocalManualJournalPolicy {
     private val controlAccounts = setOf(
         "1000", "1010", "1020", "1100", "1200", "1300", "1310", "1320", "2000", "2040",
@@ -37,7 +37,6 @@ object LocalManualJournalPolicy {
         lines.forEach { line ->
             require(ACCOUNT_CODE.matches(line.accountCode)) { "Journal account code must contain four digits" }
             require(line.accountCode in availableAccounts) { "Journal account is missing from the company chart" }
-            require(!isControlAccount(line.accountCode)) { "Control accounts require their linked transaction form" }
             require(line.debitPaise >= 0L && line.creditPaise >= 0L) { "Journal amounts cannot be negative" }
             require((line.debitPaise > 0L) xor (line.creditPaise > 0L)) {
                 "Each journal line must contain exactly one positive debit or credit"

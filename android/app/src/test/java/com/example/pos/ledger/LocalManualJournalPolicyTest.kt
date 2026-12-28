@@ -22,14 +22,13 @@ class LocalManualJournalPolicyTest {
     }
 
     @Test
-    fun `rejects Worker control accounts and malformed journal lines`() {
-        assertThrows(IllegalArgumentException::class.java) {
-            LocalManualJournalPolicy.validate(
-                "journal-control", "2026-12-14", "Control bypass",
-                listOf(LocalJournalLine("1000", 100L, 0L), LocalJournalLine("5200", 0L, 100L)),
-                availableAccounts,
-            )
-        }
+    fun `allows Worker control accounts while rejecting malformed journal lines`() {
+        val controlAccount = LocalManualJournalPolicy.validate(
+            "journal-control", "2026-12-14", "Cash adjustment",
+            listOf(LocalJournalLine("1000", 100L, 0L), LocalJournalLine("5200", 0L, 100L)),
+            availableAccounts,
+        )
+        assertEquals(100L, controlAccount.totalPaise)
         assertThrows(IllegalArgumentException::class.java) {
             LocalManualJournalPolicy.validate(
                 "journal-unbalanced", "2026-12-14", "Unbalanced",

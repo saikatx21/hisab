@@ -21,6 +21,7 @@ import com.example.pos.ui.displayName
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.color.MaterialColors
 import java.io.File
 import java.math.BigDecimal
 import java.util.Date
@@ -57,7 +58,7 @@ object ReportRenderer {
             body.addView(noticeView(context, context.getString(report.notice)))
         }
         if (report.isEmpty) {
-            body.addView(label(context, context.getString(R.string.report_empty), 14f, Color.GRAY))
+            body.addView(label(context, context.getString(R.string.report_empty), 14f, secondaryTextColor(context)))
         }
 
         if (report.metrics.isNotEmpty()) {
@@ -75,7 +76,7 @@ object ReportRenderer {
             report.validationIssues.forEach { issue ->
                 val text = if (issue.references.isEmpty()) issue.message
                 else issue.message + "  (" + issue.references.joinToString(", ") + ")"
-                body.addView(label(context, text, 13f, Color.parseColor("#B3261E")))
+                body.addView(label(context, text, 13f, MaterialColors.getColor(context, com.google.android.material.R.attr.colorError)))
             }
         }
         return body
@@ -99,8 +100,8 @@ object ReportRenderer {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(context, 14), dp(context, 10), dp(context, 14), dp(context, 10))
             }
-            inner.addView(label(context, context.getString(metric.label), 12f, Color.GRAY))
-            inner.addView(label(context, display(context, metric.value), 18f, Color.BLACK, bold = true))
+            inner.addView(label(context, context.getString(metric.label), 12f, secondaryTextColor(context)))
+            inner.addView(label(context, display(context, metric.value), 18f, primaryTextColor(context), bold = true))
             card.addView(inner)
             container.addView(card)
         }
@@ -116,12 +117,12 @@ object ReportRenderer {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        titleLine.addView(label(context, display(context, row.title), 15f, Color.BLACK, bold = true))
+        titleLine.addView(label(context, display(context, row.title), 15f, primaryTextColor(context), bold = true))
         row.metadata.forEach { meta ->
             if (meta is ReportValue.Status) {
                 titleLine.addView(chip(context, context.getString(meta.label), toneColor(meta.tone)))
             } else if (display(context, meta).isNotBlank()) {
-                titleLine.addView(label(context, display(context, meta), 12f, Color.GRAY))
+                titleLine.addView(label(context, display(context, meta), 12f, secondaryTextColor(context)))
             }
         }
         container.addView(titleLine)
@@ -132,11 +133,11 @@ object ReportRenderer {
                 setPadding(0, dp(context, 2), 0, 0)
             }
             line.addView(
-                label(context, context.getString(field.label), 13f, Color.GRAY),
+                label(context, context.getString(field.label), 13f, secondaryTextColor(context)),
                 0,
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
             )
-            line.addView(label(context, display(context, field.value), 14f, Color.BLACK, bold = true))
+            line.addView(label(context, display(context, field.value), 14f, primaryTextColor(context), bold = true))
             container.addView(line)
         }
         row.details.forEach { detail -> container.addView(rowView(context, detail, depth + 1)) }
@@ -159,7 +160,7 @@ object ReportRenderer {
     }
 
     private fun sectionTitle(context: Context, text: String): View =
-        label(context, text, 16f, Color.BLACK, bold = true).apply {
+        label(context, text, 16f, primaryTextColor(context), bold = true).apply {
             setPadding(0, dp(context, 14), 0, dp(context, 4))
         }
 
@@ -195,6 +196,12 @@ object ReportRenderer {
 
     private fun dp(context: Context, value: Int): Int =
         (value * context.resources.displayMetrics.density).toInt()
+
+    private fun primaryTextColor(context: Context): Int =
+        MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface)
+
+    private fun secondaryTextColor(context: Context): Int =
+        MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant)
 
     // ------------------------------------------------------------------
     // Export

@@ -321,7 +321,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 cash,
                 R.drawable.ic_nav_books,
                 getString(R.string.bank_accounts_title),
-                getString(R.string.bank_accounts_subtitle),
+                getString(R.string.bank_accounts_manage_subtitle),
             ) { shell.openBankAccounts() }
             Sections.row(
                 cash,
@@ -4501,10 +4501,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 return@launch
             }
             val chartAccounts = accounts.toMutableList()
-            val postableAccounts = accounts.filterNot {
-                it.isGroup || LocalManualJournalPolicy.isControlAccount(it.code)
-            }.toMutableList()
-            val selectableAccounts = accounts.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
+            val postableAccounts = accounts.filterNot { it.isGroup }.toMutableList()
+            val selectableAccounts = accounts
                 .sortedWith(compareBy<PosApi.JournalAccount> { it.parentCode != null }.thenBy { it.code })
                 .toMutableList()
             if (postableAccounts.isEmpty()) {
@@ -4555,7 +4553,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 setOnClickListener {
                     showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
                         if (chartAccounts.none { it.code == created.code }) chartAccounts += created
-                        if (postableAccounts.none { it.code == created.code } && !LocalManualJournalPolicy.isControlAccount(created.code)) postableAccounts += created
+                        if (postableAccounts.none { it.code == created.code }) postableAccounts += created
                         if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
                         refreshAccountPickerRows?.invoke()
                     }
@@ -4682,7 +4680,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                             .setPositiveButton(R.string.journal_entry_add_chart_account) { _, _ ->
                                 showJournalAccountCreateDialog(chartAccounts, companyId, sessionId) { created ->
                                     if (chartAccounts.none { it.code == created.code }) chartAccounts += created
-                                    if (postableAccounts.none { it.code == created.code } && !LocalManualJournalPolicy.isControlAccount(created.code)) postableAccounts += created
+                                    if (postableAccounts.none { it.code == created.code }) postableAccounts += created
                                     if (selectableAccounts.none { it.code == created.code }) selectableAccounts += created
                                     row.accountCode = created.code
                                     refreshAccountPickerRows?.invoke()

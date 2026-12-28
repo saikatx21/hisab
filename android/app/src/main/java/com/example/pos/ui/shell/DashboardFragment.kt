@@ -889,7 +889,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(4), dp(5), dp(4), dp(5))
                     addView(TextView(context).apply {
-                        text = "${account.name} · ${account.code}"
+                        text = account.name
                         textSize = 13f
                         setTextColor(color(R.color.color_text_secondary))
                     }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))

@@ -82,7 +82,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
     private var balances: Map<Int, Long> = emptyMap()
     private var transactionLoadFailed = false
     private var partyLoadFailed = false
-    private var balancesAvailable = false
     private var homeCacheScope: String? = null
     private var activeTab = R.id.home_tab_transactions
     private var filter = 0
@@ -167,7 +166,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             transactions = emptyList()
             parties = emptyList()
             balances = emptyMap()
-            balancesAvailable = false
             transactionLoadFailed = false
             partyLoadFailed = false
             renderContent()
@@ -278,10 +276,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             cachedCustomers = cachedCustomerBalances,
                             cachedSuppliers = cachedSupplierBalances,
                         )
-                        cachedBalanceSnapshot?.let {
-                            balances = it.byPartyId
-                            balancesAvailable = true
-                        }
+                        balances = HomePartyBalanceCachePolicy.overlayRecentlyViewed(
+                            cacheScope,
+                            PosApi.customerLookupSessionId,
+                            cachedBalanceSnapshot?.byPartyId.orEmpty(),
+                        )
                         partyLoadFailed = false
                         renderContent()
                     }
@@ -556,8 +555,14 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedCustomers = cachedCustomerBalances,
                     cachedSuppliers = cachedSupplierBalances,
                 )
-                balances = balanceSnapshot?.byPartyId.orEmpty()
-                balancesAvailable = balanceSnapshot != null
+                val hasFreshBalances = result.customerBalances != null && result.supplierBalances != null
+                balances = if (hasFreshBalances) balanceSnapshot?.byPartyId.orEmpty() else {
+                    HomePartyBalanceCachePolicy.overlayRecentlyViewed(
+                        cacheScope,
+                        PosApi.customerLookupSessionId,
+                        balanceSnapshot?.byPartyId.orEmpty(),
+                    )
+                }
                 val syncSummary = HomeSyncStatusPolicy.fromCounts(
                     pending = result.queue?.first,
                     failed = result.queue?.second,
@@ -593,8 +598,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedCustomers = cachedCustomerBalances,
                     cachedSuppliers = cachedSupplierBalances,
                 )
-                balances = balanceSnapshot?.byPartyId.orEmpty()
-                balancesAvailable = balanceSnapshot != null
+                balances = HomePartyBalanceCachePolicy.overlayRecentlyViewed(
+                    cacheScope,
+                    PosApi.customerLookupSessionId,
+                    balanceSnapshot?.byPartyId.orEmpty(),
+                )
                 renderContent()
             } finally {
                 if (request == loadGeneration) finishPullToRefresh()
@@ -1974,13 +1982,14 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         ))
         row.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val amount = balances[party.id]
+        val hasBalance = balances.containsKey(party.id)
         val balanceColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.END }
         val amountText = text(
-            if (!balancesAvailable) getString(R.string.home_balance_unavailable)
+            if (!hasBalance) getString(R.string.home_balance_unavailable)
             else money(amount ?: 0L),
             R.style.TextAppearance_Hisab_Title,
         ).apply {
-            if (balancesAvailable && (amount ?: 0L) > 0L) setTextColor(ContextCompat.getColor(
+            if (hasBalance && (amount ?: 0L) > 0L) setTextColor(ContextCompat.getColor(
                 context,
                 if (party.partyType == "customer") R.color.color_credit else R.color.color_debit,
             ))
@@ -1988,7 +1997,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         balanceColumn.addView(amountText)
         balanceColumn.addView(text(
             getString(when {
-                !balancesAvailable -> R.string.home_balance_unavailable
+                !hasBalance -> R.string.home_balance_unavailable
                 amount == null || amount == 0L -> R.string.home_party_settled
                 party.partyType == "customer" && amount > 0L -> R.string.home_balance_get
                 party.partyType == "supplier" && amount > 0L -> R.string.home_balance_give

@@ -1,3 +1,10 @@
+## Party balances, ledger labels, dark reports and journal controls (2026-12-28)
+
+- Returning from Party Details now reuses that party's server-computed ledger balance in the company/session-scoped Home list when a complete balance report is unavailable. Complete fresh balance reports still take precedence. Added policy and Home Robolectric coverage.
+- Accounting codes are hidden from journal pickers, account report rows, Day Book ledger rows, and the Capital Employed breakdown. They remain internal identifiers for posting and search. Report labels, values and validation text now use Material theme colors in dark mode; added night-mode Robolectric coverage.
+- Per user approval, manual journals can select and post system control ledgers. Android and Worker still reject account groups and unknown or cross-company accounts; the ledger posting path, balancing validation, audit and FY locks remain in force. Worker journal test first reproduced the previous 400 rejection, then passed after the guard was removed.
+- Verification: `node --test worker/test/journal-entries-http.test.js` **8/8**; `cd worker && npm run test:unit` **928/928**; Worker `node --check` passed; `git diff --check` passed. Android tests/build remain pending hosted CI because this checkout has neither Java nor a Gradle wrapper. Worker deployment and stable release are pending approval because the API must accept these entries before the app can sync them.
+
 ## Android release fixture corrections (2026-12-28)
 
 - CI v1.1.88 report artifacts identified two failing Robolectric fixtures. The Dashboard fixture posted a 300,000-paise inventory balance without its matching company stock item/FIFO lot, so the local stock integrity check rejected the entire local Dashboard render. Added a matching scoped item and FIFO lot; product code and ledger calculations are unchanged.

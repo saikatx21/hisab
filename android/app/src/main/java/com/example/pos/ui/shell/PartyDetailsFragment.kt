@@ -65,6 +65,14 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     Sections.empty(access, R.drawable.ic_lock, getString(R.string.signin_required_title), getString(R.string.parties_requires_admin))
                     return@launch
                 }
+                if (ledger != null) {
+                    HomePartyBalanceCachePolicy.rememberRecentlyViewedParty(
+                        requestCompanyScope,
+                        requestSessionId,
+                        partyId,
+                        ledger.outstandingPaise,
+                    )
+                }
                 b.pageBody.removeAllViews()
                 if (ledger == null) {
                     val failed = Sections.section(b.pageBody, getString(R.string.parties_details_statement))

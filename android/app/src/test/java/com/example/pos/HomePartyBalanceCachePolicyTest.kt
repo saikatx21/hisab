@@ -44,4 +44,18 @@ class HomePartyBalanceCachePolicyTest {
     @Test fun `no server or cached result stays unavailable`() {
         assertNull(HomePartyBalanceCachePolicy.select(null, null, null, null))
     }
+
+    @Test fun `recently viewed party balance is scoped to the signed in company and session`() {
+        val company = "party-balance-company-a"
+        val session = "party-balance-session-a"
+        HomePartyBalanceCachePolicy.rememberRecentlyViewedParty(company, session, 7, -125L)
+
+        assertEquals(mapOf(7 to -125L), HomePartyBalanceCachePolicy.recentlyViewedBalances(company, session))
+        assertEquals(
+            mapOf(7 to -125L, 8 to 300L),
+            HomePartyBalanceCachePolicy.overlayRecentlyViewed(company, session, mapOf(8 to 300L)),
+        )
+        assertEquals(emptyMap<Int, Long>(), HomePartyBalanceCachePolicy.recentlyViewedBalances("company-b", session))
+        assertEquals(emptyMap<Int, Long>(), HomePartyBalanceCachePolicy.recentlyViewedBalances(company, "session-b"))
+    }
 }

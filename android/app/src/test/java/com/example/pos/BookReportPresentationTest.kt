@@ -711,6 +711,7 @@ class BookReportPresentationTest {
         assertEquals(R.string.report_out_of_balance, report.notice)
         assertEquals(rupees("100.05"), report.metrics.first().value)
         assertEquals(rupees("-100.05"), report.sections.single().rows.single().fields.last().value)
+        assertTrue(report.sections.single().rows.single().metadata.isEmpty())
     }
 
     @Test
@@ -729,6 +730,7 @@ class BookReportPresentationTest {
         val voucher = report.sections.single().rows.single()
         assertEquals(ReportValue.Text("INV/1"), voucher.title)
         assertEquals(ReportValue.Text("Cash"), voucher.details.single().title)
+        assertTrue(voucher.details.single().metadata.isEmpty())
         assertEquals(ReportValue.Date("2026-05-01"), voucher.metadata.first())
     }
 

@@ -99,13 +99,30 @@ test('manual journal posts balanced lines, audit and a gap-free FY number; exact
   assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS count FROM vouchers WHERE type = 'journal'").get().count, 1);
 });
 
-test('manual journal rejects control accounts, unbalanced rows, invalid dates and till access', async t => {
+test('manual journal accepts system ledgers and rejects unbalanced rows, invalid dates and till access', async t => {
   const f = fixture(t);
-  assert.equal((await f.call('/journal-entries', { method: 'POST', body: {
+  const cash = await f.call('/journal-entries', { method: 'POST', body: {
     ...entry('cash-control'), lines: [
-      { account_code: '1010', debit_paise: 100 }, { account_code: '5200', credit_paise: 100 },
+      { account_code: '1000', debit_paise: 100 }, { account_code: '5200', credit_paise: 100 },
     ],
-  } })).status, 400);
+  } });
+  assert.equal(cash.status, 201);
+  const cashBody = await cash.json();
+  assert.equal(cashBody.total_paise, 100);
+  const postedCash = f.sqlite.prepare(`
+    SELECT SUM(vl.debit_paise) AS debit, SUM(vl.credit_paise) AS credit
+      FROM voucher_lines vl JOIN vouchers v ON v.id = vl.voucher_id
+     WHERE v.company_id = 'company-a' AND v.type = 'journal' AND v.ref = 'cash-control'
+  `).get();
+  assert.equal(postedCash.debit, 100);
+  assert.equal(postedCash.credit, 100);
+  const bank = await f.call('/journal-entries', { method: 'POST', body: {
+    ...entry('bank-control'), lines: [
+      { account_code: '1010', debit_paise: 200 }, { account_code: '5200', credit_paise: 200 },
+    ],
+  } });
+  assert.equal(bank.status, 201);
+  assert.equal((await bank.json()).total_paise, 200);
   assert.equal((await f.call('/journal-entries', { method: 'POST', body: {
     ...entry('unbalanced'), lines: [
       { account_code: '5200', debit_paise: 101 }, { account_code: '3000', credit_paise: 100 },
@@ -115,7 +132,7 @@ test('manual journal rejects control accounts, unbalanced rows, invalid dates an
     ...entry('bad-date'), entry_date: '2026-02-30',
   } })).status, 400);
   assert.equal((await f.call('/journal-entries', { method: 'POST', body: entry('till'), token: 'till-token' })).status, 401);
-  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM vouchers').get().count, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM vouchers').get().count, 2);
 });
 
 test('journal accounts are created under a company head and cannot cross tenants', async t => {

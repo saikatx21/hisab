@@ -167,23 +167,13 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                     LocalCustomerReceiptSettlementEntity(scope, receiptRef, "bank", 1_000),
                 ),
             )
-            dao.upsertReportSnapshot(
-                ReportSnapshotEntity(
-                    scope,
-                    "/reports/party-balances?party_type=customer",
-                    "{\"parties\":[{\"id\":7,\"outstanding_paise\":150000}]}",
-                    3,
-                ),
-            )
-            dao.upsertReportSnapshot(
-                ReportSnapshotEntity(
-                    scope,
-                    "/reports/party-balances?party_type=supplier",
-                    "{\"parties\":[]}",
-                    3,
-                ),
-            )
         }
+        HomePartyBalanceCachePolicy.rememberRecentlyViewedParty(
+            scope,
+            PosApi.customerLookupSessionId,
+            7,
+            150_000L,
+        )
         val controller = Robolectric.buildActivity(ShellActivity::class.java).setup()
         try {
             val decor = controller.get().window.decorView

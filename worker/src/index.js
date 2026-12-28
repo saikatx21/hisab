@@ -6998,15 +6998,6 @@ async function recordPartyTransfer(request, env, auth) {
     client_ref, transfer_number: created?.transfer_number, txn_date: body.txn_date }, 201);
 }
 
-const MANUAL_JOURNAL_CONTROL_ACCOUNTS = new Set([
-  ACC.CASH, ACC.BANK, ACC.CHEQUES_IN_HAND, ACC.DEBTORS, ACC.STOCK,
-  ACC.INPUT_CGST, ACC.INPUT_SGST, ACC.INPUT_IGST, ACC.CREDITORS,
-  ACC.CHEQUES_ISSUED, ACC.OUTPUT_CGST, ACC.OUTPUT_SGST, ACC.OUTPUT_IGST,
-  ACC.UNBILLED_REVENUE, ACC.WIP_SERVICES, ACC.ADVANCE_FROM_CUSTOMER,
-  ACC.DEFERRED_REVENUE, ACC.REFUND_LIABILITY, ACC.FIXED_ASSETS,
-  ACC.ACCUMULATED_DEPRECIATION, ACC.LOANS_PAYABLE,
-]);
-
 async function listJournalAccounts(env) {
   const companyId = companyIdFor(env);
   const { results } = await env.DB.prepare(
@@ -7128,7 +7119,6 @@ async function recordManualJournalEntry(request, env, auth) {
     const account = found.get(code);
     if (!account) return json({ error: `unknown account code ${code}` }, 400);
     if (account.is_group === 1) return json({ error: `account group ${code} cannot be posted through a manual journal` }, 400);
-    if (MANUAL_JOURNAL_CONTROL_ACCOUNTS.has(code)) return json({ error: `control account ${code} cannot be posted through a manual journal` }, 400);
   }
   const canonicalLines = [...normalizedLines].sort((a, b) =>
     a.account_code.localeCompare(b.account_code) || a.debit_paise - b.debit_paise || a.credit_paise - b.credit_paise);
