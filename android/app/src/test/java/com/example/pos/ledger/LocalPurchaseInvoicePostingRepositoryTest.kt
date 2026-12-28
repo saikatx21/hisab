@@ -10,8 +10,6 @@ import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.LocalShopSnapshotEntity
 import com.example.pos.data.LocalSaleDocumentEntity
 import com.example.pos.data.LocalSaleFifoAllocationEntity
-import com.example.pos.data.LocalSaleDocumentEntity
-import com.example.pos.data.LocalSaleFifoAllocationEntity
 import com.example.pos.data.LocalVoucherCounterEntity
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.PosDb

@@ -4,6 +4,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.room.withTransaction
+import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.ledger.LocalJournalLine
