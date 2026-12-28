@@ -22,4 +22,15 @@ object SuspendFallbackPolicy {
         val secondRead = async { capture(second) }
         firstRead.await() to secondRead.await()
     }
+
+    suspend fun <A, B, C> captureTriple(
+        first: suspend () -> A,
+        second: suspend () -> B,
+        third: suspend () -> C,
+    ): Triple<Result<A>, Result<B>, Result<C>> = coroutineScope {
+        val firstRead = async { capture(first) }
+        val secondRead = async { capture(second) }
+        val thirdRead = async { capture(third) }
+        Triple(firstRead.await(), secondRead.await(), thirdRead.await())
+    }
 }

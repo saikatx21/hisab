@@ -52,14 +52,16 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         )
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val (accountsResult, linksResult) = withContext(Dispatchers.IO) {
-                    SuspendFallbackPolicy.captureBoth(
+                val (accountsResult, linksResult, openingStatusResult) = withContext(Dispatchers.IO) {
+                    SuspendFallbackPolicy.captureTriple(
                         first = { PosApi.fetchBankAccounts() },
                         second = { PosApi.fetchBankPaymentLinks() },
+                        third = { PosApi.fetchOpeningBalances() },
                     )
                 }
                 val accounts = accountsResult.getOrNull()
                 val links = linksResult.getOrNull()
+                val openingStatus = openingStatusResult.getOrNull()
                 if (!isAdded || request != loadGeneration) return@launch
                 if (!BankAccountDisplayPolicy.isCurrentScope(
                         companyId,
@@ -84,9 +86,20 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                         setOnClickListener { showCashBankTransferDialog(activeAccounts) }
                     }, buttonLayout())
                     b.pageBody.addView(MaterialButton(requireContext()).apply {
-                        setText(R.string.cash_count_adjustment)
+                        setText(R.string.cash_balance_adjust)
                         isEnabled = PosApi.isAdmin
                         setOnClickListener { showCashCountDialog() }
+                    }, buttonLayout())
+                    b.pageBody.addView(MaterialButton(requireContext()).apply {
+                        setText(
+                            when {
+                                openingStatus == null -> R.string.opening_balance_status_unavailable
+                                openingStatus.cashRecorded -> R.string.cash_opening_balance_recorded
+                                else -> R.string.cash_opening_balance_set
+                            },
+                        )
+                        isEnabled = PosApi.isAdmin && openingStatus != null && !openingStatus.cashRecorded
+                        setOnClickListener { showOpeningBalanceDialog(null) }
                     }, buttonLayout())
                     b.pageBody.addView(MaterialButton(requireContext()).apply {
                         setText(R.string.bank_accounts_add)
@@ -126,6 +139,20 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                                 b.pageBody.addView(MaterialButton(requireContext()).apply {
                                     setText(R.string.bank_accounts_adjust_balance)
                                     setOnClickListener { showBankAdjustmentDialog(account) }
+                                }, buttonLayout())
+                            }
+                            if (account.active && PosApi.isAdmin) {
+                                val openingRecorded = openingStatus?.bankAccountIds?.contains(account.id) == true
+                                b.pageBody.addView(MaterialButton(requireContext()).apply {
+                                    setText(
+                                        when {
+                                            openingStatus == null -> R.string.opening_balance_status_unavailable
+                                            openingRecorded -> R.string.bank_opening_balance_recorded
+                                            else -> R.string.bank_opening_balance_set
+                                        },
+                                    )
+                                    isEnabled = openingStatus != null && !openingRecorded
+                                    setOnClickListener { showOpeningBalanceDialog(account) }
                                 }, buttonLayout())
                             }
                         }
@@ -218,6 +245,97 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                         PosApi.WriteResult.NotSignedIn -> error.setText(R.string.finance_session_required)
                         PosApi.WriteResult.NetworkError -> error.setText(R.string.parties_network_error)
                         is PosApi.WriteResult.Rejected -> error.text = result.message
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showOpeningBalanceDialog(account: PosApi.BankAccount?) {
+        if (!PosApi.signedIn || !PosApi.isAdmin || account?.active == false) return
+        val context = requireContext()
+        val companyId = PosApi.currentCompanyId
+        val sessionId = PosApi.customerLookupSessionId
+        val form = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val amount = input(
+            form, getString(R.string.opening_balance_amount),
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL,
+        )
+        val date = input(form, getString(R.string.opening_balance_date), InputType.TYPE_CLASS_DATETIME)
+            .apply { setText(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).toString()) }
+        form.addView(TextView(context).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setText(R.string.opening_balance_dialog_note)
+        })
+        val status = TextView(context).apply { visibility = View.GONE }
+        form.addView(status)
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(if (account == null) R.string.cash_opening_balance_title else R.string.bank_opening_balance_title)
+            .setView(androidx.core.widget.NestedScrollView(context).apply { addView(form) })
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.bank_accounts_transfer_save, null)
+            .create()
+        var fingerprint: String? = null
+        var retryRef: String? = null
+        dialog.setOnShowListener {
+            val save = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)
+            save.setOnClickListener {
+                val amountPaise = com.example.pos.party.PartyTransactionPolicy.amountToPaise(
+                    amount.text?.toString().orEmpty(),
+                )
+                val dateValue = date.text?.toString()?.trim().orEmpty()
+                if (amountPaise == null || amountPaise <= 0L ||
+                    runCatching { java.time.LocalDate.parse(dateValue) }.isFailure
+                ) {
+                    status.setText(R.string.opening_balance_invalid)
+                    status.visibility = View.VISIBLE
+                    return@setOnClickListener
+                }
+                val nextFingerprint = listOf(account?.id.orEmpty(), amountPaise, dateValue).joinToString("\u0000")
+                if (fingerprint != nextFingerprint || retryRef == null) {
+                    fingerprint = nextFingerprint
+                    retryRef = "opening-${if (account == null) "cash" else "bank-${account.id}"}-${java.util.UUID.randomUUID()}"
+                }
+                save.isEnabled = false
+                status.setText(R.string.opening_balance_saving)
+                status.visibility = View.VISIBLE
+                viewLifecycleOwner.lifecycleScope.launch {
+                    val clientRef = checkNotNull(retryRef)
+                    val result = withContext(Dispatchers.IO) {
+                        if (account == null) {
+                            PosApi.recordCashOpeningBalance(amountPaise, dateValue, clientRef)
+                        } else {
+                            PosApi.recordBankOpeningBalance(account.id, amountPaise, dateValue, clientRef)
+                        }
+                    }
+                    if (!isAdded || !dialog.isShowing) return@launch
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) {
+                        dialog.dismiss()
+                        loadAccounts()
+                        return@launch
+                    }
+                    when (result) {
+                        PosApi.WriteResult.Ok -> {
+                            dialog.dismiss()
+                            Sections.success(b.pageBody, getString(R.string.opening_balance_saved))
+                            loadAccounts()
+                        }
+                        PosApi.WriteResult.NotSignedIn -> {
+                            status.setText(R.string.finance_session_required)
+                            save.isEnabled = true
+                        }
+                        PosApi.WriteResult.NetworkError -> {
+                            status.setText(R.string.opening_balance_network_error)
+                            save.isEnabled = true
+                        }
+                        is PosApi.WriteResult.Rejected -> {
+                            status.text = result.message
+                            save.isEnabled = true
+                        }
                     }
                 }
             }

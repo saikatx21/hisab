@@ -23,6 +23,7 @@ const migrations = [
   '0003_items_images.sql',
   '0004_refunds.sql',
   '0005_actor_identity.sql',
+  '0018_auth_users_sessions.sql',
   '0007_sale_payments.sql',
   '0008_supplier_returns.sql',
   '0009_service_rate_cards.sql',
@@ -33,6 +34,7 @@ const migrations = [
   '0039_new_ledger_accounts.sql',
   '0040_locations.sql',
   '0041_bank_accounts.sql',
+  '0046_security.sql',
   '0042_loan_accounts.sql',
   '0043_expenses.sql',
   '0044_fixed_assets.sql',
@@ -40,6 +42,7 @@ const migrations = [
   '0051_stock_adjustment_quantity_milli.sql', '0052_item_party_attribution.sql',
   '0054_sale_payment_bank_account.sql',
   '0057_cheque_accounts.sql', '0058_cheque_instruments.sql',
+  '0110_bank_reconciliation_adjustments.sql', '0111_cash_bank_opening_balances.sql',
   '0059_cheque_expense_income_modes.sql', '0060_cheque_loan_modes.sql',
   '0062_fixed_asset_cheque_mode.sql', '0066_expense_item_attribution.sql', '0067_other_income_item_attribution.sql', '0068_other_income_category_attribution.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
@@ -174,6 +177,22 @@ test('bank register sums net movement per account from bank_transactions', async
   assert.equal(body.accounts[0].net_movement_paise, 30000);
   assert.equal(body.accounts[0].transaction_count, 2);
   assert.equal(body.total_net_movement_paise, 30000);
+});
+
+test('bank register includes a one-time bank opening balance', async t => {
+  const f = fixture(t);
+  await f.call('/bank-accounts', { method: 'POST', body: { account_name: 'Opening Bank' } });
+  const id = f.sqlite.prepare('SELECT id FROM bank_accounts').get().id;
+  const saved = await f.call(`/bank-accounts/${id}/opening-balance`, {
+    method: 'POST',
+    body: { amount_paise: 725_000, txn_date: '2026-04-01', client_ref: 'bank-opening-report' },
+  });
+  assert.equal(saved.status, 201);
+  const response = await f.call('/reports/bank-register?from=2026-04-01&to=2026-04-30');
+  const report = await response.json();
+  assert.equal(response.status, 200, JSON.stringify(report));
+  assert.equal(report.accounts[0].net_movement_paise, 725_000);
+  assert.equal(report.accounts[0].transaction_count, 1);
 });
 
 test('loan summary reports current outstanding per loan, point-in-time', async t => {

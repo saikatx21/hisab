@@ -403,7 +403,10 @@ export default {
         routeId('/cheques/:id/clear', 'POST', 'admin.all', p => clearCheque(p.id, request, env, auth)) ??
         route('/bank-accounts', 'GET', 'admin.all', () => listBankAccounts(env)) ??
         route('/bank-accounts', 'POST', 'admin.all', () => createBankAccount(request, env)) ??
+        route('/opening-balances', 'GET', 'admin.all', () => listOpeningBalances(env)) ??
+        route('/cash-opening-balance', 'POST', 'admin.all', () => recordCashOpeningBalance(request, env, auth)) ??
         routeId('/bank-accounts/:id', 'GET', 'admin.all', p => getBankAccount(p.id, env)) ??
+        routeId('/bank-accounts/:id/opening-balance', 'POST', 'admin.all', p => recordBankOpeningBalance(p.id, request, env, auth)) ??
         routeId('/bank-accounts/:id/transactions', 'GET', 'admin.all', p => listBankTransactions(p.id, url, env)) ??
         routeId('/bank-accounts/:id/transactions', 'POST', 'admin.all', p => recordBankTransaction(p.id, request, env)) ??
         routeId('/bank-accounts/:id/reconciliation-adjustments', 'POST', 'admin.all', p => recordBankReconciliationAdjustment(p.id, request, env, auth)) ??
@@ -4418,6 +4421,9 @@ async function recordDeliveryChallan(request, env, auth) {
   ];
   try { await env.DB.batch(statements); }
   catch (error) {
+    if (/cash opening balance requires an empty cash ledger/i.test(error?.message ?? '')) {
+      return json({ error: 'cash activity already exists; use a journal correction' }, 409);
+    }
     if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
       const concurrent = await env.DB.prepare(
         'SELECT id, request_fingerprint, challan_number FROM delivery_challans WHERE company_id = ? AND client_ref = ?'
@@ -4653,6 +4659,9 @@ async function disposeFixedAsset(id, request, env, auth) {
       gain_paise: gainPaise, loss_paise: lossPaise, tax_adjusted: claimed }) }));
   try { await env.DB.batch(statements); }
   catch (error) {
+    if (/bank opening balance requires an empty bank subledger/i.test(error?.message ?? '')) {
+      return json({ error: 'bank activity already exists; use a journal correction' }, 409);
+    }
     if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
       const concurrent = await env.DB.prepare('SELECT id, request_fingerprint, disposal_number FROM fixed_asset_disposals WHERE company_id = ? AND client_ref = ?')
         .bind(companyId, client_ref).first();
@@ -5284,6 +5293,151 @@ async function listBankAccounts(env) {
   return json(await Promise.all(results.map(row => decryptAccountNumber(row, env))));
 }
 
+async function listOpeningBalances(env) {
+  const companyId = companyIdFor(env);
+  const cash = await env.DB.prepare(
+    'SELECT amount_paise, txn_date FROM cash_opening_balances WHERE company_id = ?'
+  ).bind(companyId).first();
+  const { results: banks } = await env.DB.prepare(
+    'SELECT bank_account_id FROM bank_opening_balances WHERE company_id = ? ORDER BY bank_account_id'
+  ).bind(companyId).all();
+  return json({
+    cash: cash ? { exists: true, amount_paise: cash.amount_paise, txn_date: cash.txn_date } : { exists: false },
+    bank_account_ids: banks.map(row => row.bank_account_id),
+  });
+}
+
+function openingBalanceVoucherLines(accountCode, amountPaise) {
+  return buildVoucher([
+    { account: accountCode, debit: amountPaise, credit: 0 },
+    { account: ACC.OPENING_BALANCE_EQUITY, debit: 0, credit: amountPaise },
+  ]).lines;
+}
+
+function parseOpeningBalanceBody(body) {
+  const amountPaise = body?.amount_paise;
+  const txnDate = refundDate(body?.txn_date);
+  const clientRef = typeof body?.client_ref === 'string' ? body.client_ref.trim() : '';
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) {
+    return { error: 'amount_paise must be a positive integer' };
+  }
+  if (!txnDate) return { error: 'txn_date must be a valid date' };
+  if (!clientRef || clientRef.length > 128) {
+    return { error: 'client_ref must contain 1 to 128 characters' };
+  }
+  return { amountPaise, txnDate, txnDbDate: dbDate(txnDate), clientRef };
+}
+
+async function recordCashOpeningBalance(request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const parsed = parseOpeningBalanceBody(body);
+  if (parsed.error) return json({ error: parsed.error }, 400);
+  const { amountPaise, txnDbDate, clientRef } = parsed;
+  const companyId = companyIdFor(env);
+  const prior = await env.DB.prepare(
+    'SELECT amount_paise, txn_date, client_ref FROM cash_opening_balances WHERE company_id = ?'
+  ).bind(companyId).first();
+  if (prior) {
+    if (prior.client_ref === clientRef && prior.amount_paise === amountPaise && prior.txn_date === txnDbDate) {
+      return json({ ok: true, duplicate: true, amount_paise: amountPaise, txn_date: txnDbDate }, 200);
+    }
+    return json({ error: 'cash opening balance is already recorded; use a journal correction' }, 409);
+  }
+  const priorCashMovement = await env.DB.prepare(
+    `SELECT 1 AS found FROM vouchers v
+       JOIN voucher_lines vl ON vl.voucher_id = v.id
+      WHERE v.company_id = ? AND vl.account_code = ? LIMIT 1`
+  ).bind(companyId, ACC.CASH).first();
+  if (priorCashMovement) return json({ error: 'cash activity already exists; use a journal correction' }, 409);
+
+  const actorId = auth?.authType === 'session' && Number.isInteger(auth.userId) ? String(auth.userId) : null;
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO cash_opening_balances (company_id, amount_paise, txn_date, client_ref, actor_id)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(companyId, amountPaise, txnDbDate, clientRef, actorId),
+    ...voucherStatements(env.DB, {
+      type: 'cash_opening_balance', ref: `cash-opening:${clientRef}`,
+      narration: 'Opening cash balance', date: txnDbDate,
+    }, openingBalanceVoucherLines(ACC.CASH, amountPaise), companyId),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: auth?.authType === 'session' && Number.isInteger(auth.userId) ? auth.userId : null,
+      action: 'cash.opening_balance', entityType: 'cash_opening_balance', entityId: clientRef,
+      detail: JSON.stringify({ amount_paise: amountPaise, txn_date: txnDbDate, client_ref: clientRef }),
+    }),
+  ];
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
+      return json({ error: 'cash opening balance was recorded concurrently; refresh and retry' }, 409);
+    }
+    throw error;
+  }
+  return json({ ok: true, amount_paise: amountPaise, txn_date: txnDbDate, client_ref: clientRef }, 201);
+}
+
+async function recordBankOpeningBalance(id, request, env, auth) {
+  let body;
+  try { body = await request.json(); }
+  catch { return json({ error: 'malformed json' }, 400); }
+  const parsed = parseOpeningBalanceBody(body);
+  if (parsed.error) return json({ error: parsed.error }, 400);
+  const { amountPaise, txnDbDate, clientRef } = parsed;
+  const companyId = companyIdFor(env);
+  const account = await env.DB.prepare(
+    'SELECT id, is_active FROM bank_accounts WHERE id = ? AND company_id = ?'
+  ).bind(id, companyId).first();
+  if (!account) return json({ error: 'unknown bank account' }, 404);
+  if (account.is_active !== 1) return json({ error: 'bank account is inactive' }, 409);
+  const prior = await env.DB.prepare(
+    `SELECT amount_paise, txn_date, client_ref FROM bank_opening_balances
+      WHERE company_id = ? AND bank_account_id = ?`
+  ).bind(companyId, id).first();
+  if (prior) {
+    if (prior.client_ref === clientRef && prior.amount_paise === amountPaise && prior.txn_date === txnDbDate) {
+      return json({ ok: true, duplicate: true, amount_paise: amountPaise, txn_date: txnDbDate }, 200);
+    }
+    return json({ error: 'bank opening balance is already recorded; use a journal correction' }, 409);
+  }
+  const movement = await env.DB.prepare(
+    `SELECT 1 AS found FROM bank_transactions WHERE company_id = ? AND bank_account_id = ?
+     UNION ALL SELECT 1 FROM bank_reconciliation_adjustments WHERE company_id = ? AND bank_account_id = ?
+     UNION ALL SELECT 1 FROM sale_payments WHERE company_id = ? AND bank_account_id = ?
+     UNION ALL SELECT 1 FROM cheque_instruments WHERE company_id = ? AND bank_account_id = ? AND status = 'cleared'
+     LIMIT 1`
+  ).bind(companyId, id, companyId, id, companyId, id, companyId, id).first();
+  if (movement) return json({ error: 'bank activity already exists; use a journal correction' }, 409);
+
+  const openingId = `bopen_${crypto.randomUUID()}`;
+  const actorId = auth?.authType === 'session' && Number.isInteger(auth.userId) ? String(auth.userId) : null;
+  const statements = [
+    env.DB.prepare(
+      `INSERT INTO bank_opening_balances
+         (id, company_id, bank_account_id, amount_paise, txn_date, client_ref, actor_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).bind(openingId, companyId, id, amountPaise, txnDbDate, clientRef, actorId),
+    ...voucherStatements(env.DB, {
+      type: 'bank_opening_balance', ref: `bank-opening:${clientRef}`,
+      narration: 'Opening bank balance', date: txnDbDate,
+    }, openingBalanceVoucherLines(ACC.BANK, amountPaise), companyId),
+    auditLogStatement(env.DB, companyId, {
+      actorUserId: auth?.authType === 'session' && Number.isInteger(auth.userId) ? auth.userId : null,
+      action: 'bank.opening_balance', entityType: 'bank_account', entityId: id,
+      detail: JSON.stringify({ amount_paise: amountPaise, txn_date: txnDbDate, client_ref: clientRef }),
+    }),
+  ];
+  try { await env.DB.batch(statements); }
+  catch (error) {
+    if (/UNIQUE constraint failed|PRIMARY KEY/i.test(error?.message ?? '')) {
+      return json({ error: 'bank opening balance was recorded concurrently; refresh and retry' }, 409);
+    }
+    throw error;
+  }
+  return json({ ok: true, id: openingId, amount_paise: amountPaise, txn_date: txnDbDate, client_ref: clientRef }, 201);
+}
+
 async function getBankAccount(id, env) {
   const companyId = companyIdFor(env);
   const account = await env.DB.prepare(
@@ -5376,7 +5530,19 @@ async function listBankTransactions(id, url, env) {
     client_ref: row.client_ref, payment_mode: null, sale_ref: null,
     source: 'bank_reconciliation_adjustment', adjustment_kind: row.kind,
   }));
-  const rows = [...manualRows.map(row => ({ ...row, source: 'bank_transaction', payment_mode: null, sale_ref: null })), ...saleRows, ...chequeRows, ...adjustments]
+  const opening = await env.DB.prepare(
+    `SELECT id, amount_paise, txn_date, client_ref
+       FROM bank_opening_balances
+      WHERE company_id = ? AND bank_account_id = ?`
+  ).bind(companyId, id).first();
+  const openingRows = opening ? [{
+    id: `opening:${opening.id}`, kind: 'deposit', counterparty: 'opening_balance',
+    counter_bank_account_id: null, amount_paise: opening.amount_paise,
+    txn_date: opening.txn_date, narration: 'Opening bank balance',
+    client_ref: opening.client_ref, payment_mode: null, sale_ref: null,
+    source: 'opening_balance',
+  }] : [];
+  const rows = [...manualRows.map(row => ({ ...row, source: 'bank_transaction', payment_mode: null, sale_ref: null })), ...saleRows, ...chequeRows, ...adjustments, ...openingRows]
     .sort((a, b) => String(b.txn_date).localeCompare(String(a.txn_date)) || String(b.id).localeCompare(String(a.id)))
     .slice(0, limit);
   return json(rows);

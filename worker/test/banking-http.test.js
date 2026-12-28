@@ -27,11 +27,18 @@ const migrations = [
   '0007_sale_payments.sql',
   '0008_supplier_returns.sql',
   '0009_service_rate_cards.sql',
+  '0018_auth_users_sessions.sql',
+  '0019_parties.sql',
   '0026_core_financial_company_scope.sql', '0027_credit_note_company_scope.sql',
   '0039_new_ledger_accounts.sql',
   '0040_locations.sql',
   '0041_bank_accounts.sql',
+  '0046_security.sql',
   '0054_sale_payment_bank_account.sql',
+  '0057_cheque_accounts.sql',
+  '0058_cheque_instruments.sql',
+  '0110_bank_reconciliation_adjustments.sql',
+  '0111_cash_bank_opening_balances.sql',
 ].map(name => readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
 
 function fixture(t) {
@@ -98,6 +105,62 @@ test('creating a bank account validates IFSC format and persists fields', async 
   assert.equal(list.length, 1);
   assert.equal(list[0].account_name, 'HDFC Current');
   assert.equal(list[0].ifsc, 'HDFC0001234');
+});
+
+test('cash opening balance posts once to Cash and Opening Balance Equity', async t => {
+  const f = fixture(t);
+  const body = { amount_paise: 125_000, txn_date: '2026-04-01', client_ref: 'cash-open-1' };
+  const first = await f.call('/cash-opening-balance', { method: 'POST', body });
+  assert.equal(first.status, 201, await first.text());
+  const retry = await f.call('/cash-opening-balance', { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).duplicate, true);
+  assert.equal(trialNet(f.sqlite), 0);
+  const voucher = f.sqlite.prepare("SELECT id FROM vouchers WHERE company_id = 'default' AND ref = ?").get('cash-opening:cash-open-1');
+  const lines = f.sqlite.prepare('SELECT account_code, debit_paise, credit_paise FROM voucher_lines WHERE voucher_id = ? ORDER BY id').all(voucher.id)
+    .map(line => ({ ...line }));
+  assert.deepEqual(lines, [
+    { account_code: '1000', debit_paise: 125_000, credit_paise: 0 },
+    { account_code: '3200', debit_paise: 0, credit_paise: 125_000 },
+  ]);
+  const conflict = await f.call('/cash-opening-balance', {
+    method: 'POST', body: { ...body, client_ref: 'cash-open-2' },
+  });
+  assert.equal(conflict.status, 409);
+});
+
+test('bank opening balance posts to Bank and appears in the account register once', async t => {
+  const f = fixture(t);
+  await createBank(f);
+  const id = bankId(f);
+  const body = { amount_paise: 450_000, txn_date: '2026-04-01', client_ref: 'bank-open-1' };
+  const first = await f.call(`/bank-accounts/${id}/opening-balance`, { method: 'POST', body });
+  assert.equal(first.status, 201, await first.text());
+  const retry = await f.call(`/bank-accounts/${id}/opening-balance`, { method: 'POST', body });
+  assert.equal(retry.status, 200);
+  assert.equal((await retry.json()).duplicate, true);
+  assert.equal(trialNet(f.sqlite), 0);
+  const history = await (await f.call(`/bank-accounts/${id}/transactions`)).json();
+  assert.equal(history.length, 1);
+  assert.equal(history[0].source, 'opening_balance');
+  assert.equal(history[0].amount_paise, 450_000);
+  const conflict = await f.call(`/bank-accounts/${id}/opening-balance`, {
+    method: 'POST', body: { ...body, client_ref: 'bank-open-2' },
+  });
+  assert.equal(conflict.status, 409);
+});
+
+test('opening-balance status is scoped to the active company', async t => {
+  const f = fixture(t);
+  const bank = await createBank(f);
+  const id = (await bank.json()).id;
+  await f.call(`/bank-accounts/${id}/opening-balance`, {
+    method: 'POST', body: { amount_paise: 100, txn_date: '2026-04-01', client_ref: 'scoped-bank-open' },
+  });
+  f.env.COMPANY_ID = 'other-company';
+  const status = await (await f.call('/opening-balances')).json();
+  assert.equal(status.cash.exists, false);
+  assert.deepEqual(status.bank_account_ids, []);
 });
 
 test('a cash deposit posts Dr Bank / Cr Cash and a withdrawal the reverse', async t => {

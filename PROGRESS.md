@@ -2,7 +2,7 @@
 
 - Party opening balances stay create-only by user's choice. The Android Add Party form now accepts an optional amount and as-on date; the Worker derives customer debit / supplier credit and posts the existing balanced opening voucher. Later changes remain journal corrections.
 - Found why Adjust Bank was invisible: `showTransactions` added the button before `loadTransactions`, which immediately cleared that dialog content. Active bank accounts now expose an explicit “Adjust bank balance” action on the account list, through the existing ledger-backed, idempotent Worker flow. Cash count adjustment remains on the same screen.
-- Opening cash and bank balances have not been added yet. They need atomic company-scoped source records and balanced posting paths, not a direct balance edit. Android hosted verification is pending.
+- Cash opening balances can now be recorded once per company; bank opening balances once per bank account. Worker posting and source persistence are atomic, use Dr Cash/Bank and Cr Opening Balance Equity, enforce one-time/idempotent behavior, and appear in cash/bank books. Worker verification: banking/report tests **24/24**, full `npm run test:unit` **928/928**, syntax checks passed. Android hosted verification is pending. Migration `0111_cash_bank_opening_balances.sql` is not applied to production yet.
 
 ## Sundry creditor journal party selection (2026-12-28)
 

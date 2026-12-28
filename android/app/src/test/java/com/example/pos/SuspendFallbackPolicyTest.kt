@@ -75,6 +75,19 @@ class SuspendFallbackPolicyTest {
     }
 
     @Test
+    fun `independent triple reads preserve available opening balance status`() = runBlocking {
+        val (accounts, links, openingBalances) = SuspendFallbackPolicy.captureTriple(
+            first = { listOf("account-1") },
+            second = { throw IllegalStateException("links unavailable") },
+            third = { "cash-and-bank-opening-status" },
+        )
+
+        assertEquals(listOf("account-1"), accounts.getOrNull())
+        assertNull(links.getOrNull())
+        assertEquals("cash-and-bank-opening-status", openingBalances.getOrNull())
+    }
+
+    @Test
     fun `missing profile response keeps retry visible even when optional contact read succeeds`() {
         assertTrue(
             companyProfileReadNeedsRetry(

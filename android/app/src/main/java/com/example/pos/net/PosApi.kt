@@ -4295,6 +4295,13 @@ object PosApi {
 
     data class BankPaymentLinks(val upiAccountId: String?, val cardAccountId: String?)
 
+    data class OpeningBalanceStatus(
+        val cashRecorded: Boolean,
+        val cashAmountPaise: Long?,
+        val cashDate: String?,
+        val bankAccountIds: Set<String>,
+    )
+
     data class ChequeInstrument(
         val id: String,
         val direction: String,
@@ -4389,6 +4396,51 @@ object PosApi {
                 }
             }
         }.getOrNull()
+    }
+
+    fun fetchOpeningBalances(): OpeningBalanceStatus? {
+        if (!signedIn || !isAdmin) return null
+        val token = sessionToken ?: return null
+        val request = Request.Builder().url("$BASE/opening-balances")
+            .header("Authorization", "Bearer $token").build()
+        return runCatching {
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                val body = JSONObject(response.body?.string().orEmpty())
+                val cash = body.optJSONObject("cash")
+                val bankIds = body.optJSONArray("bank_account_ids") ?: JSONArray()
+                val ids = buildSet {
+                    for (index in 0 until bankIds.length()) {
+                        val id = bankIds.optString(index)
+                        if (id.isNotBlank()) add(id)
+                    }
+                }
+                OpeningBalanceStatus(
+                    cashRecorded = cash?.optBoolean("exists", false) == true,
+                    cashAmountPaise = cash?.takeIf { it.optBoolean("exists", false) }?.optLong("amount_paise"),
+                    cashDate = cash?.takeIf { it.optBoolean("exists", false) }?.optString("txn_date")?.takeIf { it.isNotBlank() },
+                    bankAccountIds = ids,
+                )
+            }
+        }.getOrNull()
+    }
+
+    fun recordCashOpeningBalance(amountPaise: Long, txnDate: String, clientRef: String): WriteResult {
+        val body = JSONObject()
+            .put("amount_paise", amountPaise)
+            .put("txn_date", txnDate)
+            .put("client_ref", clientRef)
+            .toString()
+        return sessionPost("/cash-opening-balance", body)
+    }
+
+    fun recordBankOpeningBalance(accountId: String, amountPaise: Long, txnDate: String, clientRef: String): WriteResult {
+        val body = JSONObject()
+            .put("amount_paise", amountPaise)
+            .put("txn_date", txnDate)
+            .put("client_ref", clientRef)
+            .toString()
+        return sessionPost("/bank-accounts/${android.net.Uri.encode(accountId)}/opening-balance", body)
     }
 
     fun createBankAccount(name: String, bankName: String, accountNumber: String, ifsc: String): WriteResult {
