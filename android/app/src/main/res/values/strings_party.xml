@@ -102,6 +102,7 @@
     <string name="parties_details_profile">Party Profile</string>
     <string name="parties_details_aging">Aging</string>
     <string name="parties_details_statement">Statement</string>
+    <string name="party_details_local_journals">Local journal entries</string>
     <string name="parties_details_loading">Loading Party Details…</string>
     <string name="parties_details_failed">Could Not Load The Server Party Statement. No Financial Data Was Changed.</string>
     <string name="parties_details_no_entries">No Ledger Movements Yet.</string>

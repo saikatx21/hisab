@@ -24,6 +24,7 @@ import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.LocalLedgerVoucherEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
+import com.example.pos.ledger.LocalPartyJournalBalancePolicy
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.payment.SINGLE_PAYMENT_MODES
@@ -194,6 +195,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             var cachedOtherIncomeTransactionsJson: String? = null
             var cachedCustomerBalances: Map<Int, Long>? = null
             var cachedSupplierBalances: Map<Int, Long>? = null
+            var cachedLocalJournalDeltas: Map<Int, Long> = emptyMap()
             try {
                 val context = requireContext().applicationContext
                 if (cacheScope != null && PosApi.signedIn && PosApi.isAdmin) {
@@ -212,6 +214,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 otherIncome = dao.reportSnapshot(cacheScope, otherIncomeTransactionsPath)?.payload,
                                 customers = dao.reportSnapshot(cacheScope, customerBalancePath)?.payload,
                                 suppliers = dao.reportSnapshot(cacheScope, supplierBalancePath)?.payload,
+                                localJournalDeltas = LocalPartyJournalBalancePolicy.aggregate(
+                                    dao.localPartyJournalMovements(cacheScope),
+                                ),
                             )
                         }
                     }.getOrNull()
@@ -227,6 +232,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     }
                     cachedCustomerBalances = cachedBalances.first
                     cachedSupplierBalances = cachedBalances.second
+                    cachedLocalJournalDeltas = cached?.localJournalDeltas.orEmpty()
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
                         if (cached.parties.isNotEmpty()) parties = cached.parties
                         val cachedSources = listOf(
@@ -276,6 +282,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             cachedCustomers = cachedCustomerBalances,
                             cachedSuppliers = cachedSupplierBalances,
                             knownPartyIds = cached?.parties.orEmpty().mapTo(mutableSetOf()) { it.id },
+                            localJournalDeltas = cachedLocalJournalDeltas,
                         )
                         balances = HomePartyBalanceCachePolicy.overlayRecentlyViewed(
                             cacheScope,
@@ -290,7 +297,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     val local = withContext(Dispatchers.IO) {
                         val dao = PosDb.get(context).dao()
                         val localParties = dao.companyParties(cacheScope).map(::partyFromCache)
-                        val vouchers = listOf("sale", "credit_note", "expense", "other_income", "party_receipt", "party_payment")
+                        val journalMovements = dao.localPartyJournalMovements(cacheScope)
+                        val localJournalDeltas = LocalPartyJournalBalancePolicy.aggregate(journalMovements)
+                        val vouchers = listOf("sale", "credit_note", "expense", "other_income", "party_receipt", "party_payment", "journal")
                             .flatMap { type -> dao.recentLocalLedgerVouchers(cacheScope, type, 100) }
                             .sortedWith(compareByDescending<LocalLedgerVoucherEntity> { it.date }
                                 .thenByDescending { it.postedAtMillis }
@@ -322,13 +331,19 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                         settlements.ifBlank { payment?.mode.orEmpty() },
                                     )
                                 }
+                                "journal" -> {
+                                    val movement = journalMovements.firstOrNull { it.clientRef == voucher.clientRef }
+                                    val party = movement?.partyId?.let { id -> localParties.firstOrNull { it.id == id } }
+                                    HomeLocalVoucher(voucher, movement?.partyId, party?.name.orEmpty(), "")
+                                }
                                 else -> HomeLocalVoucher(voucher, null, "", "")
                             }
                         }
-                        localParties to sources
+                        Triple(localParties, sources, localJournalDeltas)
                     }
                     if (!isAdded || request != loadGeneration || cacheScope != PosApi.customerCacheScope) return@launch
                     if (local.first.isNotEmpty()) parties = local.first
+                    cachedLocalJournalDeltas = local.third
                     if (local.second.isNotEmpty()) {
                         val localTransactions = local.second.mapNotNull { source ->
                             val voucher = source.voucher
@@ -336,6 +351,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 "sale", "credit_note", "expense", "other_income" -> voucher.type
                                 "party_receipt" -> "payin"
                                 "party_payment" -> "payout"
+                                "journal" -> "journal"
                                 else -> return@mapNotNull null
                             }
                             Transaction(
@@ -556,6 +572,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedCustomers = cachedCustomerBalances,
                     cachedSuppliers = cachedSupplierBalances,
                     knownPartyIds = parties.mapTo(mutableSetOf()) { it.id },
+                    localJournalDeltas = cachedLocalJournalDeltas,
                 )
                 val hasFreshBalances = result.customerBalances != null && result.supplierBalances != null
                 balances = if (hasFreshBalances) balanceSnapshot?.byPartyId.orEmpty() else {
@@ -600,6 +617,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedCustomers = cachedCustomerBalances,
                     cachedSuppliers = cachedSupplierBalances,
                     knownPartyIds = parties.mapTo(mutableSetOf()) { it.id },
+                    localJournalDeltas = cachedLocalJournalDeltas,
                 )
                 balances = HomePartyBalanceCachePolicy.overlayRecentlyViewed(
                     cacheScope,
@@ -639,6 +657,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val otherIncome: String?,
         val customers: String?,
         val suppliers: String?,
+        val localJournalDeltas: Map<Int, Long>,
     )
 
     private fun parsePartyBalances(raw: String?): Map<Int, Long>? {
@@ -1718,6 +1737,13 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 setPadding(0, dp(5), 0, 0)
             })
         }
+        if (txn.kind == "journal") {
+            txn.secondaryText?.takeIf(String::isNotBlank)?.let { narration ->
+                content.addView(text(narration, R.style.TextAppearance_Hisab_Label).apply {
+                    setPadding(0, dp(5), 0, 0)
+                })
+            }
+        }
         val middle = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1732,6 +1758,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             "payin" -> R.string.home_document_type_payin
             "payout" -> R.string.home_document_type_payout
             "purchase" -> R.string.home_document_type_purchase
+            "journal" -> R.string.home_document_type_journal
             "debit_note" -> R.string.report_debit_note
             else -> R.string.home_document_type_credit_note
         }), R.style.TextAppearance_Hisab_Label)

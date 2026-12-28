@@ -112,6 +112,7 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
         val scope = "local-home-${UUID.randomUUID()}"
         val otherScope = "local-home-other-${UUID.randomUUID()}"
         val ref = "EXP-${UUID.randomUUID()}"
+        val journalRef = "JV-${UUID.randomUUID()}"
         val date = LocalDate.now().toString()
         PosApi::class.java.getDeclaredMethod("setActiveSession", SessionAuthPolicy.Session::class.java)
             .apply { isAccessible = true }
@@ -167,12 +168,30 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                     LocalCustomerReceiptSettlementEntity(scope, receiptRef, "bank", 1_000),
                 ),
             )
+            ledger.post(
+                LocalJournalVoucherDraft(scope, journalRef, "journal", "JV/26-27/000001", "Asha journal opening", date, 3, 1),
+                listOf(
+                    LocalJournalLine("1100", 500, 0, partyId = 7),
+                    LocalJournalLine("6000", 0, 500),
+                ),
+            )
         }
+        dao.upsertReportSnapshot(
+            ReportSnapshotEntity(
+                scope,
+                "/reports/party-balances?party_type=customer",
+                "{\"parties\":[{\"id\":7,\"outstanding_paise\":150000}]}",
+                3,
+            ),
+        )
+        dao.upsertReportSnapshot(
+            ReportSnapshotEntity(scope, "/reports/party-balances?party_type=supplier", "{\"parties\":[]}", 3),
+        )
         HomePartyBalanceCachePolicy.rememberRecentlyViewedParty(
             scope,
             PosApi.customerLookupSessionId,
             7,
-            150_000L,
+            200_000L,
         )
         val controller = Robolectric.buildActivity(ShellActivity::class.java).setup()
         try {
@@ -188,15 +207,17 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             assertTrue("Missing receipt party in $rendered", rendered.contains("Asha Traders"))
             assertFalse("Party name takes precedence over narration", rendered.contains("Asha receipt"))
             assertTrue("Missing split payment modes in $rendered", rendered.contains("Cash + Bank"))
+            assertTrue("Locally posted journal was missing from Home: $rendered", rendered.contains("Asha journal opening"))
+            assertTrue("Local journal type was not shown in Home: $rendered", rendered.contains("Journal"))
             decor.findViewById<View>(com.example.pos.R.id.home_tab_parties).performClick()
             var partyView = ""
             for (attempt in 0 until 150) {
                 ShadowLooper.idleMainLooper()
                 partyView = allText(decor)
-                if (partyView.contains("₹ 1,500.00")) break
+                if (partyView.contains("₹ 2,000.00")) break
                 Thread.sleep(20)
             }
-            assertTrue("Cached party balance was hidden by local ledger data: $partyView", partyView.contains("₹ 1,500.00"))
+            assertTrue("Local journal delta was missing from the cached party balance: $partyView", partyView.contains("₹ 2,000.00"))
             assertFalse("Valid cached balance was marked unavailable: $partyView", partyView.contains("Balance Unavailable"))
         } finally {
             controller.pause().stop().destroy()

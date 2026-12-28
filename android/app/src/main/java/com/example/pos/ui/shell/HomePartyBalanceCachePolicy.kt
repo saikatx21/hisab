@@ -18,6 +18,7 @@ object HomePartyBalanceCachePolicy {
         cachedCustomers: Map<Int, Long>?,
         cachedSuppliers: Map<Int, Long>?,
         knownPartyIds: Set<Int> = emptySet(),
+        localJournalDeltas: Map<Int, Long> = emptyMap(),
     ): HomePartyBalances? {
         val (selectedCustomers, selectedSuppliers) = if (freshCustomers != null && freshSuppliers != null) {
             freshCustomers to freshSuppliers
@@ -32,7 +33,12 @@ object HomePartyBalanceCachePolicy {
         val complete = reported + knownPartyIds.asSequence()
             .filter { it > 0 && it !in reported }
             .associateWith { 0L }
-        return HomePartyBalances(complete)
+        val adjusted = runCatching {
+            complete.mapValues { (partyId, basePaise) ->
+                Math.addExact(basePaise, localJournalDeltas[partyId] ?: 0L)
+            }
+        }.getOrNull() ?: return null
+        return HomePartyBalances(adjusted)
     }
 
     @Synchronized

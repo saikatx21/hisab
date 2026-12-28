@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.view.View
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
+import com.example.pos.data.PosDb
+import com.example.pos.ledger.LocalPartyJournalBalancePolicy
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.ui.IndianDatePolicy
@@ -49,11 +51,31 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         Sections.loading(statement, getString(R.string.loading_title), getString(R.string.parties_details_loading))
         val requestSessionId = PosApi.customerLookupSessionId
         val requestCompanyScope = PosApi.customerCacheScope
+        val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
             try {
                 val ledger = SuspendFallbackPolicy.capture {
                     withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(partyId) }
                 }.getOrNull()
+                val localJournalResult = if (ledger != null && !requestCompanyScope.isNullOrBlank()) {
+                    SuspendFallbackPolicy.capture {
+                        withContext(Dispatchers.IO) {
+                            PosDb.get(appContext).dao()
+                                .localPartyJournalMovements(requestCompanyScope, partyId, ledger.asOf)
+                        }
+                    }.getOrNull()
+                } else emptyList()
+                val localJournalMovements = localJournalResult.orEmpty()
+                val adjustedLedger = ledger?.takeIf { localJournalResult != null }?.let { remote ->
+                    runCatching {
+                        remote.copy(
+                            outstandingPaise = Math.addExact(
+                                remote.outstandingPaise,
+                                LocalPartyJournalBalancePolicy.aggregate(localJournalMovements)[partyId] ?: 0L,
+                            ),
+                        )
+                    }.getOrNull()
+                }
                 if (!isAdded || generation != ledgerLoadGeneration) return@launch
                 val isCurrentScope = CustomerLookupPolicy.isCurrentScope(
                     requestCompanyScope, requestSessionId,
@@ -65,16 +87,16 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     Sections.empty(access, R.drawable.ic_lock, getString(R.string.signin_required_title), getString(R.string.parties_requires_admin))
                     return@launch
                 }
-                if (ledger != null) {
+                if (adjustedLedger != null) {
                     HomePartyBalanceCachePolicy.rememberRecentlyViewedParty(
                         requestCompanyScope,
                         requestSessionId,
                         partyId,
-                        ledger.outstandingPaise,
+                        adjustedLedger.outstandingPaise,
                     )
                 }
                 b.pageBody.removeAllViews()
-                if (ledger == null) {
+                if (adjustedLedger == null) {
                     val failed = Sections.section(b.pageBody, getString(R.string.parties_details_statement))
                     Sections.empty(failed, R.drawable.ic_cloud, getString(R.string.parties_details_title), getString(R.string.parties_details_failed))
                     Sections.row(
@@ -85,6 +107,7 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     )
                     return@launch
                 }
+                val ledger = adjustedLedger
                 val profile = Sections.section(b.pageBody, getString(R.string.parties_details_profile))
                 Sections.row(profile, null, masterRecordName(partyName.ifBlank { ledger.party.name }), PartyDetailsPolicy.subtitle(partyType.ifBlank { ledger.party.partyType }, partyGstin, partyPhone))
                 Sections.row(
@@ -94,6 +117,22 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     getString(R.string.parties_details_summary, PartyTransactionPolicy.formatPaise(ledger.outstandingPaise), ledger.asOf),
                 )
                 renderPartyActions(ledger.party)
+                if (localJournalMovements.isNotEmpty()) {
+                    val localJournals = Sections.section(b.pageBody, getString(R.string.party_details_local_journals))
+                    localJournalMovements.forEach { movement ->
+                        val delta = LocalPartyJournalBalancePolicy.movementDeltaPaise(
+                            movement.partyType, movement.accountCode, movement.debitPaise, movement.creditPaise,
+                        )
+                        if (delta == 0L) return@forEach
+                        Sections.row(
+                            localJournals,
+                            R.drawable.ic_nav_books,
+                            "${IndianDatePolicy.display(movement.date)} · ${movement.reference ?: getString(R.string.journal_entry_title)}",
+                            movement.narration.ifBlank { null },
+                            PartyTransactionPolicy.formatPaise(delta),
+                        )
+                    }
+                }
                 Sections.row(
                     profile,
                     R.drawable.ic_nav_books,

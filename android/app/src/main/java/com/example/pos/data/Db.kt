@@ -1567,12 +1567,12 @@ interface PosDao {
         FROM local_ledger_lines l
         JOIN local_ledger_vouchers v ON v.scope = l.scope AND v.client_ref = l.client_ref
         JOIN company_parties p ON p.scope = l.scope AND p.id = l.party_id
-        WHERE l.scope = :scope AND l.party_id = :partyId AND v.type = 'journal'
+        WHERE l.scope = :scope AND (:partyId IS NULL OR l.party_id = :partyId) AND v.type = 'journal'
           AND (:throughDate IS NULL OR v.voucher_date <= :throughDate)
         ORDER BY v.voucher_date, v.posted_at_millis, v.client_ref, l.line_number""")
     suspend fun localPartyJournalMovements(
         scope: String,
-        partyId: Int,
+        partyId: Int? = null,
         throughDate: String? = null,
     ): List<LocalPartyJournalMovementEntity>
 

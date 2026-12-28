@@ -58,6 +58,32 @@ class HomePartyBalanceCachePolicyTest {
         assertEquals(mapOf(1 to 250L, 2 to -400L, 3 to 0L), selected?.byPartyId)
     }
 
+    @Test fun `local journal deltas are added to fresh and cached party balances`() {
+        val selected = HomePartyBalanceCachePolicy.select(
+            freshCustomers = mapOf(7 to 1_500L),
+            freshSuppliers = emptyMap(),
+            cachedCustomers = mapOf(7 to 1_000L),
+            cachedSuppliers = emptyMap(),
+            knownPartyIds = setOf(7, 8),
+            localJournalDeltas = mapOf(7 to 500L, 8 to -200L),
+        )
+
+        assertEquals(mapOf(7 to 2_000L, 8 to -200L), selected?.byPartyId)
+    }
+
+    @Test fun `overflowing local journal delta leaves balance unavailable`() {
+        assertNull(
+            HomePartyBalanceCachePolicy.select(
+                freshCustomers = mapOf(7 to Long.MAX_VALUE),
+                freshSuppliers = emptyMap(),
+                cachedCustomers = null,
+                cachedSuppliers = null,
+                knownPartyIds = setOf(7),
+                localJournalDeltas = mapOf(7 to 1L),
+            ),
+        )
+    }
+
     @Test fun `recently viewed party balance is scoped to the signed in company and session`() {
         val company = "party-balance-company-a"
         val session = "party-balance-session-a"
