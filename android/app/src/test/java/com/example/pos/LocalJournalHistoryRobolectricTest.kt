@@ -58,6 +58,7 @@ class LocalJournalHistoryRobolectricTest {
                 SessionAuthPolicy.Session("journal-party-token", 1, "journal-party", "admin", "Journal Party", companyId = scope),
             )
         val dao = PosDb.get(app).dao()
+        dao.refreshLocalVoucherCounter(scope, "26-27", "JV", 1L, postedType = "journal")
         dao.insertLocalLedgerAccounts(
             listOf(
                 LocalLedgerAccountEntity(scope, "1050", "Cash", "asset"),
