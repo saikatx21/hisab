@@ -161,3 +161,14 @@ jobs:
           path: |
             android/app/build/outputs/hisab/hisab-*-release.apk
             ${{ runner.temp }}/hisab-update.json
+
+      - name: Upload Android test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hisab-${{ github.ref_name }}-android-test-reports
+          retention-days: 7
+          if-no-files-found: ignore
+          path: |
+            android/app/build/reports/tests/testDebugUnitTest/**
+            android/app/build/test-results/testDebugUnitTest/**
