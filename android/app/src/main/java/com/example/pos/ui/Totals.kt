@@ -183,7 +183,11 @@ fun inStock(p: ProductEntity): Boolean = availableOf(p) > 0
 // ---------------------------------------------------------------------------
 
 /** What was typed, split into a quantity and a lookup term. */
-data class Entry(val qty: Int, val term: String)
+data class Entry(val qty: Int, val term: String, val hasExplicitQuantity: Boolean = false)
+
+/** A typed quantity wins; otherwise use the one-shot quantity shortcut. */
+fun entryQuantityForAdd(entry: Entry, nextAddQuantity: Int): Int =
+    if (entry.hasExplicitQuantity) entry.qty else nextAddQuantity.coerceAtLeast(1)
 
 /**
  * Parse the entry field.
@@ -200,7 +204,7 @@ fun parseEntry(raw: String): Entry {
     val m = Regex("""^(\d+)\s*\*\s*(.*)$""").find(s)
         ?: return Entry(1, s)
     val qty = m.groupValues[1].toIntOrNull()?.coerceAtLeast(1) ?: 1
-    return Entry(qty, m.groupValues[2].trim())
+    return Entry(qty, m.groupValues[2].trim(), hasExplicitQuantity = true)
 }
 
 /**

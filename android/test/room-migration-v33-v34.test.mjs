@@ -10,8 +10,8 @@ test('Room 33 to 34 stores immutable local purchase invoices and GRN variance ma
   const start = source.indexOf('val MIGRATION_33_34');
   const end = source.indexOf('val MIGRATION_34_35', start);
   assert.ok(start >= 0 && end > start, 'Room 33→34 migration must be registered before the database declaration');
-  assert.match(source, /LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class[\s\S]*version = 38/);
-  assert.match(source, /MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38/);
+  assert.match(source, /LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class[\s\S]*version = 39/);
+  assert.match(source, /MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.ok(statements.length >= 8, 'migration should create indexed immutable invoice and GRN match storage');

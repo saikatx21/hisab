@@ -1,6 +1,7 @@
 package com.example.pos.ui.shell
 
 import com.example.pos.R
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.ui.displayName
 import com.example.pos.ui.masterRecordName
 import java.math.BigDecimal
@@ -479,7 +480,7 @@ private fun stockTransfers(kind: BookReportKind, payload: Map<String, Any?>): Bo
             title = textValue(transfer.text("product_name")?.let(::displayName) ?: transfer.text("product_id").orEmpty()),
             metadata = listOfNotNull(
                 dateValue(transfer.text("txn_date")),
-                transfer.text("client_ref")?.let(ReportValue::Text),
+                VoucherReferenceDisplayPolicy.reference(transfer.text("client_ref"))?.let(ReportValue::Text),
             ),
             fields = listOf(
                 ReportField(R.string.report_quantity, ReportValue.Text(transfer.quantity("qty") ?: return null)),
@@ -688,7 +689,11 @@ private fun dayBook(kind: BookReportKind, payload: Map<String, Any?>): BookRepor
             )
         }
         ReportRow(
-            title = textValue(voucher.text("ref") ?: voucher.text("type")?.replace('_', ' ')?.let(::displayName).orEmpty()),
+            title = textValue(
+                VoucherReferenceDisplayPolicy.reference(voucher.text("ref"))
+                    ?: VoucherReferenceDisplayPolicy.narration(voucher.text("narration"))
+                    ?: voucher.text("type")?.replace('_', ' ')?.let(::displayName).orEmpty(),
+            ),
             metadata = listOfNotNull(
                 dateValue(voucher.text("date")),
                 voucher.text("type")?.replace('_', ' ')?.let(::displayName)?.let(ReportValue::Text),
@@ -725,7 +730,8 @@ private fun cashBook(kind: BookReportKind, payload: Map<String, Any?>): BookRepo
     val rows = entries.map { entry ->
         val running = entry.paise("running_balance_paise") ?: return null
         ReportRow(
-            title = textValue(entry.text("ref") ?: entry.text("narration").orEmpty()),
+            title = textValue(VoucherReferenceDisplayPolicy.reference(entry.text("ref"))
+                ?: VoucherReferenceDisplayPolicy.narration(entry.text("narration")).orEmpty()),
             metadata = listOfNotNull(dateValue(entry.text("date"))),
             fields = listOf(
                 ReportField(R.string.report_running_balance, ReportValue.ofPaise(running)),
@@ -879,7 +885,7 @@ private fun expenseTransactions(kind: BookReportKind, payload: Map<String, Any?>
             metadata = listOf(textValue(category), textValue(mode)),
             fields = listOf(
                 ReportField(R.string.report_expense_narration, textValue(narration)),
-                ReportField(R.string.report_expense_reference, textValue(clientRef)),
+                ReportField(R.string.report_expense_reference, textValue(VoucherReferenceDisplayPolicy.reference(clientRef).orEmpty())),
                 ReportField(R.string.report_amount, ReportValue.ofPaise(amount)),
             ),
         )
@@ -945,7 +951,7 @@ private fun otherIncomeTransactions(kind: BookReportKind, payload: Map<String, A
             metadata = listOf(textValue(mode)),
             fields = listOf(
                 ReportField(R.string.business_other_income_narration, textValue(narration)),
-                ReportField(R.string.business_other_income_client_reference, textValue(clientRef)),
+                ReportField(R.string.business_other_income_client_reference, textValue(VoucherReferenceDisplayPolicy.reference(clientRef).orEmpty())),
                 ReportField(R.string.report_amount, ReportValue.ofPaise(amount)),
             ),
         )
@@ -1082,7 +1088,7 @@ private fun tdsPayable(kind: BookReportKind, payload: Map<String, Any?>): BookRe
             metadata = listOf(textValue(section)),
             fields = listOf(
                 ReportField(R.string.report_tds_payable_party, textValue(partyName)),
-                ReportField(R.string.report_tds_payable_payment_reference, textValue(clientRef)),
+                ReportField(R.string.report_tds_payable_payment_reference, textValue(VoucherReferenceDisplayPolicy.reference(clientRef).orEmpty())),
                 ReportField(R.string.report_tds_payable_gross, ReportValue.ofPaise(gross)),
                 ReportField(R.string.report_tds_payable_withheld, ReportValue.ofPaise(withheld)),
                 ReportField(R.string.report_tds_payable_net, ReportValue.ofPaise(net)),
@@ -1376,7 +1382,7 @@ private fun orderTransactions(kind: BookReportKind, payload: Map<String, Any?>):
     val rows = orders.map { order ->
         val subtotal = order.paise("subtotal_paise") ?: return null
         ReportRow(
-            title = textValue(order.text("client_ref") ?: order.text("id").orEmpty()),
+            title = textValue(VoucherReferenceDisplayPolicy.reference(order.text("client_ref") ?: order.text("id")).orEmpty()),
             metadata = listOfNotNull(
                 dateValue(order.text("order_date")),
                 textValue(masterRecordName(order.text("party_name").orEmpty())),
@@ -1542,7 +1548,7 @@ private fun validationIssues(payload: Map<String, Any?>): Pair<Boolean, List<Rep
     val issues = validation.rows("errors").orEmpty().map { error ->
         ReportValidationIssue(
             message = error.text("message") ?: "",
-            references = (error["client_refs"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty(),
+            references = (error["client_refs"] as? List<*>)?.mapNotNull { VoucherReferenceDisplayPolicy.reference(it?.toString()) }.orEmpty(),
         )
     }
     return ok to issues

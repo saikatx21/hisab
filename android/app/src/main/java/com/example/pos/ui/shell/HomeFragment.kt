@@ -24,6 +24,7 @@ import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.LocalLedgerVoucherEntity
 import com.example.pos.data.PosDb
 import com.example.pos.data.ReportSnapshotStore
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.net.PosApi
 import com.example.pos.party.CustomerLookupPolicy
 import com.example.pos.payment.SINGLE_PAYMENT_MODES
@@ -333,7 +334,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             }
                             Transaction(
                                 kind = kind,
-                                number = voucher.reference?.takeIf(String::isNotBlank) ?: voucher.clientRef,
+                                number = VoucherReferenceDisplayPolicy.reference(voucher.reference)
+                                    ?: VoucherReferenceDisplayPolicy.reference(voucher.clientRef).orEmpty(),
                                 businessDate = voucher.date,
                                 date = IndianDatePolicy.display(voucher.date),
                                 mode = source.mode,
@@ -353,8 +355,41 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             .distinctBy { "${it.kind}:${it.saleRef ?: it.number}:${it.businessDate}" }
                             .sortedByDescending(Transaction::businessDate)
                             .take(100)
-                        balances = emptyMap()
-                        balancesAvailable = false
+                        val freshBalanceBodies = withContext(Dispatchers.IO) {
+                            coroutineScope {
+                                val customers = async {
+                                    SuspendFallbackPolicy.capture { PosApi.fetchReport(customerBalancePath) }.getOrNull()
+                                }
+                                val suppliers = async {
+                                    SuspendFallbackPolicy.capture { PosApi.fetchReport(supplierBalancePath) }.getOrNull()
+                                }
+                                customers.await() to suppliers.await()
+                            }
+                        }
+                        val freshBalanceResponses = freshBalanceBodies.first?.let(::parsePartyBalances) to
+                            freshBalanceBodies.second?.let(::parsePartyBalances)
+                        if (cacheScope != null && freshBalanceBodies.first?.let(::parsePartyBalances) != null &&
+                            freshBalanceBodies.second?.let(::parsePartyBalances) != null
+                        ) {
+                            SuspendFallbackPolicy.capture {
+                                withContext(Dispatchers.IO) {
+                                    freshBalanceBodies.first?.let {
+                                        ReportSnapshotStore.write(context, cacheScope, customerBalancePath, it)
+                                    }
+                                    freshBalanceBodies.second?.let {
+                                        ReportSnapshotStore.write(context, cacheScope, supplierBalancePath, it)
+                                    }
+                                }
+                            }
+                        }
+                        val balanceSnapshot = HomePartyBalanceCachePolicy.select(
+                            freshCustomers = freshBalanceResponses.first,
+                            freshSuppliers = freshBalanceResponses.second,
+                            cachedCustomers = cachedCustomerBalances,
+                            cachedSuppliers = cachedSupplierBalances,
+                        )
+                        balances = balanceSnapshot?.byPartyId.orEmpty()
+                        balancesAvailable = balanceSnapshot != null
                     }
                     transactionLoadFailed = false
                     partyLoadFailed = false
@@ -772,7 +807,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val adapter = ArrayAdapter(
                 requireContext(),
                 android.R.layout.simple_list_item_1,
-                visibleParties.map { "${masterRecordName(it.name)} · ${it.code}" },
+                visibleParties.map { masterRecordName(it.name) },
             )
             val content = LinearLayout(requireContext()).apply {
                 orientation = LinearLayout.VERTICAL
@@ -824,7 +859,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 }
                 visibleParties = filteredParties
                 adapter.clear()
-                adapter.addAll(filteredParties.map { "${masterRecordName(it.name)} · ${it.code}" })
+                adapter.addAll(filteredParties.map { masterRecordName(it.name) })
             }
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.home_party_statement_choose)
@@ -854,7 +889,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             party.name.contains(query, ignoreCase = true) || party.code.contains(query, ignoreCase = true)
                         }
                         adapter.clear()
-                        adapter.addAll(visibleParties.map { "${masterRecordName(it.name)} · ${it.code}" })
+                        adapter.addAll(visibleParties.map { masterRecordName(it.name) })
                         renderContent()
                     } finally {
                         if (request == refreshGeneration) listRefresh.isRefreshing = false
@@ -1141,7 +1176,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 Snackbar.make(b.root, getString(R.string.party_network_no_parties), Snackbar.LENGTH_LONG).show()
                 return@launch
             }
-            val labels = available.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
+            val labels = available.map { masterRecordName(it.name) }.toTypedArray()
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.party_network_select_party)
                 .setItems(labels) { _, selected ->
@@ -1232,7 +1267,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         status.setText(R.string.party_network_no_parties)
                         return@launch
                     }
-                    val labels = available.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
+                    val labels = available.map { masterRecordName(it.name) }.toTypedArray()
                     MaterialAlertDialogBuilder(requireContext())
                         .setTitle(R.string.party_network_select_party)
                         .setItems(labels) { _, selected ->
@@ -1958,7 +1993,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         left.addView(nameRow)
         left.addView(text(
-            listOfNotNull(party.code.takeIf(String::isNotBlank), displayName(party.partyType)).joinToString(" · "),
+            displayName(party.partyType),
             R.style.TextAppearance_Hisab_Label,
         ))
         left.addView(text(
@@ -2094,8 +2129,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val saleRef = doc.optString("sale_ref").takeIf { it.isNotBlank() && it != "null" }
             Transaction(
                 kind = doc.optString("document_type"),
-                number = doc.optString("document_no").takeUnless { it == "null" }.orEmpty()
-                    .ifBlank { doc.optString("document_ref") },
+                number = VoucherReferenceDisplayPolicy.reference(doc.optString("document_no"))
+                    ?: VoucherReferenceDisplayPolicy.reference(doc.optString("document_ref")).orEmpty(),
                 businessDate = doc.optString("document_date").take(10),
                 date = displayTransactionDate(doc.optString("document_date")),
                 mode = doc.optString("payment_mode").takeUnless { it == "null" }.orEmpty(),
@@ -2119,7 +2154,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val date = row.optString("order_date").take(10)
             Transaction(
                 kind = "sale_order",
-                number = row.optString("client_ref").takeUnless { it == "null" }.orEmpty(),
+                number = VoucherReferenceDisplayPolicy.reference(row.optString("client_ref")).orEmpty(),
                 businessDate = date,
                 date = date.let(::displayDate),
                 mode = "",
@@ -2142,7 +2177,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val date = row.optString("order_date").take(10)
             Transaction(
                 kind = "purchase_order",
-                number = row.optString("client_ref").takeUnless { it == "null" }.orEmpty(),
+                number = VoucherReferenceDisplayPolicy.reference(row.optString("client_ref")).orEmpty(),
                 businessDate = date,
                 date = date.let(::displayDate),
                 mode = "",
@@ -2169,7 +2204,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val unused = row.optLong("unused_paise", -1L)
             Transaction(
                 kind = kind,
-                number = row.optString("client_ref").takeUnless { it == "null" }.orEmpty(),
+                number = VoucherReferenceDisplayPolicy.reference(row.optString("client_ref")).orEmpty(),
                 businessDate = date,
                 date = date.let(::displayDate),
                 mode = row.optString("mode").takeUnless { it == "null" }.orEmpty(),
@@ -2215,7 +2250,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             if (date.isBlank() || amount < 0L) return@List null
             Transaction(
                 kind = "expense",
-                number = row.optString("client_ref").takeUnless { it == "null" }.orEmpty(),
+                number = VoucherReferenceDisplayPolicy.reference(row.optString("client_ref")).orEmpty(),
                 businessDate = date,
                 date = date.let(::displayDate),
                 mode = row.optString("mode").takeUnless { it == "null" }.orEmpty(),
@@ -2237,7 +2272,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             if (date.isBlank() || amount < 0L) return@List null
             Transaction(
                 kind = "other_income",
-                number = row.optString("client_ref").takeUnless { it == "null" }.orEmpty(),
+                number = VoucherReferenceDisplayPolicy.reference(row.optString("client_ref")).orEmpty(),
                 businessDate = date,
                 date = date.let(::displayDate),
                 mode = row.optString("mode").takeUnless { it == "null" }.orEmpty(),
@@ -2262,8 +2297,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             if (date.isBlank() || amount < 0L) return@List null
             Transaction(
                 kind = "debit_note",
-                number = row.optString("document_no").takeUnless { it == "null" || it.isBlank() }
-                    ?: row.optString("document_ref").takeUnless { it == "null" }.orEmpty(),
+                number = VoucherReferenceDisplayPolicy.reference(row.optString("document_no"))
+                    ?: VoucherReferenceDisplayPolicy.reference(row.optString("document_ref")).orEmpty(),
                 businessDate = date,
                 date = date.let(::displayDate),
                 mode = "",

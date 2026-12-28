@@ -113,7 +113,8 @@ test('GRN posts the PO cost, adds the linked FIFO lot, and is idempotent', async
   assert.equal(response.status, 201, JSON.stringify(created));
   assert.equal(created.total_cost_paise, 800);
   const savedLine = f.sqlite.prepare(`SELECT sl.id AS stock_lot_id, gl.unit_cost_paise, gl.cost_paise,
-      gl.cost_source, gl.cost_status
+      gl.cost_source, gl.cost_status, gl.source_document_ref, gl.estimated,
+      gl.owner_approved, gl.allow_pending_sale
     FROM goods_receipt_lines gl JOIN stock_lots sl ON sl.company_id = gl.company_id AND sl.grn_line_id = gl.id
     WHERE gl.goods_receipt_id = ? AND gl.line_no = 1`).get(created.grn_id);
   assert.deepEqual(created.lots, [{
@@ -123,6 +124,10 @@ test('GRN posts the PO cost, adds the linked FIFO lot, and is idempotent', async
     cost_paise: savedLine.cost_paise,
     cost_source: savedLine.cost_source,
     cost_pending: savedLine.cost_status === 'cost_pending',
+    source_document_ref: savedLine.source_document_ref,
+    estimated: savedLine.estimated === 1,
+    owner_approved: savedLine.owner_approved === 1,
+    allow_pending_sale: savedLine.allow_pending_sale === 1,
     stock_lot_id: savedLine.stock_lot_id,
   }]);
   assert.ok(Number.isSafeInteger(created.lots[0].stock_lot_id) && created.lots[0].stock_lot_id > 0);

@@ -19,6 +19,7 @@ import com.example.pos.data.PosDb
 import com.example.pos.ledger.LocalInvoiceNumberPolicy
 import com.example.pos.ledger.LocalJournalLine
 import com.example.pos.ledger.LocalJournalVoucherDraft
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.ledger.LocalManualJournalPolicy
 import com.example.pos.net.PosApi
@@ -458,10 +459,12 @@ class JournalEntryActivity : AppCompatActivity() {
             if (!scopeIsCurrent()) return@launch
             MaterialAlertDialogBuilder(this@JournalEntryActivity)
                 .setTitle(R.string.journal_entry_history)
-                .setItems(entries.map { "${it.date} · ${it.reference ?: "Journal"} · ${it.narration}" }.toTypedArray()) { _, index ->
+                .setItems(entries.map {
+                    "${it.date} · ${VoucherReferenceDisplayPolicy.reference(it.reference) ?: getString(R.string.journal_entry_title)} · ${it.narration}"
+                }.toTypedArray()) { _, index ->
                     entries.getOrNull(index)?.let { entry ->
                         MaterialAlertDialogBuilder(this@JournalEntryActivity)
-                            .setTitle(entry.reference ?: getString(R.string.journal_entry_title))
+                            .setTitle(VoucherReferenceDisplayPolicy.reference(entry.reference) ?: getString(R.string.journal_entry_title))
                             .setMessage("${entry.date}\n${entry.narration}\n${IndianNumberPolicy.currencyFromPaise(entry.totalPaise)}")
                             .setPositiveButton(R.string.close, null)
                             .show()

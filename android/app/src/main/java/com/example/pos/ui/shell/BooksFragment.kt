@@ -15,6 +15,7 @@ import com.example.pos.ledger.LocalGstTransactionRegisterPolicy
 import com.example.pos.ledger.LocalLedgerReportPolicy
 import com.example.pos.ledger.LocalLedgerRegisterPolicy
 import com.example.pos.ledger.LocalSalesRegisterPolicy
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.net.PosApi
 import com.example.pos.stock.LocalStockSummaryPolicy
 import com.example.pos.ui.IndianDatePolicy
@@ -368,7 +369,7 @@ class BooksFragment : BindingFragment<com.example.pos.databinding.FragmentPageBi
                 val subtitle = listOfNotNull(
                     split,
                     payment.narration.takeIf(String::isNotBlank)?.let(::displayName),
-                    payment.clientRef.takeIf(String::isNotBlank),
+                    VoucherReferenceDisplayPolicy.reference(payment.clientRef),
                 ).joinToString(" · ")
                 Sections.row(
                     rows,

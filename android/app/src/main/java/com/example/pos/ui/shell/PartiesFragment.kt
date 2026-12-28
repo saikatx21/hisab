@@ -27,6 +27,7 @@ import com.example.pos.databinding.FragmentPageBinding
 import com.example.pos.databinding.ViewPartyFiltersBinding
 import com.example.pos.net.PosApi
 import com.example.pos.ledger.LocalLedgerRepository
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.ledger.LocalSupplierAdvanceDraft
 import com.example.pos.ledger.LocalSupplierAdvancePolicy
 import com.example.pos.ledger.LocalCustomerReceiptDraft
@@ -84,6 +85,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
     private var createOnNextResume = false
     private var importOnNextResume = false
     private var transactionShortcutOnNextResume: String? = null
+    private var partyTransactionShortcutOnNextResume: PosApi.Party? = null
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
@@ -119,6 +121,11 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             importOnNextResume = false
             view?.post { if (isAdded) showImportChooser() }
         } else {
+            partyTransactionShortcutOnNextResume?.let { party ->
+                partyTransactionShortcutOnNextResume = null
+                view?.post { if (isAdded) showTransaction(party) }
+                return
+            }
             transactionShortcutOnNextResume?.let { partyType ->
                 transactionShortcutOnNextResume = null
                 view?.post { if (isAdded) showTransactionPartyPicker(partyType) }
@@ -138,6 +145,12 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         if (partyType != "customer" && partyType != "supplier") return
         if (isVisible && isResumed) showTransactionPartyPicker(partyType)
         else transactionShortcutOnNextResume = partyType
+    }
+
+    fun requestTransactionShortcut(party: PosApi.Party) {
+        if (party.partyType != "customer" && party.partyType != "supplier") return
+        if (isVisible && isResumed) showTransaction(party)
+        else partyTransactionShortcutOnNextResume = party
     }
 
     private fun showTransactionPartyPicker(partyType: String) {
@@ -298,7 +311,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         else R.string.party_type_customer
                     )
                     val subtitle = buildString {
-                        append(p.code).append(" · ").append(typeLabel)
+                        append(typeLabel)
                         p.phone?.let { append(" · ").append(it) }
                     }
                     val applyPartyUpdate: (PosApi.Party) -> Unit = { updated ->
@@ -587,11 +600,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
         content.partyGroupLayout.visibility = View.GONE
         var type = PartyPolicy.PartyType.CUSTOMER
+        var generatedCode = PartyPolicy.generateCode(type)
         content.partyCustomer.isChecked = true
         content.partyType.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             type = if (checkedId == R.id.party_supplier) PartyPolicy.PartyType.SUPPLIER
             else PartyPolicy.PartyType.CUSTOMER
+            generatedCode = PartyPolicy.generateCode(type)
         }
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -602,7 +617,8 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val code = content.partyCode.text?.toString().orEmpty()
+                val code = generatedCode
+                val selectedType = type
                 val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()
@@ -617,7 +633,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 content.partyStatus.setText(R.string.parties_creating)
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        PosApi.createParty(code, name, type, gstin, phone)
+                        PosApi.createParty(code, name, selectedType, gstin, phone)
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {
@@ -708,7 +724,6 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             content.partyLedgerSummary.text = getString(
                 R.string.parties_ledger_summary,
                 masterRecordName(ledger.party.name),
-                ledger.party.code,
                 money(ledger.outstandingPaise),
                 ledger.asOf,
             )
@@ -821,7 +836,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             append(rows.joinToString(" · ") { "${displayName(it.mode)} ${IndianNumberPolicy.currencyFromPaise(it.amountPaise)}" })
                             append("\n")
                         }
-                        append(payment.narration.ifBlank { payment.clientRef })
+                        append(payment.narration.ifBlank { VoucherReferenceDisplayPolicy.reference(payment.clientRef).orEmpty() })
                     },
                     IndianNumberPolicy.currencyFromPaise(payment.amountPaise),
                 )
@@ -867,7 +882,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                             append(rows.joinToString(" · ") { "${displayName(it.mode)} ${IndianNumberPolicy.currencyFromPaise(it.amountPaise)}" })
                             append("\n")
                         }
-                        append(receipt.narration.ifBlank { receipt.clientRef })
+                        append(receipt.narration.ifBlank { VoucherReferenceDisplayPolicy.reference(receipt.clientRef).orEmpty() })
                     },
                     IndianNumberPolicy.currencyFromPaise(receipt.amountPaise),
                 )
@@ -908,7 +923,6 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         }
         content.partyCustomer.isChecked = type == PartyPolicy.PartyType.CUSTOMER
         content.partySupplier.isChecked = type == PartyPolicy.PartyType.SUPPLIER
-        content.partyCode.setText(party.code)
         content.partyName.setText(masterRecordName(party.name))
         content.partyGstin.setText(party.gstin.orEmpty())
         content.partyPhone.setText(party.phone.orEmpty())
@@ -966,7 +980,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     dialog.dismiss()
                     return@setOnClickListener
                 }
-                val code = content.partyCode.text?.toString().orEmpty()
+                val code = party.code
                 val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()

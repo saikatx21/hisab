@@ -1,5 +1,8 @@
 package com.example.pos.party
 
+import java.util.Locale
+import java.util.UUID
+
 /**
  * Pure logic for creating a party. No Android, no org.json — JVM-testable.
  *
@@ -12,6 +15,13 @@ package com.example.pos.party
 object PartyPolicy {
 
     enum class PartyType(val wire: String) { CUSTOMER("customer"), SUPPLIER("supplier") }
+
+    /** Creates a stable-format internal identifier without exposing it in party UI. */
+    fun generateCode(type: PartyType): String {
+        val prefix = if (type == PartyType.CUSTOMER) "CUST" else "SUPP"
+        val suffix = UUID.randomUUID().toString().replace("-", "").uppercase(Locale.ROOT)
+        return "$prefix-$suffix"
+    }
 
     /** Filters only rows already returned by the authorized party-list endpoint. */
     fun matchesListFilter(

@@ -160,12 +160,7 @@ class PartyBalanceBreakdownFragment : BindingFragment<FragmentPageBinding>(Fragm
                 return
             }
             shown.forEach { party ->
-                val subtitle = if (isAllParties) {
-                    listOfNotNull(
-                        displayName(party.partyType),
-                        party.code.takeIf(String::isNotBlank),
-                    ).joinToString(" · ")
-                } else party.code
+                val subtitle = displayName(party.partyType)
                 // The Worker balance report omits zero balances; a missing
                 // ID here therefore represents the server's zero result.
                 Sections.row(

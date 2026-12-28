@@ -20,4 +20,33 @@ class PartyDetailsPolicyTest {
             PartyDetailsPolicy.agingSummary(mapOf("0_30" to 1000L, "61_90" to 250L, "90_plus" to 10000L)),
         )
     }
+
+    @Test fun customerQuickActionsStayCustomerScopedAndIncludeCashAndCreditSale() {
+        assertEquals(
+            listOf(
+                PartyDetailsPolicy.TransactionAction.PAY_IN,
+                PartyDetailsPolicy.TransactionAction.CASH_SALE,
+                PartyDetailsPolicy.TransactionAction.CREDIT_SALE,
+                PartyDetailsPolicy.TransactionAction.SALE_ORDER,
+                PartyDetailsPolicy.TransactionAction.SALE_ASSET,
+                PartyDetailsPolicy.TransactionAction.PARTY_TRANSFER,
+                PartyDetailsPolicy.TransactionAction.EXPENSE,
+            ),
+            PartyDetailsPolicy.transactionActions("customer"),
+        )
+    }
+
+    @Test fun supplierQuickActionsIncludePurchaseOrderAndAsset() {
+        assertEquals(
+            listOf(
+                PartyDetailsPolicy.TransactionAction.PAY_OUT,
+                PartyDetailsPolicy.TransactionAction.PURCHASE,
+                PartyDetailsPolicy.TransactionAction.PURCHASE_ORDER,
+                PartyDetailsPolicy.TransactionAction.PURCHASE_ASSET,
+                PartyDetailsPolicy.TransactionAction.PARTY_TRANSFER,
+                PartyDetailsPolicy.TransactionAction.EXPENSE,
+            ),
+            PartyDetailsPolicy.transactionActions("supplier"),
+        )
+    }
 }

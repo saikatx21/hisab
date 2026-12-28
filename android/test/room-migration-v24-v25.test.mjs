@@ -12,8 +12,8 @@ test('Room 24 to 25 creates durable scoped stock adjustment sources with retry a
   const end = source.indexOf('val MIGRATION_25_26', start);
   assert.ok(start >= 0 && end > start, 'Room migration 24→25 must be present');
   const block = source.slice(start, end);
-  assert.match(source, /@Database\([\s\S]*?version = 38/);
-  assert.match(source, /MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38/);
+  assert.match(source, /@Database\([\s\S]*?version = 39/);
+  assert.match(source, /MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39/);
   const create = block.match(/db\.execSQL\(\s*"""([\s\S]*?)"""\s*\)/);
   assert.ok(create, 'Room migration must create the stock adjustment source table');
   const statements = [create[1].trim(), ...[...block.slice(create.index + create[0].length)

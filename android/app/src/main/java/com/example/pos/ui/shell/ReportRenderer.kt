@@ -15,6 +15,7 @@ import android.widget.TextView
 import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import com.example.pos.R
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.ui.IndianDatePolicy
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.displayName
@@ -257,7 +258,10 @@ object ReportRenderer {
                 metadata = listOf(ReportValue.Text(displayName(transaction.mode))),
                 fields = listOf(
                     ReportField(R.string.business_other_income_narration, ReportValue.Text(transaction.narration)),
-                    ReportField(R.string.business_other_income_client_reference, ReportValue.Text(transaction.clientRef)),
+                    ReportField(
+                        R.string.business_other_income_client_reference,
+                        ReportValue.Text(VoucherReferenceDisplayPolicy.reference(transaction.clientRef).orEmpty()),
+                    ),
                     ReportField(
                         R.string.report_amount,
                         ReportValue.Rupees(BigDecimal.valueOf(transaction.amountPaise, 2)),

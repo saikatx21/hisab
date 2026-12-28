@@ -167,6 +167,22 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                     LocalCustomerReceiptSettlementEntity(scope, receiptRef, "bank", 1_000),
                 ),
             )
+            dao.upsertReportSnapshot(
+                ReportSnapshotEntity(
+                    scope,
+                    "/reports/party-balances?party_type=customer",
+                    """{"parties":[{"id":7,"outstanding_paise":1500}]}""",
+                    3,
+                ),
+            )
+            dao.upsertReportSnapshot(
+                ReportSnapshotEntity(
+                    scope,
+                    "/reports/party-balances?party_type=supplier",
+                    """{"parties":[]}""",
+                    3,
+                ),
+            )
         }
         val controller = Robolectric.buildActivity(ShellActivity::class.java).setup()
         try {
@@ -182,6 +198,11 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             assertTrue("Missing receipt party in $rendered", rendered.contains("Asha Traders"))
             assertFalse("Party name takes precedence over narration", rendered.contains("Asha receipt"))
             assertTrue("Missing split payment modes in $rendered", rendered.contains("Cash + Bank"))
+            decor.findViewById<View>(R.id.home_tab_parties).performClick()
+            repeat(30) { ShadowLooper.idleMainLooper() }
+            val partyRendered = allText(decor)
+            assertFalse("Cached party balance was discarded: $partyRendered", partyRendered.contains("Balance Unavailable"))
+            assertTrue("Cached party amount is missing: $partyRendered", partyRendered.contains("15.00"))
         } finally {
             controller.pause().stop().destroy()
             PosDb.switchCatalogScope(app, null)

@@ -21,7 +21,6 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
 ) {
     private val partyId: Int get() = requireArguments().getInt(ARG_ID)
     private val partyName: String get() = requireArguments().getString(ARG_NAME).orEmpty()
-    private val partyCode: String get() = requireArguments().getString(ARG_CODE).orEmpty()
     private val partyType: String get() = requireArguments().getString(ARG_TYPE).orEmpty()
     private val partyGstin: String? get() = requireArguments().getString(ARG_GSTIN)
     private val partyPhone: String? get() = requireArguments().getString(ARG_PHONE)
@@ -29,7 +28,7 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         b.header.headerTitle.setText(R.string.parties_details_title)
-        b.header.headerSubtitle.text = partyCode
+        b.header.headerSubtitle.text = displayName(partyType)
         if (!PosApi.configured || !PosApi.signedIn || !PosApi.isAdmin) {
             val access = Sections.section(b.pageBody, getString(R.string.parties_section_access))
             Sections.empty(access, R.drawable.ic_lock, getString(R.string.signin_required_title), getString(R.string.parties_requires_admin))
@@ -86,6 +85,7 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                     getString(R.string.parties_details_title),
                     getString(R.string.parties_details_summary, PartyTransactionPolicy.formatPaise(ledger.outstandingPaise), ledger.asOf),
                 )
+                renderPartyActions(ledger.party)
                 Sections.row(
                     profile,
                     R.drawable.ic_nav_books,
@@ -117,10 +117,51 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         }
     }
 
+    private fun renderPartyActions(party: PosApi.Party) {
+        val shell = activity as? ShellActivity ?: return
+        val actions = Sections.section(b.pageBody, getString(R.string.party_details_quick_actions))
+        PartyDetailsPolicy.transactionActions(party.partyType).forEach { action ->
+            val label = when (action) {
+                PartyDetailsPolicy.TransactionAction.PAY_IN -> R.string.home_add_transaction_pay_in
+                PartyDetailsPolicy.TransactionAction.PAY_OUT -> R.string.home_add_transaction_payout
+                PartyDetailsPolicy.TransactionAction.CASH_SALE -> R.string.party_details_cash_sale
+                PartyDetailsPolicy.TransactionAction.CREDIT_SALE -> R.string.party_details_credit_sale
+                PartyDetailsPolicy.TransactionAction.PURCHASE -> R.string.home_add_transaction_purchase
+                PartyDetailsPolicy.TransactionAction.PURCHASE_ORDER -> R.string.home_add_transaction_purchase_order
+                PartyDetailsPolicy.TransactionAction.SALE_ORDER -> R.string.home_add_transaction_sale_order
+                PartyDetailsPolicy.TransactionAction.SALE_ASSET -> R.string.home_add_transaction_sale_asset
+                PartyDetailsPolicy.TransactionAction.PURCHASE_ASSET -> R.string.home_add_transaction_purchase_asset
+                PartyDetailsPolicy.TransactionAction.PARTY_TRANSFER -> R.string.home_add_transaction_party_transfer
+                PartyDetailsPolicy.TransactionAction.EXPENSE -> R.string.home_add_transaction_expense
+            }
+            Sections.row(actions, R.drawable.ic_nav_books, getString(label)) {
+                when (action) {
+                    PartyDetailsPolicy.TransactionAction.PAY_IN,
+                    PartyDetailsPolicy.TransactionAction.PAY_OUT -> shell.openPartyTransactionShortcut(party)
+                    PartyDetailsPolicy.TransactionAction.CASH_SALE -> shell.openPartySale(party, credit = false)
+                    PartyDetailsPolicy.TransactionAction.CREDIT_SALE -> shell.openPartySale(party, credit = true)
+                    PartyDetailsPolicy.TransactionAction.PURCHASE ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PURCHASE)
+                    PartyDetailsPolicy.TransactionAction.PURCHASE_ORDER ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PURCHASE_ORDER)
+                    PartyDetailsPolicy.TransactionAction.SALE_ORDER ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.SALE_ORDER)
+                    PartyDetailsPolicy.TransactionAction.SALE_ASSET ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.SALE_ASSET)
+                    PartyDetailsPolicy.TransactionAction.PURCHASE_ASSET ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PURCHASE_ASSET)
+                    PartyDetailsPolicy.TransactionAction.PARTY_TRANSFER ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.PARTY_TRANSFER)
+                    PartyDetailsPolicy.TransactionAction.EXPENSE ->
+                        shell.openHomeTransactionShortcut(AddTransactionMenuPolicy.Action.EXPENSE)
+                }
+            }
+        }
+    }
+
     companion object {
         private const val ARG_ID = "party_id"
         private const val ARG_NAME = "party_name"
-        private const val ARG_CODE = "party_code"
         private const val ARG_TYPE = "party_type"
         private const val ARG_GSTIN = "party_gstin"
         private const val ARG_PHONE = "party_phone"
@@ -129,7 +170,6 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             arguments = Bundle().apply {
                 putInt(ARG_ID, party.id)
                 putString(ARG_NAME, party.name)
-                putString(ARG_CODE, party.code)
                 putString(ARG_TYPE, party.partyType)
                 putString(ARG_GSTIN, party.gstin)
                 putString(ARG_PHONE, party.phone)

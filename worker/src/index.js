@@ -10780,7 +10780,8 @@ async function recordGoodsReceipt(request, env, auth) {
   const remoteLots = async goodsReceiptId => {
     const { results } = await env.DB.prepare(`
       SELECT gl.line_no, gl.product_id, gl.unit_cost_paise, gl.cost_paise,
-             gl.cost_source, gl.cost_status, sl.id AS stock_lot_id
+             gl.cost_source, gl.cost_status, gl.source_document_ref, gl.estimated,
+             gl.owner_approved, gl.allow_pending_sale, sl.id AS stock_lot_id
         FROM goods_receipt_lines gl
         JOIN stock_lots sl ON sl.company_id = gl.company_id AND sl.grn_line_id = gl.id
        WHERE gl.company_id = ? AND gl.goods_receipt_id = ?
@@ -10793,6 +10794,10 @@ async function recordGoodsReceipt(request, env, auth) {
       cost_paise: row.cost_paise,
       cost_source: row.cost_source,
       cost_pending: row.cost_status === 'cost_pending',
+      source_document_ref: row.source_document_ref,
+      estimated: row.estimated === 1,
+      owner_approved: row.owner_approved === 1,
+      allow_pending_sale: row.allow_pending_sale === 1,
       stock_lot_id: row.stock_lot_id,
     }));
   };

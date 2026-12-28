@@ -57,6 +57,7 @@ import com.example.pos.ledger.LocalJournalVoucherDraft
 import com.example.pos.ledger.LocalManualJournalPolicy
 import com.example.pos.ledger.LocalInvoiceNumberPolicy
 import com.example.pos.ledger.LocalLedgerRepository
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.ledger.LocalOtherIncomeDraft
 import com.example.pos.ledger.LocalExpenseDraft
 import com.example.pos.ledger.LocalCreditNoteLineRequest
@@ -3927,7 +3928,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     else -> getString(if (order.orderType == "purchase") R.string.order_purchase else R.string.order_sale)
                 }
                 val number = order.documentNumber?.let { "${getString(R.string.order_document_number)}: ${displayName(it)}" }
-                    ?: displayName(order.clientRef)
+                    ?: VoucherReferenceDisplayPolicy.reference(order.clientRef).orEmpty()
                 "$number Â· ${masterRecordName(order.partyName)} Â· $kindLabel Â· ${IndianNumberPolicy.currencyFromPaise(order.subtotalPaise)} Â· ${displayName(order.status)}"
             }.toTypedArray()
             val builder = MaterialAlertDialogBuilder(requireContext())
@@ -3965,13 +3966,14 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     }
                     "${receipt.documentNumber} Â· ${receipt.businessDate} Â· ${supplierName} Â· ${IndianNumberPolicy.currencyFromPaise(receipt.totalCostPaise)} Â· $syncLabel"
                 }
-                orders to history
+                Triple(orders, history, dao.failedLocalGrnSyncOutbox(companyId))
             }
             if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
                 !PosApi.signedIn || !PosApi.isAdmin
             ) return@launch
             val orders = snapshot.first
             val history = snapshot.second
+            val failedGrns = snapshot.third
             val canReceive = PosApi.currentSessionUserId?.let { userId ->
                 OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)
             } == true
@@ -3983,6 +3985,33 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 .setTitle(R.string.grn_register_title)
                 .setMessage(message)
                 .setNegativeButton(R.string.close, null)
+                .setNeutralButton(R.string.grn_retry_failed) { _, _ ->
+                    if (!canReceive) {
+                        Toast.makeText(requireContext(), R.string.grn_primary_writer_required, Toast.LENGTH_SHORT).show()
+                    } else if (failedGrns.isEmpty()) {
+                        Toast.makeText(requireContext(), R.string.grn_no_failed_sync, Toast.LENGTH_SHORT).show()
+                    } else {
+                        viewLifecycleOwner.lifecycleScope.launch {
+                            val retried = withContext(Dispatchers.IO) {
+                                val dao = PosDb.get(appContext).dao()
+                                if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                                    !PosApi.signedIn || !PosApi.isAdmin ||
+                                    PosApi.currentSessionUserId?.let { OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, it) } != true
+                                ) return@withContext 0
+                                var count = 0
+                                for (failed in failedGrns) count += dao.retryLocalGrnSync(companyId, failed.grnClientRef)
+                                count
+                            }
+                            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+                            if (retried > 0) {
+                                SyncWorker.enqueueNow(appContext)
+                                Toast.makeText(requireContext(), R.string.grn_retry_queued, Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(requireContext(), R.string.grn_primary_writer_required, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                }
                 .setPositiveButton(R.string.grn_receive) { _, _ ->
                     if (!canReceive) {
                         Toast.makeText(requireContext(), R.string.grn_primary_writer_required, Toast.LENGTH_SHORT).show()
@@ -4204,7 +4233,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             append(getString(R.string.report_order_non_posting_notice))
         }
         val builder = MaterialAlertDialogBuilder(requireContext())
-            .setTitle("${displayName(order.clientRef)} Â· ${displayName(order.orderType)} Â· ${masterRecordName(order.partyName)}")
+            .setTitle("${VoucherReferenceDisplayPolicy.reference(order.clientRef).orEmpty()} Â· ${displayName(order.orderType)} Â· ${masterRecordName(order.partyName)}")
             .setMessage(details)
             .setPositiveButton(R.string.close, null)
         if (order.status == "open") {
@@ -4318,7 +4347,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             var filtered = parties.filter { it.partyType == "customer" }
             fun updatePartyOptions(partyType: String) {
                 filtered = parties.filter { it.partyType == partyType }
-                val labels = filtered.map { "${masterRecordName(it.name)} Â· ${it.code}" }
+                val labels = filtered.map { masterRecordName(it.name) }
                 val fromOld = from.selectedItemPosition
                 val toOld = to.selectedItemPosition
                 listOf(from, to).forEach { spinner ->
@@ -4902,7 +4931,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             if (!isAdded || scope != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
             val labels = entries.map { entry ->
-                "${journalDisplayDate(entry.date)} · ${entry.reference ?: "Journal"} · ${entry.narration} · ${IndianNumberPolicy.currencyFromPaise(entry.totalPaise)}"
+                "${journalDisplayDate(entry.date)} · ${VoucherReferenceDisplayPolicy.reference(entry.reference) ?: getString(R.string.journal_entry_title)} · ${entry.narration} · ${IndianNumberPolicy.currencyFromPaise(entry.totalPaise)}"
             }
             val builder = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.journal_entry_history)
@@ -4931,7 +4960,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
     ) {
         val content = financeForm()
         content.addView(TextView(requireContext()).apply {
-            text = "${voucher.reference ?: "Journal"}     Date: ${journalDisplayDate(voucher.date)}"
+            text = "${VoucherReferenceDisplayPolicy.reference(voucher.reference) ?: getString(R.string.journal_entry_title)}     Date: ${journalDisplayDate(voucher.date)}"
             setTextAppearance(R.style.TextAppearance_Hisab_Title)
             setPadding(dp(12), dp(12), dp(12), dp(12))
         })
@@ -5214,7 +5243,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val party = android.widget.Spinner(requireContext()).apply {
                 adapter = android.widget.ArrayAdapter(
                     requireContext(), android.R.layout.simple_spinner_item,
-                    parties.map { "${masterRecordName(it.name)} Â· ${it.code}" },
+                    parties.map { masterRecordName(it.name) },
                 ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                 minimumHeight = dp(52)
             }
@@ -5965,7 +5994,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 Triple(line, check, quantity)
             }
             val error = financeError(form)
-            val invoiceLabel = sale.invoiceNo ?: sale.clientRef
+            val invoiceLabel = sale.invoiceNo ?: VoucherReferenceDisplayPolicy.reference(sale.clientRef).orEmpty()
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle("${getString(R.string.sale_return_title)} Â· ${displayName(invoiceLabel)}")
                 .setView(androidx.core.widget.NestedScrollView(requireContext()).apply { addView(form) })
@@ -6008,7 +6037,10 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 val ref = java.util.UUID.randomUUID().toString()
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle(R.string.sale_return_title)
-                    .setMessage(getString(R.string.sale_return_confirm, sale.invoiceNo ?: sale.clientRef))
+                    .setMessage(getString(
+                        R.string.sale_return_confirm,
+                        sale.invoiceNo ?: VoucherReferenceDisplayPolicy.reference(sale.clientRef).orEmpty(),
+                    ))
                     .setNegativeButton(R.string.close, null)
                     .setPositiveButton(R.string.order_save) { _, _ ->
                         chooseSaleReturnTaxTreatment(sale, ref, lines, mode, companyId, sessionId)
@@ -7521,7 +7553,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 )
             } else {
                 transactions.forEach { transaction ->
-                    val subtitle = transaction.narration.ifBlank { transaction.clientRef }
+                    val subtitle = transaction.narration.ifBlank { VoucherReferenceDisplayPolicy.reference(transaction.clientRef).orEmpty() }
                     Sections.row(
                         rows,
                         R.drawable.ic_nav_books,
@@ -7955,7 +7987,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             },
         ) { transactionRows, transaction ->
             val subtitle = listOfNotNull(
-                transaction.narration.ifBlank { transaction.clientRef },
+                transaction.narration.ifBlank { VoucherReferenceDisplayPolicy.reference(transaction.clientRef).orEmpty() },
                 transaction.itemName?.let { getString(R.string.expense_transaction_item_value, it) },
             ).joinToString(" Â· ")
             Sections.row(
@@ -9556,7 +9588,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         )
                         inactive.isEmpty() -> showMessage(R.string.recycle_bin_empty)
                         else -> inactive.forEach { party ->
-                            Sections.row(rows, R.drawable.ic_people, masterRecordName(party.name), party.code) {
+                            Sections.row(rows, R.drawable.ic_people, masterRecordName(party.name), displayName(party.partyType)) {
                                 confirmRestoreParty(
                                     party = party,
                                     companyId = requestCompanyId,

@@ -1056,6 +1056,9 @@ interface PosDao {
     @Query("SELECT o.* FROM local_grn_sync_outbox o JOIN local_grns g ON g.scope = o.scope AND g.client_ref = o.grn_client_ref WHERE o.scope = :scope AND o.state = 'pending' ORDER BY g.business_date, g.created_at_millis, g.client_ref")
     suspend fun pendingLocalGrnSyncOutbox(scope: String): List<LocalGrnSyncOutboxEntity>
 
+    @Query("SELECT * FROM local_grn_sync_outbox WHERE scope = :scope AND state = 'failed' ORDER BY grn_client_ref")
+    suspend fun failedLocalGrnSyncOutbox(scope: String): List<LocalGrnSyncOutboxEntity>
+
     @Query("SELECT * FROM local_grn_sync_outbox WHERE scope = :scope AND grn_client_ref = :clientRef LIMIT 1")
     suspend fun localGrnSyncOutbox(scope: String, clientRef: String): LocalGrnSyncOutboxEntity?
 
@@ -1067,6 +1070,9 @@ interface PosDao {
 
     @Query("UPDATE local_grn_sync_outbox SET state = 'failed', last_error = :error WHERE scope = :scope AND grn_client_ref = :clientRef AND state = 'pending'")
     suspend fun failLocalGrnSync(scope: String, clientRef: String, error: String): Int
+
+    @Query("UPDATE local_grn_sync_outbox SET state = 'pending', last_error = NULL WHERE scope = :scope AND grn_client_ref = :clientRef AND state = 'failed'")
+    suspend fun retryLocalGrnSync(scope: String, clientRef: String): Int
 
     @Query("UPDATE local_grn_sync_outbox SET state = 'verified', remote_grn_id = :remoteGrnId, synced_at_millis = :atMillis, last_error = NULL WHERE scope = :scope AND grn_client_ref = :clientRef AND state = 'pending'")
     suspend fun verifyLocalGrnSync(scope: String, clientRef: String, remoteGrnId: Long, atMillis: Long): Int
@@ -1085,6 +1091,9 @@ interface PosDao {
 
     @Query("SELECT * FROM local_purchase_invoices WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
     suspend fun localPurchaseInvoice(scope: String, clientRef: String): LocalPurchaseInvoiceEntity?
+
+    @Query("SELECT * FROM local_purchase_invoices WHERE scope = :scope AND supplier_id = :supplierId AND state = 'verified' ORDER BY business_date DESC, created_at_millis DESC")
+    suspend fun verifiedLocalPurchaseInvoices(scope: String, supplierId: Int): List<LocalPurchaseInvoiceEntity>
 
     @Query("SELECT * FROM local_purchase_invoices WHERE scope = :scope AND state = 'pending' ORDER BY created_at_millis, client_ref")
     suspend fun pendingLocalPurchaseInvoices(scope: String): List<LocalPurchaseInvoiceEntity>
@@ -1172,6 +1181,9 @@ interface PosDao {
 
     @Query("SELECT COUNT(*) FROM local_grns WHERE scope = :scope AND substr(document_number, 1, length(:prefix)) = :prefix")
     suspend fun localGrnCountForNumberPrefix(scope: String, prefix: String): Long
+
+    @Query("SELECT COUNT(*) FROM local_purchase_order_lines l JOIN local_purchase_orders o ON o.scope = l.scope AND o.order_id = l.order_id WHERE l.scope = :scope AND o.supplier_id = :supplierId AND o.status = 'open' AND o.document_kind = 'order' AND l.product_id = :productId AND l.quantity_milli > COALESCE((SELECT SUM(g.quantity_milli) FROM local_grn_lines g WHERE g.scope = l.scope AND g.purchase_order_id = l.order_id AND g.purchase_order_line_no = l.line_number), 0)")
+    suspend fun localAvailablePoLineCount(scope: String, supplierId: Int, productId: String): Int
 
     @Query("SELECT COALESCE(MAX(lot_id), 0) + 1 FROM local_fifo_lots WHERE scope = :scope")
     suspend fun nextLocalFifoLotId(scope: String): Long
@@ -3036,7 +3048,36 @@ val MIGRATION_37_38 = object : Migration(37, 38) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, LocalPartyGeofenceSyncOutboxEntity::class, LocalCashBankOperationEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class, LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class, LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 38)
+val MIGRATION_38_39 = object : Migration(38, 39) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("DROP TRIGGER IF EXISTS local_grn_sync_terminal_state")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_sync_terminal_state
+            BEFORE UPDATE ON local_grn_sync_outbox
+            WHEN OLD.scope != NEW.scope OR OLD.grn_client_ref != NEW.grn_client_ref OR NOT (
+              (OLD.state = 'pending' AND NEW.state = 'pending'
+                AND NEW.attempt_count = OLD.attempt_count + 1 AND NEW.last_attempt_at_millis IS NOT NULL
+                AND NEW.last_error IS OLD.last_error AND NEW.remote_grn_id IS OLD.remote_grn_id
+                AND NEW.synced_at_millis IS OLD.synced_at_millis)
+              OR (OLD.state = 'pending' AND NEW.state = 'failed'
+                AND NEW.attempt_count = OLD.attempt_count
+                AND NEW.last_attempt_at_millis IS OLD.last_attempt_at_millis
+                AND NEW.last_error IS NOT NULL AND NEW.remote_grn_id IS OLD.remote_grn_id
+                AND NEW.synced_at_millis IS OLD.synced_at_millis)
+              OR (OLD.state = 'pending' AND NEW.state = 'verified'
+                AND NEW.attempt_count = OLD.attempt_count
+                AND NEW.last_attempt_at_millis IS OLD.last_attempt_at_millis
+                AND NEW.last_error IS NULL AND NEW.remote_grn_id > 0 AND NEW.synced_at_millis IS NOT NULL)
+              OR (OLD.state = 'failed' AND NEW.state = 'pending'
+                AND NEW.attempt_count = OLD.attempt_count
+                AND NEW.last_attempt_at_millis IS OLD.last_attempt_at_millis
+                AND NEW.last_error IS NULL AND NEW.remote_grn_id IS OLD.remote_grn_id
+                AND NEW.synced_at_millis IS OLD.synced_at_millis)
+            )
+            BEGIN SELECT RAISE(ABORT, 'GRN sync retry transition is invalid'); END""")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, LocalPartyGeofenceSyncOutboxEntity::class, LocalCashBankOperationEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class, LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class, LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 39)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -3054,7 +3095,7 @@ abstract class PosDb : RoomDatabase() {
 
         internal fun open(context: Context, name: String): PosDb =
             Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39)
                 .addCallback(LocalBookIntegrity)
                 .build()
 

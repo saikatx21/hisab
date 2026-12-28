@@ -41,6 +41,16 @@ class PartyPolicyTest {
         assertNull(PartyPolicy.validate("c1", "A", "27AAPFU0939F1ZV"))
     }
 
+    @Test fun generatedPartyCodesAreTypeScopedAndValid() {
+        val customer = PartyPolicy.generateCode(PartyType.CUSTOMER)
+        val supplier = PartyPolicy.generateCode(PartyType.SUPPLIER)
+        assertTrue(customer.matches(Regex("CUST-[0-9A-F]{32}")))
+        assertTrue(supplier.matches(Regex("SUPP-[0-9A-F]{32}")))
+        assertNull(PartyPolicy.validate(customer, "Acme Traders", ""))
+        assertNull(PartyPolicy.validate(supplier, "Supplier Co", ""))
+        assertTrue(customer != PartyPolicy.generateCode(PartyType.CUSTOMER))
+    }
+
     @Test fun rejectsBadInputs() {
         assertTrue(PartyPolicy.validate("", "Acme", "") != null)          // empty code
         assertTrue(PartyPolicy.validate("-bad", "Acme", "") != null)      // code can't start with -

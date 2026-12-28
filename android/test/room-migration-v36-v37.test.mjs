@@ -8,10 +8,10 @@ const source = readFileSync(fileURLToPath(new URL('../app/src/main/java/com/exam
 
 test('Room 36 to 37 persists immutable source-linked supplier debit notes', () => {
   const start = source.indexOf('val MIGRATION_36_37');
-  const end = source.indexOf('@Database', start);
+  const end = source.indexOf('val MIGRATION_37_38', start);
   assert.ok(start >= 0 && end > start);
-  assert.match(source, /LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class[\s\S]*version = 38/);
-  assert.match(source, /MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38/);
+  assert.match(source, /LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class[\s\S]*version = 39/);
+  assert.match(source, /MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.ok(statements.length >= 11);

@@ -462,6 +462,25 @@ class ShellActivity : AppCompatActivity() {
             ?.requestTransactionShortcut(partyType)
     }
 
+    fun openPartyTransactionShortcut(party: PosApi.Party) {
+        if (party.partyType != "customer" && party.partyType != "supplier") return
+        openParties()
+        supportFragmentManager.executePendingTransactions()
+        (supportFragmentManager.findFragmentByTag(TAG_PARTIES) as? PartiesFragment)
+            ?.requestTransactionShortcut(party)
+    }
+
+    fun openPartySale(party: PosApi.Party, credit: Boolean) {
+        if (party.id <= 0 || party.partyType != "customer") return
+        openingTill = true
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_SELECTED_PARTY_ID, party.id)
+                .putExtra(MainActivity.EXTRA_SELECTED_PARTY_NAME, party.name)
+                .putExtra(MainActivity.EXTRA_START_CREDIT_SALE, credit),
+        )
+    }
+
     internal fun openHomeTransactionShortcut(action: AddTransactionMenuPolicy.Action) {
         navigateTo(ShellDestination.MORE)
         supportFragmentManager.executePendingTransactions()
@@ -517,7 +536,7 @@ class ShellActivity : AppCompatActivity() {
 
     private fun openTill() {
         openingTill = true
-        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_START_WITH_PARTY_PICKER, true))
+        startActivity(Intent(this, MainActivity::class.java))
     }
 
     /** Open the existing local recovery view directly from Home's sync status. */

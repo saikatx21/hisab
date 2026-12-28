@@ -733,6 +733,23 @@ class BookReportPresentationTest {
     }
 
     @Test
+    fun dayBookHidesInternalOpeningStockReferenceAndProductId() {
+        val report = build(BookReportKind.DAY_BOOK, mapOf(
+            "period" to period, "count" to 1,
+            "totals" to mapOf("debit_paise" to 105, "credit_paise" to 105),
+            "vouchers" to listOf(mapOf(
+                "type" to "journal", "ref" to "opening:private-product-id:1760000000000",
+                "narration" to "Opening stock private-product-id", "date" to "2026-04-30 20:00:00",
+                "debit_paise" to 105, "credit_paise" to 105,
+                "lines" to emptyList<Any>(),
+            )),
+        ))
+        val title = report.sections.single().rows.single().title as ReportValue.Text
+        assertTrue(title.value.matches(Regex("TXN-[0-9A-F]{8}")))
+        assertFalse(title.value.contains("private-product-id"))
+    }
+
+    @Test
     fun cashBookPreservesOpeningClosingAndServerRunningBalance() {
         val report = build(BookReportKind.CASH_BOOK, mapOf(
             "period" to period, "opening_paise" to 5000, "closing_paise" to 7000,

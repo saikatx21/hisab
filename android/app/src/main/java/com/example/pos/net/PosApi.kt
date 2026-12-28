@@ -1697,6 +1697,10 @@ object PosApi {
         val totalCostPaise: Long,
         val costSource: String,
         val costPending: Boolean,
+        val sourceDocumentRef: String?,
+        val estimated: Boolean,
+        val ownerApproved: Boolean,
+        val allowPendingSale: Boolean,
         val remoteLotId: Long,
     )
 
@@ -3524,15 +3528,29 @@ object PosApi {
         if (lines.isEmpty() || lines.size > 200) throw PermanentRejection(400, "Saved GRN line count is invalid")
         val payloadLines = JSONArray()
         lines.forEach { line ->
-            if (line.scope != grn.scope || line.grnClientRef != grn.clientRef || line.costSource != "approved_po" ||
-                line.costPending || line.purchaseOrderId.isNullOrBlank() || line.purchaseOrderLineNumber == null
+            if (line.scope != grn.scope || line.grnClientRef != grn.clientRef ||
+                line.costSource !in setOf("approved_po", "delivery_document", "last_approved_invoice", "cost_pending") ||
+                line.costPending != (line.costSource == "cost_pending") ||
+                (line.purchaseOrderId == null) != (line.purchaseOrderLineNumber == null) ||
+                (line.costSource == "approved_po" && line.purchaseOrderId.isNullOrBlank()) ||
+                (line.costSource == "delivery_document" && (line.deliveryUnitCostPaise == null || line.sourceDocumentRef.isNullOrBlank())) ||
+                (line.costSource == "last_approved_invoice" && (!line.ownerApproved || line.sourceDocumentRef.isNullOrBlank())) ||
+                (line.costSource == "cost_pending" && line.ownerApproved.not())
             ) throw PermanentRejection(400, "Saved GRN has an unsupported cost source")
             payloadLines.put(
                 JSONObject()
                     .put("product_id", line.productId)
                     .put("qty_milli", line.quantityMilli)
-                    .put("purchase_order_id", line.purchaseOrderId)
-                    .put("purchase_order_line_no", line.purchaseOrderLineNumber),
+                    .put("purchase_order_id", line.purchaseOrderId ?: JSONObject.NULL)
+                    .put("purchase_order_line_no", line.purchaseOrderLineNumber ?: JSONObject.NULL)
+                    .put("delivery_unit_cost_paise", if (line.costSource == "delivery_document") line.unitCostPaise else JSONObject.NULL)
+                    .put("delivery_document_ref", if (line.costSource == "delivery_document") line.sourceDocumentRef else JSONObject.NULL)
+                    .put("delivery_price_approved", line.costSource == "delivery_document" && line.ownerApproved)
+                    .put("last_invoice_price_approved", line.costSource == "last_approved_invoice" && line.ownerApproved)
+                    .put("cost_pending_approved", line.costSource == "cost_pending" && line.ownerApproved)
+                    .put("allow_pending_cost_sale", line.allowPendingSale)
+                    .put("allow_over_receipt", line.overReceiptApproved)
+                    .put("owner_approval_reason", line.ownerApprovalReason ?: JSONObject.NULL),
             )
         }
         val payload = JSONObject()
@@ -3568,10 +3586,16 @@ object PosApi {
                     val lineCostPaise = row.getLong("cost_paise")
                     val costSource = row.getString("cost_source")
                     val costPending = row.getBoolean("cost_pending")
+                    val sourceDocumentRef = if (row.isNull("source_document_ref")) null else row.getString("source_document_ref")
+                    val estimated = row.getBoolean("estimated")
+                    val ownerApproved = row.getBoolean("owner_approved")
+                    val allowPendingSale = row.getBoolean("allow_pending_sale")
                     require(
                         local.productId == productId && local.unitCostPaise == unitCostPaise &&
                             local.totalCostPaise == lineCostPaise && local.costSource == costSource &&
-                            local.costPending == costPending,
+                            local.costPending == costPending && local.sourceDocumentRef == sourceDocumentRef &&
+                            estimated == (local.costSource == "last_approved_invoice") && local.ownerApproved == ownerApproved &&
+                            local.allowPendingSale == allowPendingSale,
                     )
                     RemoteGrnLot(
                         lineNumber,
@@ -3580,6 +3604,10 @@ object PosApi {
                         lineCostPaise,
                         costSource,
                         costPending,
+                        sourceDocumentRef,
+                        estimated,
+                        ownerApproved,
+                        allowPendingSale,
                         row.getLong("stock_lot_id").also { require(it in 1..9_007_199_254_740_991L) },
                     )
                 }

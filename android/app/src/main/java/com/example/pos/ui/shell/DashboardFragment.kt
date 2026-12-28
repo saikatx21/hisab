@@ -102,7 +102,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                 }
                 return@launch
             }
-            val localDashboard = runCatching {
+            val localSnapshot = runCatching {
                 withContext(Dispatchers.IO) {
                     val dao = PosDb.get(appContext).dao()
                     val throughExclusive = java.time.LocalDate.parse(asOf).plusDays(1).toString()
@@ -121,6 +121,11 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                             it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
                         )
                     }
+                    val localJournalLines = dao.localLedgerVoucherReportLines(scope, null, asOf)
+                        .asSequence()
+                        .filter { it.voucherType == "journal" }
+                        .map { DashboardCashBankBalancePolicy.JournalLine(it.accountCode, it.debitPaise, it.creditPaise) }
+                        .toList()
                     LocalLedgerReportPolicy.trialBalance(allLines.map {
                         LocalLedgerReportPolicy.Line(
                             it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
@@ -150,7 +155,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                         },
                         inventoryLedgerValuePaise = inventoryLedgerValue,
                     )
-                    DashboardData(
+                    DashboardLocalSnapshot(DashboardData(
                         trend = JSONObject(
                             LocalDashboardPolicy.salesTrend(
                                 range.first, asOf,
@@ -178,13 +183,13 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                         openSaleOrders = null,
                         openSalesInvoices = null,
                         localOnly = true,
-                    )
+                    ), localJournalLines)
                 }
             }.getOrNull()
+            val localDashboard = localSnapshot?.dashboard
             if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
             if (localDashboard != null) {
                 render(localDashboard, range, asOf, System.currentTimeMillis(), fromCache = true)
-                return@launch
             }
 
             val paths = dashboardPaths(range, previousRange)
@@ -204,7 +209,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             }
             if (cachedPayloads.values.any { it != null } && isAdded && scope == PosApi.customerCacheScope) {
                 render(
-                    dashboardData(paths, cachedPayloads, cached?.second),
+                    mergeDashboardData(dashboardData(paths, cachedPayloads, cached?.second), localDashboard, localSnapshot?.journalLines.orEmpty()),
                     range,
                     asOf,
                     paths.mapNotNull { path ->
@@ -230,7 +235,8 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     val resolved = paths.associateWith { path -> fresh[path] ?: cachedPayloads[path] }
                     // Orders and invoice balances are optional add-on routes;
                     // either may be absent during a staggered Worker rollout.
-                    dashboardData(paths, resolved, queue) to paths.dropLast(2).all { fresh[it] != null }
+                    mergeDashboardData(dashboardData(paths, resolved, queue), localDashboard, localSnapshot?.journalLines.orEmpty()) to
+                        paths.dropLast(2).all { fresh[it] != null }
                 }
             }
             if (!isAdded || scope != PosApi.customerCacheScope || !PosApi.isAdmin) return@launch
@@ -305,6 +311,17 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         openSaleOrders = payloads[paths[10]],
         openSalesInvoices = payloads[paths[11]],
     )
+
+    private fun mergeDashboardData(
+        remote: DashboardData,
+        local: DashboardData?,
+        localJournalLines: List<DashboardCashBankBalancePolicy.JournalLine>,
+    ): DashboardData {
+        val balance = remote.balance?.let { DashboardCashBankBalancePolicy.overlay(it, localJournalLines) }
+            ?: remote.balance
+            ?: local?.balance
+        return remote.copy(balance = balance, localOnly = remote.balance == null && local != null)
+    }
 
     private fun openSaleOrderSnapshot(payload: JSONObject?): DashboardOpenSaleOrderSnapshot? {
         payload ?: return null
@@ -897,6 +914,11 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         val openSaleOrders: JSONObject?,
         val openSalesInvoices: JSONObject?,
         val localOnly: Boolean = false,
+    )
+
+    private data class DashboardLocalSnapshot(
+        val dashboard: DashboardData,
+        val journalLines: List<DashboardCashBankBalancePolicy.JournalLine>,
     )
 
     private fun JSONArray.findDate(date: String): JSONObject? =

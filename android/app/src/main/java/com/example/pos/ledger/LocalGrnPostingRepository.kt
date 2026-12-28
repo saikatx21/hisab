@@ -15,10 +15,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class LocalGrnLineDraft(
-    val purchaseOrderId: String,
-    val purchaseOrderLineNumber: Int,
     val quantityMilli: Long,
-)
+    val purchaseOrderId: String? = null,
+    val purchaseOrderLineNumber: Int? = null,
+    val productId: String? = null,
+    val deliveryDocumentRef: String? = null,
+    val deliveryUnitCostPaise: Long? = null,
+    val deliveryPriceApproved: Boolean = false,
+    val lastInvoicePriceApproved: Boolean = false,
+    val costPendingApproved: Boolean = false,
+    val allowPendingCostSale: Boolean = false,
+    val allowOverReceipt: Boolean = false,
+    val ownerApprovalReason: String? = null,
+) {
+    constructor(purchaseOrderId: String, purchaseOrderLineNumber: Int, quantityMilli: Long) :
+        this(quantityMilli, purchaseOrderId, purchaseOrderLineNumber)
+}
 
 data class LocalGrnPostingDraft(
     val scope: String,
@@ -49,34 +61,107 @@ class LocalGrnPostingRepository(private val db: PosDb) {
 
         val existing = dao.localGrn(draft.scope, draft.clientRef)
         val prepared = draft.lines.mapIndexed { index, line ->
-            val order = dao.localPurchaseOrder(draft.scope, line.purchaseOrderId)
-                ?: throw IllegalStateException("Purchase order is missing from the company-scoped offline cache")
-            require(order.status == "open" && order.documentKind == "order" && order.supplierId == draft.supplierId) {
-                "GRN lines must reference open purchase orders for this supplier"
+            require((line.purchaseOrderId == null) == (line.purchaseOrderLineNumber == null)) {
+                "Purchase order id and line number must be supplied together"
             }
-            val orderLine = dao.localPurchaseOrderLines(draft.scope, line.purchaseOrderId)
-                .singleOrNull { it.lineNumber == line.purchaseOrderLineNumber }
-                ?: throw IllegalArgumentException("Purchase order line is missing from the saved source")
-            val product = dao.product(orderLine.productId)
-                ?: throw IllegalStateException("Received item is missing from the local company catalogue")
-            require(product.kind == "good" && product.stockMilli != null && product.unit.equals(orderLine.unit, ignoreCase = true)) {
-                "GRN item must match a stocked product and its saved purchase-order unit"
-            }
-            val alreadyReceived = dao.localGrnReceivedQuantity(draft.scope, line.purchaseOrderId, line.purchaseOrderLineNumber)
-            if (existing == null) {
-                val receivedAfterThisLine = Math.addExact(alreadyReceived, line.quantityMilli)
-                require(receivedAfterThisLine <= orderLine.quantityMilli) {
-                    "Receipt exceeds the cached purchase-order quantity; over-receipt approval is not available offline"
+            val order = line.purchaseOrderId?.let { dao.localPurchaseOrder(draft.scope, it) }
+            if (line.purchaseOrderId != null) {
+                require(order != null && order.status == "open" && order.documentKind == "order" && order.supplierId == draft.supplierId) {
+                    "GRN lines must reference open purchase orders for this supplier"
                 }
             }
-            val totalCost = LocalGrnCostPolicy.totalCostPaise(orderLine.unitPricePaise, line.quantityMilli)
+            val orderLine = if (line.purchaseOrderId != null) {
+                dao.localPurchaseOrderLines(draft.scope, line.purchaseOrderId)
+                    .singleOrNull { it.lineNumber == line.purchaseOrderLineNumber }
+                    ?: throw IllegalArgumentException("Purchase order line is missing from the saved source")
+            } else null
+            val productId = orderLine?.productId ?: line.productId
+                ?: throw IllegalArgumentException("A stock item is required without a purchase-order line")
+            if (orderLine == null) {
+                require(dao.localAvailablePoLineCount(draft.scope, draft.supplierId, productId) == 0) {
+                    "An available purchase-order line must be selected before receiving this item"
+                }
+            }
+            val product = dao.product(productId)
+                ?: throw IllegalStateException("Received item is missing from the local company catalogue")
+            require(product.kind == "good" && product.stockMilli != null &&
+                (orderLine == null || product.unit.equals(orderLine.unit, ignoreCase = true))
+            ) {
+                "GRN item must match a stocked product and, when present, its purchase-order unit"
+            }
+            val alreadyReceived = if (line.purchaseOrderId != null && line.purchaseOrderLineNumber != null) {
+                dao.localGrnReceivedQuantity(draft.scope, line.purchaseOrderId, line.purchaseOrderLineNumber)
+            } else 0L
+            val withinOrder = orderLine != null && Math.addExact(alreadyReceived, line.quantityMilli) <= orderLine.quantityMilli
+            if (existing == null) {
+                require(orderLine == null || withinOrder || line.allowOverReceipt) {
+                    "Receipt exceeds the cached purchase-order quantity and needs owner approval"
+                }
+            }
+            require(!line.allowPendingCostSale || line.costPendingApproved) {
+                "Pending-cost sale override requires owner approval"
+            }
+            require(line.deliveryUnitCostPaise == null || !line.deliveryDocumentRef.isNullOrBlank()) {
+                "Delivery document reference is required with delivery unit cost"
+            }
+            val lastInvoice = if (line.lastInvoicePriceApproved) {
+                lastApprovedInvoiceCost(dao, draft.scope, draft.supplierId, productId)
+                    ?: throw IllegalStateException("No verified local supplier invoice has a usable cost for this item")
+            } else null
+            val resolution = LocalGrnCostPolicy.resolve(
+                approvedPo = orderLine?.let {
+                    LocalGrnCostPolicy.Candidate(it.unitPricePaise, ownerApproved = line.allowOverReceipt)
+                },
+                poQuantityWithinOrder = orderLine == null || withinOrder,
+                ownerApprovedOverReceipt = line.allowOverReceipt,
+                deliveryDocument = line.deliveryUnitCostPaise?.let {
+                    LocalGrnCostPolicy.Candidate(it, ownerApproved = line.deliveryPriceApproved)
+                },
+                lastApprovedInvoice = lastInvoice?.let { LocalGrnCostPolicy.Candidate(it.first, ownerApproved = true) },
+                ownerApprovedPending = line.costPendingApproved,
+            )
+            require(!line.deliveryPriceApproved || resolution.source == LocalGrnCostPolicy.Source.DELIVERY_DOCUMENT) {
+                "Delivery-document approval was not used as the resolved GRN cost source"
+            }
+            require(!line.lastInvoicePriceApproved || resolution.source == LocalGrnCostPolicy.Source.LAST_APPROVED_INVOICE) {
+                "Last-invoice approval was not used as the resolved GRN cost source"
+            }
+            require(!line.costPendingApproved || resolution.costPending) {
+                "Cost-pending approval is valid only when no ready cost source applies"
+            }
+            require(!line.allowPendingCostSale || resolution.costPending) {
+                "Pending-cost sale permission is valid only for a cost-pending GRN line"
+            }
+            require(resolution.source == LocalGrnCostPolicy.Source.DELIVERY_DOCUMENT || line.deliveryUnitCostPaise == null || orderLine != null && (withinOrder || line.allowOverReceipt)) {
+                "Delivery-document price is eligible only when no approved purchase-order price applies"
+            }
+            val requiresReason = (resolution.source == LocalGrnCostPolicy.Source.DELIVERY_DOCUMENT && line.deliveryPriceApproved) ||
+                (resolution.source == LocalGrnCostPolicy.Source.LAST_APPROVED_INVOICE && line.lastInvoicePriceApproved) ||
+                (resolution.costPending && line.costPendingApproved) || line.allowOverReceipt
+            require(!requiresReason || !line.ownerApprovalReason.isNullOrBlank()) {
+                "Owner approval reason is required for this GRN source"
+            }
+            val totalCost = LocalGrnCostPolicy.totalCostPaise(resolution.unitCostPaise, line.quantityMilli)
             PreparedLine(
                 lineNumber = index + 1,
                 source = line,
-                productId = orderLine.productId,
+                productId = productId,
                 quantityMilli = line.quantityMilli,
-                unitCostPaise = orderLine.unitPricePaise,
+                unitCostPaise = resolution.unitCostPaise,
                 totalCostPaise = totalCost,
+                costSource = resolution.source.name.lowercase(),
+                estimated = resolution.estimated,
+                costPending = resolution.costPending,
+                sourceDocumentRef = when (resolution.source) {
+                    LocalGrnCostPolicy.Source.APPROVED_PO -> line.purchaseOrderId
+                    LocalGrnCostPolicy.Source.DELIVERY_DOCUMENT -> line.deliveryDocumentRef
+                    LocalGrnCostPolicy.Source.LAST_APPROVED_INVOICE -> lastInvoice?.second
+                    else -> null
+                },
+                ownerApproved = requiresReason,
+                overReceiptApproved = line.allowOverReceipt,
+                allowPendingCostSale = line.allowPendingCostSale,
+                purchaseOrderUnitCostPaise = orderLine?.unitPricePaise,
             )
         }
         val totalCost = prepared.fold(0L) { total, line -> Math.addExact(total, line.totalCostPaise) }
@@ -88,9 +173,13 @@ class LocalGrnPostingRepository(private val db: PosDb) {
             val sameLines = storedLines.size == prepared.size && storedLines.zip(prepared).all { (stored, expected) ->
                 stored.lineNumber == expected.lineNumber && stored.productId == expected.productId &&
                     stored.quantityMilli == expected.quantityMilli && stored.unitCostPaise == expected.unitCostPaise &&
-                    stored.totalCostPaise == expected.totalCostPaise && stored.costSource == "approved_po" &&
-                    !stored.costPending && stored.purchaseOrderId == expected.source.purchaseOrderId &&
-                    stored.purchaseOrderLineNumber == expected.source.purchaseOrderLineNumber
+                    stored.totalCostPaise == expected.totalCostPaise && stored.costSource == expected.costSource &&
+                    stored.costPending == expected.costPending && stored.purchaseOrderId == expected.source.purchaseOrderId &&
+                    stored.purchaseOrderLineNumber == expected.source.purchaseOrderLineNumber &&
+                    stored.sourceDocumentRef == expected.sourceDocumentRef && stored.ownerApproved == expected.ownerApproved &&
+                    stored.ownerApprovalReason == expected.source.ownerApprovalReason &&
+                    stored.overReceiptApproved == expected.overReceiptApproved &&
+                    stored.allowPendingSale == expected.allowPendingCostSale
             }
             if (existing.supplierId != draft.supplierId || existing.businessDate != draft.businessDate ||
                 existing.actorUserId != draft.actorUserId || existing.sourceJson != sourceJson ||
@@ -152,7 +241,7 @@ class LocalGrnPostingRepository(private val db: PosDb) {
                 qtyRemainingMilli = line.quantityMilli,
                 costRemainingPaise = line.totalCostPaise,
                 receivedAt = receivedAt,
-                costPending = false,
+                costPending = line.costPending,
             )
         }
         prepared.forEach { line ->
@@ -184,12 +273,18 @@ class LocalGrnPostingRepository(private val db: PosDb) {
                     quantityMilli = line.quantityMilli,
                     unitCostPaise = line.unitCostPaise,
                     totalCostPaise = line.totalCostPaise,
-                    costSource = "approved_po",
-                    costPending = false,
+                    costSource = line.costSource,
+                    costPending = line.costPending,
                     lotId = firstLotId + index,
                     purchaseOrderId = line.source.purchaseOrderId,
                     purchaseOrderLineNumber = line.source.purchaseOrderLineNumber,
-                    poUnitPricePaise = line.unitCostPaise,
+                    poUnitPricePaise = line.purchaseOrderUnitCostPaise,
+                    sourceDocumentRef = line.sourceDocumentRef,
+                    ownerApproved = line.ownerApproved,
+                    ownerApprovalReason = line.source.ownerApprovalReason,
+                    overReceiptApproved = line.overReceiptApproved,
+                    overReceiptApproverUserId = line.source.takeIf { it.allowOverReceipt }?.let { draft.actorUserId },
+                    allowPendingSale = line.allowPendingCostSale,
                 )
             },
         )
@@ -242,7 +337,7 @@ class LocalGrnPostingRepository(private val db: PosDb) {
 
     private fun sourceJson(draft: LocalGrnPostingDraft, supplierName: String, lines: List<PreparedLine>): String =
         JSONObject()
-            .put("source_type", "approved_purchase_order")
+        .put("source_type", "goods_receipt")
             .put("supplier_id", draft.supplierId)
             .put("supplier_name", supplierName)
             .put("business_date", draft.businessDate)
@@ -251,11 +346,21 @@ class LocalGrnPostingRepository(private val db: PosDb) {
                     put(
                         JSONObject()
                             .put("order_id", line.source.purchaseOrderId)
-                            .put("order_line_number", line.source.purchaseOrderLineNumber)
+                            .put("order_line_number", line.source.purchaseOrderLineNumber ?: JSONObject.NULL)
                             .put("product_id", line.productId)
                             .put("quantity_milli", line.quantityMilli)
                             .put("unit_cost_paise", line.unitCostPaise)
-                            .put("total_cost_paise", line.totalCostPaise),
+                            .put("total_cost_paise", line.totalCostPaise)
+                            .put("cost_source", line.costSource)
+                            .put("source_document_ref", line.sourceDocumentRef ?: JSONObject.NULL)
+                            .put("cost_pending", line.costPending)
+                            .put("delivery_unit_cost_paise", line.source.deliveryUnitCostPaise ?: JSONObject.NULL)
+                            .put("delivery_price_approved", line.source.deliveryPriceApproved)
+                            .put("last_invoice_price_approved", line.source.lastInvoicePriceApproved)
+                            .put("cost_pending_approved", line.source.costPendingApproved)
+                            .put("allow_pending_cost_sale", line.allowPendingCostSale)
+                            .put("allow_over_receipt", line.overReceiptApproved)
+                            .put("owner_approval_reason", line.source.ownerApprovalReason ?: JSONObject.NULL),
                     )
                 }
             })
@@ -267,12 +372,46 @@ class LocalGrnPostingRepository(private val db: PosDb) {
         require(runCatching { LocalDate.parse(draft.businessDate) }.isSuccess) { "GRN date must be a real ISO calendar date" }
         require(draft.createdAtMillis > 0L) { "GRN timestamp must be positive" }
         require(draft.lines.isNotEmpty() && draft.lines.size <= MAX_LINES) { "GRN must have between 1 and $MAX_LINES lines" }
-        require(draft.lines.all {
-            it.purchaseOrderId.isNotBlank() && it.purchaseOrderLineNumber > 0 && it.quantityMilli in 1..MAX_QUANTITY_MILLI
-        }) { "GRN line source and quantity are invalid" }
-        require(draft.lines.map { it.purchaseOrderId to it.purchaseOrderLineNumber }.distinct().size == draft.lines.size) {
+        require(draft.lines.all { line ->
+            line.quantityMilli in 1..MAX_QUANTITY_MILLI &&
+                ((line.purchaseOrderId == null) == (line.purchaseOrderLineNumber == null)) &&
+                (line.purchaseOrderId == null || (line.purchaseOrderId.isNotBlank() && line.purchaseOrderLineNumber!! > 0)) &&
+                (line.purchaseOrderId != null || !line.productId.isNullOrBlank()) &&
+                (line.deliveryUnitCostPaise == null || (line.deliveryUnitCostPaise in 0..MAX_SAFE_INTEGER &&
+                    !line.deliveryDocumentRef.isNullOrBlank())) &&
+                (!line.allowPendingCostSale || line.costPendingApproved) &&
+                (!line.deliveryPriceApproved && !line.lastInvoicePriceApproved && !line.costPendingApproved && !line.allowOverReceipt ||
+                    !line.ownerApprovalReason.isNullOrBlank())
+        }) { "GRN line source, quantity, or approval evidence is invalid" }
+        val orderRefs = draft.lines.filter { it.purchaseOrderId != null }
+            .map { it.purchaseOrderId to it.purchaseOrderLineNumber }
+        require(orderRefs.distinct().size == orderRefs.size) {
             "Each purchase-order line may appear only once in a GRN"
         }
+        require(draft.lines.filter { it.purchaseOrderId == null }.map { it.productId }.distinct().size ==
+            draft.lines.count { it.purchaseOrderId == null }
+        ) { "A non-PO product may appear only once in a GRN" }
+        }
+    }
+
+    private suspend fun lastApprovedInvoiceCost(
+        dao: com.example.pos.data.PosDao,
+        scope: String,
+        supplierId: Int,
+        productId: String,
+    ): Pair<Long, String>? {
+        for (invoice in dao.verifiedLocalPurchaseInvoices(scope, supplierId)) {
+            val match = dao.localPurchaseGrnMatches(scope, invoice.clientRef).firstOrNull { it.productId == productId }
+                ?: continue
+            if (match.matchedQuantityMilli <= 0L) continue
+            val numerator = java.math.BigInteger.valueOf(match.invoiceCostPaise).multiply(java.math.BigInteger.valueOf(1_000L))
+            val denominator = java.math.BigInteger.valueOf(match.matchedQuantityMilli)
+            val unitCost = (numerator + denominator / java.math.BigInteger.valueOf(2L)).divide(denominator)
+            if (unitCost > java.math.BigInteger.valueOf(MAX_SAFE_INTEGER)) continue
+            val sourceRef = invoice.supplierInvoiceNo?.takeIf(String::isNotBlank) ?: "purchase:${invoice.remotePurchaseId}"
+            return unitCost.toLong() to sourceRef
+        }
+        return null
     }
 
     private data class PreparedLine(
@@ -282,6 +421,14 @@ class LocalGrnPostingRepository(private val db: PosDb) {
         val quantityMilli: Long,
         val unitCostPaise: Long,
         val totalCostPaise: Long,
+        val costSource: String,
+        val estimated: Boolean,
+        val costPending: Boolean,
+        val sourceDocumentRef: String?,
+        val ownerApproved: Boolean,
+        val overReceiptApproved: Boolean,
+        val allowPendingCostSale: Boolean,
+        val purchaseOrderUnitCostPaise: Long?,
     )
 
     private companion object {

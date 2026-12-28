@@ -938,6 +938,9 @@
     <string name="grn_posted">Goods Receipt Posted</string>
     <string name="grn_already_posted">Goods Receipt Was Already Posted</string>
     <string name="grn_post_failed">Goods Receipt Could Not Be Posted.</string>
+    <string name="grn_retry_failed">Retry Failed Receipt Sync</string>
+    <string name="grn_no_failed_sync">No Failed Goods Receipts Need A Retry.</string>
+    <string name="grn_retry_queued">Goods Receipt Sync Retry Queued.</string>
     <string name="order_cancel">Cancel Order</string>
     <string name="order_cancel_confirm">Cancel This Order? This Does Not Change Stock Or The Ledger.</string>
     <string name="order_cancelled">Order Cancelled</string>
@@ -967,7 +970,7 @@
     <string name="report_order_quantity">Quantity</string>
     <string name="report_order_unit_price">Unit Price</string>
     <string name="report_expense_narration">Narration</string>
-    <string name="report_expense_reference">Reference</string>
+    <string name="report_expense_reference">Transaction Number</string>
     <string name="report_order_non_posting_notice">Orders Are Pre-Tax Records. They Do Not Post To The Ledger Or Change Stock.</string>
     <string name="report_status_open">Open</string>
     <string name="report_status_cancelled">Cancelled</string>
@@ -1169,7 +1172,7 @@
     <string name="report_tds_payable_hint">Saved TDS Deductions On Supplier Payments</string>
     <string name="report_tds_payable_more_notice">More TDS Deductions Are Available. Load The Next Page To Continue.</string>
     <string name="report_tds_payable_party">Supplier</string>
-    <string name="report_tds_payable_payment_reference">Payment Reference</string>
+    <string name="report_tds_payable_payment_reference">Transaction Number</string>
     <string name="report_tds_payable_gross">Gross Payment</string>
     <string name="report_tds_payable_withheld">TDS Withheld</string>
     <string name="report_tds_payable_net">Net Paid</string>
@@ -1568,7 +1571,7 @@
     <string name="business_other_income_export_csv">CSV</string>
     <string name="business_other_income_export_pdf">PDF</string>
     <string name="business_other_income_narration">Narration</string>
-    <string name="business_other_income_client_reference">Client Reference</string>
+    <string name="business_other_income_client_reference">Transaction Number</string>
     <string name="business_other_income_date_range">Select Date Range</string>
     <string name="business_other_income_all_dates">All Dates</string>
     <string name="business_other_income_saved_snapshot">Saved offline snapshot · %1$s</string>

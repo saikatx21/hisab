@@ -1,17 +1,18 @@
 package com.example.pos.ui.shell
 
 import com.example.pos.net.PosApi
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import java.math.BigDecimal
 
 internal object OtherIncomeCsv {
     fun render(transactions: List<PosApi.OtherIncomeTransaction>): String = buildString {
-        appendLine(listOf("Date", "Mode", "Narration", "Client Reference", "Amount (INR)").joinToString(",", transform = ::cell))
+        appendLine(listOf("Date", "Mode", "Narration", "Transaction Number", "Amount (INR)").joinToString(",", transform = ::cell))
         transactions.forEach { transaction ->
             appendLine(listOf(
                 transaction.date,
                 transaction.mode,
                 transaction.narration,
-                transaction.clientRef,
+                VoucherReferenceDisplayPolicy.reference(transaction.clientRef).orEmpty(),
                 BigDecimal.valueOf(transaction.amountPaise, 2).toPlainString(),
             ).joinToString(",", transform = ::cell))
         }
