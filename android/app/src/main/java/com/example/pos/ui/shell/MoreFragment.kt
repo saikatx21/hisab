@@ -4317,7 +4317,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             var filtered = parties.filter { it.partyType == "customer" }
             fun updatePartyOptions(partyType: String) {
                 filtered = parties.filter { it.partyType == partyType }
-                val labels = filtered.map { "${masterRecordName(it.name)} Â· ${it.code}" }
+                val labels = filtered.map { masterRecordName(it.name) }
                 val fromOld = from.selectedItemPosition
                 val toOld = to.selectedItemPosition
                 listOf(from, to).forEach { spinner ->
@@ -5213,7 +5213,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             val party = android.widget.Spinner(requireContext()).apply {
                 adapter = android.widget.ArrayAdapter(
                     requireContext(), android.R.layout.simple_spinner_item,
-                    parties.map { "${masterRecordName(it.name)} Â· ${it.code}" },
+                    parties.map { masterRecordName(it.name) },
                 ).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
                 minimumHeight = dp(52)
             }
@@ -9559,7 +9559,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         )
                         inactive.isEmpty() -> showMessage(R.string.recycle_bin_empty)
                         else -> inactive.forEach { party ->
-                            Sections.row(rows, R.drawable.ic_people, masterRecordName(party.name), party.code) {
+                            Sections.row(rows, R.drawable.ic_people, masterRecordName(party.name)) {
                                 confirmRestoreParty(
                                     party = party,
                                     companyId = requestCompanyId,

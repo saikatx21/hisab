@@ -21,7 +21,6 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
 ) {
     private val partyId: Int get() = requireArguments().getInt(ARG_ID)
     private val partyName: String get() = requireArguments().getString(ARG_NAME).orEmpty()
-    private val partyCode: String get() = requireArguments().getString(ARG_CODE).orEmpty()
     private val partyType: String get() = requireArguments().getString(ARG_TYPE).orEmpty()
     private val partyGstin: String? get() = requireArguments().getString(ARG_GSTIN)
     private val partyPhone: String? get() = requireArguments().getString(ARG_PHONE)
@@ -29,7 +28,7 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
         b.header.headerTitle.setText(R.string.parties_details_title)
-        b.header.headerSubtitle.text = partyCode
+        b.header.headerSubtitle.text = displayName(partyType)
         if (!PosApi.configured || !PosApi.signedIn || !PosApi.isAdmin) {
             val access = Sections.section(b.pageBody, getString(R.string.parties_section_access))
             Sections.empty(access, R.drawable.ic_lock, getString(R.string.signin_required_title), getString(R.string.parties_requires_admin))
@@ -163,7 +162,6 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
     companion object {
         private const val ARG_ID = "party_id"
         private const val ARG_NAME = "party_name"
-        private const val ARG_CODE = "party_code"
         private const val ARG_TYPE = "party_type"
         private const val ARG_GSTIN = "party_gstin"
         private const val ARG_PHONE = "party_phone"
@@ -172,7 +170,6 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             arguments = Bundle().apply {
                 putInt(ARG_ID, party.id)
                 putString(ARG_NAME, party.name)
-                putString(ARG_CODE, party.code)
                 putString(ARG_TYPE, party.partyType)
                 putString(ARG_GSTIN, party.gstin)
                 putString(ARG_PHONE, party.phone)

@@ -772,7 +772,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             val adapter = ArrayAdapter(
                 requireContext(),
                 android.R.layout.simple_list_item_1,
-                visibleParties.map { "${masterRecordName(it.name)} · ${it.code}" },
+                visibleParties.map { "${masterRecordName(it.name)}" },
             )
             val content = LinearLayout(requireContext()).apply {
                 orientation = LinearLayout.VERTICAL
@@ -824,7 +824,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 }
                 visibleParties = filteredParties
                 adapter.clear()
-                adapter.addAll(filteredParties.map { "${masterRecordName(it.name)} · ${it.code}" })
+                adapter.addAll(filteredParties.map { "${masterRecordName(it.name)}" })
             }
             val dialog = MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.home_party_statement_choose)
@@ -854,7 +854,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             party.name.contains(query, ignoreCase = true) || party.code.contains(query, ignoreCase = true)
                         }
                         adapter.clear()
-                        adapter.addAll(visibleParties.map { "${masterRecordName(it.name)} · ${it.code}" })
+                        adapter.addAll(visibleParties.map { "${masterRecordName(it.name)}" })
                         renderContent()
                     } finally {
                         if (request == refreshGeneration) listRefresh.isRefreshing = false
@@ -1141,7 +1141,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                 Snackbar.make(b.root, getString(R.string.party_network_no_parties), Snackbar.LENGTH_LONG).show()
                 return@launch
             }
-            val labels = available.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
+            val labels = available.map { "${masterRecordName(it.name)}" }.toTypedArray()
             MaterialAlertDialogBuilder(requireContext())
                 .setTitle(R.string.party_network_select_party)
                 .setItems(labels) { _, selected ->
@@ -1232,7 +1232,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         status.setText(R.string.party_network_no_parties)
                         return@launch
                     }
-                    val labels = available.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
+                    val labels = available.map { "${masterRecordName(it.name)}" }.toTypedArray()
                     MaterialAlertDialogBuilder(requireContext())
                         .setTitle(R.string.party_network_select_party)
                         .setItems(labels) { _, selected ->
@@ -1958,7 +1958,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         }
         left.addView(nameRow)
         left.addView(text(
-            listOfNotNull(party.code.takeIf(String::isNotBlank), displayName(party.partyType)).joinToString(" · "),
+            displayName(party.partyType),
             R.style.TextAppearance_Hisab_Label,
         ))
         left.addView(text(

@@ -13,6 +13,12 @@ object PartyPolicy {
 
     enum class PartyType(val wire: String) { CUSTOMER("customer"), SUPPLIER("supplier") }
 
+    /** Generates a non-guessable internal identifier that is not shown to customers. */
+    fun generateCode(type: PartyType): String {
+        val prefix = if (type == PartyType.CUSTOMER) "CUST" else "SUPP"
+        return "$prefix-${java.util.UUID.randomUUID().toString().replace("-", "").uppercase()}"
+    }
+
     /** Filters only rows already returned by the authorized party-list endpoint. */
     fun matchesListFilter(
         name: String,

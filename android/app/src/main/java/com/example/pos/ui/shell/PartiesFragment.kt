@@ -310,7 +310,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                         else R.string.party_type_customer
                     )
                     val subtitle = buildString {
-                        append(p.code).append(" · ").append(typeLabel)
+                        append(typeLabel)
                         p.phone?.let { append(" · ").append(it) }
                     }
                     val applyPartyUpdate: (PosApi.Party) -> Unit = { updated ->
@@ -599,11 +599,13 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         val content = DialogPartyCreateBinding.inflate(layoutInflater)
         content.partyGroupLayout.visibility = View.GONE
         var type = PartyPolicy.PartyType.CUSTOMER
+        var generatedCode = PartyPolicy.generateCode(type)
         content.partyCustomer.isChecked = true
         content.partyType.addOnButtonCheckedListener { _, checkedId, isChecked ->
             if (!isChecked) return@addOnButtonCheckedListener
             type = if (checkedId == R.id.party_supplier) PartyPolicy.PartyType.SUPPLIER
             else PartyPolicy.PartyType.CUSTOMER
+            generatedCode = PartyPolicy.generateCode(type)
         }
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -614,7 +616,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             .create()
         dialog.setOnShowListener {
             dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val code = content.partyCode.text?.toString().orEmpty()
+                val code = generatedCode
                 val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()
@@ -720,7 +722,6 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             content.partyLedgerSummary.text = getString(
                 R.string.parties_ledger_summary,
                 masterRecordName(ledger.party.name),
-                ledger.party.code,
                 money(ledger.outstandingPaise),
                 ledger.asOf,
             )
@@ -920,7 +921,6 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         }
         content.partyCustomer.isChecked = type == PartyPolicy.PartyType.CUSTOMER
         content.partySupplier.isChecked = type == PartyPolicy.PartyType.SUPPLIER
-        content.partyCode.setText(party.code)
         content.partyName.setText(masterRecordName(party.name))
         content.partyGstin.setText(party.gstin.orEmpty())
         content.partyPhone.setText(party.phone.orEmpty())
@@ -978,7 +978,7 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                     dialog.dismiss()
                     return@setOnClickListener
                 }
-                val code = content.partyCode.text?.toString().orEmpty()
+                val code = party.code
                 val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()

@@ -222,7 +222,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                     getString(R.string.search_load_failed_body),
                 ) { load() }
                 matchedParties.take(MAX_RESULTS).forEach { party ->
-                    Sections.row(partiesSection, R.drawable.ic_lock, masterRecordName(party.name), party.code) {
+                    Sections.row(partiesSection, R.drawable.ic_lock, masterRecordName(party.name)) {
                         shell.openPartyDetails(party)
                     }
                 }
@@ -232,7 +232,7 @@ class GlobalSearchFragment : BindingFragment<FragmentPageBinding>(FragmentPageBi
                 getString(R.string.search_no_matches_title), getString(R.string.search_no_matches_body),
             )
             else -> matchedParties.take(MAX_RESULTS).forEach { party ->
-                Sections.row(partiesSection, R.drawable.ic_lock, masterRecordName(party.name), party.code) {
+                Sections.row(partiesSection, R.drawable.ic_lock, masterRecordName(party.name)) {
                     shell.openPartyDetails(party)
                 }
             }

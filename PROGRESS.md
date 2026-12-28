@@ -1,3 +1,9 @@
+## Release checkpoint — chart accounts, party codes, geofencing (2026-12-28)
+
+- Reviewed and applied pending remote D1 migrations 0080–0110 to `pos`; Wrangler reported no pending migrations afterward. The deployed Worker `pos-api` is version `99238b50-0c6b-4dd6-96f3-89af1d3c8ff0`.
+- The v1.1.81 Android base already includes journal chart-account creation and sales-role geofence setup. This release keeps those flows and updates party creation to generate hidden internal codes, with a regression test for customer/supplier code format.
+- Native Android build and tests still need the hosted signed release workflow; local Gradle is unavailable.
+
 ## Current resume card — Phase 5 local-first migration (2026-12-27)
 
 ### Cash/bank adjustment and unit setup slice (2026-12-28)

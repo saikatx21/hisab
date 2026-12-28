@@ -2278,7 +2278,7 @@ class MainActivity : AppCompatActivity() {
             clearCreditCustomer()
             updatePaymentControls()
         }
-        val labels = customers.map { "${masterRecordName(it.name)} · ${it.code}" }.toTypedArray()
+        val labels = customers.map { "${masterRecordName(it.name)}" }.toTypedArray()
         val selected = customers.indexOfFirst { it.id == selectedCustomerId }
         MaterialAlertDialogBuilder(this@MainActivity)
             .setTitle(R.string.credit_customer_title)
