@@ -17,6 +17,7 @@ import com.example.pos.ledger.LocalJournalVoucherDraft
 import com.example.pos.ledger.LocalLedgerRepository
 import com.example.pos.net.PosApi
 import com.example.pos.ui.shell.JournalEntryActivity
+import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Test
@@ -91,6 +92,10 @@ class LocalJournalHistoryRobolectricTest {
             searchButton.performClick()
             val picker = waitForDialogContaining("Search ledger")
             val searchInput = requireNotNull(findView<EditText>(picker.window?.decorView, EditText::class.java))
+            val searchField = requireNotNull(findView<TextInputLayout>(picker.window?.decorView, TextInputLayout::class.java))
+            check(searchField.endIconMode == TextInputLayout.END_ICON_CLEAR_TEXT) {
+                "Journal ledger search should show a clear action"
+            }
             searchInput.setText("sales")
             ShadowLooper.idleMainLooper()
             val list = requireNotNull(findView<ListView>(picker.window?.decorView, ListView::class.java))
@@ -102,6 +107,58 @@ class LocalJournalHistoryRobolectricTest {
             history.listView.performItemClick(history.listView.getChildAt(0), 0, history.listView.adapter.getItemId(0))
             val voucher = waitForDialogContaining("Offline history entry")
             check(findTextView(voucher, "10.00") != null)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun enteredJournalNarrationPassesFormValidation() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        ensureWorkManager(app)
+        val scope = "journal-narration-${UUID.randomUUID()}"
+        PosApi::class.java.getDeclaredMethod("setActiveSession", SessionAuthPolicy.Session::class.java)
+            .apply { isAccessible = true }
+            .invoke(
+                PosApi,
+                SessionAuthPolicy.Session("journal-narration-token", 1, "journal-narration", "admin", "Journal Narration", companyId = scope),
+            )
+        val dao = PosDb.get(app).dao()
+        dao.refreshLocalVoucherCounter(scope, "26-27", "JV", 1L, postedType = "journal")
+        dao.insertLocalLedgerAccounts(listOf(
+            LocalLedgerAccountEntity(scope, "1050", "Petty Cash", "asset"),
+            LocalLedgerAccountEntity(scope, "4000", "Sales", "income"),
+        ))
+
+        val controller = Robolectric.buildActivity(JournalEntryActivity::class.java).setup()
+        try {
+            val editor = controller.get().window.decorView
+            repeat(150) {
+                ShadowLooper.idleMainLooper()
+                if (findTextView(editor, "Add journal") != null) return@repeat
+                Thread.sleep(20)
+            }
+            requireNotNull(findView<TextInputLayout>(editor, TextInputLayout::class.java) { it.hint?.toString() == "Reason / narration" })
+                .editText?.setText("Owner funding used for inventory")
+            val amountFields = findViews<TextInputLayout>(editor, TextInputLayout::class.java)
+                .filter { it.hint?.toString() == "Amount (₹)" }
+                .mapNotNull { it.editText }
+            check(amountFields.size == 2)
+            amountFields.forEach { it.setText("100.00") }
+            requireNotNull(findTextView(editor, "Add journal")).performClick()
+            repeat(150) {
+                ShadowLooper.idleMainLooper()
+                val rendered = allText(editor)
+                if (rendered.contains("primary writer") || rendered.contains("company setup") || rendered.contains("Journal entry saved")) return@repeat
+                Thread.sleep(20)
+            }
+            val rendered = allText(editor)
+            check(!rendered.contains("Enter a reason for this journal")) { "Entered narration was not read by save: $rendered" }
+            check(!rendered.contains("Check the date and ledger lines")) { "Form rejected the valid journal lines: $rendered" }
+            check(
+                rendered.contains("primary writer") || rendered.contains("company setup") ||
+                    rendered.contains("numbering") || rendered.contains("settings") || rendered.contains("Journal entry saved"),
+            ) { "Save did not reach the posting preconditions after reading narration: $rendered" }
         } finally {
             controller.pause().stop().destroy()
         }
@@ -136,6 +193,26 @@ class LocalJournalHistoryRobolectricTest {
             for (index in 0 until view.childCount) findView(view.getChildAt(index), type)?.let { return it }
         }
         return null
+    }
+
+    private fun <T : View> findView(view: View?, type: Class<T>, predicate: (T) -> Boolean): T? {
+        if (view == null) return null
+        if (type.isInstance(view)) {
+            val value = type.cast(view)
+            if (predicate(value)) return value
+        }
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) findView(view.getChildAt(index), type, predicate)?.let { return it }
+        }
+        return null
+    }
+
+    private fun <T : View> findViews(view: View?, type: Class<T>): List<T> {
+        if (view == null) return emptyList()
+        val values = mutableListOf<T>()
+        if (type.isInstance(view)) values += type.cast(view)
+        if (view is ViewGroup) repeat(view.childCount) { values += findViews(view.getChildAt(it), type) }
+        return values
     }
 
     private fun ensureWorkManager(context: android.content.Context) {

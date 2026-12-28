@@ -199,8 +199,13 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             assertFalse("Party name takes precedence over narration", rendered.contains("Asha receipt"))
             assertTrue("Missing split payment modes in $rendered", rendered.contains("Cash + Bank"))
             decor.findViewById<View>(com.example.pos.R.id.home_tab_parties).performClick()
-            repeat(20) { ShadowLooper.idleMainLooper() }
-            val partyView = allText(decor)
+            var partyView = ""
+            for (attempt in 0 until 150) {
+                ShadowLooper.idleMainLooper()
+                partyView = allText(decor)
+                if (partyView.contains("₹ 1,500.00")) break
+                Thread.sleep(20)
+            }
             assertTrue("Cached party balance was hidden by local ledger data: $partyView", partyView.contains("₹ 1,500.00"))
             assertFalse("Valid cached balance was marked unavailable: $partyView", partyView.contains("Balance Unavailable"))
         } finally {

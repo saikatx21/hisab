@@ -45,6 +45,13 @@
     <string name="dashboard_expenses">Expenses</string>
     <string name="dashboard_cash_in_hand">Cash In Hand</string>
     <string name="dashboard_bank_balance">Bank Balance</string>
+    <string name="dashboard_capital_employed">Capital Employed</string>
+    <string name="dashboard_capital_employed_hint">Total assets less total liabilities · tap for account balances</string>
+    <string name="dashboard_capital_employed_formula">Capital Employed = Total Assets − Total Liabilities</string>
+    <string name="dashboard_capital_employed_assets">Total Assets</string>
+    <string name="dashboard_capital_employed_liabilities">Less: Total Liabilities</string>
+    <string name="dashboard_capital_employed_result">Capital Employed</string>
+    <string name="dashboard_capital_employed_as_of">Balances as of %1$s</string>
     <string name="dashboard_this_month">This Month</string>
     <string name="dashboard_debtors">Sundry Debtors</string>
     <string name="dashboard_creditors">Sundry Creditors</string>

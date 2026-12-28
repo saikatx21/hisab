@@ -82,12 +82,12 @@ class JournalEntryActivity : AppCompatActivity() {
                 val scope = companyId.orEmpty()
                 val dao = PosDb.get(applicationContext).dao()
                 val cached = dao.localLedgerAccounts(scope).map { PosApi.JournalAccount(it.accountCode, it.name, it.type) }
-                val loaded = if (cached.isNotEmpty()) cached else PosApi.fetchJournalAccounts().orEmpty().also { fetched ->
-                    if (scope.isNotBlank() && fetched.isNotEmpty()) {
-                        dao.mergeLocalLedgerAccounts(scope, fetched.filterNot { it.isGroup }.map {
-                            LocalLedgerAccountEntity(scope, it.code, it.name, it.type)
-                        })
-                    }
+                val fetched = if (PosApi.configured) PosApi.fetchJournalAccounts() else null
+                val loaded = fetched?.takeIf { it.isNotEmpty() } ?: cached
+                if (!fetched.isNullOrEmpty() && scope.isNotBlank()) {
+                    dao.mergeLocalLedgerAccounts(scope, fetched.filterNot { it.isGroup }.map {
+                        LocalLedgerAccountEntity(scope, it.code, it.name, it.type)
+                    })
                 }
                 if (scope.isNotBlank()) {
                     val date = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
@@ -112,7 +112,7 @@ class JournalEntryActivity : AppCompatActivity() {
             postable.clear()
             postable += loaded.filterNot { it.isGroup || LocalManualJournalPolicy.isControlAccount(it.code) }
             selectable.clear()
-            selectable += loaded.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
+            selectable += loaded
                 .sortedWith(compareBy<PosApi.JournalAccount> { it.parentCode != null }.thenBy { it.code })
             if (postable.isEmpty()) {
                 showFailure(getString(R.string.journal_entry_accounts_unavailable), retry = { recreate() })
@@ -221,7 +221,9 @@ class JournalEntryActivity : AppCompatActivity() {
         totals.addView(creditTotal, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         content.addView(totals, pageParams(top = 8, bottom = 8))
         val narration = input(getString(R.string.journal_entry_narration), InputType.TYPE_CLASS_TEXT)
-        content.addView(dateLayout(getString(R.string.journal_entry_narration), narration))
+        narration.setSingleLine(false)
+        val narrationField = dateLayout(getString(R.string.journal_entry_narration), narration)
+        content.addView(narrationField)
         addRow(0)
         addRow(1)
         val footer = LinearLayout(this).apply {
@@ -230,7 +232,9 @@ class JournalEntryActivity : AppCompatActivity() {
         }
         footer.addView(MaterialButton(this).apply {
             setText(R.string.journal_entry_add)
-            setOnClickListener { save(date.text?.toString().orEmpty(), narration.text?.toString().orEmpty()) }
+            setOnClickListener {
+                save(date.text?.toString().orEmpty(), narrationField.editText?.text?.toString().orEmpty(), narrationField)
+            }
         }, LinearLayout.LayoutParams(0, dp(52), 1f))
         footer.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
             setText(R.string.journal_entry_history)
@@ -273,40 +277,108 @@ class JournalEntryActivity : AppCompatActivity() {
     private fun chooseLedger(row: Row, button: MaterialButton? = null) {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), dp(8))
+            setPadding(dp(20), dp(4), dp(20), dp(8))
         }
-        val search = EditText(this).apply { hint = getString(R.string.journal_entry_search_ledger); setSingleLine(true) }
+        val searchLayout = TextInputLayout(this).apply {
+            hint = getString(R.string.journal_entry_search_ledger)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            endIconMode = TextInputLayout.END_ICON_CLEAR_TEXT
+        }
+        val search = TextInputEditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+        searchLayout.addView(search)
+        content.addView(searchLayout)
+        content.addView(TextView(this).apply {
+            setText(R.string.journal_entry_picker_help)
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(2), dp(8), dp(2), dp(4))
+        })
+        var currentGroupCode: String? = null
+        val groupNavigation = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val backToChart = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            setText(R.string.journal_entry_picker_all_accounts)
+            setOnClickListener {
+                currentGroupCode = null
+                search.setText("")
+                refreshMatches()
+            }
+        }
+        val groupName = TextView(this).apply {
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(dp(8), 0, 0, 0)
+        }
+        groupNavigation.addView(backToChart)
+        groupNavigation.addView(groupName)
+        content.addView(groupNavigation)
         val list = android.widget.ListView(this)
-        val matches = selectable.toMutableList()
+        val matches = mutableListOf<PosApi.JournalAccount>()
         val adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, matches.map(::accountSearchLabel))
         list.adapter = adapter
-        content.addView(search)
-        content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360)))
+        val empty = TextView(this).apply {
+            setText(R.string.journal_entry_picker_empty)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            visibility = View.GONE
+        }
+        content.addView(list, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)))
+        content.addView(empty, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(320)))
+        val addLedgerToGroup = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            setText(R.string.journal_entry_picker_add_ledger)
+            visibility = View.GONE
+        }
+        content.addView(addLedgerToGroup)
         val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.journal_entry_search_ledger)
             .setView(content).setNegativeButton(R.string.close, null).create()
-        search.doAfterTextChanged { text ->
-            val query = text?.toString()?.trim().orEmpty()
+        fun groupLabel(code: String?): String = code?.let { selectedCode ->
+            chart.firstOrNull { it.code == selectedCode }?.let(::accountLabel).orEmpty()
+        }.orEmpty()
+        fun refreshMatches() {
+            val query = search.text?.toString()?.trim().orEmpty()
+            val candidates = currentGroupCode?.let { parent ->
+                selectable.filter { it.parentCode == parent }
+            } ?: selectable
             matches.clear()
-            matches += selectable.filter { accountLabel(it).contains(query, true) || it.code.contains(query, true) }
+            matches += candidates.filter {
+                accountLabel(it).contains(query, true) || it.code.contains(query, true)
+            }
             adapter.clear()
             adapter.addAll(matches.map(::accountSearchLabel))
+            val inGroup = currentGroupCode != null
+            val groupHasNoChildren = inGroup && candidates.isEmpty()
+            backToChart.visibility = if (inGroup) View.VISIBLE else View.GONE
+            groupName.text = if (inGroup) groupLabel(currentGroupCode) else ""
+            groupNavigation.visibility = if (inGroup) View.VISIBLE else View.GONE
+            list.visibility = if (matches.isEmpty()) View.GONE else View.VISIBLE
+            empty.visibility = if (matches.isEmpty()) View.VISIBLE else View.GONE
+            addLedgerToGroup.visibility = if (groupHasNoChildren) View.VISIBLE else View.GONE
+        }
+        addLedgerToGroup.setOnClickListener {
+            currentGroupCode?.let { parent -> createChartAccount(parent) { created ->
+                row.accountCode = created.code
+                button?.text = getString(R.string.journal_entry_selected_ledger, accountLabel(created))
+                dialog.dismiss()
+            } }
+        }
+        refreshMatches()
+        search.doAfterTextChanged { text ->
+            refreshMatches()
         }
         list.setOnItemClickListener { _, _, position, _ ->
             val chosen = matches.getOrNull(position) ?: return@setOnItemClickListener
             if (chosen.isGroup) {
-                val child = postable.firstOrNull { it.parentCode == chosen.code }
-                if (child != null) {
-                    row.accountCode = child.code
-                    button?.text = "Search ledger · ${accountLabel(child)}"
-                    dialog.dismiss()
-                } else createChartAccount(chosen.code) { created ->
-                    row.accountCode = created.code
-                    button?.text = "Search ledger · ${accountLabel(created)}"
-                    dialog.dismiss()
-                }
+                currentGroupCode = chosen.code
+                search.setText("")
+                refreshMatches()
+            } else if (LocalManualJournalPolicy.isControlAccount(chosen.code)) {
+                Snackbar.make(root, R.string.journal_entry_control_account, Snackbar.LENGTH_LONG).show()
             } else {
                 row.accountCode = chosen.code
-                button?.text = "Search ledger · ${accountLabel(chosen)}"
+                button?.text = getString(R.string.journal_entry_selected_ledger, accountLabel(chosen))
                 dialog.dismiss()
             }
         }
@@ -326,7 +398,7 @@ class JournalEntryActivity : AppCompatActivity() {
                 chart.clear()
                 chart += refreshed
                 selectable.clear()
-                selectable += refreshed.filterNot { LocalManualJournalPolicy.isControlAccount(it.code) }
+                selectable += refreshed
                 postable.clear()
                 postable += refreshed.filterNot { it.isGroup || LocalManualJournalPolicy.isControlAccount(it.code) }
                 createChartAccount(parentCode, onCreated)
@@ -334,27 +406,43 @@ class JournalEntryActivity : AppCompatActivity() {
             return
         }
         val parentNames = chart.associate { it.code to displayName(it.name) }
+        val headLabels = heads.map { head ->
+            val ownName = displayName(head.name)
+            val parentName = head.parentCode?.let { parentNames[it] }
+            "${head.code} · ${parentName?.let { "$it · " }.orEmpty()}$ownName"
+        }
         val name = input("Account name", InputType.TYPE_CLASS_TEXT)
-        val group = android.widget.Spinner(this).apply {
-            adapter = android.widget.ArrayAdapter(this@JournalEntryActivity, android.R.layout.simple_spinner_item, heads.map {
-                val ownName = displayName(it.name)
-                it.parentCode?.let { parent -> "${parentNames[parent].orEmpty()} · $ownName" } ?: ownName
-            }).also { it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item) }
+        val group = com.google.android.material.textfield.MaterialAutoCompleteTextView(this).apply {
+            setAdapter(android.widget.ArrayAdapter(this@JournalEntryActivity, android.R.layout.simple_list_item_1, headLabels))
+            inputType = InputType.TYPE_NULL
+            keyListener = null
+            val selectedIndex = heads.indexOfFirst { it.code == parentCode }.coerceAtLeast(0)
+            setText(headLabels.getOrNull(selectedIndex).orEmpty(), false)
             minimumHeight = dp(52)
-            if (parentCode != null) setSelection(heads.indexOfFirst { it.code == parentCode }.coerceAtLeast(0))
+        }
+        val groupLayout = TextInputLayout(this).apply {
+            hint = getString(R.string.journal_entry_account_head)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            endIconMode = TextInputLayout.END_ICON_DROPDOWN_MENU
+            addView(group)
         }
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), 0)
-            addView(dateLayout("Account name", name))
-            addView(group)
+            addView(dateLayout(getString(R.string.journal_entry_account_name), name))
+            addView(groupLayout)
+            addView(TextView(this@JournalEntryActivity).apply {
+                setText(R.string.journal_entry_group_explanation)
+                setTextAppearance(R.style.TextAppearance_Hisab_Label)
+                setPadding(dp(2), dp(6), dp(2), 0)
+            })
         }
         val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.journal_entry_add_chart_account)
             .setView(form).setNegativeButton(R.string.cancel, null).setPositiveButton(R.string.order_save, null).create()
         dialog.setOnShowListener {
             dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val clean = name.text?.toString()?.trim().orEmpty()
-                val selectedHead = heads.getOrNull(group.selectedItemPosition)
+                val selectedHead = heads.getOrNull(headLabels.indexOf(group.text?.toString()))
                 if (clean.isEmpty() || selectedHead == null) {
                     name.error = "Enter an account name and choose an account head"
                     return@setOnClickListener
@@ -393,7 +481,7 @@ class JournalEntryActivity : AppCompatActivity() {
         dialog.show()
     }
 
-    private fun save(dateText: String, narrationText: String) {
+    private fun save(dateText: String, narrationText: String, narrationField: TextInputLayout) {
         val entryDate = runCatching {
             java.time.LocalDate.parse(dateText.trim(), java.time.format.DateTimeFormatter.ofPattern("dd-MMM-uuuu", java.util.Locale.ENGLISH)).toString()
         }.getOrNull() ?: dateText.trim().takeIf { runCatching { java.time.LocalDate.parse(it) }.isSuccess }
@@ -407,7 +495,14 @@ class JournalEntryActivity : AppCompatActivity() {
         val debit = runCatching { lines.fold(0L) { sum, line -> Math.addExact(sum, line.debitPaise) } }.getOrDefault(Long.MAX_VALUE)
         val credit = runCatching { lines.fold(0L) { sum, line -> Math.addExact(sum, line.creditPaise) } }.getOrDefault(Long.MIN_VALUE)
         val repeated = lines.groupingBy { it.accountCode }.eachCount().values.any { it > 1 }
-        if (entryDate == null || narrationText.isBlank() || lines.size != rows.size || lines.size < 2 || debit <= 0 || debit != credit || repeated) {
+        if (narrationText.isBlank()) {
+            narrationField.error = getString(R.string.journal_entry_narration_required)
+            narrationField.editText?.requestFocus()
+            Snackbar.make(root, R.string.journal_entry_narration_required, Snackbar.LENGTH_LONG).show()
+            return
+        }
+        narrationField.error = null
+        if (entryDate == null || lines.size != rows.size || lines.size < 2 || debit <= 0 || debit != credit || repeated) {
             Snackbar.make(root, R.string.journal_entry_balance_error, Snackbar.LENGTH_LONG).show()
             return
         }
@@ -483,7 +578,12 @@ class JournalEntryActivity : AppCompatActivity() {
         val parent = account.parentCode?.let { code -> chart.firstOrNull { it.code == code }?.let { displayName(it.name) } }
         return parent?.let { "$it · ${displayName(account.name)}" } ?: displayName(account.name)
     }
-    private fun accountSearchLabel(account: PosApi.JournalAccount) = "${if (account.isGroup) "Group" else "Ledger"} · ${accountLabel(account)}"
+    private fun accountSearchLabel(account: PosApi.JournalAccount): String = when {
+        account.isGroup -> getString(R.string.journal_entry_account_group, accountLabel(account), account.code)
+        LocalManualJournalPolicy.isControlAccount(account.code) ->
+            getString(R.string.journal_entry_control_account_label, accountLabel(account), account.code)
+        else -> getString(R.string.journal_entry_account_ledger, accountLabel(account), account.code)
+    }
     private fun amountPaise(raw: String) = runCatching { BigDecimal(raw.trim()).movePointRight(2).setScale(0, RoundingMode.UNNECESSARY).longValueExact() }.getOrDefault(0L)
     private fun input(hint: String, type: Int) = TextInputEditText(this).apply { inputType = type }
     private fun dateLayout(hint: String, edit: TextInputEditText): TextInputLayout = TextInputLayout(this).apply {

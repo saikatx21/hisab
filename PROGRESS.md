@@ -3,6 +3,13 @@
 - Home’s local-voucher overlay incorrectly cleared a valid cached server party-balance snapshot and marked every party balance unavailable. It now keeps the cached snapshot while merging locally posted activity into the transaction feed. Added Robolectric coverage for cached balances coexisting with local party vouchers.
 - Android unit tests cannot run locally because this checkout has no Gradle wrapper or system Gradle. The signed release workflow runs tests before APK validation and OTA publishing.
 
+## Dashboard Capital Employed and journal chart UI (2026-12-28)
+
+- Dashboard now derives Capital Employed as total balance-sheet assets minus total liabilities, per the user's selected basis. Its themed account breakdown lists each asset and liability ledger, including debtors and inventory; it is read-only and does not create or alter journal entries.
+- The journal picker refreshes the full chart from Worker when online, falls back to the company-scoped offline ledger cache, shows group/ledger/system labels, opens groups instead of auto-selecting children, and keeps manual-post controls visible with their restriction explained. The search and account-group creation fields use outlined Material controls.
+- Journal save now reads narration directly from its Material field, shows a field-specific required message, and reports date/line balancing errors separately. Added a Robolectric flow that enters narration and balanced amounts and checks it reaches posting preconditions. The party-balance regression now waits for the asynchronous cached-balance render before asserting it.
+- Added `DashboardCapitalEmployedPolicyTest` coverage for the asset/liability calculation, debtor and inventory inclusion, and invalid payload handling. The prior v1.1.84 signed release workflow failed during Android tests; its detailed test logs are unavailable through this workspace. Local Gradle is also unavailable, so hosted Android verification remains required before publishing a replacement APK.
+
 ## Android responsiveness checkpoint (2026-12-28)
 
 - Home was rebuilding its four quick-link cards during every content render, including each search keystroke and each cached/fresh data update. It now rebuilds them only on initial display and Home tab changes.

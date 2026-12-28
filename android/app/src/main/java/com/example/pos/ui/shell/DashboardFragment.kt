@@ -1,8 +1,10 @@
 package com.example.pos.ui.shell
 
 import android.os.Bundle
+import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.content.ContextCompat
@@ -22,6 +24,7 @@ import com.example.pos.ui.displayName
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -542,10 +545,19 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             getString(R.string.dashboard_as_of, asOf),
             onClick = { shell.openBookReport(BookReportKind.CASH_BOOK) },
         ), weightedParams())
+        val capitalEmployed = data.balance?.let(DashboardCapitalEmployedPolicy::fromBalanceSheet)
+        val fifthRow = LinearLayout(requireContext()).apply { orientation = LinearLayout.HORIZONTAL }
+        fifthRow.addView(metricCard(
+            getString(R.string.dashboard_capital_employed),
+            capitalEmployed?.capitalEmployedPaise?.let(::formatPaise) ?: unavailable(),
+            getString(R.string.dashboard_capital_employed_hint),
+            onClick = capitalEmployed?.let { breakdown -> { showCapitalEmployedAccounts(breakdown, asOf) } },
+        ), weightedParams())
         grid.addView(firstRow)
         grid.addView(secondRow)
         grid.addView(thirdRow)
         grid.addView(fourthRow)
+        grid.addView(fifthRow)
         health.addView(grid)
         TextView(requireContext()).apply {
             text = getString(R.string.dashboard_balance_note)
@@ -844,6 +856,67 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             contentDescription = displayName("$title, $value${subtitle?.let { ", $it" }.orEmpty()}")
             }
         }
+
+    private fun showCapitalEmployedAccounts(breakdown: CapitalEmployedBreakdown, asOf: String) {
+        val body = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), dp(12))
+        }
+        body.addView(TextView(requireContext()).apply {
+            setText(R.string.dashboard_capital_employed_formula)
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(0, dp(4), 0, dp(8))
+        })
+        body.addView(TextView(requireContext()).apply {
+            text = getString(R.string.dashboard_capital_employed_as_of, IndianDatePolicy.display(asOf))
+            setTextAppearance(R.style.TextAppearance_Hisab_Label)
+            setPadding(0, 0, 0, dp(8))
+        })
+        val rows = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setBackgroundResource(R.drawable.panel_background)
+        }
+        fun section(title: Int, amount: Long, accounts: List<CapitalEmployedAccount>) {
+            rows.addView(TextView(requireContext()).apply {
+                text = getString(title) + "    " + formatPaise(amount)
+                setTextAppearance(R.style.TextAppearance_Hisab_Title)
+                setPadding(0, dp(6), 0, dp(4))
+            })
+            accounts.forEach { account ->
+                rows.addView(LinearLayout(requireContext()).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(4), dp(5), dp(4), dp(5))
+                    addView(TextView(context).apply {
+                        text = "${account.name} · ${account.code}"
+                        textSize = 13f
+                        setTextColor(color(R.color.color_text_secondary))
+                    }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(TextView(context).apply {
+                        text = formatPaise(account.closingPaise)
+                        textSize = 13f
+                        typeface = ResourcesCompat.getFont(context, R.font.navi_body_demibold)
+                        setTextColor(color(R.color.color_text_primary))
+                    })
+                })
+            }
+        }
+        section(R.string.dashboard_capital_employed_assets, breakdown.assetsPaise, breakdown.assets)
+        section(R.string.dashboard_capital_employed_liabilities, breakdown.liabilitiesPaise, breakdown.liabilities)
+        body.addView(rows)
+        body.addView(TextView(requireContext()).apply {
+            text = getString(R.string.dashboard_capital_employed_result) + "    " + formatPaise(breakdown.capitalEmployedPaise)
+            setTextAppearance(R.style.TextAppearance_Hisab_Title)
+            setPadding(0, dp(12), 0, 0)
+        })
+        val scroll = ScrollView(requireContext()).apply { addView(body) }
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.dashboard_capital_employed)
+            .setView(scroll)
+            .setPositiveButton(R.string.close, null)
+            .show()
+    }
 
     private fun stockValue(payload: JSONObject?): Long? = payload?.optJSONObject("totals")
         ?.takeIf { it.has("value_paise") }?.optLong("value_paise")

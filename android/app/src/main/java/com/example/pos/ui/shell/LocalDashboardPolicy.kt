@@ -93,16 +93,32 @@ internal object LocalDashboardPolicy {
 
     fun dashboardBalances(lines: List<LedgerLine>): Map<String, Any?> {
         val totals = accountNets(lines)
+        val namesByCode = lines.associate { it.accountCode to it.accountName }
         fun balance(code: String, accountType: String): Long = totals[code]?.also {
             require(it.accountType == accountType) { "Dashboard control account has an unexpected type" }
         }?.netPaise ?: 0L
+        fun accounts(type: String, sign: Int): List<Map<String, Any?>> = totals
+            .filterValues { it.accountType == type }
+            .map { (code, account) ->
+                mapOf(
+                    "code" to code,
+                    "name" to requireNotNull(namesByCode[code]),
+                    "closing_paise" to if (sign > 0) account.netPaise else Math.negateExact(account.netPaise),
+                )
+            }
+            .filter { (it["closing_paise"] as Long) != 0L }
+            .sortedBy { it["code"] as String }
         return mapOf(
             "assets" to mapOf(
+                "accounts" to accounts("asset", 1),
                 "cash_paise" to balance("1000", "asset"),
                 "bank_paise" to balance("1010", "asset"),
                 "sundry_debtors_paise" to balance("1100", "asset"),
             ),
-            "liabilities" to mapOf("sundry_creditors_paise" to Math.negateExact(balance("2000", "liability"))),
+            "liabilities" to mapOf(
+                "accounts" to accounts("liability", -1),
+                "sundry_creditors_paise" to Math.negateExact(balance("2000", "liability")),
+            ),
         )
     }
 
