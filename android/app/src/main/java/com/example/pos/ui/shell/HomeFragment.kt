@@ -360,8 +360,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             .distinctBy { "${it.kind}:${it.saleRef ?: it.number}:${it.businessDate}" }
                             .sortedByDescending(Transaction::businessDate)
                             .take(100)
-                        balances = emptyMap()
-                        balancesAvailable = false
                     }
                     transactionLoadFailed = false
                     partyLoadFailed = false

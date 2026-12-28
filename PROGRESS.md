@@ -1,3 +1,8 @@
+## Party balance snapshot regression (2026-12-28)
+
+- Home’s local-voucher overlay incorrectly cleared a valid cached server party-balance snapshot and marked every party balance unavailable. It now keeps the cached snapshot while merging locally posted activity into the transaction feed. Added Robolectric coverage for cached balances coexisting with local party vouchers.
+- Android unit tests cannot run locally because this checkout has no Gradle wrapper or system Gradle. The signed release workflow runs tests before APK validation and OTA publishing.
+
 ## Android responsiveness checkpoint (2026-12-28)
 
 - Home was rebuilding its four quick-link cards during every content render, including each search keystroke and each cached/fresh data update. It now rebuilds them only on initial display and Home tab changes.

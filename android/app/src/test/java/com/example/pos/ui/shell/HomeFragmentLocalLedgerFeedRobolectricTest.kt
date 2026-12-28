@@ -149,6 +149,22 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             dao.upsertCompanyParties(
                 listOf(CachedPartyEntity(scope, 7, "C-7", "Asha Traders", "customer", null, null, null, date)),
             )
+            dao.upsertReportSnapshot(
+                ReportSnapshotEntity(
+                    scope,
+                    "/reports/party-balances?party_type=customer",
+                    "{\"parties\":[{\"id\":7,\"outstanding_paise\":150000}]}",
+                    3,
+                ),
+            )
+            dao.upsertReportSnapshot(
+                ReportSnapshotEntity(
+                    scope,
+                    "/reports/party-balances?party_type=supplier",
+                    "{\"parties\":[]}",
+                    3,
+                ),
+            )
             val receiptRef = "RCP-${UUID.randomUUID()}"
             ledger.post(
                 LocalJournalVoucherDraft(scope, receiptRef, "party_receipt", "PIN-1", "Asha receipt", date, 2, 1),
@@ -182,6 +198,11 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             assertTrue("Missing receipt party in $rendered", rendered.contains("Asha Traders"))
             assertFalse("Party name takes precedence over narration", rendered.contains("Asha receipt"))
             assertTrue("Missing split payment modes in $rendered", rendered.contains("Cash + Bank"))
+            decor.findViewById<View>(com.example.pos.R.id.home_tab_parties).performClick()
+            repeat(20) { ShadowLooper.idleMainLooper() }
+            val partyView = allText(decor)
+            assertTrue("Cached party balance was hidden by local ledger data: $partyView", partyView.contains("₹ 1,500.00"))
+            assertFalse("Valid cached balance was marked unavailable: $partyView", partyView.contains("Balance Unavailable"))
         } finally {
             controller.pause().stop().destroy()
             PosDb.switchCatalogScope(app, null)
