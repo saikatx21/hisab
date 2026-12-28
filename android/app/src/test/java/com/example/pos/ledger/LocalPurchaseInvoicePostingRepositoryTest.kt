@@ -40,7 +40,7 @@ class LocalPurchaseInvoicePostingRepositoryTest {
 
             val dao = db.dao()
             assertEquals(0, dao.pendingLocalPurchaseInvoiceMirrorCount(scope))
-            assertEquals(450L, dao.localFifoLot(scope, 10L)?.costRemainingPaise,
+            assertEquals(450L, requireNotNull(dao.localFifoLot(scope, 10L)).costRemainingPaise,
                 "only the on-hand half of the 100-paise variance changes the remaining FIFO lot")
             val invoice = requireNotNull(dao.localPurchaseInvoice(scope, draft.clientRef))
             assertEquals("verified", invoice.state)
@@ -183,35 +183,7 @@ class LocalPurchaseInvoicePostingRepositoryTest {
                     lineNumber = 1,
                     allocationNumber = 0,
                     lotId = 10L,
-                    quantityMilli = soldQuantityMilli,
-                    costPaise = 400L,
-                ),
-            ),
-        )
-        val soldQuantityMilli = 2_000L - localRemainingMilli
-        dao.insertLocalSaleDocument(
-            LocalSaleDocumentEntity(
-                scope = scope,
-                clientRef = "sale-before-purchase-invoice",
-                businessDate = "2026-12-26",
-                documentNumber = "INV/26-27/0001",
-                totalPaise = 1_000L,
-                paymentMode = "cash",
-                partyId = null,
-                sourceJson = "{}",
-                calculationJson = "{}",
-                createdAtMillis = 1_400L,
-            ),
-        )
-        dao.insertLocalSaleFifoAllocations(
-            listOf(
-                LocalSaleFifoAllocationEntity(
-                    scope = scope,
-                    clientRef = "sale-before-purchase-invoice",
-                    lineNumber = 1,
-                    allocationNumber = 0,
-                    lotId = 10L,
-                    quantityMilli = soldQuantityMilli,
+                    qtyMilli = soldQuantityMilli,
                     costPaise = 400L,
                 ),
             ),
