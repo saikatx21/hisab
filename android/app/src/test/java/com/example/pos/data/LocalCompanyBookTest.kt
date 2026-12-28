@@ -260,6 +260,41 @@ class LocalCompanyBookTest {
         }
     }
 
+    @Test fun numberedCreditorJournalPersistsSupplierLinkForPartyLedgerReads() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "journal-party-link.db")
+        try {
+            val dao = db.dao()
+            dao.upsertCompanyParties(
+                listOf(CachedPartyEntity("journal-party-link", 73, "SUP-073", "North Star Supplies", "supplier", null, null, null, null)),
+            )
+            dao.insertLocalLedgerAccounts(
+                listOf(
+                    LocalLedgerAccountEntity("journal-party-link", "2000", "Sundry Creditors", "liability"),
+                    LocalLedgerAccountEntity("journal-party-link", "5200", "Purchases", "expense"),
+                ),
+            )
+            dao.insertLocalVoucherCounter(LocalVoucherCounterEntity("journal-party-link", "26-27", "JV", 1L))
+            val draft = LocalJournalVoucherDraft(
+                "journal-party-link", "supplier-journal-1", "journal", null, "Supplier opening amount",
+                "2026-12-14", 2_000L, actorUserId = 7,
+            )
+            val lines = listOf(
+                LocalJournalLine("5200", 25_000L, 0L),
+                LocalJournalLine("2000", 0L, 25_000L, partyId = 73),
+            )
+
+            assertEquals(LocalLedgerPostResult.POSTED, LocalLedgerRepository(db).postNumberedJournal(draft, lines, "26-27"))
+            val creditorLine = dao.localLedgerLines("journal-party-link", draft.clientRef).single { it.accountCode == "2000" }
+            assertEquals(73, creditorLine.partyId)
+            val movement = dao.localPartyJournalMovements("journal-party-link", 73).single()
+            assertEquals("supplier", movement.partyType)
+            assertEquals(25_000L, movement.creditPaise)
+            assertEquals("Sundry Creditors", dao.localLedgerAccounts("journal-party-link").single { it.accountCode == "2000" }.name)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun journalPostingIsBalancedImmutableAndIdempotentPerCompany() = runBlocking {
         val db = PosDb.open(RuntimeEnvironment.getApplication(), "journal-posting.db")
         try {

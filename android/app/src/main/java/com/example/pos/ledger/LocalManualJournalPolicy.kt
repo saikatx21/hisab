@@ -23,6 +23,7 @@ object LocalManualJournalPolicy {
         narration: String,
         lines: List<LocalJournalLine>,
         availableAccounts: Set<String>,
+        partyTypes: Map<Int, String> = emptyMap(),
     ): ValidatedLocalJournal {
         require(clientRef.length in 1..128 && clientRef.trim() == clientRef) {
             "Journal reference must contain 1 to 128 trimmed characters"
@@ -44,10 +45,29 @@ object LocalManualJournalPolicy {
             require(line.debitPaise <= MAX_SAFE_INTEGER && line.creditPaise <= MAX_SAFE_INTEGER) {
                 "Journal amount exceeds the safe integer-paise range"
             }
+            val requiredPartyType = partyTypeForControlAccount(line.accountCode)
+            if (requiredPartyType == null) {
+                require(line.partyId == null) { "Choose a party only for Sundry Debtors or Sundry Creditors" }
+            } else {
+                val partyId = requireNotNull(line.partyId) {
+                    if (requiredPartyType == "supplier") "Choose a supplier for Sundry Creditors"
+                    else "Choose a customer for Sundry Debtors"
+                }
+                require(partyTypes[partyId] == requiredPartyType) {
+                    if (requiredPartyType == "supplier") "Selected party is not a supplier"
+                    else "Selected party is not a customer"
+                }
+            }
         }
         val validated = LocalLedgerPostingPolicy.validate(lines)
         require(validated.totalPaise <= MAX_SAFE_INTEGER) { "Journal total exceeds the safe integer-paise range" }
         return validated
+    }
+
+    fun partyTypeForControlAccount(accountCode: String): String? = when (accountCode) {
+        "1100" -> "customer"
+        "2000" -> "supplier"
+        else -> null
     }
 
     private val ACCOUNT_CODE = Regex("^\\d{4}$")

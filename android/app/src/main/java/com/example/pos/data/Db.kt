@@ -938,7 +938,10 @@ data class LocalStockAdjustmentEntity(
 @Entity(
     tableName = "local_ledger_lines",
     primaryKeys = ["scope", "client_ref", "line_number"],
-    indices = [Index(value = ["scope", "account_code"], name = "index_local_ledger_lines_scope_account_code")],
+    indices = [
+        Index(value = ["scope", "account_code"], name = "index_local_ledger_lines_scope_account_code"),
+        Index(value = ["scope", "party_id"], name = "index_local_ledger_lines_scope_party_id"),
+    ],
     foreignKeys = [
         androidx.room.ForeignKey(
             entity = LocalLedgerVoucherEntity::class,
@@ -964,12 +967,25 @@ data class LocalLedgerLineEntity(
     @ColumnInfo(name = "account_code") val accountCode: String,
     @ColumnInfo(name = "debit_paise") val debitPaise: Long,
     @ColumnInfo(name = "credit_paise") val creditPaise: Long,
+    @ColumnInfo(name = "party_id") val partyId: Int? = null,
 )
 
 data class LocalLedgerReportLineEntity(
     val accountCode: String,
     val accountName: String,
     val accountType: String,
+    val debitPaise: Long,
+    val creditPaise: Long,
+)
+
+data class LocalPartyJournalMovementEntity(
+    val partyId: Int,
+    val partyType: String,
+    val clientRef: String,
+    val reference: String?,
+    val date: String,
+    val narration: String,
+    val accountCode: String,
     val debitPaise: Long,
     val creditPaise: Long,
 )
@@ -1544,6 +1560,21 @@ interface PosDao {
 
     @Query("SELECT * FROM local_ledger_lines WHERE scope = :scope AND client_ref = :clientRef ORDER BY line_number")
     suspend fun localLedgerLines(scope: String, clientRef: String): List<LocalLedgerLineEntity>
+
+    @Query("""SELECT l.party_id AS partyId, p.party_type AS partyType, v.client_ref AS clientRef,
+        v.reference AS reference, v.voucher_date AS date, v.narration AS narration,
+        l.account_code AS accountCode, l.debit_paise AS debitPaise, l.credit_paise AS creditPaise
+        FROM local_ledger_lines l
+        JOIN local_ledger_vouchers v ON v.scope = l.scope AND v.client_ref = l.client_ref
+        JOIN company_parties p ON p.scope = l.scope AND p.id = l.party_id
+        WHERE l.scope = :scope AND l.party_id = :partyId AND v.type = 'journal'
+          AND (:throughDate IS NULL OR v.voucher_date <= :throughDate)
+        ORDER BY v.voucher_date, v.posted_at_millis, v.client_ref, l.line_number""")
+    suspend fun localPartyJournalMovements(
+        scope: String,
+        partyId: Int,
+        throughDate: String? = null,
+    ): List<LocalPartyJournalMovementEntity>
 
     @Query("""SELECT l.account_code AS accountCode, a.name AS accountName, a.type AS accountType,
         l.debit_paise AS debitPaise, l.credit_paise AS creditPaise
@@ -3040,7 +3071,14 @@ val MIGRATION_37_38 = object : Migration(37, 38) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, LocalPartyGeofenceSyncOutboxEntity::class, LocalCashBankOperationEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class, LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class, LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 38)
+val MIGRATION_38_39 = object : Migration(38, 39) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_ledger_lines ADD COLUMN party_id INTEGER")
+        db.execSQL("CREATE INDEX index_local_ledger_lines_scope_party_id ON local_ledger_lines (scope, party_id)")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, LocalPartyGeofenceSyncOutboxEntity::class, LocalCashBankOperationEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class, LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class, LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 39)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -3058,7 +3096,7 @@ abstract class PosDb : RoomDatabase() {
 
         internal fun open(context: Context, name: String): PosDb =
             Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39)
                 .addCallback(LocalBookIntegrity)
                 .build()
 

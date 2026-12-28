@@ -4,6 +4,7 @@ data class LocalJournalLine(
     val accountCode: String,
     val debitPaise: Long,
     val creditPaise: Long,
+    val partyId: Int? = null,
 )
 
 data class ValidatedLocalJournal(

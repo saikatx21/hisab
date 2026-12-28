@@ -1,3 +1,8 @@
+## Sundry creditor journal party selection (2026-12-28)
+
+- Manual journal lines now show a supplier selector when Sundry Creditors is chosen and a customer selector for Sundry Debtors. Posting validates party type and persists the party ID on the immutable Room ledger line; migration 38→39 adds nullable attribution for existing journal history.
+- Added policy, journal UI, posting/persistence, and SQLite migration regression coverage. The migration Node test passes locally. Android tests/build are pending hosted verification because Java and the Gradle wrapper are unavailable in this checkout. No APK has been published for this change yet.
+
 ## Home party balances and journal bootstrap gate (2026-12-28)
 
 - Home balance reports intentionally omit parties with zero outstanding. When both customer and supplier reports are valid, the app now treats omitted known parties as settled; missing or malformed reports still show unavailable. Added policy coverage for zero, non-zero, and unavailable results.

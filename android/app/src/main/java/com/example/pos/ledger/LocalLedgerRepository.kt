@@ -549,17 +549,19 @@ class LocalLedgerRepository(
         require(draft.type == "journal" && financialYear.matches(Regex("\\d{2}-\\d{2}"))) {
             "A manual journal requires a valid financial year"
         }
+        val dao = db.dao()
         val validated = LocalManualJournalPolicy.validate(
             draft.clientRef,
             draft.date,
             draft.narration,
             lines,
-            db.dao().localLedgerAccounts(draft.scope).map { it.accountCode }.toSet(),
+            dao.localLedgerAccounts(draft.scope).map { it.accountCode }.toSet(),
+            dao.companyParties(draft.scope).associate { it.id to it.partyType },
         )
-        val existing = db.dao().localLedgerVoucher(draft.scope, draft.clientRef)
+        val existing = dao.localLedgerVoucher(draft.scope, draft.clientRef)
         if (existing != null) {
-            val oldLines = db.dao().localLedgerLines(draft.scope, draft.clientRef).map {
-                LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise)
+            val oldLines = dao.localLedgerLines(draft.scope, draft.clientRef).map {
+                LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise, it.partyId)
             }
             val sameJournal = existing.type == "journal" &&
                 existing.narration == draft.narration && existing.date == draft.date &&
@@ -590,7 +592,7 @@ class LocalLedgerRepository(
         val existing = dao.localLedgerVoucher(draft.scope, draft.clientRef)
         if (existing != null) {
             val existingLines = dao.localLedgerLines(draft.scope, draft.clientRef).map {
-                LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise)
+                LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise, it.partyId)
             }
             val sameHeader = existing.type == draft.type &&
                 existing.reference == draft.reference &&
@@ -614,6 +616,7 @@ class LocalLedgerRepository(
                     accountCode = line.accountCode,
                     debitPaise = line.debitPaise,
                     creditPaise = line.creditPaise,
+                    partyId = line.partyId,
                 )
             },
         )

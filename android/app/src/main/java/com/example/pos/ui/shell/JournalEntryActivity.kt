@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
 import com.example.pos.R
+import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.PosDb
 import com.example.pos.ledger.LocalInvoiceNumberPolicy
@@ -26,6 +27,7 @@ import com.example.pos.sync.OfflineDeviceKeyStore
 import com.example.pos.ui.IndianNumberPolicy
 import com.example.pos.ui.ThemeManager
 import com.example.pos.ui.displayName
+import com.example.pos.ui.masterRecordName
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
@@ -41,13 +43,28 @@ import kotlinx.coroutines.withContext
 
 /** Dedicated full-screen journal voucher editor. */
 class JournalEntryActivity : AppCompatActivity() {
-    private data class Row(val side: Int, var accountCode: String, val card: MaterialCardView, val amount: TextInputEditText)
+    private data class Row(
+        val side: Int,
+        var accountCode: String,
+        val card: MaterialCardView,
+        val amount: TextInputEditText,
+        val partyButton: MaterialButton,
+        var partyId: Int? = null,
+    )
+
+    private data class InitialData(
+        val accounts: List<PosApi.JournalAccount>,
+        val parties: List<PosApi.Party>,
+        val partyListAvailable: Boolean,
+    )
 
     private lateinit var root: LinearLayout
     private lateinit var content: LinearLayout
     private val chart = mutableListOf<PosApi.JournalAccount>()
     private val postable = mutableListOf<PosApi.JournalAccount>()
     private val selectable = mutableListOf<PosApi.JournalAccount>()
+    private val parties = mutableListOf<PosApi.Party>()
+    private var partyListAvailable = false
     private val rows = mutableListOf<Row>()
     private var companyId: String? = null
     private var sessionId: String? = null
@@ -83,10 +100,35 @@ class JournalEntryActivity : AppCompatActivity() {
                 val dao = PosDb.get(applicationContext).dao()
                 val cached = dao.localLedgerAccounts(scope).map { PosApi.JournalAccount(it.accountCode, it.name, it.type) }
                 val fetched = if (PosApi.configured) PosApi.fetchJournalAccounts() else null
-                val loaded = fetched?.takeIf { it.isNotEmpty() } ?: cached
+                val loadedAccounts = fetched?.takeIf { it.isNotEmpty() } ?: cached
                 if (!fetched.isNullOrEmpty() && scope.isNotBlank()) {
                     dao.mergeLocalLedgerAccounts(scope, fetched.filterNot { it.isGroup }.map {
                         LocalLedgerAccountEntity(scope, it.code, it.name, it.type)
+                    })
+                }
+                val cachedPartyRows = dao.companyParties(scope)
+                val fetchedParties = if (PosApi.configured) PosApi.fetchParties() else null
+                val loadedParties = fetchedParties ?: cachedPartyRows.map { row ->
+                    PosApi.Party(row.id, row.code, row.name, row.partyType, row.gstin, row.phone, row.groupId,
+                        openingBalancePaise = row.openingBalancePaise, openingBalanceDir = row.openingBalanceDir,
+                        openingBalanceAsOn = row.openingBalanceAsOn)
+                }
+                if (fetchedParties != null && scope.isNotBlank()) {
+                    dao.upsertCompanyParties(fetchedParties.map { party ->
+                        CachedPartyEntity(
+                            scope = scope,
+                            id = party.id,
+                            code = party.code,
+                            name = party.name,
+                            partyType = party.partyType,
+                            gstin = party.gstin,
+                            phone = party.phone,
+                            groupId = party.groupId,
+                            lastTransactionDate = party.lastTransactionDate,
+                            openingBalancePaise = party.openingBalancePaise,
+                            openingBalanceDir = party.openingBalanceDir,
+                            openingBalanceAsOn = party.openingBalanceAsOn,
+                        )
                     })
                 }
                 if (scope.isNotBlank()) {
@@ -100,20 +142,27 @@ class JournalEntryActivity : AppCompatActivity() {
                         }
                     }
                 }
-                loaded
+                InitialData(
+                    accounts = loadedAccounts,
+                    parties = loadedParties,
+                    partyListAvailable = fetchedParties != null || cachedPartyRows.isNotEmpty(),
+                )
             }
             if (isFinishing || isDestroyed || !scopeIsCurrent()) return@launch
-            if (loaded.isEmpty()) {
+            if (loaded.accounts.isEmpty()) {
                 showFailure(getString(R.string.journal_entry_accounts_unavailable), retry = { recreate() })
                 return@launch
             }
             chart.clear()
-            chart += loaded
+            chart += loaded.accounts
             postable.clear()
-            postable += loaded.filterNot { it.isGroup }
+            postable += loaded.accounts.filterNot { it.isGroup }
             selectable.clear()
-            selectable += loaded
+            selectable += loaded.accounts
                 .sortedWith(compareBy<PosApi.JournalAccount> { it.parentCode != null }.thenBy { it.code })
+            parties.clear()
+            parties += loaded.parties
+            partyListAvailable = loaded.partyListAvailable
             if (postable.isEmpty()) {
                 showFailure(getString(R.string.journal_entry_accounts_unavailable), retry = { recreate() })
             } else renderEditor()
@@ -255,9 +304,14 @@ class JournalEntryActivity : AppCompatActivity() {
             setSingleLine(true)
             doAfterTextChanged { updateTotals() }
         }
+        val party = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+            visibility = View.GONE
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        }
         val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val row = Row(side, fallback.code, MaterialCardView(this), amount)
+        val row = Row(side, fallback.code, MaterialCardView(this), amount, party)
         body.addView(selected)
+        body.addView(party, pageParams(top = 4))
         body.addView(amountLayout(amount))
         row.card.apply {
             radius = dp(12).toFloat()
@@ -270,6 +324,8 @@ class JournalEntryActivity : AppCompatActivity() {
         }
         // Keep the picker on the card and bind after row state exists.
         selected.setOnClickListener { chooseLedger(row, selected) }
+        party.setOnClickListener { chooseParty(row) }
+        updatePartyButton(row)
         rows += row
         (if (side == 0) debitRows else creditRows)?.addView(row.card, pageParams(top = 4, bottom = 8))
     }
@@ -361,8 +417,11 @@ class JournalEntryActivity : AppCompatActivity() {
         addLedgerToGroup.setOnClickListener {
             currentGroupCode?.let { parent -> createChartAccount(parent) { created ->
                 row.accountCode = created.code
+                row.partyId = null
                 button?.text = getString(R.string.journal_entry_selected_ledger, accountLabel(created))
                 dialog.dismiss()
+                updatePartyButton(row)
+                if (LocalManualJournalPolicy.partyTypeForControlAccount(created.code) != null) chooseParty(row)
             } }
         }
         refreshMatches()
@@ -377,11 +436,54 @@ class JournalEntryActivity : AppCompatActivity() {
                 refreshMatches()
             } else {
                 row.accountCode = chosen.code
+                row.partyId = null
                 button?.text = getString(R.string.journal_entry_selected_ledger, accountLabel(chosen))
                 dialog.dismiss()
+                updatePartyButton(row)
+                if (LocalManualJournalPolicy.partyTypeForControlAccount(chosen.code) != null) chooseParty(row)
             }
         }
         dialog.show()
+    }
+
+    private fun updatePartyButton(row: Row) {
+        val requiredType = LocalManualJournalPolicy.partyTypeForControlAccount(row.accountCode)
+        if (requiredType == null) {
+            row.partyId = null
+            row.partyButton.visibility = View.GONE
+            return
+        }
+        row.partyButton.visibility = View.VISIBLE
+        val party = parties.firstOrNull { it.id == row.partyId && it.partyType == requiredType }
+        val label = getString(if (requiredType == "supplier") R.string.party_type_supplier else R.string.party_type_customer)
+        row.partyButton.text = party?.let { getString(R.string.journal_entry_selected_party, masterRecordName(it.name)) }
+            ?: getString(R.string.journal_entry_choose_party, label)
+    }
+
+    private fun chooseParty(row: Row) {
+        val requiredType = LocalManualJournalPolicy.partyTypeForControlAccount(row.accountCode) ?: return
+        val label = getString(if (requiredType == "supplier") R.string.party_type_supplier else R.string.party_type_customer)
+        val available = parties.filter { it.partyType == requiredType }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
+        if (available.isEmpty()) {
+            val message = if (partyListAvailable) {
+                getString(R.string.journal_entry_party_picker_empty, label.lowercase(java.util.Locale.ROOT))
+            } else getString(R.string.journal_entry_party_picker_unavailable)
+            MaterialAlertDialogBuilder(this)
+                .setTitle(getString(R.string.journal_entry_party_picker_title, label))
+                .setMessage(message)
+                .setPositiveButton(R.string.close, null)
+                .show()
+            return
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.journal_entry_party_picker_title, label))
+            .setItems(available.map { masterRecordName(it.name) }.toTypedArray()) { _, index ->
+                val chosen = available.getOrNull(index) ?: return@setItems
+                row.partyId = chosen.id
+                updatePartyButton(row)
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
     }
 
     private fun createChartAccount(parentCode: String?, onCreated: (PosApi.JournalAccount) -> Unit = {}) {
@@ -488,8 +590,8 @@ class JournalEntryActivity : AppCompatActivity() {
             val amount = runCatching {
                 BigDecimal(row.amount.text?.toString()?.trim().orEmpty()).movePointRight(2).setScale(0, RoundingMode.UNNECESSARY).longValueExact()
             }.getOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
-            if (row.side == 0) PosApi.JournalLineInput(row.accountCode, amount, 0L)
-            else PosApi.JournalLineInput(row.accountCode, 0L, amount)
+            if (row.side == 0) LocalJournalLine(row.accountCode, amount, 0L, row.partyId)
+            else LocalJournalLine(row.accountCode, 0L, amount, row.partyId)
         }
         val debit = runCatching { lines.fold(0L) { sum, line -> Math.addExact(sum, line.debitPaise) } }.getOrDefault(Long.MAX_VALUE)
         val credit = runCatching { lines.fold(0L) { sum, line -> Math.addExact(sum, line.creditPaise) } }.getOrDefault(Long.MIN_VALUE)
@@ -518,8 +620,9 @@ class JournalEntryActivity : AppCompatActivity() {
                     val clientRef = "journal-${java.util.UUID.randomUUID()}"
                     val validated = LocalManualJournalPolicy.validate(
                         clientRef, entryDate, narrationText,
-                        lines.map { LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise) },
+                        lines,
                         db.dao().localLedgerAccounts(scope).map { it.accountCode }.toSet(),
+                        db.dao().companyParties(scope).associate { it.id to it.partyType },
                     )
                     val settings = db.dao().localShopSnapshot(scope)?.settingsJson
                         ?: return@withContext "Company settings are not cached. Refresh the company and retry."

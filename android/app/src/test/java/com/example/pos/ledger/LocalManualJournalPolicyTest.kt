@@ -5,7 +5,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class LocalManualJournalPolicyTest {
-    private val availableAccounts = setOf("3000", "4000", "5200", "5400", "1000")
+    private val availableAccounts = setOf("3000", "4000", "5200", "5400", "1000", "1100", "2000")
     private val lines = listOf(
         LocalJournalLine("5200", 12_500L, 0L),
         LocalJournalLine("5400", 7_500L, 0L),
@@ -46,6 +46,35 @@ class LocalManualJournalPolicyTest {
                 "journal-both-sides", "2026-12-14", "Invalid line",
                 listOf(LocalJournalLine("5200", 100L, 100L), LocalJournalLine("3000", 0L, 0L)),
                 availableAccounts,
+            )
+        }
+    }
+
+    @Test
+    fun `manual debtor and creditor lines require a matching party`() {
+        val supplierLine = LocalJournalLine("2000", 0L, 20_000L, partyId = 7)
+        val validated = LocalManualJournalPolicy.validate(
+            "journal-supplier", "2026-12-14", "Supplier opening adjustment",
+            listOf(LocalJournalLine("3000", 20_000L, 0L), supplierLine),
+            availableAccounts,
+            partyTypes = mapOf(7 to "supplier"),
+        )
+        assertEquals(20_000L, validated.totalPaise)
+        assertEquals(7, validated.lines.last().partyId)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalManualJournalPolicy.validate(
+                "journal-missing-party", "2026-12-14", "Missing supplier",
+                listOf(LocalJournalLine("3000", 20_000L, 0L), LocalJournalLine("2000", 0L, 20_000L)),
+                availableAccounts,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LocalManualJournalPolicy.validate(
+                "journal-wrong-party", "2026-12-14", "Wrong party type",
+                listOf(LocalJournalLine("3000", 20_000L, 0L), LocalJournalLine("2000", 0L, 20_000L, partyId = 7)),
+                availableAccounts,
+                partyTypes = mapOf(7 to "customer"),
             )
         }
     }

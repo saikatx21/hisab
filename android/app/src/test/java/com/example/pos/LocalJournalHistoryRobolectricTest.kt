@@ -10,6 +10,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.example.pos.auth.SessionAuthPolicy
+import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.PosDb
 import com.example.pos.ledger.LocalJournalLine
@@ -42,6 +43,63 @@ class LocalJournalHistoryRobolectricTest {
                     set(PosApi, null)
                 }
             }
+        }
+    }
+
+    @Test
+    fun selectingSundryCreditorsOpensSupplierPickerAndKeepsSelectedPartyVisible() = runBlocking {
+        val app = RuntimeEnvironment.getApplication()
+        ensureWorkManager(app)
+        val scope = "journal-party-${UUID.randomUUID()}"
+        PosApi::class.java.getDeclaredMethod("setActiveSession", SessionAuthPolicy.Session::class.java)
+            .apply { isAccessible = true }
+            .invoke(
+                PosApi,
+                SessionAuthPolicy.Session("journal-party-token", 1, "journal-party", "admin", "Journal Party", companyId = scope),
+            )
+        val dao = PosDb.get(app).dao()
+        dao.insertLocalLedgerAccounts(
+            listOf(
+                LocalLedgerAccountEntity(scope, "1050", "Cash", "asset"),
+                LocalLedgerAccountEntity(scope, "2000", "Sundry Creditors", "liability"),
+                LocalLedgerAccountEntity(scope, "4000", "Sales", "income"),
+            ),
+        )
+        dao.upsertCompanyParties(
+            listOf(CachedPartyEntity(scope, 7, "SUP-007", "North Star Supplies", "supplier", null, null, null, null)),
+        )
+
+        val controller = Robolectric.buildActivity(JournalEntryActivity::class.java).setup()
+        try {
+            val editor = controller.get().window.decorView
+            var loaded = false
+            repeat(150) {
+                ShadowLooper.idleMainLooper()
+                if (findTextView(editor, "Add debit line") != null) loaded = true
+                if (!loaded) Thread.sleep(20)
+            }
+            check(loaded) { "Journal Activity did not load the cached supplier" }
+
+            val searchButton = requireNotNull(findTextView(editor, "Search ledger"))
+            searchButton.performClick()
+            val ledgerPicker = waitForDialogContaining("Search ledger")
+            val searchInput = requireNotNull(findView<EditText>(ledgerPicker.window?.decorView, EditText::class.java))
+            searchInput.setText("sundry creditors")
+            ShadowLooper.idleMainLooper()
+            val ledgerList = requireNotNull(findView<ListView>(ledgerPicker.window?.decorView, ListView::class.java))
+            check(ledgerList.adapter.count == 1) { "Sundry Creditors was not found by the journal ledger search" }
+            ledgerList.performItemClick(ledgerList.getChildAt(0), 0, ledgerList.adapter.getItemId(0))
+
+            val partyPicker = waitForDialogContaining("Select Supplier")
+            val supplierList = requireNotNull(findView<ListView>(partyPicker.window?.decorView, ListView::class.java))
+            check(supplierList.adapter.count == 1) { "Supplier party did not appear after selecting Sundry Creditors" }
+            check(supplierList.adapter.getItem(0).toString().contains("North Star Supplies"))
+            supplierList.performItemClick(supplierList.getChildAt(0), 0, supplierList.adapter.getItemId(0))
+            check(findTextView(editor, "Party · North Star Supplies") != null) {
+                "Selected supplier was not shown on the creditor journal line"
+            }
+        } finally {
+            controller.pause().stop().destroy()
         }
     }
 

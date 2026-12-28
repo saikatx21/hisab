@@ -319,6 +319,11 @@
     <string name="journal_entry_debit">Debit</string>
     <string name="journal_entry_credit">Credit</string>
     <string name="journal_entry_amount">Amount (₹)</string>
+    <string name="journal_entry_choose_party">Choose %1$s</string>
+    <string name="journal_entry_selected_party">Party · %1$s</string>
+    <string name="journal_entry_party_picker_title">Select %1$s</string>
+    <string name="journal_entry_party_picker_empty">No %1$s found. Add the party under More → Parties.</string>
+    <string name="journal_entry_party_picker_unavailable">The party list is unavailable. Refresh Parties while online, then retry.</string>
     <string name="journal_entry_accounts_unavailable">Journal accounts could not be loaded. Check the connection and try again.</string>
     <string name="journal_entry_balance_error">Check the date and ledger lines. Each line needs an amount and total debits must equal total credits.</string>
     <string name="journal_entry_narration_required">Enter a reason for this journal in the Narration field.</string>
