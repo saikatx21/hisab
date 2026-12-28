@@ -122,6 +122,12 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
                                 getString(if (account.active) R.string.bank_accounts_active else R.string.bank_accounts_inactive),
                                 onClick = { showTransactions(account) },
                             )
+                            if (BankAccountDisplayPolicy.canRecordAdjustment(account.active, PosApi.isAdmin)) {
+                                b.pageBody.addView(MaterialButton(requireContext()).apply {
+                                    setText(R.string.bank_accounts_adjust_balance)
+                                    setOnClickListener { showBankAdjustmentDialog(account) }
+                                }, buttonLayout())
+                            }
                         }
                     }
                     val linksRows = Sections.section(b.pageBody, getString(R.string.bank_accounts_payment_links_title))
@@ -301,13 +307,6 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         val companyId = PosApi.currentCompanyId
         val sessionId = PosApi.customerLookupSessionId
         var loading = false
-
-        if (account.active && PosApi.isAdmin) {
-            content.addView(MaterialButton(context).apply {
-                setText(R.string.bank_accounts_reconcile_adjustment)
-                setOnClickListener { showBankAdjustmentDialog(account) }
-            }, buttonLayout())
-        }
 
         fun loadTransactions() {
             if (loading) return

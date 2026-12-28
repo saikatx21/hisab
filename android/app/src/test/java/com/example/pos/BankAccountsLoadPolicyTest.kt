@@ -20,4 +20,11 @@ class BankAccountsLoadPolicyTest {
     fun accountSnapshotIsRejectedAfterLoginSwitch() {
         assertFalse(BankAccountDisplayPolicy.isCurrentScope("company-a", "session-a", "company-a", "session-b"))
     }
+
+    @Test
+    fun bankAdjustmentIsVisibleOnlyForActiveAccountsToAdmins() {
+        assertTrue(BankAccountDisplayPolicy.canRecordAdjustment(accountActive = true, isAdmin = true))
+        assertFalse(BankAccountDisplayPolicy.canRecordAdjustment(accountActive = false, isAdmin = true))
+        assertFalse(BankAccountDisplayPolicy.canRecordAdjustment(accountActive = true, isAdmin = false))
+    }
 }

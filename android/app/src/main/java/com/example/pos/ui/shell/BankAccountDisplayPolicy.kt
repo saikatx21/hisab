@@ -1,6 +1,8 @@
 package com.example.pos.ui.shell
 
 object BankAccountDisplayPolicy {
+    fun canRecordAdjustment(accountActive: Boolean, isAdmin: Boolean): Boolean = accountActive && isAdmin
+
     fun isCurrentScope(
         capturedCompanyId: String?,
         capturedSessionId: String?,

@@ -4895,9 +4895,13 @@ object PosApi {
         gstin: String = "",
         phone: String = "",
         email: String = "",
+        openingBalancePaise: Long = 0L,
+        openingBalanceAsOn: String? = null,
     ): WriteResult {
         if (sessionToken == null) return WriteResult.NotSignedIn
-        val body = com.example.pos.party.PartyPolicy.requestBody(code, name, type, gstin, phone, email)
+        val body = com.example.pos.party.PartyPolicy.requestBody(
+            code, name, type, gstin, phone, email, openingBalancePaise, openingBalanceAsOn,
+        )
         return sessionPost("/parties", body)
     }
 

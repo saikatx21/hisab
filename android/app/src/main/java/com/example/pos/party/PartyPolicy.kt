@@ -5,9 +5,8 @@ package com.example.pos.party
  *
  * Mirrors worker/src/parties.js validateParty for the fields this UI sets:
  *   code (required), name (required), party_type customer|supplier (required),
- *   optional gstin, phone, email. Opening balance is intentionally NOT set from
- *   this first form (it posts an immutable ledger voucher; adding it here is a
- *   later slice), so parties created here have opening_balance_dir 'none'.
+ *   optional gstin, phone, email, and a one-time opening balance posted by the
+ *   Worker as an immutable ledger voucher at party creation.
  */
 object PartyPolicy {
 
@@ -70,7 +69,17 @@ object PartyPolicy {
         gstin: String = "",
         phone: String = "",
         email: String = "",
+        openingBalancePaise: Long = 0L,
+        openingBalanceAsOn: String? = null,
     ): String {
+        val openingDirection = if (type == PartyType.SUPPLIER) "cr" else "dr"
+        val validOpeningBalance = PartyOpeningBalancePolicy.isValid(
+            openingBalancePaise,
+            if (openingBalancePaise == 0L) "none" else openingDirection,
+            openingBalanceAsOn,
+        ) && ((openingBalancePaise == 0L && openingBalanceAsOn == null) ||
+            (openingBalancePaise > 0L && !openingBalanceAsOn.isNullOrBlank()))
+        require(validOpeningBalance) { "party opening balance is invalid" }
         val sb = StringBuilder()
         sb.append('{')
         sb.append("\"code\":\"").append(esc(code.trim())).append("\",")
@@ -82,6 +91,11 @@ object PartyPolicy {
         if (p.isNotEmpty()) sb.append(",\"phone\":\"").append(esc(p)).append('"')
         val e = email.trim()
         if (e.isNotEmpty()) sb.append(",\"email\":\"").append(esc(e)).append('"')
+        if (openingBalancePaise > 0L) {
+            sb.append(",\"opening_balance_paise\":").append(openingBalancePaise)
+            sb.append(",\"opening_balance_dir\":\"").append(openingDirection).append('"')
+            sb.append(",\"opening_balance_as_on\":\"").append(esc(openingBalanceAsOn.orEmpty())).append('"')
+        }
         sb.append('}')
         return sb.toString()
     }

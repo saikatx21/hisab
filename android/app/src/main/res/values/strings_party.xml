@@ -89,6 +89,11 @@
     <string name="party_name_hint">Customer Or Supplier Name</string>
     <string name="party_gstin_hint">GSTIN (Optional)</string>
     <string name="party_phone_hint">Phone (Optional)</string>
+    <string name="party_opening_balance_amount">Opening Balance (Optional)</string>
+    <string name="party_opening_balance_date">Opening Balance Date (YYYY-MM-DD)</string>
+    <string name="party_opening_balance_customer_hint">Customer opening balance posts as debit to Sundry Debtors.</string>
+    <string name="party_opening_balance_supplier_hint">Supplier opening balance posts as credit to Sundry Creditors.</string>
+    <string name="party_opening_balance_invalid">Enter a positive opening balance and a valid YYYY-MM-DD date, or leave both blank.</string>
     <string name="party_type_customer">Customer</string>
     <string name="party_type_supplier">Supplier</string>
     <string name="parties_ledger_title">Party Ledger</string>

@@ -1487,6 +1487,7 @@
     <string name="bank_accounts_created">Bank Account Added</string>
     <string name="bank_accounts_cash_transfer">Cash ↔ Bank Transfer</string>
     <string name="bank_accounts_reconcile_adjustment">Record bank difference</string>
+    <string name="bank_accounts_adjust_balance">Adjust bank balance</string>
     <string name="bank_adjustment_type">Difference type</string>
     <string name="bank_adjustment_charge">Bank charge</string>
     <string name="bank_adjustment_interest">Interest received</string>

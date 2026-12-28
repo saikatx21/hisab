@@ -78,6 +78,42 @@
     </com.google.android.material.textfield.TextInputLayout>
 
     <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:hint="@string/party_opening_balance_amount">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/party_opening_balance"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="numberDecimal"
+            android:maxLines="1" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <com.google.android.material.textfield.TextInputLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:hint="@string/party_opening_balance_date">
+
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/party_opening_balance_date"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:inputType="date"
+            android:maxLines="1" />
+    </com.google.android.material.textfield.TextInputLayout>
+
+    <TextView
+        android:id="@+id/party_opening_balance_hint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:textAppearance="@style/TextAppearance.Hisab.Label"
+        android:text="@string/party_opening_balance_customer_hint" />
+
+    <com.google.android.material.textfield.TextInputLayout
         android:id="@+id/party_group_layout"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"

@@ -606,6 +606,10 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
             type = if (checkedId == R.id.party_supplier) PartyPolicy.PartyType.SUPPLIER
             else PartyPolicy.PartyType.CUSTOMER
             generatedCode = PartyPolicy.generateCode(type)
+            content.partyOpeningBalanceHint.setText(
+                if (type == PartyPolicy.PartyType.SUPPLIER) R.string.party_opening_balance_supplier_hint
+                else R.string.party_opening_balance_customer_hint,
+            )
         }
 
         val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -620,18 +624,37 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
                 val name = masterRecordName(content.partyName.text?.toString().orEmpty())
                 val gstin = content.partyGstin.text?.toString().orEmpty()
                 val phone = content.partyPhone.text?.toString().orEmpty()
+                val openingText = content.partyOpeningBalance.text?.toString()?.trim().orEmpty()
+                val openingAmount = if (openingText.isEmpty()) 0L
+                else com.example.pos.party.PartyTransactionPolicy.amountToPaise(openingText)
+                val openingAsOn = content.partyOpeningBalanceDate.text?.toString()?.trim().orEmpty()
 
                 val problem = PartyPolicy.validate(code, name, gstin)
-                if (problem != null) {
+                val openingDirection = if (type == PartyPolicy.PartyType.SUPPLIER) "cr" else "dr"
+                val openingDate = openingAsOn.takeIf { openingAmount != null && openingAmount > 0L }
+                val openingBalanceValid = when {
+                    openingAmount == null -> false
+                    openingAmount == 0L -> openingText.isEmpty() && openingAsOn.isEmpty()
+                    else -> com.example.pos.party.PartyOpeningBalancePolicy.isValid(
+                        openingAmount,
+                        openingDirection,
+                        openingDate,
+                    )
+                }
+                if (problem != null || !openingBalanceValid) {
                     content.partyStatus.visibility = View.VISIBLE
-                    content.partyStatus.text = problem
+                    content.partyStatus.text = problem ?: getString(R.string.party_opening_balance_invalid)
                     return@setOnClickListener
                 }
                 content.partyStatus.visibility = View.VISIBLE
                 content.partyStatus.setText(R.string.parties_creating)
                 viewLifecycleOwner.lifecycleScope.launch {
                     val result = withContext(Dispatchers.IO) {
-                        PosApi.createParty(code, name, type, gstin, phone)
+                        PosApi.createParty(
+                            code, name, type, gstin, phone,
+                            openingBalancePaise = openingAmount ?: 0L,
+                            openingBalanceAsOn = openingDate,
+                        )
                     }
                     when (result) {
                         is PosApi.WriteResult.Ok -> {

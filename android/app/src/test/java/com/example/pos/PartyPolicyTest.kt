@@ -64,6 +64,7 @@ class PartyPolicyTest {
         assertTrue(body.contains("\"name\":\"Acme Traders\""))
         assertTrue(body.contains("\"party_type\":\"customer\""))
         assertTrue(!body.contains("gstin"))
+        assertTrue(!body.contains("opening_balance_"))
     }
 
     @Test fun bodyIncludesOptionalsWhenPresentAndUppercasesGstin() {
@@ -75,6 +76,46 @@ class PartyPolicyTest {
         assertTrue(body.contains("\"gstin\":\"27AAPFU0939F1ZV\"")) // uppercased
         assertTrue(body.contains("\"phone\":\"9999999999\""))
         assertTrue(body.contains("\"email\":\"a@b.com\""))
+    }
+
+    @Test fun openingBalanceIsSentOnceWithThePartyNaturalDirection() {
+        val customerBody = PartyPolicy.requestBody(
+            "C1", "Customer", PartyType.CUSTOMER,
+            openingBalancePaise = 12_345L,
+            openingBalanceAsOn = "2026-04-01",
+        )
+        val supplierBody = PartyPolicy.requestBody(
+            "S1", "Supplier", PartyType.SUPPLIER,
+            openingBalancePaise = 6_789L,
+            openingBalanceAsOn = "2026-04-01",
+        )
+        assertTrue(customerBody.contains("\"opening_balance_paise\":12345"))
+        assertTrue(customerBody.contains("\"opening_balance_dir\":\"dr\""))
+        assertTrue(supplierBody.contains("\"opening_balance_paise\":6789"))
+        assertTrue(supplierBody.contains("\"opening_balance_dir\":\"cr\""))
+        assertTrue(supplierBody.contains("\"opening_balance_as_on\":\"2026-04-01\""))
+    }
+
+    @Test fun openingBalanceRequiresPositiveAmountAndValidDate() {
+        val withoutDate = runCatching {
+            PartyPolicy.requestBody("C1", "Customer", PartyType.CUSTOMER, openingBalancePaise = 100L)
+        }
+        val zero = runCatching {
+            PartyPolicy.requestBody(
+                "C1", "Customer", PartyType.CUSTOMER,
+                openingBalanceAsOn = "2026-04-01",
+            )
+        }
+        val invalidDate = runCatching {
+            PartyPolicy.requestBody(
+                "C1", "Customer", PartyType.CUSTOMER,
+                openingBalancePaise = 100L,
+                openingBalanceAsOn = "2026-02-30",
+            )
+        }
+        assertTrue(withoutDate.isFailure)
+        assertTrue(zero.isFailure)
+        assertTrue(invalidDate.isFailure)
     }
 
     @Test fun patchBodyIncludesEmptyOptionalFieldsSoTheServerCanClearThem() {

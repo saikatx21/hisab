@@ -1,3 +1,9 @@
+## Opening balance and cash/bank adjustment follow-up (2026-12-28)
+
+- Party opening balances stay create-only by user's choice. The Android Add Party form now accepts an optional amount and as-on date; the Worker derives customer debit / supplier credit and posts the existing balanced opening voucher. Later changes remain journal corrections.
+- Found why Adjust Bank was invisible: `showTransactions` added the button before `loadTransactions`, which immediately cleared that dialog content. Active bank accounts now expose an explicit “Adjust bank balance” action on the account list, through the existing ledger-backed, idempotent Worker flow. Cash count adjustment remains on the same screen.
+- Opening cash and bank balances have not been added yet. They need atomic company-scoped source records and balanced posting paths, not a direct balance edit. Android hosted verification is pending.
+
 ## Sundry creditor journal party selection (2026-12-28)
 
 - Manual journal lines now show a supplier selector when Sundry Creditors is chosen and a customer selector for Sundry Debtors. Posting validates party type and persists the party ID on the immutable Room ledger line; migration 38→39 adds nullable attribution for existing journal history.
