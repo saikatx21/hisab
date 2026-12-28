@@ -296,6 +296,7 @@ class JournalEntryActivity : AppCompatActivity() {
             setPadding(dp(2), dp(8), dp(2), dp(4))
         })
         var currentGroupCode: String? = null
+        lateinit var refreshMatches: () -> Unit
         val groupNavigation = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -337,7 +338,7 @@ class JournalEntryActivity : AppCompatActivity() {
         fun groupLabel(code: String?): String = code?.let { selectedCode ->
             chart.firstOrNull { it.code == selectedCode }?.let(::accountLabel).orEmpty()
         }.orEmpty()
-        fun refreshMatches() {
+        refreshMatches = {
             val query = search.text?.toString()?.trim().orEmpty()
             val candidates = currentGroupCode?.let { parent ->
                 selectable.filter { it.parentCode == parent }
