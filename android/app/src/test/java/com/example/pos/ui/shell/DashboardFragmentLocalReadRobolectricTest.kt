@@ -5,6 +5,8 @@ import android.view.ViewGroup
 import android.widget.TextView
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.data.ProductEntity
 import com.example.pos.data.PosDb
 import com.example.pos.ledger.LocalJournalLine
 import com.example.pos.ledger.LocalJournalVoucherDraft
@@ -56,6 +58,10 @@ class DashboardFragmentLocalReadRobolectricTest {
         runBlocking { PosDb.switchCatalogScope(app, scope) }
         val dao = PosDb.get(app).dao()
         runBlocking {
+            dao.upsertProducts(listOf(ProductEntity("dashboard-stock-test", "Stock", 0, 1_000L)))
+            dao.upsertLocalFifoLots(
+                listOf(LocalFifoLotEntity(scope, 1L, "dashboard-stock-test", null, 1_000L, 300_000L, "2026-12-01")),
+            )
             dao.insertLocalLedgerAccounts(listOf(
                 LocalLedgerAccountEntity(scope, "1100", "Sundry Debtors", "asset"),
                 LocalLedgerAccountEntity(scope, "1200", "Stock in Hand", "asset"),

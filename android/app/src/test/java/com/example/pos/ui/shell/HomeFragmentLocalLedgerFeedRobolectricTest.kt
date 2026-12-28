@@ -149,22 +149,6 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             dao.upsertCompanyParties(
                 listOf(CachedPartyEntity(scope, 7, "C-7", "Asha Traders", "customer", null, null, null, date)),
             )
-            dao.upsertReportSnapshot(
-                ReportSnapshotEntity(
-                    scope,
-                    "/reports/party-balances?party_type=customer",
-                    "{\"parties\":[{\"id\":7,\"outstanding_paise\":150000}]}",
-                    3,
-                ),
-            )
-            dao.upsertReportSnapshot(
-                ReportSnapshotEntity(
-                    scope,
-                    "/reports/party-balances?party_type=supplier",
-                    "{\"parties\":[]}",
-                    3,
-                ),
-            )
             val receiptRef = "RCP-${UUID.randomUUID()}"
             ledger.post(
                 LocalJournalVoucherDraft(scope, receiptRef, "party_receipt", "PIN-1", "Asha receipt", date, 2, 1),
@@ -181,6 +165,22 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                 listOf(
                     LocalCustomerReceiptSettlementEntity(scope, receiptRef, "cash", 500),
                     LocalCustomerReceiptSettlementEntity(scope, receiptRef, "bank", 1_000),
+                ),
+            )
+            dao.upsertReportSnapshot(
+                ReportSnapshotEntity(
+                    scope,
+                    "/reports/party-balances?party_type=customer",
+                    "{\"parties\":[{\"id\":7,\"outstanding_paise\":150000}]}",
+                    3,
+                ),
+            )
+            dao.upsertReportSnapshot(
+                ReportSnapshotEntity(
+                    scope,
+                    "/reports/party-balances?party_type=supplier",
+                    "{\"parties\":[]}",
+                    3,
                 ),
             )
         }

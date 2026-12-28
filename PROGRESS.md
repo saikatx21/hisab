@@ -1,3 +1,9 @@
+## Android release fixture corrections (2026-12-28)
+
+- CI v1.1.88 report artifacts identified two failing Robolectric fixtures. The Dashboard fixture posted a 300,000-paise inventory balance without its matching company stock item/FIFO lot, so the local stock integrity check rejected the entire local Dashboard render. Added a matching scoped item and FIFO lot; product code and ledger calculations are unchanged.
+- The Home fixture wrote party-balance snapshots before posting a local receipt; the ledger transaction correctly invalidated stale report snapshots. The fixture now writes its simulated fresh server snapshots after posting, matching the case the regression covers.
+- CI v1.1.88 compiled successfully; its only test failures were those two fixture assertions. Follow-up stable release v1.1.89 is queued for hosted verification. No replacement APK is available until tests, signing, and package validation pass.
+
 ## Party balance snapshot regression (2026-12-28)
 
 - Home’s local-voucher overlay incorrectly cleared a valid cached server party-balance snapshot and marked every party balance unavailable. It now keeps the cached snapshot while merging locally posted activity into the transaction feed. Added Robolectric coverage for cached balances coexisting with local party vouchers.
