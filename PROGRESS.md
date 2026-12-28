@@ -1,3 +1,9 @@
+## Android responsiveness checkpoint (2026-12-28)
+
+- Home was rebuilding its four quick-link cards during every content render, including each search keystroke and each cached/fresh data update. It now rebuilds them only on initial display and Home tab changes.
+- Home report validation, transaction JSON parsing, invoice-balance parsing, and cached party-balance parsing now run on `Dispatchers.Default`, keeping that work off the UI thread. No ledger, tax, rounding, encryption, or posting behavior changed.
+- Static review found sale tax calculations use integer paise and posting runs on `Dispatchers.IO`; item image decode/compression also runs on `Dispatchers.IO`. Encryption is limited to credential restore or transaction posting. No Android device or local Gradle executable is available here, so runtime frame timing and local Android tests remain unavailable; the tagged hosted Android workflow is the verification gate.
+
 ## Release checkpoint — chart accounts, party codes, geofencing (2026-12-28)
 
 - Reviewed and applied pending remote D1 migrations 0080–0110 to `pos`; Wrangler reported no pending migrations afterward. The deployed Worker `pos-api` is version `99238b50-0c6b-4dd6-96f3-89af1d3c8ff0`.

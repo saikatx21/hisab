@@ -130,6 +130,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             b.homeSearch.setText("")
             resettingSearchForTabChange = false
             updateSectionControls()
+            renderQuickLinks()
             renderContent(animateTabTransition = true)
         }
         b.homeActivity.removeAllViews()
@@ -223,8 +224,11 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedPurchasesJson = cached?.purchases
                     cachedExpenseTransactionsJson = cached?.expenses
                     cachedOtherIncomeTransactionsJson = cached?.otherIncome
-                    cachedCustomerBalances = parsePartyBalances(cached?.customers)
-                    cachedSupplierBalances = parsePartyBalances(cached?.suppliers)
+                    val cachedBalances = withContext(Dispatchers.Default) {
+                        parsePartyBalances(cached?.customers) to parsePartyBalances(cached?.suppliers)
+                    }
+                    cachedCustomerBalances = cachedBalances.first
+                    cachedSupplierBalances = cachedBalances.second
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
                         if (cached.parties.isNotEmpty()) parties = cached.parties
                         val cachedSources = listOf(
@@ -236,19 +240,20 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             cachedExpenseTransactionsJson,
                             cachedOtherIncomeTransactionsJson,
                         )
-                        val cachedOrigins = HomeTransactionSourcePolicy.resolve(
-                            cachedSources.mapIndexed { index, raw ->
-                                HomeTransactionSourcePolicy.Availability(
-                                    freshValid = false,
-                                    cachedValid = hasReportArrays(raw, transactionSourceArrays[index]),
-                                )
-                            },
-                        ).origins
-                        val usableCachedSources = cachedSources.mapIndexed { index, raw ->
-                            raw.takeIf { cachedOrigins[index] == HomeTransactionSourcePolicy.Origin.CACHE }
-                        }
-                        if (usableCachedSources[0] != null || usableCachedSources[1] != null) {
-                            val cachedTransactionState = HomeTransactionLoadPolicy.resolve(
+                        val cachedTransactionState = withContext(Dispatchers.Default) {
+                            val cachedOrigins = HomeTransactionSourcePolicy.resolve(
+                                cachedSources.mapIndexed { index, raw ->
+                                    HomeTransactionSourcePolicy.Availability(
+                                        freshValid = false,
+                                        cachedValid = hasReportArrays(raw, transactionSourceArrays[index]),
+                                    )
+                                },
+                            ).origins
+                            val usableCachedSources = cachedSources.mapIndexed { index, raw ->
+                                raw.takeIf { cachedOrigins[index] == HomeTransactionSourcePolicy.Origin.CACHE }
+                            }
+                            if (usableCachedSources[0] == null && usableCachedSources[1] == null) null
+                            else HomeTransactionLoadPolicy.resolve(
                                 parsedTransactions = parseTransactions(
                                     usableCachedSources[0],
                                     parseInvoiceBalances(usableCachedSources[2]),
@@ -262,6 +267,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 previousTransactions = transactions,
                                 showFailureOnInvalidPayload = PosApi.signedIn && PosApi.isAdmin && cachedSalesJson != null,
                             )
+                        }
+                        if (cachedTransactionState != null) {
                             transactions = cachedTransactionState.transactions
                             transactionLoadFailed = cachedTransactionState.failed
                         }
@@ -504,40 +511,42 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedExpenseTransactionsJson,
                     cachedOtherIncomeTransactionsJson,
                 )
-                val sourceState = HomeTransactionSourcePolicy.resolve(
-                    freshTransactionSources.indices.map { index ->
-                        HomeTransactionSourcePolicy.Availability(
-                            freshValid = hasReportArrays(freshTransactionSources[index], transactionSourceArrays[index]),
-                            cachedValid = hasReportArrays(cachedTransactionSources[index], transactionSourceArrays[index]),
-                        )
-                    },
-                )
-                val currentTransactionSources = freshTransactionSources.indices.map { index ->
-                    when (sourceState.origins[index]) {
-                        HomeTransactionSourcePolicy.Origin.FRESH -> freshTransactionSources[index]
-                        HomeTransactionSourcePolicy.Origin.CACHE -> cachedTransactionSources[index]
-                        HomeTransactionSourcePolicy.Origin.UNAVAILABLE -> null
+                val (transactionState, reportRefreshFailed) = withContext(Dispatchers.Default) {
+                    val sourceState = HomeTransactionSourcePolicy.resolve(
+                        freshTransactionSources.indices.map { index ->
+                            HomeTransactionSourcePolicy.Availability(
+                                freshValid = hasReportArrays(freshTransactionSources[index], transactionSourceArrays[index]),
+                                cachedValid = hasReportArrays(cachedTransactionSources[index], transactionSourceArrays[index]),
+                            )
+                        },
+                    )
+                    val currentTransactionSources = freshTransactionSources.indices.map { index ->
+                        when (sourceState.origins[index]) {
+                            HomeTransactionSourcePolicy.Origin.FRESH -> freshTransactionSources[index]
+                            HomeTransactionSourcePolicy.Origin.CACHE -> cachedTransactionSources[index]
+                            HomeTransactionSourcePolicy.Origin.UNAVAILABLE -> null
+                        }
                     }
+                    val parsedTransactions = parseTransactions(
+                        currentTransactionSources[0],
+                        parseInvoiceBalances(currentTransactionSources[2]),
+                        currentTransactionSources[3],
+                        currentTransactionSources[2],
+                        currentTransactionSources[4],
+                        currentTransactionSources[5],
+                        currentTransactionSources[6],
+                        currentTransactionSources[1],
+                    )
+                    HomeTransactionLoadPolicy.resolve(
+                        parsedTransactions = parsedTransactions,
+                        previousTransactions = transactions,
+                        showFailureOnInvalidPayload = PosApi.signedIn && PosApi.isAdmin &&
+                            (result.salesJson != null || cachedSalesJson != null),
+                    ) to sourceState.refreshFailed
                 }
-                val parsedTransactions = parseTransactions(
-                    currentTransactionSources[0],
-                    parseInvoiceBalances(currentTransactionSources[2]),
-                    currentTransactionSources[3],
-                    currentTransactionSources[2],
-                    currentTransactionSources[4],
-                    currentTransactionSources[5],
-                    currentTransactionSources[6],
-                    currentTransactionSources[1],
-                )
-                val transactionState = HomeTransactionLoadPolicy.resolve(
-                    parsedTransactions = parsedTransactions,
-                    previousTransactions = transactions,
-                    showFailureOnInvalidPayload = PosApi.signedIn && PosApi.isAdmin &&
-                        (result.salesJson != null || cachedSalesJson != null),
-                )
                 transactions = transactionState.transactions
                 transactionLoadFailed = transactionState.failed ||
-                    (PosApi.signedIn && PosApi.isAdmin && sourceState.refreshFailed)
+                    (PosApi.signedIn && PosApi.isAdmin && reportRefreshFailed)
                 val partyState = HomePartyLoadPolicy.resolve(result.parties, parties)
                 parties = partyState.parties
                 partyLoadFailed = PosApi.signedIn && PosApi.isAdmin && (
@@ -1528,7 +1537,6 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
     private fun renderContent(animateTabTransition: Boolean = false) {
         if (!isAdded) return
-        renderQuickLinks()
         val term = b.homeSearch.text?.toString().orEmpty().trim()
         b.homeActivity.removeAllViews()
         b.homeSecondaryLinks.removeAllViews()
