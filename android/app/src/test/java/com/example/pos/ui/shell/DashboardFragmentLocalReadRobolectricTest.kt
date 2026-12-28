@@ -55,14 +55,14 @@ class DashboardFragmentLocalReadRobolectricTest {
         assertFalse(PosApi.configured)
         runBlocking { PosDb.switchCatalogScope(app, scope) }
         val dao = PosDb.get(app).dao()
-        dao.insertLocalLedgerAccounts(listOf(
-            LocalLedgerAccountEntity(scope, "1100", "Sundry Debtors", "asset"),
-            LocalLedgerAccountEntity(scope, "1200", "Stock in Hand", "asset"),
-            LocalLedgerAccountEntity(scope, "2000", "Sundry Creditors", "liability"),
-            LocalLedgerAccountEntity(scope, "3000", "Capital", "equity"),
-        ))
-        dao.refreshLocalVoucherCounter(scope, "26-27", "JV", 1L, postedType = "journal")
         runBlocking {
+            dao.insertLocalLedgerAccounts(listOf(
+                LocalLedgerAccountEntity(scope, "1100", "Sundry Debtors", "asset"),
+                LocalLedgerAccountEntity(scope, "1200", "Stock in Hand", "asset"),
+                LocalLedgerAccountEntity(scope, "2000", "Sundry Creditors", "liability"),
+                LocalLedgerAccountEntity(scope, "3000", "Capital", "equity"),
+            ))
+            dao.refreshLocalVoucherCounter(scope, "26-27", "JV", 1L, postedType = "journal")
             LocalLedgerRepository(PosDb.get(app)).post(
                 LocalJournalVoucherDraft(scope, "dashboard-capital-test", "journal", null, "Capital breakdown test", "2026-12-20", 1_500L, 1),
                 listOf(

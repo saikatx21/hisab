@@ -186,6 +186,14 @@ class LocalJournalHistoryRobolectricTest {
         return null
     }
 
+    private fun allText(view: View): String = buildString {
+        fun collect(node: View) {
+            if (node is TextView) append(node.text?.toString().orEmpty()).append('\n')
+            if (node is ViewGroup) repeat(node.childCount) { collect(node.getChildAt(it)) }
+        }
+        collect(view)
+    }
+
     private fun <T : View> findView(view: View?, type: Class<T>): T? {
         if (view == null) return null
         if (type.isInstance(view)) return type.cast(view)
