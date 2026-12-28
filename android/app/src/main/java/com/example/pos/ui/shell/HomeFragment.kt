@@ -275,6 +275,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             freshSuppliers = null,
                             cachedCustomers = cachedCustomerBalances,
                             cachedSuppliers = cachedSupplierBalances,
+                            knownPartyIds = cached?.parties.orEmpty().mapTo(mutableSetOf()) { it.id },
                         )
                         balances = HomePartyBalanceCachePolicy.overlayRecentlyViewed(
                             cacheScope,
@@ -554,6 +555,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     freshSuppliers = result.supplierBalances,
                     cachedCustomers = cachedCustomerBalances,
                     cachedSuppliers = cachedSupplierBalances,
+                    knownPartyIds = parties.mapTo(mutableSetOf()) { it.id },
                 )
                 val hasFreshBalances = result.customerBalances != null && result.supplierBalances != null
                 balances = if (hasFreshBalances) balanceSnapshot?.byPartyId.orEmpty() else {
@@ -597,6 +599,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     freshSuppliers = null,
                     cachedCustomers = cachedCustomerBalances,
                     cachedSuppliers = cachedSupplierBalances,
+                    knownPartyIds = parties.mapTo(mutableSetOf()) { it.id },
                 )
                 balances = HomePartyBalanceCachePolicy.overlayRecentlyViewed(
                     cacheScope,

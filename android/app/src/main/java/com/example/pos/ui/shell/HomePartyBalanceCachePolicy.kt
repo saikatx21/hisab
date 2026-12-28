@@ -17,6 +17,7 @@ object HomePartyBalanceCachePolicy {
         freshSuppliers: Map<Int, Long>?,
         cachedCustomers: Map<Int, Long>?,
         cachedSuppliers: Map<Int, Long>?,
+        knownPartyIds: Set<Int> = emptySet(),
     ): HomePartyBalances? {
         val (selectedCustomers, selectedSuppliers) = if (freshCustomers != null && freshSuppliers != null) {
             freshCustomers to freshSuppliers
@@ -24,7 +25,14 @@ object HomePartyBalanceCachePolicy {
             cachedCustomers to cachedSuppliers
         }
         if (selectedCustomers == null || selectedSuppliers == null) return null
-        return HomePartyBalances(selectedCustomers + selectedSuppliers)
+        val reported = selectedCustomers + selectedSuppliers
+        // The Worker balance reports intentionally omit parties with a zero
+        // balance. Once both report snapshots are valid, an omitted known party
+        // is settled; a missing or malformed report still remains unavailable.
+        val complete = reported + knownPartyIds.asSequence()
+            .filter { it > 0 && it !in reported }
+            .associateWith { 0L }
+        return HomePartyBalances(complete)
     }
 
     @Synchronized

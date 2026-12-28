@@ -1,3 +1,9 @@
+## Home party balances and journal bootstrap gate (2026-12-28)
+
+- Home balance reports intentionally omit parties with zero outstanding. When both customer and supplier reports are valid, the app now treats omitted known parties as settled; missing or malformed reports still show unavailable. Added policy coverage for zero, non-zero, and unavailable results.
+- Manual journals no longer depend on the unrelated full offline bootstrap. The existing approved-primary-writer, local chart, company settings, and FY journal-counter checks remain. Added a Robolectric assertion for this gate.
+- Local Android verification is unavailable in this checkout because Java and the Gradle wrapper are missing. Hosted Android verification is pending.
+
 ## Party balances, ledger labels, dark reports and journal controls (2026-12-28)
 
 - Returning from Party Details now reuses that party's server-computed ledger balance in the company/session-scoped Home list when a complete balance report is unavailable. Complete fresh balance reports still take precedence. Added policy and Home Robolectric coverage.

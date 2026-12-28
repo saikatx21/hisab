@@ -155,6 +155,9 @@ class LocalJournalHistoryRobolectricTest {
             val rendered = allText(editor)
             check(!rendered.contains("Enter a reason for this journal")) { "Entered narration was not read by save: $rendered" }
             check(!rendered.contains("Check the date and ledger lines")) { "Form rejected the valid journal lines: $rendered" }
+            check(!rendered.contains("Complete company setup before posting.")) {
+                "Manual journal was blocked by unrelated company bootstrap state: $rendered"
+            }
             check(
                 rendered.contains("primary writer") || rendered.contains("company setup") ||
                     rendered.contains("numbering") || rendered.contains("settings") || rendered.contains("Journal entry saved"),

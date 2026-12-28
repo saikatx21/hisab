@@ -514,7 +514,6 @@ class JournalEntryActivity : AppCompatActivity() {
                 if (!PosApi.isAdmin || !OfflineDeviceKeyStore(applicationContext).isApprovedPrimaryWriter(scope, userId)) {
                     return@withContext "This device is not the approved primary writer."
                 }
-                if (db.dao().localBootstrapState(scope)?.ready != true) return@withContext "Complete company setup before posting."
                 try {
                     val clientRef = "journal-${java.util.UUID.randomUUID()}"
                     val validated = LocalManualJournalPolicy.validate(

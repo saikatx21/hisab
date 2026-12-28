@@ -35,14 +35,27 @@ class HomePartyBalanceCachePolicyTest {
             freshSuppliers = emptyMap(),
             cachedCustomers = mapOf(1 to 100L),
             cachedSuppliers = mapOf(2 to 200L),
+            knownPartyIds = setOf(1, 2, 3),
         )
 
         assertNotNull(selected)
-        assertEquals(emptyMap<Int, Long>(), selected?.byPartyId)
+        assertEquals(mapOf(1 to 0L, 2 to 0L, 3 to 0L), selected?.byPartyId)
     }
 
     @Test fun `no server or cached result stays unavailable`() {
-        assertNull(HomePartyBalanceCachePolicy.select(null, null, null, null))
+        assertNull(HomePartyBalanceCachePolicy.select(null, null, null, null, knownPartyIds = setOf(7)))
+    }
+
+    @Test fun `reported balances are kept and unlisted known parties are settled`() {
+        val selected = HomePartyBalanceCachePolicy.select(
+            freshCustomers = mapOf(1 to 250L),
+            freshSuppliers = mapOf(2 to -400L),
+            cachedCustomers = null,
+            cachedSuppliers = null,
+            knownPartyIds = setOf(1, 2, 3),
+        )
+
+        assertEquals(mapOf(1 to 250L, 2 to -400L, 3 to 0L), selected?.byPartyId)
     }
 
     @Test fun `recently viewed party balance is scoped to the signed in company and session`() {
