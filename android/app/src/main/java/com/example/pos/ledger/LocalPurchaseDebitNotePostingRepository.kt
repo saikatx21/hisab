@@ -298,7 +298,7 @@ class LocalPurchaseDebitNotePostingRepository(private val db: PosDb) {
                 remotePurchaseLineId = line.remotePurchaseLineId,
                 grnClientRef = match.grnClientRef,
                 grnLineNumber = match.grnLineNumber,
-                productId = line.productId,
+                productId = line.purchaseMatch.productId,
                 quantityMilli = line.quantityMilli,
                 taxablePaise = line.taxablePaise,
                 cgstPaise = line.cgstPaise,
@@ -344,7 +344,7 @@ class LocalPurchaseDebitNotePostingRepository(private val db: PosDb) {
         val saved = db.dao().localPurchaseDebitNoteLines(draft.scope, draft.clientRef)
         require(saved.size == receipt.lines.size && saved.zip(receipt.lines).all { (stored, line) ->
             stored.remoteDebitNoteLineId == line.remoteLineId && stored.remotePurchaseLineId == line.remotePurchaseLineId &&
-                stored.productId == line.productId && stored.quantityMilli == line.quantityMilli &&
+                stored.productId == line.purchaseMatch.productId && stored.quantityMilli == line.quantityMilli &&
                 stored.taxablePaise == line.taxablePaise && stored.cgstPaise == line.cgstPaise &&
                 stored.sgstPaise == line.sgstPaise && stored.igstPaise == line.igstPaise &&
                 stored.stockCostPaise == line.stockCostPaise && stored.allocationJson == allocationJson(line.allocations)

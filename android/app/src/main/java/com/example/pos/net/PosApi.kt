@@ -1846,6 +1846,7 @@ object PosApi {
         val availableQuantityMilli: Long,
         val businessDate: String,
         val grnClientRef: String,
+        val grnLineNumber: Int,
         val provisionalUnitCostPaise: Long,
         val grnReceiverUserId: Int?,
     )
@@ -3533,7 +3534,7 @@ object PosApi {
                 line.costPending != (line.costSource == "cost_pending") ||
                 (line.purchaseOrderId == null) != (line.purchaseOrderLineNumber == null) ||
                 (line.costSource == "approved_po" && line.purchaseOrderId.isNullOrBlank()) ||
-                (line.costSource == "delivery_document" && (line.deliveryUnitCostPaise == null || line.sourceDocumentRef.isNullOrBlank())) ||
+                (line.costSource == "delivery_document" && (line.unitCostPaise < 0L || line.sourceDocumentRef.isNullOrBlank())) ||
                 (line.costSource == "last_approved_invoice" && (!line.ownerApproved || line.sourceDocumentRef.isNullOrBlank())) ||
                 (line.costSource == "cost_pending" && line.ownerApproved.not())
             ) throw PermanentRejection(400, "Saved GRN has an unsupported cost source")

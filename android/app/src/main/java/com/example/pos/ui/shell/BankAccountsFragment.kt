@@ -779,7 +779,8 @@ class BankAccountsFragment : BindingFragment<com.example.pos.databinding.Fragmen
             if (saved.state == "synced") return@withContext PosApi.WriteResult.Ok
             if (saved.state == "rejected") return@withContext PosApi.WriteResult.Rejected(409, saved.lastError ?: "This operation was rejected")
             dao.startLocalCashBankOperationAttempt(operation.scope, operation.clientRef)
-            when (val result = post()) {
+            val result = post()
+            when (result) {
                 PosApi.WriteResult.Ok -> dao.markLocalCashBankOperationSynced(
                     operation.scope, operation.clientRef, System.currentTimeMillis(),
                 )

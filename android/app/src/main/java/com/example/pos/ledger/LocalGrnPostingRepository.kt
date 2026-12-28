@@ -431,7 +431,7 @@ class LocalGrnPostingRepository(private val db: PosDb) {
         val purchaseOrderUnitCostPaise: Long?,
     )
 
-    private companion object {
+    companion object {
         const val GRN_SERIES = "GRN"
         const val INVENTORY_ACCOUNT = "1200"
         const val CREDITORS_ACCOUNT = "2000"
