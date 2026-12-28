@@ -169,7 +169,7 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
         dao.upsertLocalBootstrapState(LocalBootstrapStateEntity(scope, true, 1_000L))
         dao.upsertLocalShopSnapshot(LocalShopSnapshotEntity(scope, scope, "{}", 1_000L))
         dao.upsertCompanyParties(listOf(CachedPartyEntity(scope, 4, "SUP-4", "Supplier", "supplier", null, null, null, null)))
-        dao.replaceCatalogWhenLocalSalesAreClear(scope, listOf(ProductEntity("tea", "Tea", 1_000L, 2_000L, "good")))
+        dao.replaceCatalogWhenLocalSalesAreClear(scope, listOf(ProductEntity("tea", "Tea", 1_000, 2_000L, "good")))
         dao.insertLocalLedgerAccounts(
             listOf("2000", "1200", "1300", "1310", "1320").map { code ->
                 LocalLedgerAccountEntity(scope, code, "Account $code", if (code == "2000") "liability" else "asset")
