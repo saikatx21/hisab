@@ -391,7 +391,6 @@ class LocalGrnPostingRepository(private val db: PosDb) {
         require(draft.lines.filter { it.purchaseOrderId == null }.map { it.productId }.distinct().size ==
             draft.lines.count { it.purchaseOrderId == null }
         ) { "A non-PO product may appear only once in a GRN" }
-        }
     }
 
     private suspend fun lastApprovedInvoiceCost(
@@ -431,7 +430,7 @@ class LocalGrnPostingRepository(private val db: PosDb) {
         val purchaseOrderUnitCostPaise: Long?,
     )
 
-    companion object {
+    private companion object {
         const val GRN_SERIES = "GRN"
         const val INVENTORY_ACCOUNT = "1200"
         const val CREDITORS_ACCOUNT = "2000"
