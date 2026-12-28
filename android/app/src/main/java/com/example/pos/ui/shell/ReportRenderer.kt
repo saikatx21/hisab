@@ -76,7 +76,9 @@ object ReportRenderer {
             report.validationIssues.forEach { issue ->
                 val text = if (issue.references.isEmpty()) issue.message
                 else issue.message + "  (" + issue.references.joinToString(", ") + ")"
-                body.addView(label(context, text, 13f, MaterialColors.getColor(context, com.google.android.material.R.attr.colorError)))
+                body.addView(label(context, text, 13f, MaterialColors.getColor(
+                    context, com.google.android.material.R.attr.colorError, Color.RED,
+                )))
             }
         }
         return body
@@ -198,10 +200,10 @@ object ReportRenderer {
         (value * context.resources.displayMetrics.density).toInt()
 
     private fun primaryTextColor(context: Context): Int =
-        MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface)
+        MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, Color.BLACK)
 
     private fun secondaryTextColor(context: Context): Int =
-        MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant)
+        MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurfaceVariant, Color.GRAY)
 
     // ------------------------------------------------------------------
     // Export

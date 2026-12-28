@@ -49,7 +49,7 @@ class ReportRendererThemeRobolectricTest {
         collect(ReportRenderer.buildView(context, report))
         val title = textViews.firstOrNull { it.text == "Cash in Hand" }
         val amount = textViews.firstOrNull { it.text == "₹ 10.00" }
-        val primary = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface)
+        val primary = MaterialColors.getColor(context, com.google.android.material.R.attr.colorOnSurface, android.graphics.Color.BLACK)
         assertNotNull(title)
         assertNotNull(amount)
         assertEquals(primary, title!!.currentTextColor)
