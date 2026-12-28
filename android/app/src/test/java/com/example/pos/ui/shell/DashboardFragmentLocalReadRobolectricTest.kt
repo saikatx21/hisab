@@ -100,9 +100,12 @@ class DashboardFragmentLocalReadRobolectricTest {
             repeat(20) { ShadowLooper.idleMainLooper() }
             val breakdown = ShadowDialog.getLatestDialog()?.window?.decorView?.let(::allText).orEmpty()
             assertTrue(breakdown.contains("Total Assets − Total Liabilities"))
-            assertTrue(breakdown.contains("Sundry Debtors · 1100"))
-            assertTrue(breakdown.contains("Stock in Hand · 1200"))
-            assertTrue(breakdown.contains("Sundry Creditors · 2000"))
+            assertTrue(breakdown.contains("Sundry Debtors"))
+            assertTrue(breakdown.contains("Stock in Hand"))
+            assertTrue(breakdown.contains("Sundry Creditors"))
+            assertFalse(breakdown.contains("1100"))
+            assertFalse(breakdown.contains("1200"))
+            assertFalse(breakdown.contains("2000"))
         } finally {
             controller.pause().stop().destroy()
             runBlocking { PosDb.switchCatalogScope(app, null) }
