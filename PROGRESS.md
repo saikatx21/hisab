@@ -2,7 +2,7 @@
 
 - CI v1.1.88 report artifacts identified two failing Robolectric fixtures. The Dashboard fixture posted a 300,000-paise inventory balance without its matching company stock item/FIFO lot, so the local stock integrity check rejected the entire local Dashboard render. Added a matching scoped item and FIFO lot; product code and ledger calculations are unchanged.
 - The Home fixture wrote party-balance snapshots before posting a local receipt; the ledger transaction correctly invalidated stale report snapshots. The fixture now writes its simulated fresh server snapshots after posting, matching the case the regression covers.
-- CI v1.1.88 compiled successfully; its only test failures were those two fixture assertions. Follow-up stable release v1.1.89 is queued for hosted verification. No replacement APK is available until tests, signing, and package validation pass.
+- CI v1.1.88 compiled successfully; its only test failures were those two fixture assertions. Stable release v1.1.89 workflow [52306136072](https://github.com/saikatx21/hisab/actions/runs/52306136072) passed Android unit/Robolectric tests, signed release assembly, APK validation, OTA publication, and GitHub Release upload. Downloaded APK is 5,873,047 bytes; SHA-256 `C228E8D8E0B881388BF5E747CBAA143C95CFE19A7D4D0F2B66FD431333A760B2`.
 
 ## Party balance snapshot regression (2026-12-28)
 
