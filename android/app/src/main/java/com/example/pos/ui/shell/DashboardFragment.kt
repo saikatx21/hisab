@@ -411,7 +411,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             )
         }
         b.pageBody.removeAllViews()
-        if (refreshFailed) {
+        if (refreshFailed && PosApi.configured) {
             val refreshError = Sections.section(b.pageBody, getString(R.string.dashboard_title))
             Sections.empty(
                 refreshError,

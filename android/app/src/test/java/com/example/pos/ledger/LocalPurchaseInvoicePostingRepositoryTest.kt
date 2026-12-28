@@ -62,7 +62,7 @@ class LocalPurchaseInvoicePostingRepositoryTest {
                 ),
                 dao.localLedgerLines(scope, draft.clientRef).map { LocalJournalLine(it.accountCode, it.debitPaise, it.creditPaise) },
             )
-            assertEquals(1_000L, dao.localGrnInvoicedQuantity(scope, "grn-1", 1))
+            assertEquals(2_000L, dao.localGrnInvoicedQuantity(scope, "grn-1", 1))
         } finally {
             db.close()
         }

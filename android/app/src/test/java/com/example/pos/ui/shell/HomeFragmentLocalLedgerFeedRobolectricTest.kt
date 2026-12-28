@@ -7,6 +7,7 @@ import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.ledger.LocalJournalLine
 import com.example.pos.ledger.LocalJournalVoucherDraft
 import com.example.pos.ledger.LocalLedgerRepository
@@ -113,6 +114,7 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
         val scope = "local-home-${UUID.randomUUID()}"
         val otherScope = "local-home-other-${UUID.randomUUID()}"
         val ref = "EXP-${UUID.randomUUID()}"
+        val displayRef = requireNotNull(VoucherReferenceDisplayPolicy.reference(ref))
         val date = LocalDate.now().toString()
         PosApi::class.java.getDeclaredMethod("setActiveSession", SessionAuthPolicy.Session::class.java)
             .apply { isAccessible = true }
@@ -190,11 +192,12 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             val decor = controller.get().window.decorView
             repeat(150) {
                 ShadowLooper.idleMainLooper()
-                if (allText(decor).contains(ref)) return@repeat
+                if (allText(decor).contains(displayRef)) return@repeat
                 Thread.sleep(20)
             }
             val rendered = allText(decor)
-            assertTrue("Local Home feed did not render: $rendered", rendered.contains(ref))
+            assertTrue("Local Home feed did not render: $rendered", rendered.contains(displayRef))
+            assertFalse("Raw client reference was shown: $rendered", rendered.contains(ref))
             assertTrue("Missing expense narration in $rendered", rendered.contains("Local rent"))
             assertTrue("Missing receipt party in $rendered", rendered.contains("Asha Traders"))
             assertFalse("Party name takes precedence over narration", rendered.contains("Asha receipt"))

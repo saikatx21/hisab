@@ -19,7 +19,7 @@ class OtherIncomeCsvTest {
         )
 
         assertEquals(
-            "\"Date\",\"Mode\",\"Narration\",\"Client Reference\",\"Amount (INR)\"\n" +
+            "\"Date\",\"Mode\",\"Narration\",\"Transaction Number\",\"Amount (INR)\"\n" +
                 "\"2026-12-07\",\"UPI\",\"Cafe, \"\"West\"\"\",\"ref-1\",\"123.45\"\n",
             OtherIncomeCsv.render(rows),
         )
@@ -39,7 +39,7 @@ class OtherIncomeCsvTest {
         )
 
         assertEquals(
-            "\"Date\",\"Mode\",\"Narration\",\"Client Reference\",\"Amount (INR)\"\n" +
+            "\"Date\",\"Mode\",\"Narration\",\"Transaction Number\",\"Amount (INR)\"\n" +
                 "\"2026-12-07\",\"cash\",\"'  =HYPERLINK(\"\"https://example.test\"\")\",\"ref-2\",\"1.00\"\n",
             OtherIncomeCsv.render(rows),
         )
