@@ -40,8 +40,11 @@ class LocalPurchaseInvoicePostingRepositoryTest {
 
             val dao = db.dao()
             assertEquals(0, dao.pendingLocalPurchaseInvoiceMirrorCount(scope))
-            assertEquals(450L, requireNotNull(dao.localFifoLot(scope, 10L)).costRemainingPaise,
-                "only the on-hand half of the 100-paise variance changes the remaining FIFO lot")
+            assertEquals(
+                "only the on-hand half of the 100-paise variance changes the remaining FIFO lot",
+                450L,
+                requireNotNull(dao.localFifoLot(scope, 10L)).costRemainingPaise,
+            )
             val invoice = requireNotNull(dao.localPurchaseInvoice(scope, draft.clientRef))
             assertEquals("verified", invoice.state)
             assertEquals(70L, invoice.remotePurchaseId)
