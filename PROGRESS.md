@@ -2,7 +2,7 @@
 
 - Home balance reports intentionally omit parties with zero outstanding. When both customer and supplier reports are valid, the app now treats omitted known parties as settled; missing or malformed reports still show unavailable. Added policy coverage for zero, non-zero, and unavailable results.
 - Manual journals no longer depend on the unrelated full offline bootstrap. The existing approved-primary-writer, local chart, company settings, and FY journal-counter checks remain. Added a Robolectric assertion for this gate.
-- Local Android verification is unavailable in this checkout because Java and the Gradle wrapper are missing. Hosted Android verification [52323814730](https://github.com/saikatx21/hisab/actions/runs/52323814730) passed Android tests, signed release assembly, and APK validation for the fixes. Stable v1.1.91 candidate [52325397615](https://github.com/saikatx21/hisab/actions/runs/52325397615) also passed Android tests and signed APK validation. Tag/release/OTA publication is the remaining step.
+- Local Android verification is unavailable in this checkout because Java and the Gradle wrapper are missing. Hosted Android verification [52323814730](https://github.com/saikatx21/hisab/actions/runs/52323814730) passed Android tests, signed release assembly, and APK validation for the fixes. Stable v1.1.91 candidate [52325397615](https://github.com/saikatx21/hisab/actions/runs/52325397615) and release/OTA workflow [52326797169](https://github.com/saikatx21/hisab/actions/runs/52326797169) passed. Published APK: **5,872,667 bytes**, SHA-256 `8645B5966FE0E72FCC580BF438C0ACDAED37F818D6B88EBD7297152C20CDFF8F`.
 
 ## Party balances, ledger labels, dark reports and journal controls (2026-12-28)
 
