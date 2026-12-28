@@ -54,19 +54,19 @@ class PartyDetailsFragment : BindingFragment<com.example.pos.databinding.Fragmen
         val appContext = requireContext().applicationContext
         viewLifecycleOwner.lifecycleScope.launch {
             try {
-                val ledger = SuspendFallbackPolicy.capture {
+                val remoteLedger = SuspendFallbackPolicy.capture {
                     withContext(Dispatchers.IO) { PosApi.fetchPartyLedger(partyId) }
                 }.getOrNull()
-                val localJournalResult = if (ledger != null && !requestCompanyScope.isNullOrBlank()) {
+                val localJournalResult = if (remoteLedger != null && !requestCompanyScope.isNullOrBlank()) {
                     SuspendFallbackPolicy.capture {
                         withContext(Dispatchers.IO) {
                             PosDb.get(appContext).dao()
-                                .localPartyJournalMovements(requestCompanyScope, partyId, ledger.asOf)
+                                .localPartyJournalMovements(requestCompanyScope, partyId, remoteLedger.asOf)
                         }
                     }.getOrNull()
                 } else emptyList()
                 val localJournalMovements = localJournalResult.orEmpty()
-                val adjustedLedger = ledger?.takeIf { localJournalResult != null }?.let { remote ->
+                val adjustedLedger = remoteLedger?.takeIf { localJournalResult != null }?.let { remote ->
                     runCatching {
                         remote.copy(
                             outstandingPaise = Math.addExact(
