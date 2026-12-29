@@ -8,6 +8,8 @@ import com.example.pos.data.LocalGrnEntity
 import com.example.pos.data.LocalGrnLineEntity
 import com.example.pos.data.LocalPurchaseInvoiceEntity
 import com.example.pos.data.LocalPurchaseGrnMatchEntity
+import com.example.pos.data.LocalSaleDocumentEntity
+import com.example.pos.data.LocalSaleFifoAllocationEntity
 import com.example.pos.data.LocalPurchaseOrderEntity
 import com.example.pos.data.LocalPurchaseOrderLineEntity
 import com.example.pos.data.LocalShopSnapshotEntity
@@ -287,10 +289,28 @@ class LocalGrnPostingRepositoryTest {
             )
             dao.verifyLocalPurchaseInvoice(scope, "invoice-historical", 70L, 11_800L)
             dao.insertLocalPurchaseGrnMatches(
-                listOf(LocalPurchaseGrnMatchEntity(scope, "invoice-historical", 1, 90L, "historical-grn", 1, "tea",
-                    invoiceTaxablePaise = 10_000L, invoiceCgstPaise = 900L, invoiceSgstPaise = 900L, invoiceIgstPaise = 0L,
-                    matchedQuantityMilli = 5_000L, matchedOnHandQuantityMilli = 5_000L, provisionalCostPaise = 10_000L,
-                    invoiceCostPaise = 10_000L, inventoryVariancePaise = 0L, cogsVariancePaise = 0L)),
+                listOf(
+                    LocalPurchaseGrnMatchEntity(
+                        scope = scope,
+                        purchaseClientRef = "invoice-historical",
+                        lineNumber = 1,
+                        remotePurchaseLineId = 90L,
+                        matchedStartQuantityMilli = 0L,
+                        grnClientRef = "historical-grn",
+                        grnLineNumber = 1,
+                        productId = "tea",
+                        invoiceTaxablePaise = 10_000L,
+                        invoiceCgstPaise = 900L,
+                        invoiceSgstPaise = 900L,
+                        invoiceIgstPaise = 0L,
+                        matchedQuantityMilli = 5_000L,
+                        matchedOnHandQuantityMilli = 5_000L,
+                        provisionalCostPaise = 10_000L,
+                        invoiceCostPaise = 10_000L,
+                        inventoryVariancePaise = 0L,
+                        cogsVariancePaise = 0L,
+                    ),
+                ),
             )
             val draft = LocalGrnPostingDraft(scope, "grn-last-invoice-sold", 4, "2026-12-18", 3_000L, 9,
                 listOf(LocalGrnLineDraft(1_500L, productId = "tea", lastInvoicePriceApproved = true, ownerApprovalReason = "Owner approved cached invoice")))

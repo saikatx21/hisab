@@ -289,7 +289,7 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
                     invoiceCostPaise = if (partialLayer) 333L else 666L,
                     inventoryVariancePaise = 0L,
                     cogsVariancePaise = 0L,
-                ),
+                )
             },
         )
     }
