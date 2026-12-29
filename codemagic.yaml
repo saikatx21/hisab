@@ -120,6 +120,8 @@ workflows:
           include: true
         - pattern: feat/p7-party-geofencing
           include: true
+        - pattern: chore/release-v1.1.95
+          include: true
       tag_patterns:
         - pattern: 'v*'
           include: true

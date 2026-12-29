@@ -59,6 +59,11 @@
 
 ## Current resume card — Phase 5 local-first migration (2026-12-27)
 
+### Android release candidate 1.1.95 (2026-12-29)
+
+- Prepared a release candidate from the committed `feat/p7-party-geofence-and-code-privacy` source, which contains the 1.1.94 build. Global Search party rows now show the party type instead of the internal party code in both success and partial-load states. `android/version.json` advances to 1.1.95, and `codemagic.yaml` includes the candidate branch trigger so CI can build its APK.
+- Android build and Robolectric checks remain unverified because this checkout has no Gradle executable or wrapper. A version-tag build is still required for OTA publishing; no push, tag, or publication has run.
+
 ### Cash/bank adjustment and unit setup slice (2026-12-28)
 
 - Added Worker cash-count and bank-reconciliation adjustment posting paths with immutable source rows, idempotency, audit entries, balanced vouchers, and bank-register movement. Cash count uses the company ledger `Cash Short & Excess` under `Indirect Expenses` (created if missing); bank reconciliation enforces Bank Charges, Interest Income, or a Suspense child ledger. Timing differences and incorrect-book-entry corrections remain no-post cases.
