@@ -143,3 +143,17 @@ Native Android now mirrors the key behavior: six visible code cells backed by on
 ## Round 13 follow-up · A1 auth and full-window report presentation (2026-12-13)
 
 The approved A1 login, 2FA verification, authenticator setup, and recovery-code sequence is implemented as full-page screens with the A1 brand header, typography, spacing, verification step indicator, and actions, using theme-aware colors rather than compact security tiles. Login remains under More → Account → Sign in; successful verification still routes to Home after company scope is ready. Report detail dialogs are expanded to full-window scrollable views so entries and amounts have room to display. Stock catalogue search has additional breathing room after Quick Links, and Show All now uses a centered outlined control. Implementation is currently unbuilt/uncommitted; verify in Android CI before release.
+
+## Round 15 · Transaction Settings directions (C selected)
+
+Preview: [`designs/round-15/transaction-settings-directions.html`](designs/round-15/transaction-settings-directions.html). This is a fresh direction for the Transaction Settings surface, separate from the prior Journal and login rounds.
+
+- A · Calm sections — dedicated full-screen page, grouped setting cards, concise helper text, and an always-visible Done action.
+- B · Guided settings — dedicated full-screen page, category navigation, focused group explanations, and direct links to the other groups.
+- C · Control desk — dedicated full-screen page, quick controls, compact grouped rows, and visible save state.
+- All three use the existing Hisab semantic tokens/Navi font and interactive animated switch previews with reduced-motion support. They preserve the existing setting categories and current behavior as design-only concepts; no Android/API behavior changed.
+- User asked for Transaction Settings in a new window. The concepts represent this as a dedicated page with its own back navigation, not a More-screen overlay. Await the user's direction choice before implementation.
+
+### Round 15 follow-up · C · Control desk implemented (2026-12-28)
+
+The user selected C. The native Transaction Settings full-screen window now uses a control-desk hierarchy: overview, three quick controls, and the existing complete category list. Boolean settings use theme-aware Material switches; the existing setting actions and save routes remain in place. Window sizing is applied after show, and system-bar insets are applied to the root so the top and bottom controls stay inside the visible area. Android build/runtime verification is still pending; local Gradle is prohibited in this checkout.

@@ -116,7 +116,7 @@ production-sale, or approval rules below.
 2. Read `docs/ARCHITECTURE_MAP.md` for the feature being changed; use its paths to find entry points, storage, and tests before searching the whole repository.
 3. Run `git status` and `git log --oneline -10`.
 4. Confirm you are on the correct branch (Section 12). Never work on `main`.
-5. Run the full test suite once to record the **baseline**. Note pre-existing failures.
+5. Record a baseline for the affected area with its focused tests. Run the full suite once at a verified checkpoint, before a push or completion claim; reuse that result until relevant code changes.
 6. Confirm which **phase** is active (Section 3).
 
 ### Architecture map maintenance
@@ -256,7 +256,7 @@ STEPS (max 7, each verifiable):
 RISKS / EDGE CASES:
 OUT OF SCOPE:
 ```
-Wait for approval on Medium/Large tasks.
+For Medium/Large tasks, proceed when the user has already authorized the scope or preapproved changes in this session. Ask only for a genuinely missing decision; do not pause for repeat approval.
 
 ### Step 3 — Define "Done" (tests first)
 - Write acceptance criteria as checkable statements.
@@ -269,23 +269,21 @@ Wait for approval on Medium/Large tasks.
 - Any code that posts entries goes through the ledger service. No shortcuts.
 
 ### Step 5 — Verify (Verification Ladder)
-1. Build/syntax
-2. Targeted tests
-3. Domain checks (Section 9)
-4. Full suite vs baseline
-5. Lint and format
-6. Type check
-7. Run the real flow when possible
+Run the checks relevant to the change; these are not seven mandatory commands before every edit.
+1. During implementation: build/syntax and targeted tests for the affected area.
+2. For money, stock, tax, numbering, or tenant changes: applicable domain checks from Section 9.
+3. At a checkpoint before push/completion: full suite vs baseline, applicable lint/format and type checks, and the real flow when possible.
+4. Reuse passing results until relevant code changes; report unavailable tooling as unverified rather than repeatedly probing it.
 
 Never claim success without a passing run. Never weaken or delete a test. Never hardcode outputs.
 
 ### Step 6 — Self-review
-Review `git diff` line by line with the Section 10 checklist. Fix, then re-run Step 5.
+Review the scoped `git diff` with the Section 10 checklist. Fix, then rerun checks affected by the fix; run the checkpoint checks once on the final candidate.
 
 ### Step 7 — Checkpoint and small push
 - Commit only this step's files (`git add <paths>`).
-- Push after verification passes.
-- Update `PROGRESS.md`.
+- Push a verified checkpoint when the task calls for remote delivery, on the correct branch and with the user's standing authorization; do not push an unrelated dirty worktree.
+- Update `PROGRESS.md` once per meaningful checkpoint or changed blocker, not after every command.
 
 ### Step 8 — Final report (Section 14)
 
@@ -380,6 +378,22 @@ Branches (never push to `main`, `master`, or `production`):
 ---
 
 ## 14. Communication
+
+### Kilo and Codex shared board
+
+- At the start of an implementation session, read recent messages with the
+  `pos_agent_board` MCP tool `read_messages`.
+- For an assigned Kilo goal, Codex posts a board message with
+  `message_type: "goal"` and `recipient: "kilo"`. The user can start it without
+  pasting its prompt by running `.\scripts\start-kilo-board-goal.ps1` from
+  PowerShell. The launcher reads the queued goal and starts Kilo with the repo
+  instructions and board context.
+- When handing work to the other agent, post a concise message with
+  `post_message`, including exact changed paths and commands/results. Report
+  blocked checks as blocked; do not claim they passed.
+- This board is a shared mailbox, not a proactive notification channel. The
+  other agent sees a post when it reads the board. Keep credentials and secret
+  values out of board messages.
 
 During work: brief status only.
 
