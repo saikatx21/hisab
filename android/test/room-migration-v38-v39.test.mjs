@@ -10,8 +10,8 @@ test('Room 38 to 39 permits explicit retry only from failed GRN sync state', () 
   const start = source.indexOf('val MIGRATION_38_39');
   const end = source.indexOf('val MIGRATION_39_40', start);
   assert.ok(start >= 0 && end > start);
-  assert.match(source, /version = 40/);
-  assert.match(source, /MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40/);
+  assert.match(source, /version = 41/);
+  assert.match(source, /MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.equal(statements.length, 2);

@@ -10,8 +10,8 @@ test('Room 32 to 33 adds durable GRN sync and immutable FIFO lot mappings', () =
   const start = source.indexOf('val MIGRATION_32_33');
   const end = source.indexOf('val MIGRATION_33_34', start);
   assert.ok(start >= 0 && end > start, 'Room 32→33 migration must be registered before the database declaration');
-  assert.match(source, /LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class[\s\S]*version = 40/);
-  assert.match(source, /MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40/);
+  assert.match(source, /LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class[\s\S]*version = 41/);
+  assert.match(source, /MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.ok(statements.length >= 9, 'migration should create the outbox/mapping tables, indexes, backfill and guards');

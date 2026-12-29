@@ -1,5 +1,7 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-27)
 
+- Android launch crash follow-up: the v1.1.96 launch crash is suspected to come from Room v39→40 using SQLite target-table aliases in an `UPDATE`, which older Android SQLite versions reject. Added approved Room v41 paths: v39→41 reruns the needed backfill with an alias-free correlated update; v40→41 is a no-op. Migration contract tests and the v1.1.97 stable build are pending hosted CI; no app data should be cleared.
+
 ### Cash/bank adjustment and unit setup slice (2026-12-28)
 
 - Added Worker cash-count and bank-reconciliation adjustment posting paths with immutable source rows, idempotency, audit entries, balanced vouchers, and bank-register movement. Cash count uses the company ledger `Cash Short & Excess` under `Indirect Expenses` (created if missing); bank reconciliation enforces Bank Charges, Interest Income, or a Suspense child ledger. Timing differences and incorrect-book-entry corrections remain no-post cases.
