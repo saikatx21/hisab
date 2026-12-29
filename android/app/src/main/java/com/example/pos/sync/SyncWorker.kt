@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import androidx.room.withTransaction
 import com.example.pos.data.LocalGrnRemoteLotMappingEntity
 import com.example.pos.data.PosDb
+import com.example.pos.ledger.LocalGrnPostingRepository
 import com.example.pos.net.PosApi
 import com.example.pos.payment.ChequePayloadCipher
 import java.util.concurrent.TimeUnit
@@ -73,6 +74,19 @@ class SyncWorker(context: Context, params: WorkerParameters) :
                     break
                 }
                 check(remote.lots.map { it.lineNumber }.toSet().size == grnLines.size)
+                try {
+                    LocalGrnPostingRepository(db).reconcileWorkerCosts(grn, grnLines, remote.lots)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "GRN cost reconciliation needs attention: ${outbox.grnClientRef}", e)
+                    dao.failLocalGrnSync(
+                        outbox.scope,
+                        outbox.grnClientRef,
+                        "Worker cost reconciliation: ${e.message.orEmpty()}".take(500),
+                    )
+                    break
+                }
                 db.withTransaction {
                     val byLine = grnLines.associateBy { it.lineNumber }
                     dao.insertLocalGrnRemoteLotMappings(

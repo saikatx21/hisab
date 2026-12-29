@@ -239,6 +239,74 @@ class LocalGrnPostingRepositoryTest {
             assertEquals(2_000L, line.unitCostPaise)
             assertEquals(3_000L, line.totalCostPaise)
             assertEquals(true, line.ownerApproved)
+            val receipt = requireNotNull(dao.localGrn(scope, draft.clientRef))
+            val remoteLot = com.example.pos.net.PosApi.RemoteGrnLot(
+                lineNumber = 1,
+                productId = "tea",
+                unitCostPaise = 2_500L,
+                totalCostPaise = 3_750L,
+                costSource = "last_approved_invoice",
+                costPending = false,
+                sourceDocumentRef = "SUP-INV/REMOTE",
+                estimated = true,
+                ownerApproved = true,
+                allowPendingSale = false,
+                remoteLotId = 500L,
+                remainingQuantityMilli = 1_500L,
+                remainingCostPaise = 3_750L,
+            )
+            val reconciler = LocalGrnPostingRepository(db)
+            reconciler.reconcileWorkerCosts(receipt, dao.localGrnLines(scope, draft.clientRef), listOf(remoteLot))
+            assertEquals(3_750L, dao.localFifoLot(scope, line.lotId)?.costRemainingPaise)
+            val evidence = requireNotNull(dao.localGrnCostReconciliation(scope, draft.clientRef, 1))
+            assertEquals(2_500L, evidence.remoteUnitCostPaise)
+            assertEquals("SUP-INV/REMOTE", evidence.sourceDocumentRef)
+            assertEquals(750L, dao.localLedgerVoucher(scope, reconciliationRef(scope, draft.clientRef, 1))?.totalPaise)
+            assertEquals("grn_cost_reconciliation", dao.localLedgerVoucher(scope, reconciliationRef(scope, draft.clientRef, 1))?.type)
+            reconciler.reconcileWorkerCosts(receipt, dao.localGrnLines(scope, draft.clientRef), listOf(remoteLot))
+            assertEquals(750L, dao.localLedgerVoucher(scope, reconciliationRef(scope, draft.clientRef, 1))?.totalPaise)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun lastInvoiceCostMismatchAfterLocalSaleDoesNotRewriteCogsOrFifo() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-grn-last-invoice-sold-mismatch.db")
+        val scope = "company-grn-last-invoice-sold"
+        try {
+            seed(db, scope, quantityMilli = 0L, unitPricePaise = 0L, includePo = false)
+            val dao = db.dao()
+            dao.insertLocalGrn(
+                LocalGrnEntity(scope, "historical-grn", 4, "2026-10-20", "GRN/26-27/OLD", "{}", 10_000L, 8, 4_000L),
+            )
+            dao.upsertLocalFifoLots(listOf(LocalFifoLotEntity(scope, 100L, "tea", null, 5_000L, 10_000L, "2026-10-20 09:00:00")))
+            dao.insertLocalGrnLines(listOf(LocalGrnLineEntity(scope, "historical-grn", 1, "tea", 5_000L, 2_000L, 10_000L, "approved_po", false, 100L)))
+            dao.insertLocalPurchaseInvoice(
+                LocalPurchaseInvoiceEntity(scope, "invoice-historical", supplierId = 4, businessDate = "2026-10-21",
+                    supplierInvoiceNo = "SUP-INV-26", taxablePaise = 10_000L, sourceJson = "{}", actorUserId = 8, createdAtMillis = 2_500L),
+            )
+            dao.verifyLocalPurchaseInvoice(scope, "invoice-historical", 70L, 11_800L)
+            dao.insertLocalPurchaseGrnMatches(
+                listOf(LocalPurchaseGrnMatchEntity(scope, "invoice-historical", 1, 90L, "historical-grn", 1, "tea",
+                    invoiceTaxablePaise = 10_000L, invoiceCgstPaise = 900L, invoiceSgstPaise = 900L, invoiceIgstPaise = 0L,
+                    matchedQuantityMilli = 5_000L, matchedOnHandQuantityMilli = 5_000L, provisionalCostPaise = 10_000L,
+                    invoiceCostPaise = 10_000L, inventoryVariancePaise = 0L, cogsVariancePaise = 0L)),
+            )
+            val draft = LocalGrnPostingDraft(scope, "grn-last-invoice-sold", 4, "2026-12-18", 3_000L, 9,
+                listOf(LocalGrnLineDraft(1_500L, productId = "tea", lastInvoicePriceApproved = true, ownerApprovalReason = "Owner approved cached invoice")))
+            val repository = LocalGrnPostingRepository(db)
+            repository.post(draft)
+            val line = dao.localGrnLines(scope, draft.clientRef).single()
+            dao.insertLocalSaleDocument(LocalSaleDocumentEntity(scope, "sale-on-estimate", "2026-12-19", "INV/26-27/1", 10_000L, "cash", null, "{}", "{}", 3_100L))
+            dao.insertLocalSaleFifoAllocations(listOf(LocalSaleFifoAllocationEntity(scope, "sale-on-estimate", 1, 0, line.lotId, 500L, 1_000L)))
+            val remote = com.example.pos.net.PosApi.RemoteGrnLot(1, "tea", 2_500L, 3_750L, "last_approved_invoice", false,
+                "SUP-INV/REMOTE", true, true, false, 500L, 1_500L, 3_750L)
+
+            assertThrows(IllegalArgumentException::class.java) {
+                runBlocking { repository.reconcileWorkerCosts(requireNotNull(dao.localGrn(scope, draft.clientRef)), listOf(line), listOf(remote)) }
+            }
+            assertEquals(3_000L, dao.localFifoLot(scope, line.lotId)?.costRemainingPaise)
+            assertEquals(null, dao.localGrnCostReconciliation(scope, draft.clientRef, 1))
         } finally {
             db.close()
         }
@@ -329,5 +397,11 @@ class LocalGrnPostingRepositoryTest {
             )
         }
         dao.insertLocalVoucherCounter(LocalVoucherCounterEntity(scope, "26-27", "INV", 1L))
+    }
+
+    private fun reconciliationRef(scope: String, grnClientRef: String, lineNumber: Int): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$scope|$grnClientRef|$lineNumber".toByteArray(Charsets.UTF_8))
+        return "grn-cost-${digest.joinToString("") { "%02x".format(it) }}"
     }
 }

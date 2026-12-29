@@ -4,9 +4,11 @@ import androidx.room.withTransaction
 import com.example.pos.data.LocalFifoLotEntity
 import com.example.pos.data.LocalGrnEntity
 import com.example.pos.data.LocalGrnLineEntity
+import com.example.pos.data.LocalGrnCostReconciliationEntity
 import com.example.pos.data.LocalGrnSyncOutboxEntity
 import com.example.pos.data.LocalVoucherCounterEntity
 import com.example.pos.data.PosDb
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -54,6 +56,125 @@ class LocalGrnPostingRepository(private val db: PosDb) {
     suspend fun cachedLastInvoiceCost(scope: String, supplierId: Int, productId: String): LocalGrnLastInvoiceCost? {
         val cost = lastApprovedInvoiceCost(db.dao(), scope, supplierId, productId) ?: return null
         return LocalGrnLastInvoiceCost(cost.first, cost.second)
+    }
+
+    /** Stores Worker-authoritative line costs; an estimate delta is posted, never back-edited. */
+    suspend fun reconcileWorkerCosts(
+        grn: LocalGrnEntity,
+        localLines: List<LocalGrnLineEntity>,
+        remoteLots: List<com.example.pos.net.PosApi.RemoteGrnLot>,
+    ) = db.withTransaction {
+        val dao = db.dao()
+        require(localLines.isNotEmpty() && localLines.size == remoteLots.size)
+        val localByLine = localLines.associateBy { it.lineNumber }
+        require(localByLine.size == localLines.size && remoteLots.map { it.lineNumber }.toSet().size == remoteLots.size)
+        for (remote in remoteLots) {
+            val local = localByLine[remote.lineNumber] ?: error("Worker returned an unknown GRN line")
+            require(LocalGrnCostPolicy.totalCostPaise(remote.unitCostPaise, local.quantityMilli) == remote.totalCostPaise)
+            require(local.productId == remote.productId && local.costSource == remote.costSource &&
+                local.costPending == remote.costPending && local.ownerApproved == remote.ownerApproved &&
+                local.allowPendingSale == remote.allowPendingSale &&
+                (local.costSource == "last_approved_invoice" || local.sourceDocumentRef == remote.sourceDocumentRef)
+            ) { "Worker GRN source identity does not match the locally approved source" }
+            require(remote.remainingQuantityMilli == local.quantityMilli &&
+                remote.remainingCostPaise == remote.totalCostPaise
+            ) { "Worker lot changed before local GRN verification; receipt needs manual reconciliation" }
+
+            val existing = dao.localGrnCostReconciliation(grn.scope, grn.clientRef, local.lineNumber)
+            if (existing != null) {
+                require(existing.remoteUnitCostPaise == remote.unitCostPaise &&
+                    existing.remoteTotalCostPaise == remote.totalCostPaise &&
+                    existing.sourceDocumentRef == remote.sourceDocumentRef && existing.estimated == remote.estimated &&
+                    existing.ownerApproved == remote.ownerApproved && existing.allowPendingSale == remote.allowPendingSale &&
+                    existing.remoteRemainingQuantityMilli == remote.remainingQuantityMilli &&
+                    existing.remoteRemainingCostPaise == remote.remainingCostPaise
+                ) { "Worker GRN cost changed after its immutable reconciliation was recorded" }
+                continue
+            }
+
+            val delta = Math.subtractExact(remote.totalCostPaise, local.totalCostPaise)
+            if (delta != 0L) {
+                require(local.costSource == "last_approved_invoice" && remote.costSource == "last_approved_invoice" &&
+                    remote.estimated && remote.ownerApproved && !remote.costPending
+                ) { "Only an owner-approved last-invoice estimate can be reconciled to Worker cost" }
+                require(dao.localFifoLotSoldQuantity(grn.scope, local.lotId) == 0L) {
+                    "Worker last-invoice cost differs after local sales; historical COGS adjustment is required"
+                }
+                val lot = dao.localFifoLot(grn.scope, local.lotId)
+                    ?: throw IllegalStateException("Local FIFO lot is missing during cost reconciliation")
+                require(lot.qtyRemainingMilli == local.quantityMilli && lot.costRemainingPaise == local.totalCostPaise) {
+                    "Local FIFO lot changed before Worker cost reconciliation"
+                }
+                check(dao.reconcileLocalFifoLotCost(
+                    grn.scope, local.lotId, lot.qtyRemainingMilli, lot.costRemainingPaise, remote.totalCostPaise,
+                ) == 1) { "Local FIFO cost changed during Worker reconciliation" }
+                postCostReconciliationVoucher(grn, local.lineNumber, delta)
+            }
+            dao.insertLocalGrnCostReconciliation(
+                LocalGrnCostReconciliationEntity(
+                    scope = grn.scope,
+                    grnClientRef = grn.clientRef,
+                    lineNumber = local.lineNumber,
+                    remoteUnitCostPaise = remote.unitCostPaise,
+                    remoteTotalCostPaise = remote.totalCostPaise,
+                    sourceDocumentRef = remote.sourceDocumentRef,
+                    estimated = remote.estimated,
+                    ownerApproved = remote.ownerApproved,
+                    allowPendingSale = remote.allowPendingSale,
+                    remoteRemainingQuantityMilli = remote.remainingQuantityMilli,
+                    remoteRemainingCostPaise = remote.remainingCostPaise,
+                    reconciledAtMillis = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    private suspend fun postCostReconciliationVoucher(grn: LocalGrnEntity, lineNumber: Int, deltaPaise: Long) {
+        val amount = kotlin.math.abs(deltaPaise)
+        require(amount in 1..MAX_SAFE_INTEGER)
+        val dao = db.dao()
+        val settings = dao.localShopSnapshot(grn.scope)?.settingsJson
+            ?: throw IllegalStateException("Company financial-year settings are unavailable for GRN cost reconciliation")
+        val financialYearStart = runCatching { JSONObject(settings).getString("financial_year_start") }.getOrNull()
+            ?: throw IllegalStateException("Company financial-year start is unavailable for GRN cost reconciliation")
+        val invoiceSeries = runCatching { JSONObject(settings).getString("offline_invoice_series") }.getOrNull()
+            ?: throw IllegalStateException("Company invoice series is unavailable for GRN cost reconciliation")
+        val financialYear = LocalInvoiceNumberPolicy.financialYear(LocalDate.parse(grn.businessDate), financialYearStart)
+        check(dao.localVoucherCounter(grn.scope, financialYear, invoiceSeries)?.isLocked == false) {
+            "Financial year is locked; Worker cost reconciliation needs accountant review"
+        }
+        val accountTypes = dao.localLedgerAccounts(grn.scope).associate { it.accountCode to it.type }
+        require(accountTypes[INVENTORY_ACCOUNT] == "asset" && accountTypes[CREDITORS_ACCOUNT] == "liability") {
+            "Inventory and Sundry Creditors accounts are required for cost reconciliation"
+        }
+        val clientRef = reconciliationClientRef(grn.scope, grn.clientRef, lineNumber)
+        check(dao.localLedgerVoucher(grn.scope, clientRef) == null) {
+            "GRN cost reconciliation voucher exists without its immutable line evidence"
+        }
+        val lines = if (deltaPaise > 0L) {
+            listOf(LocalJournalLine(INVENTORY_ACCOUNT, amount, 0L), LocalJournalLine(CREDITORS_ACCOUNT, 0L, amount))
+        } else {
+            listOf(LocalJournalLine(CREDITORS_ACCOUNT, amount, 0L), LocalJournalLine(INVENTORY_ACCOUNT, 0L, amount))
+        }
+        LocalLedgerRepository(db).postWithinTransaction(
+            LocalJournalVoucherDraft(
+                scope = grn.scope,
+                clientRef = clientRef,
+                type = "grn_cost_reconciliation",
+                reference = "${grn.documentNumber}/$lineNumber",
+                narration = "Worker cost reconciliation for ${grn.documentNumber} line $lineNumber",
+                date = grn.businessDate,
+                postedAtMillis = System.currentTimeMillis(),
+                actorUserId = grn.actorUserId,
+            ),
+            LocalLedgerPostingPolicy.validate(lines).lines,
+        )
+    }
+
+    private fun reconciliationClientRef(scope: String, grnClientRef: String, lineNumber: Int): String {
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest("$scope|$grnClientRef|$lineNumber".toByteArray(Charsets.UTF_8))
+        return "grn-cost-${bytes.joinToString("") { "%02x".format(it) }}"
     }
 
     suspend fun post(draft: LocalGrnPostingDraft): LocalGrnPostResult = db.withTransaction {

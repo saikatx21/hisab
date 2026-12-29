@@ -7131,7 +7131,8 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         val sync = dao.localGrnSyncOutbox(companyId.orEmpty(), match.grnClientRef)
                         val lotMapping = dao.localGrnRemoteLotMapping(companyId.orEmpty(), match.grnClientRef, match.grnLineNumber)
                         val alreadyReturned = dao.localPurchaseReturnedQuantity(companyId.orEmpty(), purchaseLine.id.toLong())
-                        match.matchedQuantityMilli == localGrnLine.quantityMilli && grnMatches.size == 1 &&
+                        match.matchedQuantityMilli % 1_000L == 0L && match.matchedStartQuantityMilli % 1_000L == 0L &&
+                            grnMatches.any { it.lineNumber == match.lineNumber } &&
                             sync?.state == "verified" && lotMapping?.productId == match.productId &&
                             match.matchedQuantityMilli - alreadyReturned == purchaseLine.returnableQty.toLong() * 1_000L
                     }

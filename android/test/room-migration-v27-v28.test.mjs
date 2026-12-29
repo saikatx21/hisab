@@ -12,7 +12,7 @@ test('Room 27 to 28 preserves stock adjustment source and defaults rows to outbo
   const end = source.indexOf('val MIGRATION_28_29', start);
   assert.ok(start >= 0 && end > start, 'Room migration 27→28 must be present');
   const block = source.slice(start, end);
-  assert.match(source, /LocalStockAdjustmentEntity::class[\s\S]*version = 39/);
+  assert.match(source, /LocalStockAdjustmentEntity::class[\s\S]*version = 40/);
   assert.match(source, /MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29/);
   assert.match(source, /@ColumnInfo\(name = "direction", defaultValue = "'out'"\) val direction: String = "out"/);
   assert.match(source, /@ColumnInfo\(name = "input_cost_paise"\) val inputCostPaise: Long\? = null/);

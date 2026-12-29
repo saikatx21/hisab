@@ -1702,6 +1702,8 @@ object PosApi {
         val ownerApproved: Boolean,
         val allowPendingSale: Boolean,
         val remoteLotId: Long,
+        val remainingQuantityMilli: Long,
+        val remainingCostPaise: Long,
     )
 
     data class RecordedGoodsReceipt(
@@ -1796,6 +1798,7 @@ object PosApi {
     data class PurchaseGrnMatch(
         val remotePurchaseLineId: Long,
         val remoteGrnLineId: Long,
+        val matchedStartQuantityMilli: Long,
         val grnClientRef: String,
         val grnLineNumber: Int,
         val productId: String,
@@ -2404,6 +2407,7 @@ object PosApi {
             val match = PurchaseGrnMatch(
                 remotePurchaseLineId = row.getLong("purchase_line_id"),
                 remoteGrnLineId = remoteLineId,
+                matchedStartQuantityMilli = row.getLong("matched_start_quantity_milli"),
                 grnClientRef = row.getString("grn_client_ref"),
                 grnLineNumber = row.getInt("grn_line_number"),
                 productId = row.getString("product_id"),
@@ -2422,6 +2426,7 @@ object PosApi {
             val request = localLines[remoteLineId] ?: error("Worker returned an unknown matched GRN line")
             require(match.grnClientRef == request.grnClientRef && match.grnLineNumber == request.grnLineNumber && match.productId == request.productId)
             require(match.quantityMilli == Math.multiplyExact(request.quantity.toLong(), 1_000L))
+            require(match.matchedStartQuantityMilli >= 0L)
             require(match.matchedOnHandQuantityMilli in 0..match.quantityMilli)
             require(match.provisionalCostPaise >= 0L && match.invoiceCostPaise >= 0L)
             require(listOf(
@@ -3576,7 +3581,7 @@ object PosApi {
                 val remoteGrnId = body.getLong("grn_id")
                 val totalCostPaise = body.getLong("total_cost_paise")
                 val rows = body.getJSONArray("lots")
-                require(remoteGrnId > 0L && totalCostPaise == grn.totalCostPaise && rows.length() == lines.size)
+                require(remoteGrnId > 0L && totalCostPaise >= 0L && rows.length() == lines.size)
                 val localByLine = lines.associateBy { it.lineNumber }
                 val lots = List(rows.length()) { index ->
                     val row = rows.getJSONObject(index)
@@ -3591,13 +3596,20 @@ object PosApi {
                     val estimated = row.getBoolean("estimated")
                     val ownerApproved = row.getBoolean("owner_approved")
                     val allowPendingSale = row.getBoolean("allow_pending_sale")
+                    val remainingQuantityMilli = row.getLong("remaining_quantity_milli")
+                    val remainingCostPaise = row.getLong("remaining_cost_paise")
+                    val allowWorkerCostAuthority = local.costSource == "last_approved_invoice"
                     require(
-                        local.productId == productId && local.unitCostPaise == unitCostPaise &&
-                            local.totalCostPaise == lineCostPaise && local.costSource == costSource &&
-                            local.costPending == costPending && local.sourceDocumentRef == sourceDocumentRef &&
+                        unitCostPaise in 0..9_007_199_254_740_991L && lineCostPaise in 0..9_007_199_254_740_991L &&
+                            local.productId == productId && local.costSource == costSource &&
+                            (allowWorkerCostAuthority || (local.unitCostPaise == unitCostPaise && local.totalCostPaise == lineCostPaise)) &&
+                            local.costPending == costPending && (allowWorkerCostAuthority || local.sourceDocumentRef == sourceDocumentRef) &&
                             estimated == (local.costSource == "last_approved_invoice") && local.ownerApproved == ownerApproved &&
-                            local.allowPendingSale == allowPendingSale,
+                            local.allowPendingSale == allowPendingSale &&
+                            remainingQuantityMilli in 0..line.quantityMilli && remainingCostPaise in 0..lineCostPaise &&
+                            (!allowWorkerCostAuthority || (!sourceDocumentRef.isNullOrBlank() && !costPending && ownerApproved && estimated)),
                     )
+                    require(remainingCostPaise <= totalCostPaise)
                     RemoteGrnLot(
                         lineNumber,
                         productId,
@@ -3610,9 +3622,13 @@ object PosApi {
                         ownerApproved,
                         allowPendingSale,
                         row.getLong("stock_lot_id").also { require(it in 1..9_007_199_254_740_991L) },
+                        remainingQuantityMilli,
+                        remainingCostPaise,
                     )
                 }
                 require(lots.map { it.lineNumber }.toSet().size == lines.size)
+                require(totalCostPaise in 0..9_007_199_254_740_991L &&
+                    lots.fold(0L) { sum, lot -> Math.addExact(sum, lot.totalCostPaise) } == totalCostPaise)
                 RecordedGoodsReceipt(remoteGrnId, totalCostPaise, lots)
             }.getOrElse { throw PermanentRejection(response.code, "Worker GRN response did not match the saved receipt") }
         }

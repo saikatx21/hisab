@@ -6,6 +6,7 @@ import com.example.pos.data.LocalGrnEntity
 import com.example.pos.data.LocalGrnLineEntity
 import com.example.pos.data.LocalGrnRemoteLotMappingEntity
 import com.example.pos.data.LocalGrnSyncOutboxEntity
+import com.example.pos.data.LocalGrnCostReconciliationEntity
 import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.LocalShopSnapshotEntity
 import com.example.pos.data.LocalSaleDocumentEntity
@@ -212,6 +213,9 @@ class LocalPurchaseInvoicePostingRepositoryTest {
         )
         dao.insertLocalGrnSyncOutbox(LocalGrnSyncOutboxEntity(scope, "grn-1"))
         dao.insertLocalGrnRemoteLotMappings(listOf(LocalGrnRemoteLotMappingEntity(scope, "grn-1", 1, 10L, 900L, "tea")))
+        dao.insertLocalGrnCostReconciliation(
+            LocalGrnCostReconciliationEntity(scope, "grn-1", 1, 400L, 800L, "PO/1", false, false, false, 2_000L, 800L, 1_600L),
+        )
         dao.verifyLocalGrnSync(scope, "grn-1", 80L, 1_700L)
         dao.insertLocalVoucherCounter(LocalVoucherCounterEntity(scope, "26-27", "INV", 1L))
     }

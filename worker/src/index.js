@@ -10781,7 +10781,8 @@ async function recordGoodsReceipt(request, env, auth) {
     const { results } = await env.DB.prepare(`
       SELECT gl.line_no, gl.product_id, gl.unit_cost_paise, gl.cost_paise,
              gl.cost_source, gl.cost_status, gl.source_document_ref, gl.estimated,
-             gl.owner_approved, gl.allow_pending_sale, sl.id AS stock_lot_id
+             gl.owner_approved, gl.allow_pending_sale, sl.id AS stock_lot_id,
+             sl.qty_remaining_milli, sl.cost_remaining_paise
         FROM goods_receipt_lines gl
         JOIN stock_lots sl ON sl.company_id = gl.company_id AND sl.grn_line_id = gl.id
        WHERE gl.company_id = ? AND gl.goods_receipt_id = ?
@@ -10799,6 +10800,8 @@ async function recordGoodsReceipt(request, env, auth) {
       owner_approved: row.owner_approved === 1,
       allow_pending_sale: row.allow_pending_sale === 1,
       stock_lot_id: row.stock_lot_id,
+      remaining_quantity_milli: row.qty_remaining_milli,
+      remaining_cost_paise: row.cost_remaining_paise,
     }));
   };
   if (prior) {
@@ -11452,21 +11455,32 @@ async function purchaseOutcome(env, companyId, purchaseId) {
     SELECT id, product_id, qty, stock_cost_paise FROM purchase_lines
      WHERE purchase_id = ? ORDER BY id
   `).bind(purchaseId).all();
-  const { results: matches } = await env.DB.prepare(`
-    SELECT m.purchase_line_id, m.grn_line_id, gr.client_ref AS grn_client_ref, gl.line_no AS grn_line_number,
-           gl.product_id, pl.taxable_paise AS invoice_taxable_paise,
-           pl.cgst_paise AS invoice_cgst_paise, pl.sgst_paise AS invoice_sgst_paise,
-           pl.igst_paise AS invoice_igst_paise,
-           m.matched_quantity_milli, m.matched_on_hand_qty_milli,
-           m.provisional_cost_paise, m.invoice_cost_paise,
-           m.inventory_variance_paise, m.cogs_variance_paise
-      FROM grn_invoice_matches m
-      JOIN goods_receipt_lines gl ON gl.company_id = m.company_id AND gl.id = m.grn_line_id
-      JOIN goods_receipts gr ON gr.company_id = gl.company_id AND gr.id = gl.goods_receipt_id
-      JOIN purchase_lines pl ON pl.id = m.purchase_line_id AND pl.purchase_id = m.purchase_id
-     WHERE m.company_id = ? AND m.purchase_id = ?
-     ORDER BY m.purchase_line_id
-  `).bind(companyId, purchaseId).all();
+  let matches = [];
+  try {
+    ({ results: matches } = await env.DB.prepare(`
+      SELECT m.purchase_line_id, m.grn_line_id,
+             COALESCE((SELECT SUM(previous_match.matched_quantity_milli)
+                 FROM grn_invoice_matches previous_match
+                WHERE previous_match.company_id = m.company_id AND previous_match.grn_line_id = m.grn_line_id
+                  AND previous_match.id < m.id), 0) AS matched_start_qty_milli,
+             gr.client_ref AS grn_client_ref, gl.line_no AS grn_line_number,
+             gl.product_id, pl.taxable_paise AS invoice_taxable_paise,
+             pl.cgst_paise AS invoice_cgst_paise, pl.sgst_paise AS invoice_sgst_paise,
+             pl.igst_paise AS invoice_igst_paise,
+             m.matched_quantity_milli, m.matched_on_hand_qty_milli,
+             m.provisional_cost_paise, m.invoice_cost_paise,
+             m.inventory_variance_paise, m.cogs_variance_paise
+        FROM grn_invoice_matches m
+        JOIN goods_receipt_lines gl ON gl.company_id = m.company_id AND gl.id = m.grn_line_id
+        JOIN goods_receipts gr ON gr.company_id = gl.company_id AND gr.id = gl.goods_receipt_id
+        JOIN purchase_lines pl ON pl.id = m.purchase_line_id AND pl.purchase_id = m.purchase_id
+       WHERE m.company_id = ? AND m.purchase_id = ?
+       ORDER BY m.purchase_line_id
+    `).bind(companyId, purchaseId).all());
+  } catch (error) {
+    // Ordinary purchases predate GRN matching; preserve that response path until 0103 is applied.
+    if (!/no such (?:table|column).*grn_invoice_matches/i.test(error?.message ?? '')) throw error;
+  }
   const voucher = matches.length > 0
     ? grnInvoiceApprovalVoucherLines({
       grnAccrualPaise: matches.reduce((sum, match) => safeAdd(sum, match.provisional_cost_paise, 'GRN accrual response overflow'), 0),
@@ -11500,6 +11514,7 @@ async function purchaseOutcome(env, companyId, purchaseId) {
       grn_line_id: match.grn_line_id,
       grn_client_ref: match.grn_client_ref,
       grn_line_number: match.grn_line_number,
+      matched_start_quantity_milli: match.matched_start_qty_milli,
       product_id: match.product_id,
       invoice_taxable_paise: match.invoice_taxable_paise,
       invoice_cgst_paise: match.invoice_cgst_paise,

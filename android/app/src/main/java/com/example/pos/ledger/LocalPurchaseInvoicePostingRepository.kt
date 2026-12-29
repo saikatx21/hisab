@@ -152,10 +152,13 @@ class LocalPurchaseInvoicePostingRepository(private val db: PosDb) {
                 ?: throw IllegalStateException("Matched local GRN line is missing")
             val outbox = dao.localGrnSyncOutbox(draft.scope, line.grnClientRef)
             val mapping = dao.localGrnRemoteLotMapping(draft.scope, line.grnClientRef, line.grnLineNumber)
+            val reconciledCost = dao.localGrnCostReconciliation(draft.scope, line.grnClientRef, line.grnLineNumber)
             require(outbox?.state == "verified" && mapping != null && mapping.productId == line.productId &&
+                reconciledCost != null && reconciledCost.remoteRemainingQuantityMilli == grn.quantityMilli &&
+                reconciledCost.remoteRemainingCostPaise == reconciledCost.remoteTotalCostPaise &&
                 grn.productId == line.productId && !grn.costPending
             ) { "Purchase invoice requires a Worker-verified, locally mapped GRN line" }
-            val provisionalCost = LocalGrnCostPolicy.totalCostPaise(grn.unitCostPaise, line.quantityMilli)
+            val provisionalCost = LocalGrnCostPolicy.totalCostPaise(reconciledCost.remoteUnitCostPaise, line.quantityMilli)
             val abovePoCost = line.taxablePaise > provisionalCost
             val grnHeader = dao.localGrn(draft.scope, line.grnClientRef)
                 ?: throw IllegalStateException("Matched local GRN header is missing")
@@ -226,8 +229,12 @@ class LocalPurchaseInvoicePostingRepository(private val db: PosDb) {
                 ?: throw IllegalStateException("Matched local GRN line is missing")
             val outbox = dao.localGrnSyncOutbox(draft.scope, match.grnClientRef)
             val mapping = dao.localGrnRemoteLotMapping(draft.scope, match.grnClientRef, match.grnLineNumber)
+            val reconciledCost = dao.localGrnCostReconciliation(draft.scope, match.grnClientRef, match.grnLineNumber)
             require(outbox?.state == "verified" && mapping != null && mapping.productId == match.productId &&
-                mapping.remoteLotId > 0L && grn.productId == match.productId && grn.costSource == "approved_po" &&
+                reconciledCost != null && reconciledCost.remoteRemainingQuantityMilli == grn.quantityMilli &&
+                reconciledCost.remoteRemainingCostPaise == reconciledCost.remoteTotalCostPaise &&
+                mapping.remoteLotId > 0L && grn.productId == match.productId &&
+                grn.costSource in setOf("approved_po", "delivery_document", "last_approved_invoice") &&
                 !grn.costPending
             ) { "G2 match source is not the verified approved-PO GRN line" }
             val alreadyMatched = dao.localGrnInvoicedQuantity(draft.scope, match.grnClientRef, match.grnLineNumber)
@@ -237,7 +244,7 @@ class LocalPurchaseInvoicePostingRepository(private val db: PosDb) {
                 Math.addExact(total, prior.provisionalCostPaise)
             }
             val expectedCumulativeProvisional = LocalGrnCostPolicy.totalCostPaise(
-                grn.unitCostPaise,
+                reconciledCost.remoteUnitCostPaise,
                 Math.addExact(alreadyMatched, match.quantityMilli),
             )
             require(expectedCumulativeProvisional - priorProvisionalCost == match.provisionalCostPaise)
@@ -254,7 +261,7 @@ class LocalPurchaseInvoicePostingRepository(private val db: PosDb) {
             val priorInventoryVariance = priorMatches
                 .fold(0L) { total, prior -> Math.addExact(total, prior.inventoryVariancePaise) }
             val soldCost = dao.localFifoLotSoldCost(draft.scope, grn.lotId)
-            val expectedLocalCost = Math.addExact(Math.subtractExact(grn.totalCostPaise, soldCost), priorInventoryVariance)
+            val expectedLocalCost = Math.addExact(Math.subtractExact(reconciledCost.remoteTotalCostPaise, soldCost), priorInventoryVariance)
             require(localLot.costRemainingPaise == expectedLocalCost) {
                 "Local FIFO value differs from its immutable GRN/sale history"
             }
@@ -266,6 +273,7 @@ class LocalPurchaseInvoicePostingRepository(private val db: PosDb) {
                 purchaseClientRef = draft.clientRef,
                 lineNumber = index + 1,
                 remotePurchaseLineId = match.remotePurchaseLineId,
+                matchedStartQuantityMilli = match.matchedStartQuantityMilli,
                 grnClientRef = match.grnClientRef,
                 grnLineNumber = match.grnLineNumber,
                 productId = match.productId,
@@ -312,6 +320,7 @@ class LocalPurchaseInvoicePostingRepository(private val db: PosDb) {
         val storedMatches = db.dao().localPurchaseGrnMatches(draft.scope, draft.clientRef)
         require(storedMatches.size == receipt.matches.size && storedMatches.zip(receipt.matches).all { (stored, expected) ->
             stored.remotePurchaseLineId == expected.remotePurchaseLineId && stored.grnClientRef == expected.grnClientRef &&
+                stored.matchedStartQuantityMilli == expected.matchedStartQuantityMilli &&
             stored.grnLineNumber == expected.grnLineNumber && stored.productId == expected.productId &&
                 stored.invoiceTaxablePaise == expected.invoiceTaxablePaise &&
                 stored.invoiceCgstPaise == expected.invoiceCgstPaise &&

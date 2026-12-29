@@ -7,6 +7,7 @@ import com.example.pos.data.LocalGrnEntity
 import com.example.pos.data.LocalGrnLineEntity
 import com.example.pos.data.LocalGrnRemoteLotMappingEntity
 import com.example.pos.data.LocalGrnSyncOutboxEntity
+import com.example.pos.data.LocalGrnCostReconciliationEntity
 import com.example.pos.data.LocalLedgerAccountEntity
 import com.example.pos.data.LocalPurchaseGrnMatchEntity
 import com.example.pos.data.LocalPurchaseInvoiceEntity
@@ -96,6 +97,25 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
         }
     }
 
+    @Test fun partialInvoiceLayerReturnUsesExactWorkerRangeCostOnSharedGrnLot() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-purchase-debit-note-partial-layer.db")
+        val scope = "company-return-partial-layer"
+        try {
+            seed(db, scope, partialLayer = true)
+            val draft = draft(scope)
+            val receipt = receipt(scope, partialLayer = true)
+            val repository = LocalPurchaseDebitNotePostingRepository(db)
+            assertEquals(LocalPurchaseDebitNotePrepareResult.PREPARED, repository.prepare(draft))
+            assertEquals(LocalPurchaseDebitNotePostResult.POSTED, repository.complete(draft, receipt))
+            assertEquals(1_000L, db.dao().product("tea")?.stockMilli)
+            assertEquals(1_000L, db.dao().localFifoLot(scope, 10L)?.qtyRemainingMilli)
+            assertEquals(333L, db.dao().localFifoLot(scope, 10L)?.costRemainingPaise)
+            assertEquals(1_000L, db.dao().localPurchaseReturnedQuantity(scope, 90L))
+        } finally {
+            db.close()
+        }
+    }
+
     private fun draft(scope: String) = LocalPurchaseDebitNoteDraft(
         scope = scope,
         clientRef = "return-1",
@@ -108,7 +128,11 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
         lines = listOf(LocalPurchaseDebitNoteLineDraft(90L, 1)),
     )
 
-    private fun receipt(scope: String): LocalPurchaseDebitNoteReceipt {
+    private fun receipt(scope: String, partialLayer: Boolean = false): LocalPurchaseDebitNoteReceipt {
+        val layerQuantity = if (partialLayer) 1_000L else 2_000L
+        val layerTaxable = if (partialLayer) 333L else 666L
+        val layerTax = if (partialLayer) 30L else 60L
+        val layerCost = if (partialLayer) 333L else 666L
         val match = LocalPurchaseGrnMatchEntity(
             scope = scope,
             purchaseClientRef = "invoice-1",
@@ -117,14 +141,15 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
             grnClientRef = "grn-1",
             grnLineNumber = 1,
             productId = "tea",
-            invoiceTaxablePaise = 666L,
-            invoiceCgstPaise = 60L,
-            invoiceSgstPaise = 60L,
+            invoiceTaxablePaise = layerTaxable,
+            invoiceCgstPaise = layerTax,
+            invoiceSgstPaise = layerTax,
             invoiceIgstPaise = 0L,
-            matchedQuantityMilli = 2_000L,
-            matchedOnHandQuantityMilli = 2_000L,
-            provisionalCostPaise = 666L,
-            invoiceCostPaise = 666L,
+            matchedQuantityMilli = layerQuantity,
+            matchedStartQuantityMilli = if (partialLayer) 1_000L else 0L,
+            matchedOnHandQuantityMilli = layerQuantity,
+            provisionalCostPaise = layerCost,
+            invoiceCostPaise = layerCost,
             inventoryVariancePaise = 0L,
             cogsVariancePaise = 0L,
         )
@@ -135,7 +160,7 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
             purchaseClientRef = "invoice-1",
             businessDate = "2026-12-28",
             reason = "wrong_item",
-            taxablePaise = 333L,
+            taxablePaise = if (partialLayer) 333L else 333L,
             cgstPaise = 30L,
             sgstPaise = 30L,
             igstPaise = 0L,
@@ -164,8 +189,11 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
         )
     }
 
-    private suspend fun seed(db: PosDb, scope: String) {
+    private suspend fun seed(db: PosDb, scope: String, partialLayer: Boolean = false) {
         val dao = db.dao()
+        val matchQuantity = if (partialLayer) 1_000L else 2_000L
+        val matchTaxable = if (partialLayer) 333L else 666L
+        val matchTax = if (partialLayer) 30L else 60L
         dao.upsertLocalBootstrapState(LocalBootstrapStateEntity(scope, true, 1_000L))
         dao.upsertLocalShopSnapshot(LocalShopSnapshotEntity(scope, scope, "{}", 1_000L))
         dao.upsertCompanyParties(listOf(CachedPartyEntity(scope, 4, "SUP-4", "Supplier", "supplier", null, null, null, null)))
@@ -182,6 +210,9 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
         )
         dao.insertLocalGrnSyncOutbox(LocalGrnSyncOutboxEntity(scope, "grn-1"))
         dao.insertLocalGrnRemoteLotMappings(listOf(LocalGrnRemoteLotMappingEntity(scope, "grn-1", 1, 10L, 900L, "tea")))
+        dao.insertLocalGrnCostReconciliation(
+            LocalGrnCostReconciliationEntity(scope, "grn-1", 1, 333L, 666L, "PO/1", false, false, false, 2_000L, 666L, 1_650L),
+        )
         dao.verifyLocalGrnSync(scope, "grn-1", 80L, 1_700L)
         dao.insertLocalPurchaseInvoice(
             LocalPurchaseInvoiceEntity(
@@ -190,15 +221,55 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
                 supplierId = 4,
                 businessDate = "2026-12-27",
                 supplierInvoiceNo = "SUP-1",
-                taxablePaise = 666L,
+                taxablePaise = matchTaxable,
                 sourceJson = "{}",
                 actorUserId = 8,
                 createdAtMillis = 1_800L,
             ),
         )
-        dao.verifyLocalPurchaseInvoice(scope, "invoice-1", 70L, 786L)
+        if (partialLayer) {
+            dao.insertLocalPurchaseInvoice(
+                LocalPurchaseInvoiceEntity(
+                    scope = scope,
+                    clientRef = "invoice-previous",
+                    supplierId = 4,
+                    businessDate = "2026-12-26",
+                    supplierInvoiceNo = "SUP-0",
+                    taxablePaise = 333L,
+                    sourceJson = "{}",
+                    actorUserId = 8,
+                    createdAtMillis = 1_700L,
+                ),
+            )
+            dao.verifyLocalPurchaseInvoice(scope, "invoice-previous", 69L, 393L)
+        }
+        dao.verifyLocalPurchaseInvoice(scope, "invoice-1", 70L, matchTaxable + matchTax * 2L)
         dao.insertLocalPurchaseGrnMatches(
-            listOf(
+            buildList {
+                if (partialLayer) {
+                    add(
+                        LocalPurchaseGrnMatchEntity(
+                            scope = scope,
+                            purchaseClientRef = "invoice-previous",
+                            lineNumber = 1,
+                            remotePurchaseLineId = 89L,
+                            grnClientRef = "grn-1",
+                            grnLineNumber = 1,
+                            productId = "tea",
+                            invoiceTaxablePaise = 333L,
+                            invoiceCgstPaise = 30L,
+                            invoiceSgstPaise = 30L,
+                            invoiceIgstPaise = 0L,
+                            matchedQuantityMilli = 1_000L,
+                            matchedStartQuantityMilli = 0L,
+                            matchedOnHandQuantityMilli = 1_000L,
+                            provisionalCostPaise = 333L,
+                            invoiceCostPaise = 333L,
+                            inventoryVariancePaise = 0L,
+                            cogsVariancePaise = 0L,
+                        ),
+                    )
+                }
                 LocalPurchaseGrnMatchEntity(
                     scope = scope,
                     purchaseClientRef = "invoice-1",
@@ -207,18 +278,19 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
                     grnClientRef = "grn-1",
                     grnLineNumber = 1,
                     productId = "tea",
-                    invoiceTaxablePaise = 666L,
-                    invoiceCgstPaise = 60L,
-                    invoiceSgstPaise = 60L,
+                    invoiceTaxablePaise = matchTaxable,
+                    invoiceCgstPaise = matchTax,
+                    invoiceSgstPaise = matchTax,
                     invoiceIgstPaise = 0L,
-                    matchedQuantityMilli = 2_000L,
-                    matchedOnHandQuantityMilli = 2_000L,
-                    provisionalCostPaise = 666L,
-                    invoiceCostPaise = 666L,
+                    matchedQuantityMilli = matchQuantity,
+                    matchedStartQuantityMilli = if (partialLayer) 1_000L else 0L,
+                    matchedOnHandQuantityMilli = matchQuantity,
+                    provisionalCostPaise = if (partialLayer) 333L else 666L,
+                    invoiceCostPaise = if (partialLayer) 333L else 666L,
                     inventoryVariancePaise = 0L,
                     cogsVariancePaise = 0L,
                 ),
-            ),
+            },
         )
     }
 }

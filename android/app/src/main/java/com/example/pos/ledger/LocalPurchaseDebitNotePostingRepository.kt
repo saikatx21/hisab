@@ -126,26 +126,39 @@ class LocalPurchaseDebitNotePostingRepository(private val db: PosDb) {
         check(dao.pendingLocalPurchaseDebitNotes(draft.scope).isEmpty()) {
             "Resolve the pending supplier return before preparing another return"
         }
+        val uniqueGrnSources = mutableSetOf<Pair<String, Int>>()
         draft.lines.forEach { line ->
             val match = dao.localPurchaseGrnMatches(draft.scope, draft.purchaseClientRef)
                 .singleOrNull { it.remotePurchaseLineId == line.remotePurchaseLineId }
                 ?: throw IllegalStateException("Purchase line is not linked to one verified local GRN line")
-            require(match.matchedQuantityMilli % 1_000L == 0L)
-            require(match.matchedQuantityMilli == dao.localGrnLine(draft.scope, match.grnClientRef, match.grnLineNumber)?.quantityMilli) {
-                "Partial GRN invoice matches do not have independently tracked local FIFO cost layers"
+            require(uniqueGrnSources.add(match.grnClientRef to match.grnLineNumber)) {
+                "Return one purchase invoice layer per GRN lot in each debit note"
             }
+            require(match.matchedQuantityMilli % 1_000L == 0L && match.matchedStartQuantityMilli % 1_000L == 0L)
+            val grnLine = dao.localGrnLine(draft.scope, match.grnClientRef, match.grnLineNumber)
+                ?: throw IllegalStateException("Matched local GRN line is missing")
             val outbox = dao.localGrnSyncOutbox(draft.scope, match.grnClientRef)
             val lotMapping = dao.localGrnRemoteLotMapping(draft.scope, match.grnClientRef, match.grnLineNumber)
-            require(outbox?.state == "verified" && lotMapping != null && lotMapping.productId == match.productId) {
+            val reconciledCost = dao.localGrnCostReconciliation(draft.scope, match.grnClientRef, match.grnLineNumber)
+            require(outbox?.state == "verified" && lotMapping != null && lotMapping.productId == match.productId &&
+                reconciledCost != null && reconciledCost.remoteRemainingQuantityMilli == grnLine.quantityMilli &&
+                reconciledCost.remoteRemainingCostPaise == reconciledCost.remoteTotalCostPaise &&
+                Math.addExact(match.matchedStartQuantityMilli, match.matchedQuantityMilli) <= grnLine.quantityMilli
+            ) {
                 "Purchase return requires a Worker-verified GRN FIFO lot mapping"
             }
             val priorQuantity = dao.localPurchaseReturnedQuantity(draft.scope, line.remotePurchaseLineId)
             val requestedMilli = Math.multiplyExact(line.quantity.toLong(), 1_000L)
-            val availableSourceMilli = match.matchedQuantityMilli - priorQuantity
             val localLot = dao.localFifoLot(draft.scope, lotMapping.localLotId)
                 ?: throw IllegalStateException("Purchase return FIFO lot is missing")
+            val priorGrnReturns = dao.localGrnReturnedQuantity(draft.scope, match.grnClientRef, match.grnLineNumber)
+            val soldPrefixMilli = grnLine.quantityMilli - localLot.qtyRemainingMilli - priorGrnReturns
+            require(soldPrefixMilli in 0..grnLine.quantityMilli) { "Local GRN FIFO history is inconsistent" }
+            val segmentEnd = Math.addExact(match.matchedStartQuantityMilli, match.matchedQuantityMilli)
+            val soldInSegment = (minOf(segmentEnd, soldPrefixMilli) - maxOf(match.matchedStartQuantityMilli, 0L)).coerceAtLeast(0L)
+            val availableSourceMilli = match.matchedQuantityMilli - soldInSegment - priorQuantity
             require(requestedMilli <= availableSourceMilli && requestedMilli <= localLot.qtyRemainingMilli) {
-                "Purchase return exceeds the locally verified invoice or remaining FIFO quantity"
+                "Purchase return exceeds this invoice FIFO layer or remaining stock"
             }
         }
         dao.insertLocalPurchaseDebitNote(
@@ -198,6 +211,14 @@ class LocalPurchaseDebitNotePostingRepository(private val db: PosDb) {
                 .singleOrNull { it.remotePurchaseLineId == returned.remotePurchaseLineId }
                 ?: throw IllegalStateException("Purchase return source is not locally mirrored")
             require(match.productId == returned.purchaseMatch.productId && match.lineNumber == returned.purchaseMatch.lineNumber &&
+                match.remotePurchaseLineId == returned.purchaseMatch.remotePurchaseLineId &&
+                match.matchedStartQuantityMilli == returned.purchaseMatch.matchedStartQuantityMilli &&
+                match.matchedQuantityMilli == returned.purchaseMatch.matchedQuantityMilli &&
+                match.invoiceTaxablePaise == returned.purchaseMatch.invoiceTaxablePaise &&
+                match.invoiceCgstPaise == returned.purchaseMatch.invoiceCgstPaise &&
+                match.invoiceSgstPaise == returned.purchaseMatch.invoiceSgstPaise &&
+                match.invoiceIgstPaise == returned.purchaseMatch.invoiceIgstPaise &&
+                match.invoiceCostPaise == returned.purchaseMatch.invoiceCostPaise &&
                 match.grnClientRef == returned.purchaseMatch.grnClientRef && match.grnLineNumber == returned.purchaseMatch.grnLineNumber
             ) { "Worker purchase return source differs from its local invoice-to-GRN match" }
             require(returned.quantityMilli <= match.matchedQuantityMilli)
@@ -211,19 +232,29 @@ class LocalPurchaseDebitNotePostingRepository(private val db: PosDb) {
             val remainingSgst = match.invoiceSgstPaise - priorReturned.sumOf { it.sgstPaise }
             val remainingIgst = match.invoiceIgstPaise - priorReturned.sumOf { it.igstPaise }
             val remainingStockCost = match.invoiceCostPaise - priorReturned.sumOf { it.stockCostPaise }
+            val grnLine = dao.localGrnLine(draft.scope, match.grnClientRef, match.grnLineNumber)
+                ?: throw IllegalStateException("Matched local GRN line is missing")
+            val mapping = dao.localGrnRemoteLotMapping(draft.scope, match.grnClientRef, match.grnLineNumber)
+                ?: throw IllegalStateException("Local GRN lot mapping is missing")
+            val localLot = dao.localFifoLot(draft.scope, mapping.localLotId)
+                ?: throw IllegalStateException("Local FIFO lot is missing")
+            val priorGrnReturnQuantity = dao.localGrnReturnedQuantity(draft.scope, match.grnClientRef, match.grnLineNumber)
+            val soldPrefixQuantity = grnLine.quantityMilli - localLot.qtyRemainingMilli - priorGrnReturnQuantity
+            require(soldPrefixQuantity in 0..grnLine.quantityMilli)
+            val segmentEnd = Math.addExact(match.matchedStartQuantityMilli, match.matchedQuantityMilli)
+            require(segmentEnd <= grnLine.quantityMilli)
+            val soldInSegment = (minOf(segmentEnd, soldPrefixQuantity) - match.matchedStartQuantityMilli).coerceAtLeast(0L)
+            val priorLineReturnQuantity = priorReturned.sumOf { it.quantityMilli }
+            val returnOffset = Math.addExact(soldInSegment, priorLineReturnQuantity)
+            val expectedLineCost = grnCostForRange(
+                match.invoiceCostPaise,
+                match.matchedQuantityMilli,
+                returnOffset,
+                returned.quantityMilli,
+            )
             val mappedAllocation = returned.allocations.map { allocation ->
-                val mapping = dao.localGrnRemoteLotMapping(draft.scope, match.grnClientRef, match.grnLineNumber)
-                    ?: throw IllegalStateException("Local GRN lot mapping is missing")
                 require(mapping.remoteLotId == allocation.remoteLotId && mapping.productId == returned.purchaseMatch.productId)
-                val lot = dao.localFifoLot(draft.scope, mapping.localLotId)
-                    ?: throw IllegalStateException("Local FIFO lot is missing")
-                require(allocation.quantityMilli <= lot.qtyRemainingMilli)
-                val expectedCost = LocalPurchaseDebitNotePolicy.portion(
-                    lot.costRemainingPaise,
-                    allocation.quantityMilli,
-                    lot.qtyRemainingMilli,
-                )
-                require(allocation.costPaise == expectedCost)
+                require(allocation.quantityMilli <= localLot.qtyRemainingMilli && allocation.costPaise == expectedLineCost)
                 allocation.copy(localLotId = mapping.localLotId)
             }
             require(mappedAllocation.sumOf { it.quantityMilli } == returned.quantityMilli)
@@ -394,6 +425,16 @@ class LocalPurchaseDebitNotePostingRepository(private val db: PosDb) {
                 .put("cost_paise", allocation.costPaise))
         }
     }.toString()
+
+    private fun grnCostForRange(totalCostPaise: Long, segmentQuantityMilli: Long, startOffsetMilli: Long, requestedMilli: Long): Long {
+        require(segmentQuantityMilli > 0L && startOffsetMilli >= 0L && requestedMilli > 0L &&
+            startOffsetMilli + requestedMilli <= segmentQuantityMilli
+        ) { "Purchase return range is outside its immutable GRN invoice layer" }
+        val endOffsetMilli = Math.addExact(startOffsetMilli, requestedMilli)
+        val startCost = LocalPurchaseDebitNotePolicy.portion(totalCostPaise, startOffsetMilli, segmentQuantityMilli)
+        val endCost = LocalPurchaseDebitNotePolicy.portion(totalCostPaise, endOffsetMilli, segmentQuantityMilli)
+        return Math.subtractExact(endCost, startCost)
+    }
 
     companion object {
         private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L

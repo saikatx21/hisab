@@ -112,7 +112,8 @@ test('GRN posts the PO cost, adds the linked FIFO lot, and is idempotent', async
   const created = await response.json();
   assert.equal(response.status, 201, JSON.stringify(created));
   assert.equal(created.total_cost_paise, 800);
-  const savedLine = f.sqlite.prepare(`SELECT sl.id AS stock_lot_id, gl.unit_cost_paise, gl.cost_paise,
+  const savedLine = f.sqlite.prepare(`SELECT sl.id AS stock_lot_id, sl.qty_remaining_milli, sl.cost_remaining_paise,
+      gl.unit_cost_paise, gl.cost_paise,
       gl.cost_source, gl.cost_status, gl.source_document_ref, gl.estimated,
       gl.owner_approved, gl.allow_pending_sale
     FROM goods_receipt_lines gl JOIN stock_lots sl ON sl.company_id = gl.company_id AND sl.grn_line_id = gl.id
@@ -129,6 +130,8 @@ test('GRN posts the PO cost, adds the linked FIFO lot, and is idempotent', async
     owner_approved: savedLine.owner_approved === 1,
     allow_pending_sale: savedLine.allow_pending_sale === 1,
     stock_lot_id: savedLine.stock_lot_id,
+    remaining_quantity_milli: savedLine.qty_remaining_milli,
+    remaining_cost_paise: savedLine.cost_remaining_paise,
   }]);
   assert.ok(Number.isSafeInteger(created.lots[0].stock_lot_id) && created.lots[0].stock_lot_id > 0);
   const availableResponse = await f.get(`/purchases/received-lines?party_id=${partyId}`, receiverToken);
@@ -298,6 +301,7 @@ test('purchase invoice matching a GRN accruals only the variance and updates the
     grn_client_ref: 'grn-invoice-source',
     grn_line_number: 1,
     product_id: 'grn-invoice-widget',
+    matched_start_quantity_milli: 0,
     invoice_taxable_paise: 900,
     invoice_cgst_paise: 0,
     invoice_sgst_paise: 0,

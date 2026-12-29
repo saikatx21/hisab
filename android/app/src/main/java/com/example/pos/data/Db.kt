@@ -432,6 +432,37 @@ data class LocalGrnRemoteLotMappingEntity(
 )
 
 @Entity(
+    tableName = "local_grn_cost_reconciliations",
+    primaryKeys = ["scope", "grn_client_ref", "line_number"],
+    indices = [
+        Index(value = ["scope", "source_document_ref"], name = "index_local_grn_cost_reconciliation_source"),
+    ],
+    foreignKeys = [
+        androidx.room.ForeignKey(
+            entity = LocalGrnLineEntity::class,
+            parentColumns = ["scope", "grn_client_ref", "line_number"],
+            childColumns = ["scope", "grn_client_ref", "line_number"],
+            onUpdate = androidx.room.ForeignKey.RESTRICT,
+            onDelete = androidx.room.ForeignKey.RESTRICT,
+        ),
+    ],
+)
+data class LocalGrnCostReconciliationEntity(
+    val scope: String,
+    @ColumnInfo(name = "grn_client_ref") val grnClientRef: String,
+    @ColumnInfo(name = "line_number") val lineNumber: Int,
+    @ColumnInfo(name = "remote_unit_cost_paise") val remoteUnitCostPaise: Long,
+    @ColumnInfo(name = "remote_total_cost_paise") val remoteTotalCostPaise: Long,
+    @ColumnInfo(name = "source_document_ref") val sourceDocumentRef: String?,
+    @ColumnInfo(name = "estimated") val estimated: Boolean,
+    @ColumnInfo(name = "owner_approved") val ownerApproved: Boolean,
+    @ColumnInfo(name = "allow_pending_sale") val allowPendingSale: Boolean,
+    @ColumnInfo(name = "remote_remaining_quantity_milli") val remoteRemainingQuantityMilli: Long,
+    @ColumnInfo(name = "remote_remaining_cost_paise") val remoteRemainingCostPaise: Long,
+    @ColumnInfo(name = "reconciled_at_millis") val reconciledAtMillis: Long,
+)
+
+@Entity(
     tableName = "local_purchase_invoices",
     primaryKeys = ["scope", "client_ref"],
     indices = [Index(value = ["scope", "remote_purchase_id"], unique = true, name = "index_local_purchase_invoice_remote_id")],
@@ -480,6 +511,7 @@ data class LocalPurchaseGrnMatchEntity(
     @ColumnInfo(name = "purchase_client_ref") val purchaseClientRef: String,
     @ColumnInfo(name = "line_number") val lineNumber: Int,
     @ColumnInfo(name = "remote_purchase_line_id") val remotePurchaseLineId: Long,
+    @ColumnInfo(name = "matched_start_quantity_milli", defaultValue = "0") val matchedStartQuantityMilli: Long = 0L,
     @ColumnInfo(name = "grn_client_ref") val grnClientRef: String,
     @ColumnInfo(name = "grn_line_number") val grnLineNumber: Int,
     @ColumnInfo(name = "product_id") val productId: String,
@@ -1122,6 +1154,9 @@ interface PosDao {
     @Query("SELECT COALESCE(SUM(matched_quantity_milli), 0) FROM local_purchase_grn_matches WHERE scope = :scope AND grn_client_ref = :grnClientRef AND grn_line_number = :lineNumber")
     suspend fun localGrnInvoicedQuantity(scope: String, grnClientRef: String, lineNumber: Int): Long
 
+    @Query("SELECT COALESCE(SUM(quantity_milli), 0) FROM local_purchase_debit_note_lines WHERE scope = :scope AND grn_client_ref = :grnClientRef AND grn_line_number = :lineNumber")
+    suspend fun localGrnReturnedQuantity(scope: String, grnClientRef: String, lineNumber: Int): Long
+
     @Query("SELECT * FROM local_purchase_grn_matches WHERE scope = :scope AND grn_client_ref = :grnClientRef AND grn_line_number = :lineNumber ORDER BY purchase_client_ref, line_number")
     suspend fun localGrnInvoiceMatches(scope: String, grnClientRef: String, lineNumber: Int): List<LocalPurchaseGrnMatchEntity>
 
@@ -1130,6 +1165,15 @@ interface PosDao {
 
     @Query("SELECT * FROM local_grn_remote_lot_mappings WHERE scope = :scope AND grn_client_ref = :grnClientRef AND line_number = :lineNumber LIMIT 1")
     suspend fun localGrnRemoteLotMapping(scope: String, grnClientRef: String, lineNumber: Int): LocalGrnRemoteLotMappingEntity?
+
+    @Query("SELECT * FROM local_grn_cost_reconciliations WHERE scope = :scope AND grn_client_ref = :grnClientRef AND line_number = :lineNumber LIMIT 1")
+    suspend fun localGrnCostReconciliation(scope: String, grnClientRef: String, lineNumber: Int): LocalGrnCostReconciliationEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertLocalGrnCostReconciliation(row: LocalGrnCostReconciliationEntity)
+
+    @Query("UPDATE local_fifo_lots SET cost_remaining_paise = :newCostPaise WHERE scope = :scope AND lot_id = :lotId AND qty_remaining_milli = :expectedQuantityMilli AND cost_remaining_paise = :expectedCostPaise AND :newCostPaise BETWEEN 0 AND 9007199254740991")
+    suspend fun reconcileLocalFifoLotCost(scope: String, lotId: Long, expectedQuantityMilli: Long, expectedCostPaise: Long, newCostPaise: Long): Int
 
     @Query("SELECT * FROM local_fifo_lots WHERE scope = :scope AND lot_id = :lotId LIMIT 1")
     suspend fun localFifoLot(scope: String, lotId: Long): LocalFifoLotEntity?
@@ -3111,7 +3155,55 @@ val MIGRATION_38_39 = object : Migration(38, 39) {
     }
 }
 
-@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, LocalPartyGeofenceSyncOutboxEntity::class, LocalCashBankOperationEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class, LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class, LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 39)
+val MIGRATION_39_40 = object : Migration(39, 40) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_purchase_grn_matches ADD COLUMN matched_start_quantity_milli INTEGER NOT NULL DEFAULT 0 CHECK(matched_start_quantity_milli >= 0)")
+        db.execSQL("""UPDATE local_purchase_grn_matches AS current_match
+            SET matched_start_quantity_milli = COALESCE((
+              SELECT SUM(previous_match.matched_quantity_milli)
+                FROM local_purchase_grn_matches previous_match
+                JOIN local_purchase_invoices previous_invoice
+                  ON previous_invoice.scope = previous_match.scope
+                 AND previous_invoice.client_ref = previous_match.purchase_client_ref
+                JOIN local_purchase_invoices current_invoice
+                  ON current_invoice.scope = current_match.scope
+                 AND current_invoice.client_ref = current_match.purchase_client_ref
+               WHERE previous_match.scope = current_match.scope
+                 AND previous_match.grn_client_ref = current_match.grn_client_ref
+                 AND previous_match.grn_line_number = current_match.grn_line_number
+                 AND (previous_invoice.remote_purchase_id < current_invoice.remote_purchase_id
+                   OR (previous_invoice.remote_purchase_id = current_invoice.remote_purchase_id
+                     AND previous_match.line_number < current_match.line_number))
+            ), 0)""")
+        db.execSQL("""CREATE TABLE IF NOT EXISTS local_grn_cost_reconciliations (
+            scope TEXT NOT NULL CHECK(length(trim(scope)) > 0),
+            grn_client_ref TEXT NOT NULL CHECK(length(trim(grn_client_ref)) > 0),
+            line_number INTEGER NOT NULL CHECK(line_number > 0),
+            remote_unit_cost_paise INTEGER NOT NULL CHECK(remote_unit_cost_paise >= 0 AND remote_unit_cost_paise <= 9007199254740991),
+            remote_total_cost_paise INTEGER NOT NULL CHECK(remote_total_cost_paise >= 0 AND remote_total_cost_paise <= 9007199254740991),
+            source_document_ref TEXT,
+            estimated INTEGER NOT NULL CHECK(estimated IN (0, 1)),
+            owner_approved INTEGER NOT NULL CHECK(owner_approved IN (0, 1)),
+            allow_pending_sale INTEGER NOT NULL CHECK(allow_pending_sale IN (0, 1)),
+            remote_remaining_quantity_milli INTEGER NOT NULL CHECK(remote_remaining_quantity_milli >= 0),
+            remote_remaining_cost_paise INTEGER NOT NULL CHECK(remote_remaining_cost_paise >= 0 AND remote_remaining_cost_paise <= 9007199254740991),
+            reconciled_at_millis INTEGER NOT NULL CHECK(reconciled_at_millis > 0),
+            PRIMARY KEY(scope, grn_client_ref, line_number),
+            FOREIGN KEY(scope, grn_client_ref, line_number)
+                REFERENCES local_grn_lines(scope, grn_client_ref, line_number)
+                ON UPDATE RESTRICT ON DELETE RESTRICT
+        )""")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_local_grn_cost_reconciliation_source ON local_grn_cost_reconciliations(scope, source_document_ref)")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_cost_reconciliation_no_update
+            BEFORE UPDATE ON local_grn_cost_reconciliations
+            BEGIN SELECT RAISE(ABORT, 'GRN Worker cost reconciliation is immutable'); END""")
+        db.execSQL("""CREATE TRIGGER IF NOT EXISTS local_grn_cost_reconciliation_no_delete
+            BEFORE DELETE ON local_grn_cost_reconciliations
+            BEGIN SELECT RAISE(ABORT, 'GRN Worker cost reconciliation is immutable'); END""")
+    }
+}
+
+@Database(entities = [ProductEntity::class, CustomerEntity::class, CachedPartyEntity::class, LocalPartyGeofenceSyncOutboxEntity::class, LocalCashBankOperationEntity::class, ReportSnapshotEntity::class, SaleEntity::class, LocalShopSnapshotEntity::class, LocalBootstrapStateEntity::class, LocalLedgerAccountEntity::class, LocalLedgerVoucherEntity::class, LocalOtherIncomeEntity::class, LocalExpenseEntity::class, LocalSupplierAdvancePaymentEntity::class, LocalSupplierAdvanceSettlementEntity::class, LocalCustomerReceiptEntity::class, LocalCustomerReceiptAllocationEntity::class, LocalCustomerReceiptSettlementEntity::class, LocalStockAdjustmentEntity::class, LocalCreditNoteEntity::class, LocalGrnEntity::class, LocalGrnLineEntity::class, LocalGrnSyncOutboxEntity::class, LocalGrnRemoteLotMappingEntity::class, LocalGrnCostReconciliationEntity::class, LocalPurchaseInvoiceEntity::class, LocalPurchaseGrnMatchEntity::class, LocalPurchaseDebitNoteEntity::class, LocalPurchaseDebitNoteLineEntity::class, LocalPurchaseOrderEntity::class, LocalPurchaseOrderLineEntity::class, LocalLedgerLineEntity::class, LocalFifoLotEntity::class, LocalSaleDocumentEntity::class, LocalSaleVerificationOutboxEntity::class, LocalSaleFifoAllocationEntity::class, LocalVoucherCounterEntity::class, LocalProductGstRateEntity::class], version = 40)
 abstract class PosDb : RoomDatabase() {
     abstract fun dao(): PosDao
 
@@ -3129,7 +3221,7 @@ abstract class PosDb : RoomDatabase() {
 
         internal fun open(context: Context, name: String): PosDb =
             Room.databaseBuilder(context.applicationContext, PosDb::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, COMPATIBLE_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_40)
                 .addCallback(LocalBookIntegrity)
                 .build()
 
