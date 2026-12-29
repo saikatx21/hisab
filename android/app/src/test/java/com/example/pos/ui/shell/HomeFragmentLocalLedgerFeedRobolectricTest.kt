@@ -211,7 +211,7 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             repeat(30) { ShadowLooper.idleMainLooper() }
             val partyRendered = allText(decor)
             assertFalse("Imported opening balance was discarded: $partyRendered", partyRendered.contains("Balance Unavailable"))
-            assertTrue("Opening balance less local receipt is missing: $partyRendered", partyRendered.contains("15.00"))
+            assertTrue("Unallocated customer advance incorrectly reduced receivables: $partyRendered", partyRendered.contains("30.00"))
             assertTrue("Local credit sale was not added to the customer balance: $partyRendered", partyRendered.contains("25.00"))
         } finally {
             controller.pause().stop().destroy()

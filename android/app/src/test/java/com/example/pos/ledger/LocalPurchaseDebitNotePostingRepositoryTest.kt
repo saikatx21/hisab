@@ -270,7 +270,7 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
                         ),
                     )
                 }
-                LocalPurchaseGrnMatchEntity(
+                add(LocalPurchaseGrnMatchEntity(
                     scope = scope,
                     purchaseClientRef = "invoice-1",
                     lineNumber = 1,
@@ -289,7 +289,7 @@ class LocalPurchaseDebitNotePostingRepositoryTest {
                     invoiceCostPaise = if (partialLayer) 333L else 666L,
                     inventoryVariancePaise = 0L,
                     cogsVariancePaise = 0L,
-                )
+                ))
             },
         )
     }

@@ -332,7 +332,7 @@ class LocalGrnPostingRepositoryTest {
         }
     }
 
-    @Test fun costPendingRequiresOwnerAndPendingSaleOptInIsScopedToThatLot() = runBlocking {
+    @Test fun costPendingRequiresOwnerAndPendingSaleOptInIsScopedToThatLot(): Unit = runBlocking {
         val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-grn-cost-pending.db")
         val scope = "company-grn-pending-cost"
         try {
