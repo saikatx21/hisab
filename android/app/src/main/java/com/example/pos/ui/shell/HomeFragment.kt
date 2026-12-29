@@ -195,6 +195,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             var cachedExpenseTransactionsJson: String? = null
             var cachedOtherIncomeTransactionsJson: String? = null
             var cachedCustomerBalances: Map<Int, Long>? = null
+            var cachedCustomerBalancesAtMillis: Long? = null
             var cachedSupplierBalances: Map<Int, Long>? = null
             try {
                 val context = requireContext().applicationContext
@@ -229,7 +230,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedOtherIncomeTransactionsJson = cached?.otherIncome
                     cachedCustomerBalances = parsePartyBalances(cached?.customers)
                     cachedSupplierBalances = parsePartyBalances(cached?.suppliers)
-                    val cachedCustomerBalancesAtMillis = cached?.customerBalancesAtMillis
+                    cachedCustomerBalancesAtMillis = cached?.customerBalancesAtMillis
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
                         if (cached.parties.isNotEmpty()) parties = cached.parties
                         val cachedSources = listOf(

@@ -43,6 +43,6 @@ internal object DashboardCashBankBalancePolicy {
             val delta = deltasFor(code).fold(0L) { total, movement -> Math.addExact(total, movement) }
             resultAssets.put(key, Math.addExact(assets.optLong(key), delta))
         }
-        JSONObject(serverBalance.toString()).put("assets", resultAssets)
+        return JSONObject(serverBalance.toString()).put("assets", resultAssets)
     }
 }
