@@ -960,7 +960,7 @@
     <string name="grn_confirm_estimated_cost">Use Estimated Cost</string>
     <string name="grn_allow_over_receipt">Approve Receipt Above Remaining PO Quantity</string>
     <string name="grn_over_receipt_reason">Owner Over-Receipt Approval Reason</string>
-    <string name="grn_over_receipt_reason_required">Enter The Owner's Reason For Approving Over-Receipt.</string>
+    <string name="grn_over_receipt_reason_required">Enter The Owner’s Reason For Approving Over-Receipt.</string>
     <string name="order_cancel">Cancel Order</string>
     <string name="order_cancel_confirm">Cancel This Order? This Does Not Change Stock Or The Ledger.</string>
     <string name="order_cancelled">Order Cancelled</string>
