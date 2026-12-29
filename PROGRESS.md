@@ -1,6 +1,6 @@
 ## Current resume card — Phase 5 local-first migration (2026-12-27)
 
-- Android launch crash follow-up: the v1.1.96 launch crash is suspected to come from Room v39→40 using SQLite target-table aliases in an `UPDATE`, which older Android SQLite versions reject. Added approved Room v41 paths: v39→41 reruns the needed backfill with an alias-free correlated update; v40→41 is a no-op. Migration contract tests and the v1.1.97 stable build are pending hosted CI; no app data should be cleared.
+- Android launch crash follow-up: the v1.1.96 launch crash is suspected to come from Room v39→40 using SQLite target-table aliases in an `UPDATE`, which older Android SQLite versions reject. Added approved Room v41 paths: v39→41 reruns the needed backfill with an alias-free correlated update; v40→41 is a no-op. Room migration contracts passed **25/25**; hosted Android unit tests, signed release assembly, and package/signature validation passed in run [#453](https://github.com/saikatx21/hisab/actions/runs/52613398554). Downloaded `apk/hisab-v1.1.97-stable-release.apk` and verified its SHA-256 against CI. A physical MIUI device test and crash-log confirmation remain unavailable.
 
 ### Cash/bank adjustment and unit setup slice (2026-12-28)
 
