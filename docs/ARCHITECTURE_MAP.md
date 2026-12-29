@@ -180,3 +180,7 @@ Tests mirror these features in `worker/test/`: auth/company/security (`auth-*`, 
 ## How to extend this map
 
 For a feature change, update the relevant row with every changed entry point, domain module, UI surface, migration, and regression test. For a new feature, add a row and update the module/persistence indexes as needed. For a removed or moved feature, remove or correct its old paths. Keep paths repo-relative and verify them with `rg --files`; never list secret values or sample customer rows.
+
+## Purchase GRN source UI checkpoint (2026-12-29)
+
+`MoreFragment.kt` now lets the approved primary writer receive from a cached PO or choose a non-PO source: delivery document, locally cached last approved invoice, or cost-pending. Last-invoice estimates require an owner reason and are shown for confirmation; sync verifies the exact Worker source/cost. Cost-pending sale override and PO over-receipt require explicit owner reason. Supplier return bill choices are filtered to unique, full-GRN local matches with verified Worker lot maps; repository checks remain authoritative. Partial invoice-to-GRN return layers still fail closed. `LocalGrnPostingRepositoryTest.kt` adds delivery, last-invoice, pending-cost, and over-receipt cases. This checkpoint supersedes the older PO-only summary in the purchase feature row above. Worker focused purchase tests pass 55/55 and Room v17→v39 migration contracts pass 22/22; Android/Robolectric remains unrun due the no-local-Gradle repository rule.

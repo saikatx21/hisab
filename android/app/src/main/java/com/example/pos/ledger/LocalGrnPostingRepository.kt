@@ -44,11 +44,18 @@ data class LocalGrnPostingDraft(
 
 enum class LocalGrnPostResult { POSTED, ALREADY_POSTED }
 
+data class LocalGrnLastInvoiceCost(val unitCostPaise: Long, val sourceDocumentRef: String)
+
 class LocalGrnIdentityConflict(clientRef: String) :
     IllegalStateException("GRN client reference was already used with different content: $clientRef")
 
 /** Posts receipt quantity, approved-PO FIFO cost, and the GRN accrual atomically. */
 class LocalGrnPostingRepository(private val db: PosDb) {
+    suspend fun cachedLastInvoiceCost(scope: String, supplierId: Int, productId: String): LocalGrnLastInvoiceCost? {
+        val cost = lastApprovedInvoiceCost(db.dao(), scope, supplierId, productId) ?: return null
+        return LocalGrnLastInvoiceCost(cost.first, cost.second)
+    }
+
     suspend fun post(draft: LocalGrnPostingDraft): LocalGrnPostResult = db.withTransaction {
         validateDraft(draft)
         val dao = db.dao()
@@ -84,8 +91,10 @@ class LocalGrnPostingRepository(private val db: PosDb) {
             }
             val product = dao.product(productId)
                 ?: throw IllegalStateException("Received item is missing from the local company catalogue")
+            val cachedUnits = setOf(product.unit, product.primaryUnitLabel, product.secondaryUnitLabel)
+                .filter(String::isNotBlank)
             require(product.kind == "good" && product.stockMilli != null &&
-                (orderLine == null || product.unit.equals(orderLine.unit, ignoreCase = true))
+                (orderLine == null || cachedUnits.any { it.equals(orderLine.unit, ignoreCase = true) })
             ) {
                 "GRN item must match a stocked product and, when present, its purchase-order unit"
             }
@@ -352,6 +361,7 @@ class LocalGrnPostingRepository(private val db: PosDb) {
                             .put("unit_cost_paise", line.unitCostPaise)
                             .put("total_cost_paise", line.totalCostPaise)
                             .put("cost_source", line.costSource)
+                            .put("estimated", line.estimated)
                             .put("source_document_ref", line.sourceDocumentRef ?: JSONObject.NULL)
                             .put("cost_pending", line.costPending)
                             .put("delivery_unit_cost_paise", line.source.deliveryUnitCostPaise ?: JSONObject.NULL)
@@ -400,7 +410,9 @@ class LocalGrnPostingRepository(private val db: PosDb) {
         productId: String,
     ): Pair<Long, String>? {
         for (invoice in dao.verifiedLocalPurchaseInvoices(scope, supplierId)) {
-            val match = dao.localPurchaseGrnMatches(scope, invoice.clientRef).firstOrNull { it.productId == productId }
+            val match = dao.localPurchaseGrnMatches(scope, invoice.clientRef)
+                .filter { it.productId == productId }
+                .maxByOrNull { it.remotePurchaseLineId }
                 ?: continue
             if (match.matchedQuantityMilli <= 0L) continue
             val numerator = java.math.BigInteger.valueOf(match.invoiceCostPaise).multiply(java.math.BigInteger.valueOf(1_000L))

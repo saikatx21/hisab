@@ -3,6 +3,11 @@ package com.example.pos.ledger
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.LocalBootstrapStateEntity
 import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalFifoLotEntity
+import com.example.pos.data.LocalGrnEntity
+import com.example.pos.data.LocalGrnLineEntity
+import com.example.pos.data.LocalPurchaseInvoiceEntity
+import com.example.pos.data.LocalPurchaseGrnMatchEntity
 import com.example.pos.data.LocalPurchaseOrderEntity
 import com.example.pos.data.LocalPurchaseOrderLineEntity
 import com.example.pos.data.LocalShopSnapshotEntity
@@ -96,12 +101,194 @@ class LocalGrnPostingRepositoryTest {
             assertEquals(1_500L, dao.product("tea")?.stockMilli)
             assertEquals(1_500L, dao.allLocalFifoLots(scope).sumOf { it.qtyRemainingMilli })
             assertEquals(2L, dao.localVoucherCounter(scope, "26-27", "GRN")?.nextNumber)
+
+            val approvedOverReceipt = over.copy(
+                clientRef = "grn-over-owner-approved",
+                lines = listOf(
+                    LocalGrnLineDraft(
+                        quantityMilli = 1_000L,
+                        purchaseOrderId = "po-1",
+                        purchaseOrderLineNumber = 1,
+                        allowOverReceipt = true,
+                        ownerApprovalReason = "Supplier delivered additional goods",
+                    ),
+                ),
+            )
+            assertEquals(LocalGrnPostResult.POSTED, repository.post(approvedOverReceipt))
+            val approvedLine = dao.localGrnLines(scope, approvedOverReceipt.clientRef).single()
+            assertEquals(true, approvedLine.overReceiptApproved)
+            assertEquals(9, approvedLine.overReceiptApproverUserId)
+            assertEquals("Supplier delivered additional goods", approvedLine.ownerApprovalReason)
+            assertEquals(2_500L, dao.product("tea")?.stockMilli)
+            assertEquals(3L, dao.localVoucherCounter(scope, "26-27", "GRN")?.nextNumber)
         } finally {
             db.close()
         }
     }
 
-    private suspend fun seed(db: PosDb, scope: String, quantityMilli: Long, unitPricePaise: Long) {
+    @Test fun deliveryDocumentSourceRequiresOwnerEvidenceAndPostsResolvedCost() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-grn-delivery-cost.db")
+        val scope = "company-grn-delivery"
+        try {
+            seed(db, scope, quantityMilli = 0L, unitPricePaise = 0L, includePo = false)
+            val draft = LocalGrnPostingDraft(
+                scope, "grn-delivery", 4, "2026-12-18", 3_000L, 9,
+                listOf(
+                    LocalGrnLineDraft(
+                        quantityMilli = 2_500L,
+                        productId = "tea",
+                        deliveryDocumentRef = "DC/SUP-4/28",
+                        deliveryUnitCostPaise = 8_100L,
+                        deliveryPriceApproved = true,
+                        ownerApprovalReason = "Matched supplier delivery document",
+                    ),
+                ),
+            )
+            val dao = db.dao()
+            val repository = LocalGrnPostingRepository(db)
+
+            assertEquals(LocalGrnPostResult.POSTED, repository.post(draft))
+            val grnLine = dao.localGrnLines(scope, draft.clientRef).single()
+            assertEquals("delivery_document", grnLine.costSource)
+            assertEquals("DC/SUP-4/28", grnLine.sourceDocumentRef)
+            assertEquals(8_100L, grnLine.unitCostPaise)
+            assertEquals(20_250L, grnLine.totalCostPaise)
+            assertEquals(true, grnLine.ownerApproved)
+            assertEquals("Matched supplier delivery document", grnLine.ownerApprovalReason)
+            assertEquals(20_250L, dao.localLedgerVoucher(scope, draft.clientRef)?.totalPaise)
+
+            val unapproved = draft.copy(
+                clientRef = "grn-delivery-unapproved",
+                lines = listOf(draft.lines.single().copy(deliveryPriceApproved = false, ownerApprovalReason = null)),
+            )
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.post(unapproved) } }
+            assertEquals(null, dao.localGrn(scope, unapproved.clientRef))
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun cachedLastApprovedInvoiceIsEstimatedAndOwnerApproved() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-grn-last-invoice-cost.db")
+        val scope = "company-grn-last-invoice"
+        try {
+            seed(db, scope, quantityMilli = 0L, unitPricePaise = 0L, includePo = false)
+            val dao = db.dao()
+            dao.insertLocalGrn(
+                LocalGrnEntity(scope, "historical-grn", 4, "2026-10-20", "GRN/26-27/OLD", "{}", 10_000L, 8, 4_000L),
+            )
+            dao.upsertLocalFifoLots(
+                listOf(LocalFifoLotEntity(scope, 100L, "tea", null, 5_000L, 10_000L, "2026-10-20 09:00:00")),
+            )
+            dao.insertLocalGrnLines(
+                listOf(LocalGrnLineEntity(scope, "historical-grn", 1, "tea", 5_000L, 2_000L, 10_000L, "approved_po", false, 100L)),
+            )
+            dao.insertLocalPurchaseInvoice(
+                LocalPurchaseInvoiceEntity(
+                    scope = scope,
+                    clientRef = "invoice-historical",
+                    supplierId = 4,
+                    businessDate = "2026-10-21",
+                    supplierInvoiceNo = "SUP-INV-26",
+                    taxablePaise = 10_000L,
+                    sourceJson = "{}",
+                    actorUserId = 8,
+                    createdAtMillis = 2_500L,
+                ),
+            )
+            dao.verifyLocalPurchaseInvoice(scope, "invoice-historical", 70L, 11_800L)
+            dao.insertLocalPurchaseGrnMatches(
+                listOf(
+                    LocalPurchaseGrnMatchEntity(
+                        scope = scope,
+                        purchaseClientRef = "invoice-historical",
+                        lineNumber = 1,
+                        remotePurchaseLineId = 90L,
+                        grnClientRef = "historical-grn",
+                        grnLineNumber = 1,
+                        productId = "tea",
+                        invoiceTaxablePaise = 10_000L,
+                        invoiceCgstPaise = 900L,
+                        invoiceSgstPaise = 900L,
+                        invoiceIgstPaise = 0L,
+                        matchedQuantityMilli = 5_000L,
+                        matchedOnHandQuantityMilli = 5_000L,
+                        provisionalCostPaise = 10_000L,
+                        invoiceCostPaise = 10_000L,
+                        inventoryVariancePaise = 0L,
+                        cogsVariancePaise = 0L,
+                    ),
+                ),
+            )
+            val draft = LocalGrnPostingDraft(
+                scope, "grn-last-invoice", 4, "2026-12-18", 3_000L, 9,
+                listOf(
+                    LocalGrnLineDraft(
+                        quantityMilli = 1_500L,
+                        productId = "tea",
+                        lastInvoicePriceApproved = true,
+                        ownerApprovalReason = "Approved latest locally verified supplier invoice estimate",
+                    ),
+                ),
+            )
+
+            assertEquals(LocalGrnPostResult.POSTED, LocalGrnPostingRepository(db).post(draft))
+            val line = dao.localGrnLines(scope, draft.clientRef).single()
+            assertEquals("last_approved_invoice", line.costSource)
+            assertEquals("SUP-INV-26", line.sourceDocumentRef)
+            assertEquals(2_000L, line.unitCostPaise)
+            assertEquals(3_000L, line.totalCostPaise)
+            assertEquals(true, line.ownerApproved)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun costPendingRequiresOwnerAndPendingSaleOptInIsScopedToThatLot() = runBlocking {
+        val db = PosDb.open(RuntimeEnvironment.getApplication(), "local-grn-cost-pending.db")
+        val scope = "company-grn-pending-cost"
+        try {
+            seed(db, scope, quantityMilli = 0L, unitPricePaise = 0L, includePo = false)
+            val base = LocalGrnPostingDraft(
+                scope, "grn-pending-cost", 4, "2026-12-18", 3_000L, 9,
+                listOf(
+                    LocalGrnLineDraft(
+                        quantityMilli = 1_000L,
+                        productId = "tea",
+                        costPendingApproved = true,
+                        ownerApprovalReason = "Supplier invoice not yet received",
+                    ),
+                ),
+            )
+            val dao = db.dao()
+            val repository = LocalGrnPostingRepository(db)
+            assertEquals(LocalGrnPostResult.POSTED, repository.post(base))
+            val line = dao.localGrnLines(scope, base.clientRef).single()
+            assertEquals("cost_pending", line.costSource)
+            assertEquals(true, line.costPending)
+            assertEquals(true, dao.allLocalFifoLots(scope).single().costPending)
+            assertEquals(0L, line.totalCostPaise)
+            assertEquals(null, dao.localLedgerVoucher(scope, base.clientRef))
+            assertEquals(emptyList<Long>(), dao.localGrnPendingSaleOverrideLotIds(scope))
+
+            val allowed = base.copy(
+                clientRef = "grn-pending-cost-approved-sale",
+                lines = listOf(base.lines.single().copy(allowPendingCostSale = true)),
+            )
+            assertEquals(LocalGrnPostResult.POSTED, repository.post(allowed))
+            assertEquals(listOf(2L), dao.localGrnPendingSaleOverrideLotIds(scope))
+
+            val invalid = base.copy(
+                clientRef = "grn-pending-cost-unapproved-sale",
+                lines = listOf(base.lines.single().copy(costPendingApproved = false, allowPendingCostSale = true)),
+            )
+            assertThrows(IllegalArgumentException::class.java) { runBlocking { repository.post(invalid) } }
+        } finally {
+            db.close()
+        }
+    }
+
+    private suspend fun seed(db: PosDb, scope: String, quantityMilli: Long, unitPricePaise: Long, includePo: Boolean = true) {
         val dao = db.dao()
         dao.upsertLocalBootstrapState(LocalBootstrapStateEntity(scope, true, 1_000L))
         dao.replaceCatalogWhenLocalSalesAreClear(scope, listOf(ProductEntity("tea", "Tea", 12_000, 0L, "good", unit = "KG")))
@@ -122,8 +309,9 @@ class LocalGrnPostingRepositoryTest {
                 LocalLedgerAccountEntity(scope, "2000", "Sundry Creditors", "liability"),
             ),
         )
-        dao.insertLocalPurchaseOrder(
-            LocalPurchaseOrderEntity(
+        if (includePo) {
+            dao.insertLocalPurchaseOrder(
+                LocalPurchaseOrderEntity(
                 scope = scope,
                 orderId = "po-1",
                 clientRef = "po-ref-1",
@@ -134,11 +322,12 @@ class LocalGrnPostingRepositoryTest {
                 status = "open",
                 sourceJson = "{}",
                 fetchedAtMillis = 1_000L,
-            ),
-        )
-        dao.insertLocalPurchaseOrderLines(
-            listOf(LocalPurchaseOrderLineEntity(scope, "po-1", 1, "tea", "Tea", "KG", quantityMilli, unitPricePaise)),
-        )
+                ),
+            )
+            dao.insertLocalPurchaseOrderLines(
+                listOf(LocalPurchaseOrderLineEntity(scope, "po-1", 1, "tea", "Tea", "KG", quantityMilli, unitPricePaise)),
+            )
+        }
         dao.insertLocalVoucherCounter(LocalVoucherCounterEntity(scope, "26-27", "INV", 1L))
     }
 }

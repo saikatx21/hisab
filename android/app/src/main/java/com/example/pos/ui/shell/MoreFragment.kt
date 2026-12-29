@@ -14,6 +14,8 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ImageView
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.TextView
 import android.widget.Spinner
 import android.widget.ArrayAdapter
@@ -4049,7 +4051,282 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                     showLocalGrnQuantityDialog(orders[index], companyId, sessionId)
                 }
                 .setNegativeButton(R.string.close, null)
+                .setNeutralButton(R.string.grn_other_cost_source) { _, _ ->
+                    chooseLocalGrnSupplierForNonPo(companyId, sessionId)
+                }
                 .show()
+        }
+    }
+
+    private fun chooseLocalGrnSupplierForNonPo(companyId: String, sessionId: String?) {
+        if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+            !PosApi.signedIn || !PosApi.isAdmin
+        ) return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val suppliers = withContext(Dispatchers.IO) {
+                PosDb.get(appContext).dao().companyParties(companyId).filter { it.partyType == "supplier" }
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            if (suppliers.isEmpty()) {
+                Toast.makeText(requireContext(), R.string.grn_no_suppliers, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.grn_choose_supplier)
+                .setItems(suppliers.map { masterRecordName(it.name) }.toTypedArray()) { _, index ->
+                    suppliers.getOrNull(index)?.let { supplier ->
+                        chooseLocalGrnProductWithoutPo(supplier.id, companyId, sessionId)
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun chooseLocalGrnProductWithoutPo(supplierId: Int, companyId: String, sessionId: String?) {
+        if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+            !PosApi.signedIn || !PosApi.isAdmin
+        ) return
+        val appContext = requireContext().applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            val products = withContext(Dispatchers.IO) {
+                PosDb.get(appContext).dao().products().filter { it.kind == "good" && it.stockMilli != null }
+            }
+            if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+            if (products.isEmpty()) {
+                Toast.makeText(requireContext(), R.string.grn_no_stock_items, Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.grn_choose_item)
+                .setItems(products.map { masterRecordName(it.name) }.toTypedArray()) { _, index ->
+                    products.getOrNull(index)?.let { product ->
+                        showLocalGrnNonPoSourceDialog(supplierId, product, companyId, sessionId)
+                    }
+                }
+                .setNegativeButton(R.string.close, null)
+                .show()
+        }
+    }
+
+    private fun showLocalGrnNonPoSourceDialog(
+        supplierId: Int,
+        product: com.example.pos.data.ProductEntity,
+        companyId: String,
+        sessionId: String?,
+    ) {
+        if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+            !PosApi.signedIn || !PosApi.isAdmin
+        ) return
+        val appContext = requireContext().applicationContext
+        val root = LinearLayout(requireContext()).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 4)
+        }
+        val sourceGroup = RadioGroup(requireContext()).apply { orientation = RadioGroup.VERTICAL }
+        val deliverySource = RadioButton(requireContext()).apply { id = View.generateViewId(); text = getString(R.string.grn_cost_delivery) }
+        val lastInvoiceSource = RadioButton(requireContext()).apply { id = View.generateViewId(); text = getString(R.string.grn_cost_last_invoice) }
+        val pendingSource = RadioButton(requireContext()).apply { id = View.generateViewId(); text = getString(R.string.grn_cost_pending) }
+        sourceGroup.addView(deliverySource)
+        sourceGroup.addView(lastInvoiceSource)
+        sourceGroup.addView(pendingSource)
+        sourceGroup.check(deliverySource.id)
+        root.addView(TextView(requireContext()).apply { text = product.name })
+        root.addView(sourceGroup)
+
+        val primaryUnit = product.primaryUnitLabel.ifBlank { product.unit }
+        val units = buildList {
+            add(primaryUnit)
+            if (product.secondaryUnitLabel.isNotBlank() && (product.secondaryToPrimaryMilli ?: 0L) > 0L) {
+                add(product.secondaryUnitLabel)
+            }
+        }
+        val unitPicker = com.google.android.material.textfield.MaterialAutoCompleteTextView(requireContext()).apply {
+            inputType = InputType.TYPE_NULL
+            setAdapter(ArrayAdapter(requireContext(), android.R.layout.simple_list_item_1, units))
+            setText(primaryUnit, false)
+        }
+        root.addView(TextInputLayout(requireContext()).apply {
+            hint = getString(R.string.item_create_unit_hint)
+            boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+            addView(unitPicker)
+        })
+        val quantity = EditText(requireContext()).apply {
+            hint = getString(R.string.grn_receive_quantity_in_unit, primaryUnit)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            filters = arrayOf(InputFilter.LengthFilter(18))
+        }
+        unitPicker.setOnItemClickListener { _, _, position, _ ->
+            quantity.hint = getString(R.string.grn_receive_quantity_in_unit, units.getOrNull(position).orEmpty())
+        }
+        root.addView(quantity)
+        val deliveryReference = EditText(requireContext()).apply {
+            hint = getString(R.string.grn_delivery_document_reference)
+            inputType = InputType.TYPE_CLASS_TEXT
+            filters = arrayOf(InputFilter.LengthFilter(200))
+        }
+        root.addView(deliveryReference)
+        val deliveryPrice = EditText(requireContext()).apply {
+            hint = getString(R.string.grn_delivery_unit_cost)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            filters = arrayOf(InputFilter.LengthFilter(20))
+        }
+        root.addView(deliveryPrice)
+        val pendingSale = CheckBox(requireContext()).apply { text = getString(R.string.grn_allow_pending_cost_sale) }
+        root.addView(pendingSale)
+        val ownerReason = EditText(requireContext()).apply {
+            hint = getString(R.string.grn_owner_approval_reason)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 2
+            filters = arrayOf(InputFilter.LengthFilter(500))
+        }
+        root.addView(ownerReason)
+        val error = TextView(requireContext()).apply { setPadding(0, 8, 0, 0) }
+        root.addView(error)
+
+        fun updateSourceFields() {
+            val delivery = sourceGroup.checkedRadioButtonId == deliverySource.id
+            val pending = sourceGroup.checkedRadioButtonId == pendingSource.id
+            deliveryReference.visibility = if (delivery) View.VISIBLE else View.GONE
+            deliveryPrice.visibility = if (delivery) View.VISIBLE else View.GONE
+            pendingSale.visibility = if (pending) View.VISIBLE else View.GONE
+            ownerReason.visibility = View.VISIBLE
+        }
+        sourceGroup.setOnCheckedChangeListener { _, _ -> updateSourceFields() }
+        updateSourceFields()
+
+        val dialog = MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.grn_other_cost_source)
+            .setView(root)
+            .setNegativeButton(R.string.close, null)
+            .setPositiveButton(R.string.grn_post_receipt, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val userId = PosApi.currentSessionUserId
+                if (userId == null || !OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)) {
+                    error.text = getString(R.string.grn_primary_writer_required)
+                    return@setOnClickListener
+                }
+                val enteredMilli = OrderDraftPolicy.quantityMilli(quantity.text?.toString()?.trim().orEmpty())
+                val selectedUnit = unitPicker.text?.toString().orEmpty()
+                val factor = if (selectedUnit.equals(primaryUnit, ignoreCase = true)) null
+                    else product.secondaryToPrimaryMilli?.takeIf { product.secondaryUnitLabel.equals(selectedUnit, ignoreCase = true) }
+                val quantityMilli = enteredMilli?.let {
+                    runCatching { com.example.pos.stock.ItemUnitConversionPolicy.toPrimaryMilli(it, factor) }.getOrNull()
+                }
+                if (quantityMilli == null || quantityMilli <= 0L) {
+                    error.text = getString(R.string.grn_invalid_quantity)
+                    return@setOnClickListener
+                }
+                val delivery = sourceGroup.checkedRadioButtonId == deliverySource.id
+                val lastInvoice = sourceGroup.checkedRadioButtonId == lastInvoiceSource.id
+                val pending = sourceGroup.checkedRadioButtonId == pendingSource.id
+                val reason = ownerReason.text?.toString()?.trim().orEmpty()
+                if (reason.isBlank()) {
+                    error.text = getString(R.string.grn_owner_approval_required)
+                    return@setOnClickListener
+                }
+                val documentRef = deliveryReference.text?.toString()?.trim().orEmpty()
+                val unitCost = if (delivery) parseFinancePaise(deliveryPrice.text?.toString().orEmpty()) else null
+                if (delivery && (documentRef.isBlank() || unitCost == null || unitCost < 0L)) {
+                    error.text = getString(R.string.grn_delivery_source_invalid)
+                    return@setOnClickListener
+                }
+                val draft = LocalGrnPostingDraft(
+                    scope = companyId,
+                    clientRef = java.util.UUID.randomUUID().toString(),
+                    supplierId = supplierId,
+                    businessDate = LocalDate.now(ZoneId.of("Asia/Kolkata")).toString(),
+                    createdAtMillis = System.currentTimeMillis(),
+                    actorUserId = userId,
+                    lines = listOf(
+                        LocalGrnLineDraft(
+                            quantityMilli = quantityMilli,
+                            productId = product.id,
+                            deliveryDocumentRef = documentRef.takeIf { delivery },
+                            deliveryUnitCostPaise = unitCost,
+                            deliveryPriceApproved = delivery,
+                            lastInvoicePriceApproved = lastInvoice,
+                            costPendingApproved = pending,
+                            allowPendingCostSale = pending && pendingSale.isChecked,
+                            ownerApprovalReason = reason,
+                        ),
+                    ),
+                )
+                val post = {
+                    postLocalGrnFromDialog(draft, companyId, sessionId, userId, appContext, dialog, error)
+                }
+                if (lastInvoice) {
+                    dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+                    viewLifecycleOwner.lifecycleScope.launch {
+                        val cached = withContext(Dispatchers.IO) {
+                            LocalGrnPostingRepository(PosDb.get(appContext)).cachedLastInvoiceCost(companyId, supplierId, product.id)
+                        }
+                        if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+                        if (cached == null) {
+                            dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            error.text = getString(R.string.grn_last_invoice_unavailable)
+                            return@launch
+                        }
+                        MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.grn_cost_last_invoice)
+                            .setMessage(getString(
+                                R.string.grn_last_invoice_confirm,
+                                cached.sourceDocumentRef,
+                                IndianNumberPolicy.currencyFromPaise(cached.unitCostPaise),
+                            ))
+                            .setNegativeButton(R.string.close) { _, _ ->
+                                if (dialog.isShowing) dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                            }
+                            .setPositiveButton(R.string.grn_confirm_estimated_cost) { _, _ -> post() }
+                            .show()
+                    }
+                } else {
+                    post()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun postLocalGrnFromDialog(
+        draft: LocalGrnPostingDraft,
+        companyId: String,
+        sessionId: String?,
+        userId: Int,
+        appContext: android.content.Context,
+        dialog: androidx.appcompat.app.AlertDialog,
+        error: TextView,
+    ) {
+        if (!dialog.isShowing) return
+        dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = false
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    if (companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId ||
+                        !PosApi.signedIn || !PosApi.isAdmin || PosApi.currentSessionUserId != userId ||
+                        !OfflineDeviceKeyStore(appContext).isApprovedPrimaryWriter(companyId, userId)
+                    ) throw SecurityException("This device is no longer the approved primary writer")
+                    LocalGrnPostingRepository(PosDb.get(appContext)).post(draft)
+                }
+                if (!isAdded || companyId != PosApi.currentCompanyId || sessionId != PosApi.customerLookupSessionId) return@launch
+                dialog.dismiss()
+                Toast.makeText(
+                    requireContext(),
+                    if (result == com.example.pos.ledger.LocalGrnPostResult.POSTED) R.string.grn_posted else R.string.grn_already_posted,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                SyncWorker.enqueueNow(appContext)
+                showLocalGrnRegister()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (!isAdded || !dialog.isShowing) return@launch
+                dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).isEnabled = true
+                error.text = failure.message ?: getString(R.string.grn_post_failed)
+            }
         }
     }
 
@@ -4078,7 +4355,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 orientation = LinearLayout.VERTICAL
                 setPadding(24, 8, 24, 4)
             }
-            val fields = mutableMapOf<Int, Pair<EditText, com.google.android.material.textfield.MaterialAutoCompleteTextView>>()
+            val fields = mutableMapOf<Int, Triple<EditText, com.google.android.material.textfield.MaterialAutoCompleteTextView, CheckBox>>()
             sourceLines.forEach { (line, remaining, product) ->
                 val primaryLabel = product.primaryUnitLabel.ifBlank { product.unit }
                 val availableUnits = buildList {
@@ -4114,8 +4391,24 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                 unitPicker.setOnItemClickListener { _, _, position, _ ->
                     input.hint = getString(R.string.grn_receive_quantity_in_unit, availableUnits.getOrNull(position).orEmpty())
                 }
-                fields[line.lineNumber] = input to unitPicker
                 root.addView(input)
+                val overReceipt = CheckBox(requireContext()).apply { text = getString(R.string.grn_allow_over_receipt) }
+                fields[line.lineNumber] = Triple(input, unitPicker, overReceipt)
+                root.addView(overReceipt)
+            }
+            val overReceiptReason = EditText(requireContext()).apply {
+                hint = getString(R.string.grn_over_receipt_reason)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                minLines = 2
+                filters = arrayOf(InputFilter.LengthFilter(500))
+                visibility = View.GONE
+            }
+            root.addView(overReceiptReason)
+            fields.values.forEach { row ->
+                row.third.setOnCheckedChangeListener { _, checked ->
+                    if (checked) overReceiptReason.visibility = View.VISIBLE
+                    else if (fields.values.none { it.third.isChecked }) overReceiptReason.visibility = View.GONE
+                }
             }
             val scroll = android.widget.ScrollView(requireContext()).apply { addView(root) }
             val dialog = MaterialAlertDialogBuilder(requireContext())
@@ -4127,6 +4420,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             dialog.setOnShowListener {
                 dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                     val receiveLines = mutableListOf<LocalGrnLineDraft>()
+                    var overReceiptUsed = false
                     sourceLines.forEach { (line, remaining, product) ->
                         val entry = fields[line.lineNumber]
                         val raw = entry?.first?.text?.toString()?.trim().orEmpty()
@@ -4141,14 +4435,27 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                         val quantity = enteredQuantity?.let {
                             runCatching { com.example.pos.stock.ItemUnitConversionPolicy.toPrimaryMilli(it, factor) }.getOrNull()
                         }
-                        if (quantity == null || quantity > remaining) {
+                        val isOverReceipt = quantity != null && quantity > remaining
+                        if (quantity == null || (isOverReceipt && entry?.third?.isChecked != true)) {
                             Toast.makeText(requireContext(), R.string.grn_invalid_quantity, Toast.LENGTH_SHORT).show()
                             return@setOnClickListener
                         }
-                        receiveLines += LocalGrnLineDraft(order.orderId, line.lineNumber, quantity)
+                        val approvedOverReceipt = isOverReceipt && entry?.third?.isChecked == true
+                        overReceiptUsed = overReceiptUsed || approvedOverReceipt
+                        receiveLines += LocalGrnLineDraft(
+                            quantityMilli = quantity,
+                            purchaseOrderId = order.orderId,
+                            purchaseOrderLineNumber = line.lineNumber,
+                            allowOverReceipt = approvedOverReceipt,
+                            ownerApprovalReason = overReceiptReason.text?.toString()?.trim().takeIf { approvedOverReceipt },
+                        )
                     }
                     if (receiveLines.isEmpty()) {
                         Toast.makeText(requireContext(), R.string.grn_invalid_quantity, Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    if (overReceiptUsed && overReceiptReason.text?.toString()?.trim().isNullOrBlank()) {
+                        Toast.makeText(requireContext(), R.string.grn_over_receipt_reason_required, Toast.LENGTH_SHORT).show()
                         return@setOnClickListener
                     }
                     val userId = PosApi.currentSessionUserId
@@ -6810,9 +7117,25 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
             }
             val locallyMirrored = withContext(Dispatchers.IO) {
                 val dao = PosDb.get(appContext).dao()
-                purchases.filter { purchase ->
-                    val clientRef = purchase.clientRef ?: return@filter false
-                    dao.localPurchaseInvoice(companyId.orEmpty(), clientRef)?.let { it.state == "verified" && it.remotePurchaseId == purchase.id.toLong() } == true
+                purchases.mapNotNull { purchase ->
+                    val clientRef = purchase.clientRef ?: return@mapNotNull null
+                    val invoice = dao.localPurchaseInvoice(companyId.orEmpty(), clientRef) ?: return@mapNotNull null
+                    if (invoice.state != "verified" || invoice.remotePurchaseId != purchase.id.toLong()) return@mapNotNull null
+                    val matches = dao.localPurchaseGrnMatches(companyId.orEmpty(), clientRef)
+                    val eligibleLines = purchase.lines.filter { purchaseLine ->
+                        val match = matches.singleOrNull { it.remotePurchaseLineId == purchaseLine.id.toLong() }
+                            ?: return@filter false
+                        val localGrnLine = dao.localGrnLine(companyId.orEmpty(), match.grnClientRef, match.grnLineNumber)
+                            ?: return@filter false
+                        val grnMatches = dao.localGrnInvoiceMatches(companyId.orEmpty(), match.grnClientRef, match.grnLineNumber)
+                        val sync = dao.localGrnSyncOutbox(companyId.orEmpty(), match.grnClientRef)
+                        val lotMapping = dao.localGrnRemoteLotMapping(companyId.orEmpty(), match.grnClientRef, match.grnLineNumber)
+                        val alreadyReturned = dao.localPurchaseReturnedQuantity(companyId.orEmpty(), purchaseLine.id.toLong())
+                        match.matchedQuantityMilli == localGrnLine.quantityMilli && grnMatches.size == 1 &&
+                            sync?.state == "verified" && lotMapping?.productId == match.productId &&
+                            match.matchedQuantityMilli - alreadyReturned == purchaseLine.returnableQty.toLong() * 1_000L
+                    }
+                    if (eligibleLines.isEmpty()) null else purchase.copy(lines = eligibleLines)
                 }
             }
             if (!isAdded || !purchaseScopeIsCurrent(companyId, sessionId)) return@launch
