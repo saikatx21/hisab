@@ -3606,7 +3606,7 @@ object PosApi {
                             local.costPending == costPending && (allowWorkerCostAuthority || local.sourceDocumentRef == sourceDocumentRef) &&
                             estimated == (local.costSource == "last_approved_invoice") && local.ownerApproved == ownerApproved &&
                             local.allowPendingSale == allowPendingSale &&
-                            remainingQuantityMilli in 0..line.quantityMilli && remainingCostPaise in 0..lineCostPaise &&
+                            remainingQuantityMilli in 0..local.quantityMilli && remainingCostPaise in 0..lineCostPaise &&
                             (!allowWorkerCostAuthority || (!sourceDocumentRef.isNullOrBlank() && !costPending && ownerApproved && estimated)),
                     )
                     require(remainingCostPaise <= totalCostPaise)

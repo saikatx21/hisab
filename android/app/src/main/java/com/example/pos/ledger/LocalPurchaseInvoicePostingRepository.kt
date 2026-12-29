@@ -39,6 +39,7 @@ data class LocalPurchaseInvoiceDraft(
 data class LocalPurchaseInvoiceMatchDraft(
     val remotePurchaseLineId: Long,
     val remoteGrnLineId: Long,
+    val matchedStartQuantityMilli: Long,
     val grnClientRef: String,
     val grnLineNumber: Int,
     val productId: String,

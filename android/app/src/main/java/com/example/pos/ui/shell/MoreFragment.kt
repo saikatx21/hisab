@@ -6977,6 +6977,7 @@ class MoreFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding::i
                                                 LocalPurchaseInvoiceMatchDraft(
                                                     remotePurchaseLineId = match.remotePurchaseLineId,
                                                     remoteGrnLineId = match.remoteGrnLineId,
+                                                    matchedStartQuantityMilli = match.matchedStartQuantityMilli,
                                                     grnClientRef = match.grnClientRef,
                                                     grnLineNumber = match.grnLineNumber,
                                                     productId = match.productId,

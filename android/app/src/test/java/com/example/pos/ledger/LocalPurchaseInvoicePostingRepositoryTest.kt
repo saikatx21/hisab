@@ -125,6 +125,7 @@ class LocalPurchaseInvoicePostingRepositoryTest {
             LocalPurchaseInvoiceMatchDraft(
                 remotePurchaseLineId = 600L,
                 remoteGrnLineId = 500L,
+                matchedStartQuantityMilli = 0L,
                 grnClientRef = "grn-1",
                 grnLineNumber = 1,
                 productId = "tea",
