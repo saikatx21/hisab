@@ -202,6 +202,8 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     val cached = SuspendFallbackPolicy.capture {
                         withContext(Dispatchers.IO) {
                             val dao = PosDb.get(context).dao()
+                            val customerBalanceSnapshot = dao.reportSnapshot(cacheScope, customerBalancePath)
+                            val supplierBalanceSnapshot = dao.reportSnapshot(cacheScope, supplierBalancePath)
                             CachedHomeData(
                                 parties = dao.companyParties(cacheScope).map(::partyFromCache),
                                 sales = dao.reportSnapshot(cacheScope, salesPath)?.payload,
@@ -212,8 +214,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 purchases = dao.reportSnapshot(cacheScope, purchasesPath)?.payload,
                                 expenses = dao.reportSnapshot(cacheScope, expenseTransactionsPath)?.payload,
                                 otherIncome = dao.reportSnapshot(cacheScope, otherIncomeTransactionsPath)?.payload,
-                                customers = dao.reportSnapshot(cacheScope, customerBalancePath)?.payload,
-                                suppliers = dao.reportSnapshot(cacheScope, supplierBalancePath)?.payload,
+                                customers = customerBalanceSnapshot?.payload,
+                                suppliers = supplierBalanceSnapshot?.payload,
+                                customerBalancesAtMillis = customerBalanceSnapshot?.cachedAtMillis,
                             )
                         }
                     }.getOrNull()
@@ -226,6 +229,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     cachedOtherIncomeTransactionsJson = cached?.otherIncome
                     cachedCustomerBalances = parsePartyBalances(cached?.customers)
                     cachedSupplierBalances = parsePartyBalances(cached?.suppliers)
+                    val cachedCustomerBalancesAtMillis = cached?.customerBalancesAtMillis
                     if (cached != null && isAdded && request == loadGeneration && cacheScope == PosApi.customerCacheScope) {
                         if (cached.parties.isNotEmpty()) parties = cached.parties
                         val cachedSources = listOf(
@@ -296,6 +300,20 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
 
                         val sources = vouchers.map { voucher ->
                             when (voucher.type) {
+                                "sale" -> {
+                                    val sale = dao.localSaleDocument(cacheScope, voucher.clientRef)
+                                    HomeLocalVoucher(
+                                        voucher,
+                                        sale?.partyId?.toIntOrNull()?.takeIf { it > 0 },
+                                        "",
+                                        sale?.paymentMode.orEmpty(),
+                                    )
+                                }
+                                "credit_note" -> {
+                                    val note = dao.localCreditNote(cacheScope, voucher.clientRef)
+                                    val sale = note?.let { dao.localSaleDocument(cacheScope, it.originalSaleClientRef) }
+                                    HomeLocalVoucher(voucher, sale?.partyId?.toIntOrNull()?.takeIf { it > 0 }, "", "")
+                                }
                                 "party_receipt" -> {
                                     val receipt = dao.localCustomerReceipt(cacheScope, voucher.clientRef)
                                     val settlements = if (receipt?.mode == "split") {
@@ -319,7 +337,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                                 else -> HomeLocalVoucher(voucher, null, "", "")
                             }
                         }
-                        localParties to sources
+                        Triple(localParties, sources, dao.localPartyBalanceMovements(cacheScope))
                     }
                     if (!isAdded || request != loadGeneration || cacheScope != PosApi.customerCacheScope) return@launch
                     if (local.first.isNotEmpty()) parties = local.first
@@ -388,8 +406,48 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                             cachedCustomers = cachedCustomerBalances,
                             cachedSuppliers = cachedSupplierBalances,
                         )
-                        balances = balanceSnapshot?.byPartyId.orEmpty()
-                        balancesAvailable = balanceSnapshot != null
+                        val openingBaseline = HomePartyBalanceCachePolicy.openingBalanceBaseline(
+                            local.first.map {
+                                HomePartyBalanceCachePolicy.OpeningBalance(
+                                    it.id,
+                                    it.partyType,
+                                    it.openingBalancePaise,
+                                    it.openingBalanceDir,
+                                    it.openingBalanceAsOn,
+                                    it.lastTransactionDate,
+                                )
+                            },
+                        )
+                        val openingBalances = openingBaseline?.byPartyId
+                        val customerIds = local.first.asSequence()
+                            .filter { it.partyType == "customer" }
+                            .map { it.id }
+                            .toSet()
+                        val supplierIds = local.first.asSequence()
+                            .filter { it.partyType == "supplier" }
+                            .map { it.id }
+                            .toSet()
+                        val offlineCustomers = cachedCustomerBalances ?: openingBalances
+                            ?.filterKeys(customerIds::contains)
+                        val offlineSuppliers = cachedSupplierBalances ?: openingBalances
+                            ?.filterKeys(supplierIds::contains)
+                        val resolvedBalances = if (freshBalanceResponses.first != null && freshBalanceResponses.second != null) {
+                            balanceSnapshot?.byPartyId
+                        } else if (offlineCustomers != null && offlineSuppliers != null) {
+                            HomePartyBalanceCachePolicy.overlayLocalCustomerMovements(
+                                offlineCustomers,
+                                cachedCustomerBalancesAtMillis.takeIf { cachedCustomerBalances != null },
+                                local.third.map {
+                                    HomePartyBalanceCachePolicy.LocalMovement(
+                                        it.partyId, it.occurredAtMillis, it.amountPaise, it.direction,
+                                    )
+                                },
+                            )?.plus(offlineSuppliers)
+                        } else {
+                            balanceSnapshot?.byPartyId
+                        }
+                        balances = resolvedBalances.orEmpty()
+                        balancesAvailable = resolvedBalances != null
                     }
                     transactionLoadFailed = false
                     partyLoadFailed = false
@@ -656,6 +714,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         val otherIncome: String?,
         val customers: String?,
         val suppliers: String?,
+        val customerBalancesAtMillis: Long?,
     )
 
     private fun parsePartyBalances(raw: String?): Map<Int, Long>? {

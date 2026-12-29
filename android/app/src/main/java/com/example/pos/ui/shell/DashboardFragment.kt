@@ -121,11 +121,12 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                             it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
                         )
                     }
-                    val localJournalLines = dao.localLedgerVoucherReportLines(scope, null, asOf)
-                        .asSequence()
-                        .filter { it.voucherType == "journal" }
-                        .map { DashboardCashBankBalancePolicy.JournalLine(it.accountCode, it.debitPaise, it.creditPaise) }
-                        .toList()
+                    val localLedgerLines = dao.localLedgerVoucherReportLines(scope, null, asOf)
+                        .map {
+                            DashboardCashBankBalancePolicy.LedgerLine(
+                                it.voucherType, it.postedAtMillis, it.accountCode, it.debitPaise, it.creditPaise,
+                            )
+                        }
                     LocalLedgerReportPolicy.trialBalance(allLines.map {
                         LocalLedgerReportPolicy.Line(
                             it.accountCode, it.accountName, it.accountType, it.debitPaise, it.creditPaise,
@@ -183,7 +184,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                         openSaleOrders = null,
                         openSalesInvoices = null,
                         localOnly = true,
-                    ), localJournalLines)
+                    ), localLedgerLines)
                 }
             }.getOrNull()
             val localDashboard = localSnapshot?.dashboard
@@ -209,7 +210,12 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
             }
             if (cachedPayloads.values.any { it != null } && isAdded && scope == PosApi.customerCacheScope) {
                 render(
-                    mergeDashboardData(dashboardData(paths, cachedPayloads, cached?.second), localDashboard, localSnapshot?.journalLines.orEmpty()),
+                    mergeDashboardData(
+                        dashboardData(paths, cachedPayloads, cached?.second),
+                        localDashboard,
+                        localSnapshot?.ledgerLines.orEmpty(),
+                        cachedRows[paths[2]]?.cachedAtMillis,
+                    ),
                     range,
                     asOf,
                     paths.mapNotNull { path ->
@@ -235,7 +241,9 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     val resolved = paths.associateWith { path -> fresh[path] ?: cachedPayloads[path] }
                     // Orders and invoice balances are optional add-on routes;
                     // either may be absent during a staggered Worker rollout.
-                    mergeDashboardData(dashboardData(paths, resolved, queue), localDashboard, localSnapshot?.journalLines.orEmpty()) to
+                    mergeDashboardData(
+                        dashboardData(paths, resolved, queue), localDashboard, localSnapshot?.ledgerLines.orEmpty(),
+                    ) to
                         paths.dropLast(2).all { fresh[it] != null }
                 }
             }
@@ -315,9 +323,20 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
     private fun mergeDashboardData(
         remote: DashboardData,
         local: DashboardData?,
-        localJournalLines: List<DashboardCashBankBalancePolicy.JournalLine>,
+        localLedgerLines: List<DashboardCashBankBalancePolicy.LedgerLine>,
+        cachedBalanceAtMillis: Long? = null,
     ): DashboardData {
-        val balance = remote.balance?.let { DashboardCashBankBalancePolicy.overlay(it, localJournalLines) }
+        val balance = remote.balance?.let { report ->
+            cachedBalanceAtMillis?.let { cachedAt ->
+                DashboardCashBankBalancePolicy.overlayCached(report, cachedAt, localLedgerLines)
+            } ?: DashboardCashBankBalancePolicy.overlay(
+                report,
+                localLedgerLines.asSequence()
+                    .filter { it.voucherType == "journal" }
+                    .map { DashboardCashBankBalancePolicy.JournalLine(it.accountCode, it.debitPaise, it.creditPaise) }
+                    .toList(),
+            )
+        }
             ?: remote.balance
             ?: local?.balance
         return remote.copy(balance = balance, localOnly = remote.balance == null && local != null)
@@ -918,7 +937,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
 
     private data class DashboardLocalSnapshot(
         val dashboard: DashboardData,
-        val journalLines: List<DashboardCashBankBalancePolicy.JournalLine>,
+        val ledgerLines: List<DashboardCashBankBalancePolicy.LedgerLine>,
     )
 
     private fun JSONArray.findDate(date: String): JSONObject? =

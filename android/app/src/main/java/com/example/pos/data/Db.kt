@@ -974,6 +974,14 @@ data class LocalLedgerReportLineEntity(
     val creditPaise: Long,
 )
 
+/** Local customer receivable movements used to keep a cached party report current offline. */
+data class LocalPartyBalanceMovementEntity(
+    val partyId: Int,
+    val occurredAtMillis: Long,
+    val amountPaise: Long,
+    val direction: Int,
+)
+
 data class LocalLedgerVoucherReportLineEntity(
     val voucherRef: String,
     val voucherType: String,
@@ -1492,6 +1500,28 @@ interface PosDao {
 
     @Query("SELECT * FROM local_customer_receipts WHERE scope = :scope AND party_id = :partyId ORDER BY txn_date DESC, posted_at_millis DESC, client_ref DESC LIMIT :limit")
     suspend fun localCustomerReceipts(scope: String, partyId: Int, limit: Int = 100): List<LocalCustomerReceiptEntity>
+
+    @Query("""SELECT CAST(s.party_id AS INTEGER) AS partyId, s.created_at_millis AS occurredAtMillis,
+               s.total_paise AS amountPaise, 1 AS direction
+        FROM local_sale_documents s
+        WHERE s.scope = :scope AND s.payment_mode = 'credit' AND s.party_id IS NOT NULL
+          AND CAST(s.party_id AS INTEGER) > 0
+        UNION ALL
+        SELECT CAST(s.party_id AS INTEGER) AS partyId, n.created_at_millis AS occurredAtMillis,
+               n.total_paise AS amountPaise, -1 AS direction
+        FROM local_credit_notes n
+        INNER JOIN local_sale_documents s ON s.scope = n.scope AND s.client_ref = n.original_sale_client_ref
+        WHERE n.scope = :scope AND s.payment_mode = 'credit' AND s.party_id IS NOT NULL
+          AND CAST(s.party_id AS INTEGER) > 0
+        UNION ALL
+        SELECT r.party_id AS partyId, r.posted_at_millis AS occurredAtMillis,
+               SUM(a.amount_paise) AS amountPaise, -1 AS direction
+        FROM local_customer_receipts r
+        INNER JOIN local_customer_receipt_allocations a
+          ON a.scope = r.scope AND a.receipt_client_ref = r.client_ref
+        WHERE r.scope = :scope
+        GROUP BY r.scope, r.client_ref, r.party_id, r.posted_at_millis""")
+    suspend fun localPartyBalanceMovements(scope: String): List<LocalPartyBalanceMovementEntity>
 
     @Query("SELECT * FROM local_customer_receipts WHERE scope = :scope AND client_ref = :clientRef LIMIT 1")
     suspend fun localCustomerReceipt(scope: String, clientRef: String): LocalCustomerReceiptEntity?

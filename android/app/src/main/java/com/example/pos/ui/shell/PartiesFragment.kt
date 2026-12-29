@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.lifecycle.lifecycleScope
+import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.data.CachedPartyEntity
 import com.example.pos.data.CustomerEntity
@@ -1835,22 +1836,25 @@ class PartiesFragment : BindingFragment<FragmentPageBinding>(FragmentPageBinding
         ) return
         val scope = PosApi.customerCacheScope ?: return
         val sessionId = PosApi.customerLookupSessionId ?: return
-        val result = SuspendFallbackPolicy.capture {
-            withContext(Dispatchers.IO) { PosApi.fetchCustomers() }
+        val loadedParties = SuspendFallbackPolicy.capture {
+            withContext(Dispatchers.IO) { PosApi.fetchParties() }
         }.getOrNull() ?: return
-        if (result !is PosApi.CustomerLookupResult.Loaded ||
-            result.sessionId != sessionId ||
-            scope != PosApi.customerCacheScope ||
+        if (scope != PosApi.customerCacheScope ||
             !CustomerLookupPolicy.isCurrentScope(
                 expectedCompanyId, expectedSessionId, PosApi.currentCompanyId, PosApi.currentSessionScopeId,
             )
         ) return
 
         SuspendFallbackPolicy.capture {
-            PosDb.get(requireContext()).dao().replaceCustomerCache(
-                scope,
-                result.customers.map { CustomerEntity(scope, it.id, it.code, it.name) },
-            )
+            val db = PosDb.get(requireContext())
+            db.withTransaction {
+                db.dao().replaceCompanyParties(scope, loadedParties.map { it.toCache(scope) })
+                db.dao().replaceCustomerCache(
+                    scope,
+                    loadedParties.filter { it.partyType == "customer" }
+                        .map { CustomerEntity(scope, it.id, it.code, it.name) },
+                )
+            }
         }
     }
 

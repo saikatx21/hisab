@@ -7,6 +7,7 @@ import androidx.room.withTransaction
 import com.example.pos.R
 import com.example.pos.auth.SessionAuthPolicy
 import com.example.pos.data.LocalLedgerAccountEntity
+import com.example.pos.data.LocalSaleDocumentEntity
 import com.example.pos.ledger.VoucherReferenceDisplayPolicy
 import com.example.pos.ledger.LocalJournalLine
 import com.example.pos.ledger.LocalJournalVoucherDraft
@@ -137,6 +138,7 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                     LocalLedgerAccountEntity(scope, "1010", "Bank", "asset"),
                     LocalLedgerAccountEntity(scope, "1100", "Sundry Debtors", "asset"),
                     LocalLedgerAccountEntity(scope, "6000", "Rent", "expense"),
+                    LocalLedgerAccountEntity(scope, "4000", "Sales", "revenue"),
                 ),
             )
             val ledger = LocalLedgerRepository(db)
@@ -150,7 +152,13 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             assertNull(dao.reportSnapshot(scope, reportCacheKey))
             assertTrue(dao.reportSnapshot(otherScope, otherReportCacheKey) != null)
             dao.upsertCompanyParties(
-                listOf(CachedPartyEntity(scope, 7, "C-7", "Asha Traders", "customer", null, null, null, date)),
+                listOf(
+                    CachedPartyEntity(
+                        scope, 7, "C-7", "Asha Traders", "customer", null, null, null, date,
+                        openingBalancePaise = 3_000L, openingBalanceDir = "dr", openingBalanceAsOn = date,
+                    ),
+                    CachedPartyEntity(scope, 8, "C-8", "Kiran Stores", "customer", null, null, null, null),
+                ),
             )
             val receiptRef = "RCP-${UUID.randomUUID()}"
             ledger.post(
@@ -162,7 +170,7 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                 ),
             )
             dao.insertLocalCustomerReceipt(
-                LocalCustomerReceiptEntity(scope, receiptRef, 7, "Asha Traders", 1_500, "split", "PIN-1", date, "Asha receipt", postedAtMillis = 2, actorUserId = 1),
+                LocalCustomerReceiptEntity(scope, receiptRef, 7, "Asha Traders", 1_500, "split", "PIN-1", date, "Asha receipt", postedAtMillis = 4, actorUserId = 1),
             )
             dao.insertLocalCustomerReceiptSettlements(
                 listOf(
@@ -170,20 +178,17 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                     LocalCustomerReceiptSettlementEntity(scope, receiptRef, "bank", 1_000),
                 ),
             )
-            dao.upsertReportSnapshot(
-                ReportSnapshotEntity(
-                    scope,
-                    "/reports/party-balances?party_type=customer",
-                    """{"parties":[{"id":7,"outstanding_paise":1500}]}""",
-                    3,
+            val saleRef = "SAL-${UUID.randomUUID()}"
+            ledger.post(
+                LocalJournalVoucherDraft(scope, saleRef, "sale", "SAL-2", "Local credit sale", date, 3, 1),
+                listOf(
+                    LocalJournalLine("1100", 2_500, 0),
+                    LocalJournalLine("4000", 0, 2_500),
                 ),
             )
-            dao.upsertReportSnapshot(
-                ReportSnapshotEntity(
-                    scope,
-                    "/reports/party-balances?party_type=supplier",
-                    """{"parties":[]}""",
-                    3,
+            dao.insertLocalSaleDocument(
+                LocalSaleDocumentEntity(
+                    scope, saleRef, date, "SAL-2", 2_500, "credit", "8", "{}", "{}", 4,
                 ),
             )
         }
@@ -205,8 +210,9 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             decor.findViewById<View>(R.id.home_tab_parties).performClick()
             repeat(30) { ShadowLooper.idleMainLooper() }
             val partyRendered = allText(decor)
-            assertFalse("Cached party balance was discarded: $partyRendered", partyRendered.contains("Balance Unavailable"))
-            assertTrue("Cached party amount is missing: $partyRendered", partyRendered.contains("15.00"))
+            assertFalse("Imported opening balance was discarded: $partyRendered", partyRendered.contains("Balance Unavailable"))
+            assertTrue("Opening balance less local receipt is missing: $partyRendered", partyRendered.contains("15.00"))
+            assertTrue("Local credit sale was not added to the customer balance: $partyRendered", partyRendered.contains("25.00"))
         } finally {
             controller.pause().stop().destroy()
             PosDb.switchCatalogScope(app, null)
