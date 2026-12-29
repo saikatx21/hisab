@@ -192,7 +192,9 @@ jobs:
             echo "API_BASE or API_TOKEN secret is EMPTY — the APK will say 'connect the API first'."
             exit 0
           fi
-          code=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${API_TOKEN}" "${API_BASE%/}/items")
+          if ! code=$(curl --connect-timeout 10 --max-time 20 -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${API_TOKEN}" "${API_BASE%/}/items"); then
+            code=000
+          fi
           echo "API /items auth check -> HTTP $code"
           if [ "$code" = "200" ]; then
             echo "OK: the configured token matches the deployed Worker; the APK will connect and authenticate."
