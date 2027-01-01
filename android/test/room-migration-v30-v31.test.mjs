@@ -10,8 +10,8 @@ test('Room 30 to 31 adds company-scoped immutable GRN receipt rows', () => {
   const start = source.indexOf('val MIGRATION_30_31');
   const end = source.indexOf('val MIGRATION_31_32', start);
   assert.ok(start >= 0 && end > start);
-  assert.match(source, /LocalGrnEntity::class, LocalGrnLineEntity::class[\s\S]*version = 41/);
-  assert.match(source, /MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
+  assert.match(source, /LocalGrnEntity::class, LocalGrnLineEntity::class[\s\S]*version = 42/);
+  assert.match(source, /MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41, MIGRATION_41_42/);
   assert.match(source, /purchaseOrderId: String\?/);
   assert.match(source, /overReceiptApproverUserId: Int\?/);
   assert.match(source, /costPending: Boolean = false/);

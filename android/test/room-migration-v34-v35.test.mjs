@@ -10,8 +10,8 @@ test('Room 34 to 35 creates a company-scoped durable party geofence outbox', () 
   const start = source.indexOf('val MIGRATION_34_35');
   const end = source.indexOf('val MIGRATION_35_36', start);
   assert.ok(start >= 0 && end > start, 'Room 34→35 migration must precede the database declaration');
-  assert.match(source, /LocalPartyGeofenceSyncOutboxEntity::class[\s\S]*version = 41/);
-  assert.match(source, /MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
+  assert.match(source, /LocalPartyGeofenceSyncOutboxEntity::class[\s\S]*version = 42/);
+  assert.match(source, /MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41, MIGRATION_41_42/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.equal(statements.length, 2);

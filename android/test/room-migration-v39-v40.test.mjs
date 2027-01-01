@@ -10,8 +10,8 @@ test('Room 39 to 40 records immutable Worker-authoritative GRN line costs', () =
   const start = source.indexOf('val MIGRATION_39_40');
   const end = source.indexOf('val MIGRATION_39_41', start);
   assert.ok(start >= 0 && end > start);
-  assert.match(source, /LocalGrnCostReconciliationEntity::class[\s\S]*version = 41/);
-  assert.match(source, /MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
+  assert.match(source, /LocalGrnCostReconciliationEntity::class[\s\S]*version = 42/);
+  assert.match(source, /MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41, MIGRATION_41_42/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.equal(statements.length, 6);

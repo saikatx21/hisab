@@ -10,8 +10,8 @@ test('Room 39 to 41 migrates legacy invoice-layer ranges without UPDATE target a
   const start = source.indexOf('val MIGRATION_39_41');
   const end = source.indexOf('val MIGRATION_40_41', start);
   assert.ok(start >= 0 && end > start);
-  assert.match(source, /LocalGrnCostReconciliationEntity::class[\s\S]*version = 41/);
-  assert.match(source, /MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
+  assert.match(source, /LocalGrnCostReconciliationEntity::class[\s\S]*version = 42/);
+  assert.match(source, /MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41, MIGRATION_41_42/);
   const migration = source.slice(start, end);
   assert.doesNotMatch(migration, /UPDATE\s+local_purchase_grn_matches\s+AS\s/i);
   const statements = [...migration.matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]

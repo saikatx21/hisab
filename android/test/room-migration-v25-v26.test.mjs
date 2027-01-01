@@ -12,8 +12,8 @@ test('Room 25 to 26 stores immutable, company-scoped credit-note sources linked 
   const end = source.indexOf('val MIGRATION_26_27', start);
   assert.ok(start >= 0 && end > start, 'Room migration 25→26 must be present');
   const block = source.slice(start, end);
-  assert.match(source, /@Database\([\s\S]*?version = 41/);
-  assert.match(source, /MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
+  assert.match(source, /@Database\([\s\S]*?version = 42/);
+  assert.match(source, /MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33, MIGRATION_33_34, MIGRATION_34_35, MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41, MIGRATION_41_42/);
   const statements = [...block.matchAll(/db\.execSQL\(\s*"""([\s\S]*?)"""\s*\)|db\.execSQL\(\s*"([^"]+)"\s*\)/g)]
     .map(match => (match[1] ?? match[2]).trim());
   assert.ok(statements.length >= 4, 'Migration must create the source table, indexes, and immutable triggers');

@@ -10,8 +10,8 @@ test('Room 37 to 38 stores durable company-scoped cash and bank operations', () 
   const start = source.indexOf('val MIGRATION_37_38');
   const end = source.indexOf('val MIGRATION_38_39', start);
   assert.ok(start >= 0 && end > start);
-  assert.match(source, /LocalCashBankOperationEntity::class[\s\S]*version = 41/);
-  assert.match(source, /MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41/);
+  assert.match(source, /LocalCashBankOperationEntity::class[\s\S]*version = 42/);
+  assert.match(source, /MIGRATION_35_36, MIGRATION_36_37, MIGRATION_37_38, MIGRATION_38_39, MIGRATION_39_41, MIGRATION_40_41, MIGRATION_41_42/);
   const statements = [...source.slice(start, end).matchAll(/db\.execSQL\(\s*(?:"([^"]+)"|"""([\s\S]*?)""")\s*\)/g)]
     .map(match => match[1] ?? match[2]);
   assert.equal(statements.length, 4);
