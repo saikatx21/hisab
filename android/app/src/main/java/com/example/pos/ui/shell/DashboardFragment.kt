@@ -124,7 +124,14 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     val localLedgerLines = dao.localLedgerVoucherReportLines(scope, null, asOf)
                         .map {
                             DashboardCashBankBalancePolicy.LedgerLine(
-                                it.voucherType, it.postedAtMillis, it.accountCode, it.debitPaise, it.creditPaise,
+                                it.voucherType,
+                                it.postedAtMillis,
+                                it.accountCode,
+                                it.debitPaise,
+                                it.creditPaise,
+                                it.accountType,
+                                it.accountName,
+                                it.voucherDate,
                             )
                         }
                     LocalLedgerReportPolicy.trialBalance(allLines.map {
@@ -214,6 +221,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                         dashboardData(paths, cachedPayloads, cached?.second),
                         localDashboard,
                         localSnapshot?.ledgerLines.orEmpty(),
+                        range,
                         cachedRows[paths[2]]?.cachedAtMillis,
                     ),
                     range,
@@ -242,7 +250,7 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
                     // Orders and invoice balances are optional add-on routes;
                     // either may be absent during a staggered Worker rollout.
                     mergeDashboardData(
-                        dashboardData(paths, resolved, queue), localDashboard, localSnapshot?.ledgerLines.orEmpty(),
+                        dashboardData(paths, resolved, queue), localDashboard, localSnapshot?.ledgerLines.orEmpty(), range,
                     ) to
                         paths.dropLast(2).all { fresh[it] != null }
                 }
@@ -324,22 +332,34 @@ class DashboardFragment : BindingFragment<FragmentPageBinding>(FragmentPageBindi
         remote: DashboardData,
         local: DashboardData?,
         localLedgerLines: List<DashboardCashBankBalancePolicy.LedgerLine>,
+        range: Pair<String, String>,
         cachedBalanceAtMillis: Long? = null,
     ): DashboardData {
-        val balance = remote.balance?.let { report ->
-            cachedBalanceAtMillis?.let { cachedAt ->
-                DashboardCashBankBalancePolicy.overlayCached(report, cachedAt, localLedgerLines)
+        val localJournals = localLedgerLines.filter { it.voucherType == "journal" }
+        val balance = if (remote.balance == null) {
+            local?.balance
+        } else {
+            val overlaid = cachedBalanceAtMillis?.let { cachedAt ->
+                DashboardCashBankBalancePolicy.overlayCached(remote.balance, cachedAt, localLedgerLines)
             } ?: DashboardCashBankBalancePolicy.overlay(
-                report,
-                localLedgerLines.asSequence()
-                    .filter { it.voucherType == "journal" }
-                    .map { DashboardCashBankBalancePolicy.JournalLine(it.accountCode, it.debitPaise, it.creditPaise) }
-                    .toList(),
+                remote.balance,
+                localJournals.map {
+                    DashboardCashBankBalancePolicy.JournalLine(it.accountCode, it.debitPaise, it.creditPaise)
+                },
             )
+            overlaid ?: remote.balance.takeIf { localJournals.isEmpty() }
         }
-            ?: remote.balance
-            ?: local?.balance
-        return remote.copy(balance = balance, localOnly = remote.balance == null && local != null)
+        val currentPeriodJournals = localJournals.filter { it.voucherDate in range.first..range.second }
+        val profit = if (remote.profit != null && currentPeriodJournals.isNotEmpty()) {
+            DashboardCashBankBalancePolicy.overlayProfit(remote.profit, range.first, range.second, localLedgerLines)
+        } else {
+            remote.profit ?: local?.profit
+        }
+        return remote.copy(
+            balance = balance,
+            profit = profit,
+            localOnly = (remote.balance == null || remote.profit == null) && local != null,
+        )
     }
 
     private fun openSaleOrderSnapshot(payload: JSONObject?): DashboardOpenSaleOrderSnapshot? {

@@ -4884,12 +4884,18 @@ object PosApi {
     /** Read server-calculated current debtor/creditor balances for dashboard drill-down. */
     fun fetchPartyBalances(partyType: String): List<PartyBalance>? {
         if (partyType != "customer" && partyType != "supplier") return null
-        val t = sessionToken ?: return null
-        val req = Request.Builder().url("$BASE/reports/party-balances?party_type=$partyType")
-            .header("Authorization", "Bearer $t").build()
+        val t = sessionToken ?: run {
+            android.util.Log.w("PosApi", "GET /reports/party-balances skipped: no active session token")
+            return null
+        }
         return runCatching {
+            val req = Request.Builder().url("$BASE/reports/party-balances?party_type=$partyType")
+                .header("Authorization", "Bearer $t").build()
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
+                if (!res.isSuccessful) {
+                    android.util.Log.w("PosApi", "GET /reports/party-balances returned HTTP ${res.code}")
+                    return@use null
+                }
                 val rows = JSONObject(res.body?.string().orEmpty()).optJSONArray("parties") ?: JSONArray()
                 List(rows.length()) { i ->
                     val row = rows.getJSONObject(i)
@@ -4906,6 +4912,8 @@ object PosApi {
                     )
                 }
             }
+        }.onFailure { error ->
+            android.util.Log.w("PosApi", "GET /reports/party-balances failed (${error.javaClass.simpleName})")
         }.getOrNull()
     }
 
@@ -5124,14 +5132,22 @@ object PosApi {
      * needs. `path` is e.g. "/reports/trial-balance".
      */
     fun fetchReport(path: String): String? {
-        val t = sessionToken ?: return null
-        val req = Request.Builder().url("$BASE$path")
-            .header("Authorization", "Bearer $t").build()
+        val t = sessionToken ?: run {
+            android.util.Log.w("PosApi", "GET ${path.substringBefore('?')} skipped: no active session token")
+            return null
+        }
         return runCatching {
+            val req = Request.Builder().url("$BASE$path")
+                .header("Authorization", "Bearer $t").build()
             http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@use null
+                if (!res.isSuccessful) {
+                    android.util.Log.w("PosApi", "GET ${path.substringBefore('?')} returned HTTP ${res.code}")
+                    return@use null
+                }
                 res.body?.string()
             }
+        }.onFailure { error ->
+            android.util.Log.w("PosApi", "GET ${path.substringBefore('?')} failed (${error.javaClass.simpleName})")
         }.getOrNull()
     }
 

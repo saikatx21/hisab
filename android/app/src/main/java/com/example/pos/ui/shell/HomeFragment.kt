@@ -289,7 +289,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                     val local = withContext(Dispatchers.IO) {
                         val dao = PosDb.get(context).dao()
                         val localParties = dao.companyParties(cacheScope).map(::partyFromCache)
-                        val vouchers = listOf("sale", "credit_note", "expense", "other_income", "party_receipt", "party_payment")
+                        val vouchers = listOf("sale", "credit_note", "expense", "other_income", "party_receipt", "party_payment", "journal")
                             .flatMap { type -> dao.recentLocalLedgerVouchers(cacheScope, type, 100) }
                             .sortedWith(compareByDescending<LocalLedgerVoucherEntity> { it.date }
                                 .thenByDescending { it.postedAtMillis }
@@ -346,7 +346,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
                         val localTransactions = local.second.mapNotNull { source ->
                             val voucher = source.voucher
                             val kind = when (voucher.type) {
-                                "sale", "credit_note", "expense", "other_income" -> voucher.type
+                                "sale", "credit_note", "expense", "other_income", "journal" -> voucher.type
                                 "party_receipt" -> "payin"
                                 "party_payment" -> "payout"
                                 else -> return@mapNotNull null
@@ -1777,6 +1777,9 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
         } else if (txn.kind == "other_income") {
             txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_other_income_reference, it) }
                 ?: getString(R.string.home_document_type_other_income)
+        } else if (txn.kind == "journal") {
+            txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_journal_reference, it) }
+                ?: getString(R.string.home_document_type_journal)
         } else if (txn.kind == "debit_note") {
             txn.number.takeIf(String::isNotBlank)?.let { getString(R.string.home_invoice_number, it) }
                 ?: getString(R.string.report_debit_note)
@@ -1807,6 +1810,7 @@ class HomeFragment : BindingFragment<com.example.pos.databinding.FragmentHomeBin
             "purchase_order" -> R.string.home_document_type_purchase_order
             "expense" -> R.string.home_document_type_expense
             "other_income" -> R.string.home_document_type_other_income
+            "journal" -> R.string.home_document_type_journal
             "payin" -> R.string.home_document_type_payin
             "payout" -> R.string.home_document_type_payout
             "purchase" -> R.string.home_document_type_purchase

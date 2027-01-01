@@ -115,7 +115,9 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
         val scope = "local-home-${UUID.randomUUID()}"
         val otherScope = "local-home-other-${UUID.randomUUID()}"
         val ref = "EXP-${UUID.randomUUID()}"
+        val journalRef = "journal-${UUID.randomUUID()}"
         val displayRef = requireNotNull(VoucherReferenceDisplayPolicy.reference(ref))
+        val displayJournalRef = requireNotNull(VoucherReferenceDisplayPolicy.reference(journalRef))
         val date = LocalDate.now().toString()
         PosApi::class.java.getDeclaredMethod("setActiveSession", SessionAuthPolicy.Session::class.java)
             .apply { isAccessible = true }
@@ -147,6 +149,13 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
                 listOf(
                     LocalJournalLine("6000", 1_250, 0),
                     LocalJournalLine("1000", 0, 1_250),
+                ),
+            )
+            ledger.post(
+                LocalJournalVoucherDraft(scope, journalRef, "journal", null, "Owner adjustment", date, 2, 1),
+                listOf(
+                    LocalJournalLine("6000", 2_000, 0),
+                    LocalJournalLine("1000", 0, 2_000),
                 ),
             )
             assertNull(dao.reportSnapshot(scope, reportCacheKey))
@@ -204,6 +213,9 @@ class HomeFragmentLocalLedgerFeedRobolectricTest {
             assertTrue("Local Home feed did not render: $rendered", rendered.contains(displayRef))
             assertFalse("Raw client reference was shown: $rendered", rendered.contains(ref))
             assertTrue("Missing expense narration in $rendered", rendered.contains("Local rent"))
+            assertTrue("Manual journal was omitted from Home activity: $rendered", rendered.contains(displayJournalRef))
+            assertTrue("Missing manual journal label in $rendered", rendered.contains("Journal Entry"))
+            assertTrue("Missing manual journal narration in $rendered", rendered.contains("Owner adjustment"))
             assertTrue("Missing receipt party in $rendered", rendered.contains("Asha Traders"))
             assertFalse("Party name takes precedence over narration", rendered.contains("Asha receipt"))
             assertTrue("Missing split payment modes in $rendered", rendered.contains("Cash + Bank"))

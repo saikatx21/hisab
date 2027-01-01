@@ -10,6 +10,42 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class DashboardCashBankBalancePolicyTest {
     @Test
+    fun overlaysCurrentPeriodLocalJournalIncomeAndExpensesOnFreshWorkerProfit() {
+        val server = JSONObject(
+            """{"revenue":{"goods_paise":10000,"services_paise":2000,"other_paise":500,"total_paise":12500},"cost_of_goods_sold_paise":3000,"gross_profit_paise":9500,"expenses":[{"code":"6000","name":"Rent","amount_paise":4000}],"total_other_expenses_paise":4000,"net_profit_paise":5500}""",
+        )
+        val result = DashboardCashBankBalancePolicy.overlayProfit(
+            server,
+            "2027-01-01",
+            "2027-01-31",
+            listOf(
+                DashboardCashBankBalancePolicy.LedgerLine(
+                    "journal", 10L, "4000", 0L, 1500L,
+                    accountType = "income", accountName = "Sales",
+                    voucherDate = "2027-01-02",
+                ),
+                DashboardCashBankBalancePolicy.LedgerLine(
+                    "journal", 11L, "6000", 2500L, 0L,
+                    accountType = "expense", accountName = "Rent",
+                    voucherDate = "2027-01-03",
+                ),
+                DashboardCashBankBalancePolicy.LedgerLine(
+                    "journal", 12L, "6001", 700L, 0L,
+                    accountType = "expense", accountName = "Utilities",
+                    voucherDate = "2026-12-31",
+                ),
+            ),
+        )!!
+
+        assertEquals(11500L, result.getJSONObject("revenue").getLong("goods_paise"))
+        assertEquals(14000L, result.getJSONObject("revenue").getLong("total_paise"))
+        assertEquals(6500L, result.getJSONArray("expenses").getJSONObject(0).getLong("amount_paise"))
+        assertEquals(6500L, result.getLong("total_other_expenses_paise"))
+        assertEquals(4500L, result.getLong("net_profit_paise"))
+        assertEquals(5500L, server.getLong("net_profit_paise"))
+    }
+
+    @Test
     fun combinesFreshWorkerBalancesWithLocalManualJournalMovement() {
         val server = JSONObject("""{"assets":{"cash_paise":0,"bank_paise":25000}}""")
         val result = DashboardCashBankBalancePolicy.overlay(
